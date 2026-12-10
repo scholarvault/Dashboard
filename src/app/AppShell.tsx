@@ -1,0 +1,167 @@
+/**
+ * Layout A, chosen on 5 Dec 2026: the Hairline Sidebar with the workspace
+ * switcher, collapsible groups, search, plan card and user menu, around
+ * whatever page is open. Shared by the app and the design preview.
+ */
+import { useState, type ReactNode } from "react";
+import { Building2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import type { MenuEntry } from "@/components/hairline/menu-list";
+import { Sidebar } from "@/components/hairline/sidebar";
+import { FOOTER, NAV, navFor, ORGANIZER_ALIAS, WORKSPACES } from "@/shell/nav";
+import { useCurrentConference } from "@/app/organizer/conferences";
+import { openNewConference, openSearch } from "@/app/organizer/ui";
+import { useFlow } from "@/app/flow/store";
+import { useDemo } from "@/app/demo";
+import { useTheme } from "@/app/theme";
+import { useNewDot } from "@/app/help/releases";
+import type { Role } from "@/widgets/catalog";
+
+const USER_MENU: MenuEntry[] = [
+  { id: "profile", label: "Profile" },
+  { id: "plan", label: "Plan and credits" },
+  { id: "settings", label: "Settings" },
+  { id: "invite", label: "Invite a colleague" },
+  { id: "help", label: "Help and support" },
+  { type: "separator" },
+  { id: "theme", label: "Dark theme", keepOpen: true },
+  { id: "install", label: "Install app" },
+  { id: "keys", label: "Keyboard shortcuts", shortcut: "?" },
+  { type: "separator" },
+  { id: "out", label: "Sign out", destructive: true },
+];
+
+export type ShellUser = { name: string; detail?: string };
+
+export function AppShell({
+  role,
+  nav,
+  onNav,
+  onRole,
+  onUserMenu,
+  user = { name: "Shyam R", detail: "Gold · 1,200 credits" },
+  notice,
+  children,
+}: {
+  role: Role;
+  nav: string;
+  onNav: (id: string) => void;
+  onRole: (r: Role) => void;
+  onUserMenu?: (id: string) => void;
+  user?: ShellUser;
+  /** `false` hides the plan card (live mode, until credits come from real data). */
+  notice?: ReactNode | false;
+  children: ReactNode;
+}) {
+  const workspace = WORKSPACES.find((w) => w.id === role)!;
+  // The theme row says where it goes: "Dark theme" in light, "Light theme" in dark.
+  const theme = useTheme();
+  const newDot = useNewDot();
+  const footer = FOOTER.map((i) => (i.id === "new" ? { ...i, dot: newDot } : i));
+  const userMenu = USER_MENU.map((m) => ("id" in m && m.id === "theme" ? { ...m, label: theme.shown === "dark" ? "Light theme" : "Dark theme" } : m));
+  const [askInstitution, setAskInstitution] = useState(false);
+  // The Inbox row counts what's really unread for this side, the same number as the bell.
+  const flow = useFlow();
+  const [demo] = useDemo();
+  const side = role === "organizer" ? "organizer" : "author";
+  const unread = demo ? flow.inbox.filter((n) => n.side === side && !n.read && !n.archived && !(n.snoozed && new Date(n.snoozed).getTime() > Date.now())).length : 0;
+  // Organizers: the Conference group's badges follow the open conference; with none yet it offers New conference.
+  const conference = useCurrentConference();
+  const base = role === "organizer" ? navFor("organizer", { conference }) : NAV[role];
+  const sections = base.map((sec) => ({ ...sec, items: sec.items.map((i) => (i.id === "inbox" && role !== "reviewer" ? { ...i, badge: unread || undefined } : i)) }));
+  const organizer = role === "organizer";
+  // Pages reached from inside another (Screening from Abstracts) keep their row lit.
+  const value = organizer ? (ORGANIZER_ALIAS[nav]?.under ?? nav) : nav;
+  const pick = (id: string) => (organizer && id === "new-conference" ? openNewConference() : onNav(id));
+  return (
+    <>
+    <Sidebar
+      sections={sections}
+      footer={footer}
+      value={value}
+      onValueChange={pick}
+      workspaces={WORKSPACES.map((w) => ({ ...w, logo: "/icons/favicon-180.png" }))}
+      workspace={workspace.id}
+      onWorkspaceChange={(id) => onRole(id as Role)}
+      workspaceActions={[
+        { id: "join", label: "Join with an invite code" },
+        { id: "institution", label: "Request institution access", onSelect: () => setAskInstitution(true) },
+      ]}
+      user={user}
+      userMenu={userMenu.map((m) => ("id" in m && m.type !== "checkbox" ? { ...m, onSelect: () => onUserMenu?.(m.id) } : m))}
+      onSearch={organizer ? openSearch : () => {}}
+      searchLabel={organizer ? "Search or ask a question" : "Search or ask"}
+      searchShortcut="Ctrl K"
+      notice={
+        notice === false ? undefined : notice ?? (
+          <div className="rounded-lg border border-line bg-paper p-2.5 text-xs">
+            <p className="font-medium text-ink">Gold plan</p>
+            <p className="mt-0.5 text-ink-3">1,200 of 2,000 credits left · renews 1 Jan</p>
+            <div className="mt-2 h-1 overflow-hidden rounded-full bg-sunken">
+              <div className="h-full w-3/5 rounded-full bg-brand" />
+            </div>
+          </div>
+        )
+      }
+      label={`${workspace.name} navigation`}
+      drawerBelow={1024}
+      className="h-full"
+    >
+      {children}
+    </Sidebar>
+    <InstitutionRequest open={askInstitution} onOpenChange={setAskInstitution} />
+    </>
+  );
+}
+
+/**
+ * Institution workspaces are not open to everyone: a university asks, and we
+ * set one up with them. Demo: the request is not sent anywhere yet.
+ */
+function InstitutionRequest({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [sent, setSent] = useState(false);
+  const [name, setName] = useState("");
+  return (
+    <Dialog open={open} onOpenChange={(o) => (onOpenChange(o), !o && setTimeout(() => setSent(false), 300))}>
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <span className="mb-1 grid size-9 place-items-center rounded-lg bg-sunken text-ink-2">
+            <Building2 className="size-4" />
+          </span>
+          <DialogTitle>{sent ? "Request noted" : "Institution access"}</DialogTitle>
+          <DialogDescription>
+            {sent
+              ? "Demo: nothing was sent yet. Once requests are live, we reply within two working days."
+              : "For universities and research offices that want one view of their faculty's papers, conferences and UGC CAS records. We set it up with you."}
+          </DialogDescription>
+        </DialogHeader>
+        {!sent && (
+          <DialogPanel className="flex flex-col gap-3">
+            <label className="text-xs text-ink-2">
+              Institution
+              <Input className="mt-1" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name of your university or college" />
+            </label>
+            <label className="text-xs text-ink-2">
+              Your role there
+              <Input className="mt-1" placeholder="e.g. IQAC coordinator, Dean of Research" />
+            </label>
+          </DialogPanel>
+        )}
+        <DialogFooter>
+          {sent ? (
+            <DialogClose render={<Button />}>Done</DialogClose>
+          ) : (
+            <>
+              <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
+              <Button disabled={!name.trim()} onClick={() => setSent(true)}>
+                Request access
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}

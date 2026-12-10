@@ -1,0 +1,347 @@
+/**
+ * Profile (/<space>/profile): you, and only you. App preferences live in Settings.
+ * The profile card (ProfileCard.tsx) sits on top; Profile strength says what's missing.
+ * One profile, used everywhere. Every field
+ * says who sees it, and the right column shows the three places it lands
+ * as you type: the name line on a certificate, the author line an
+ * organizer sees, and your Showcase header.
+ *
+ *   save      edits stay a draft until you save; a bar says so
+ *   name      changing the name on certificates applies to new ones;
+ *             issued ones need a correction from their organizer, so the
+ *             page says that and links to Certificates
+ *   ORCID     checked with ORCID's own checksum before it's saved
+ *   feeds     Academic CV (positions, degrees), Showcase (title,
+ *             affiliation), submission forms (name, affiliation, country)
+ *
+ * Data: profile.ts (sample, this device). With real data on:
+ * user_profiles, as production's /api/profile reads it.
+ */
+import { useEffect, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { AnimatePresence, motion } from "motion/react";
+import { AlertTriangle, Eye, Lock, Plus, Settings2, ShieldCheck, Trash2, UsersRound } from "lucide-react";
+import { AvatarCropper } from "@/components/hairline/avatar-cropper";
+import { OnboardingChecklist } from "@/components/hairline/onboarding-checklist";
+import { EmptyState } from "@/components/hairline/empty-state";
+import { TagInput } from "@/components/hairline/tag-input";
+import { toast } from "@/components/hairline/toast-stack";
+import { InfoTip } from "@/components/hint";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { useDemo } from "@/app/demo";
+import { useViewer } from "@/app/conference/viewer";
+import { systemNote } from "@/app/flow/store";
+import { openWelcome, profileTasks, useOnboarding } from "@/app/onboarding/onboarding";
+import { blobToDataUrl, isSampleProfile, orcidOk, saveProfile, setProfilePhoto, useProfile, useProfilePhoto, years, type Entry, type Profile } from "./profile";
+import { ProfileCard } from "./ProfileCard";
+
+type Seen = "everyone" | "organizers" | "you";
+const SEEN: Record<Seen, { label: string; icon: typeof Eye; tone: string }> = {
+  everyone: { label: "Everyone", icon: Eye, tone: "bg-ok-wash text-ok" },
+  organizers: { label: "Organizers you submit to", icon: UsersRound, tone: "bg-info-wash text-info" },
+  you: { label: "Only you", icon: Lock, tone: "bg-sunken text-ink-3" },
+};
+
+export function ProfilePage() {
+  const [demo] = useDemo();
+  const v = useViewer();
+  const saved = useProfile();
+  const [p, setP] = useState<Profile>(saved);
+  useEffect(() => setP(saved), [saved]);
+  const dirty = JSON.stringify(p) !== JSON.stringify(saved);
+  const nameChanged = p.printName.trim() !== saved.printName;
+  const orcidBad = p.orcid.trim() !== "" && !orcidOk(p.orcid.trim());
+  const set = <K extends keyof Profile>(k: K, val: Profile[K]) => setP({ ...p, [k]: val });
+  const photo = useProfilePhoto();
+  const ob = useOnboarding();
+  const form = useRef<HTMLDivElement>(null);
+  /** Scrolls to a field and puts the cursor in it. */
+  const goTo = (id: string) => {
+    const el = document.getElementById(id);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    window.setTimeout(() => (el?.matches("input,textarea,button") ? el : el?.querySelector<HTMLElement>("input,button"))?.focus({ preventScroll: true }), 350);
+  };
+
+  // A link from the "Finish your profile" nudge lands on the field it names (#profile-orcid).
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (!id.startsWith("profile-")) return;
+    const t = window.setTimeout(() => goTo(id), 250);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Demo data off is a new account: its own profile once the welcome saved one, else a way to start.
+  const own = !isSampleProfile(saved);
+  if (!demo && !own)
+    return (
+      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
+        <EmptyState
+          scene="inbox"
+          title="Your profile"
+          description={ob.welcome === "skipped" ? "You skipped this at the start. It takes about a minute: your name as it prints, where you work and what you research." : "Your name as it prints on certificates, your affiliation, ORCID iD, positions and degrees. Your CV, Showcase and submission forms all read from here."}
+          action={{ label: "Set up your profile", onAction: openWelcome }}
+        />
+      </div>
+    );
+
+  const save = () => {
+    if (orcidBad || p.printName.trim().length < 2) return;
+    const clean = { ...p, printName: p.printName.trim() };
+    saveProfile(clean);
+    systemNote("platform", "Profile saved", nameChanged ? `New certificates will say “${clean.printName}”. Ones already issued keep the old name until their organizer corrects them.` : "Your CV, Showcase and new submissions use it from now on.", "/research/profile");
+    toast.success("Profile saved");
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4 pb-20">
+      <ProfileCard p={saved} sample={demo} onEdit={() => goTo("profile-name")} />
+
+      <div ref={form} className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <Card title="You" tip="The name on your certificates is the one thing people check most. Spell it exactly as you want it printed.">
+            <div id="profile-photo">
+              <AvatarCropper
+                name={p.printName || "You"}
+                value={photo}
+                size={56}
+                outputSize={256}
+                outputType="image/jpeg"
+                hint={demo ? "JPG, PNG or WebP. Kept on this device for the sample." : "JPG, PNG or WebP. Kept on this device for now."}
+                onSave={async (blob) => {
+                  const url = await blobToDataUrl(blob);
+                  setProfilePhoto(url);
+                  return url;
+                }}
+                onRemove={() => setProfilePhoto(null)}
+              />
+            </div>
+            <Field label="Name on your certificates" seen="everyone">
+              <input id="profile-name" value={p.printName} onChange={(e) => set("printName", e.target.value)} className={INPUT} />
+              <AnimatePresence initial={false}>
+                {nameChanged && (
+                  <motion.p initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+                    <span className="mt-2 flex items-start gap-1.5 rounded-lg bg-warn-wash px-2.5 py-2 text-[11.5px] text-warn">
+                      <AlertTriangle className="mt-px size-3.5 shrink-0" />
+                      <span>
+                        New certificates will use this. Ones already issued keep “{saved.printName}”;{" "}
+                        <Link to="/$space/$page" params={{ space: "research", page: "certificates" }} className="font-medium underline underline-offset-2">
+                          ask for a corrected one
+                        </Link>{" "}
+                        from its organizer.
+                      </span>
+                    </span>
+                  </motion.p>
+                )}
+              </AnimatePresence>
+            </Field>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Title" seen="everyone">
+                <input id="profile-title" value={p.title} onChange={(e) => set("title", e.target.value)} className={INPUT} />
+              </Field>
+              <Field label="Department" seen="everyone">
+                <input value={p.department} onChange={(e) => set("department", e.target.value)} className={INPUT} />
+              </Field>
+              <Field label="Institution" seen="everyone">
+                <input value={p.institution} onChange={(e) => set("institution", e.target.value)} className={INPUT} />
+              </Field>
+              <Field label="Country" seen="organizers">
+                <input value={p.country} onChange={(e) => set("country", e.target.value)} className={INPUT} />
+              </Field>
+            </div>
+          </Card>
+
+          <Card title="Your research identity" tip="Your ORCID iD is how OpenAlex and Crossref know which works are yours. Research areas help Conference check suggest calls, and organizers find reviewers.">
+            <Field label="ORCID iD" seen="everyone">
+              <input id="profile-orcid" value={p.orcid} onChange={(e) => set("orcid", e.target.value)} placeholder="0000-0000-0000-0000" className={cn(INPUT, "font-mono", orcidBad && "border-bad")} aria-invalid={orcidBad} />
+              {orcidBad ? <p className="mt-1 text-[11.5px] text-bad">That isn't a valid ORCID iD: its last digit doesn't match. Check it on your ORCID record.</p> : <p className="mt-1 text-[11.5px] text-ink-3">{demo ? "Sample iD. " : ""}Connect ORCID in Connectors to prove it's yours.</p>}
+            </Field>
+            <Field id="profile-areas" label="Research areas" seen="everyone">
+              <TagInput value={p.areas.map((a) => ({ id: a, value: a }))} onValueChange={(t) => set("areas", t.map((x) => x.label ?? x.value))} max={8} label="Add a research area" />
+            </Field>
+          </Card>
+
+          <Entries id="profile-positions" title="Positions" items={p.positions} onChange={(x) => set("positions", x)} add={{ role: "", place: p.institution, from: "" }} roleLabel="Role" />
+          <Entries id="profile-degrees" title="Degrees" items={p.education} onChange={(x) => set("education", x)} add={{ role: "", place: "", from: "" }} roleLabel="Degree" single />
+
+          <Card title="Contact">
+            <div className="flex items-center gap-2 rounded-lg bg-sunken/70 px-3 py-2 text-[12px] text-ink-2">
+              <span className="min-w-0 flex-1 truncate">
+                Account email: <span className="text-ink">{v.email || "not signed in"}</span>
+              </span>
+              <Link to="/$space/$page" params={{ space: "research", page: "settings" }} hash="account" className="inline-flex shrink-0 items-center gap-1 font-medium text-ink underline-offset-2 hover:underline">
+                <Settings2 className="size-3.5" /> Account settings
+              </Link>
+            </div>
+            <Field label="Phone (optional)" seen="you">
+              <input value={p.phone} onChange={(e) => set("phone", e.target.value)} inputMode="tel" placeholder="+91 …" className={INPUT} />
+            </Field>
+          </Card>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:self-start">
+          <Strength p={saved} photo={photo} goTo={goTo} />
+          <Landing p={p} email={v.email} />
+        </div>
+      </div>
+
+      {/* Unsaved changes */}
+      <AnimatePresence>
+        {dirty && (
+          <motion.div initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 40, opacity: 0 }} className="sticky bottom-20 z-10 mx-auto flex w-full max-w-xl items-center gap-2 rounded-2xl border border-line bg-surface/95 p-2.5 pl-4 shadow-card backdrop-blur sm:bottom-4">
+            <p className="min-w-0 flex-1 text-[12.5px] text-ink">Unsaved changes</p>
+            <Button size="sm" variant="ghost" onClick={() => setP(saved)}>
+              Discard
+            </Button>
+            <Button size="sm" onClick={save} disabled={orcidBad || p.printName.trim().length < 2}>
+              Save
+            </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+const INPUT = "h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-[13px] text-ink placeholder:text-ink-3";
+
+function Card({ title, tip, children }: { title: string; tip?: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
+      <div className="flex items-center gap-1.5">
+        <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+        {tip && <InfoTip>{tip}</InfoTip>}
+      </div>
+      <div className="mt-3 flex flex-col gap-3">{children}</div>
+    </section>
+  );
+}
+
+function Field({ id, label, seen, children }: { id?: string; label: string; seen: Seen; children: React.ReactNode }) {
+  const S = SEEN[seen];
+  return (
+    <div id={id} className="min-w-0">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className="text-[11.5px] font-medium text-ink-2">{label}</span>
+        <span className={cn("inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10px] font-medium", S.tone)}>
+          <S.icon className="size-3" /> {S.label}
+        </span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Entries({ id, title, items, onChange, add, roleLabel, single }: { id?: string; title: string; items: Entry[]; onChange: (x: Entry[]) => void; add: Omit<Entry, "id">; roleLabel: string; single?: boolean }) {
+  const up = (id: string, patch: Partial<Entry>) => onChange(items.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+  return (
+    <section id={id} className="rounded-2xl border border-line bg-surface shadow-card">
+      <div className="flex items-center justify-between gap-2 border-b border-line p-4">
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+          <span className={cn("inline-flex items-center gap-1 rounded px-1.5 py-px text-[10px] font-medium", SEEN.everyone.tone)}>
+            <Eye className="size-3" /> On your CV
+          </span>
+        </div>
+        <Button size="xs" variant="ghost" onClick={() => onChange([...items, { ...add, id: `${title[0]}${Date.now()}` }])}>
+          <Plus /> Add
+        </Button>
+      </div>
+      <ul className="divide-y divide-line">
+        {items.map((e) => (
+          <li key={e.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 p-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto_auto]">
+            <input value={e.role} onChange={(x) => up(e.id, { role: x.target.value })} placeholder={roleLabel} aria-label={roleLabel} className={cn(INPUT, "col-span-2 sm:col-span-1")} />
+            <input value={e.place} onChange={(x) => up(e.id, { place: x.target.value })} placeholder="Where" aria-label="Where" className={cn(INPUT, "col-span-2 sm:col-span-1")} />
+            <div className="flex items-center gap-1">
+              <input value={e.from} onChange={(x) => up(e.id, { from: x.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder={single ? "Year" : "From"} aria-label={single ? "Year" : "From"} inputMode="numeric" className={cn(INPUT, "num w-16 px-2")} />
+              {!single && (
+                <>
+                  <span className="text-ink-3">–</span>
+                  <input value={e.to ?? ""} onChange={(x) => up(e.id, { to: x.target.value.replace(/\D/g, "").slice(0, 4) || undefined })} placeholder="Now" aria-label="To" inputMode="numeric" className={cn(INPUT, "num w-16 px-2")} />
+                </>
+              )}
+            </div>
+            <button type="button" onClick={() => onChange(items.filter((x) => x.id !== e.id))} aria-label={`Remove ${e.role || "this line"}`} className="tap relative grid size-9 place-items-center rounded-lg text-ink-3 hover:bg-sunken hover:text-ink">
+              <Trash2 className="size-4" />
+            </button>
+          </li>
+        ))}
+        {items.length === 0 && <li className="p-4 text-[12.5px] text-ink-3">None yet.</li>}
+      </ul>
+    </section>
+  );
+}
+
+/* ── Profile strength ─────────────────────────────────────── */
+
+/** What's still missing, as production's Profile strength has it; each row takes you to the field. Reads the saved profile. */
+function Strength({ p, photo, goTo }: { p: Profile; photo: string | null; goTo: (id: string) => void }) {
+  const tasks = profileTasks(p, photo).map((t) => ({ id: t.id, title: t.title, description: t.description, done: t.done, action: { label: t.action, onClick: () => goTo(t.field) } }));
+  return <OnboardingChecklist tasks={tasks} title="Profile strength" doneTitle="Your profile is complete" doneDescription="Everything organizers and readers look for is here." />;
+}
+
+/* ── Where it lands ───────────────────────────────────────── */
+
+function Landing({ p, email }: { p: Profile; email: string }) {
+  const name = p.printName.trim() || "Your name";
+  const aff = [p.department, p.institution].filter(Boolean).join(", ");
+  return (
+    <aside className="flex min-w-0 flex-col gap-3">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Where it lands, as you type</p>
+
+      <figure className="rounded-2xl border border-[#e6e1d6] bg-white p-4 text-center text-[#1f1d19] shadow-card">
+        <p className="text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#8a6418]">Certificate of presentation</p>
+        <p className="mt-2 text-[10.5px] text-[#6b665c]">This is to certify that</p>
+        <motion.p key={name} initial={{ opacity: 0.4 }} animate={{ opacity: 1 }} className="mt-1 text-[18px] font-semibold tracking-tight">
+          {name}
+        </motion.p>
+        <p className="mt-0.5 text-[10.5px] text-[#6b665c]">{p.institution || "Your institution"}</p>
+        <figcaption className="mt-3 border-t border-[#eee9df] pt-2 text-[10px] text-[#8b8577]">On new certificates</figcaption>
+      </figure>
+
+      <figure className="rounded-2xl border border-line bg-surface p-4 shadow-card">
+        <p className="text-[10.5px] font-medium uppercase tracking-wide text-ink-3">An organizer's paper view</p>
+        <div className="mt-2 flex items-start gap-2.5">
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-sunken text-[11px] font-semibold text-ink-2">{name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>
+          <div className="min-w-0 text-[12px]">
+            <p className="font-medium text-ink">
+              {name} <span className="font-normal text-ink-3">· presenting</span>
+            </p>
+            <p className="text-ink-2">{[p.institution, p.country].filter(Boolean).join(", ") || "Institution, country"}</p>
+            <p className="truncate text-ink-3">{email || "your account email"}</p>
+          </div>
+        </div>
+        <figcaption className="mt-2 text-[10.5px] text-ink-3">Only on papers you send them</figcaption>
+      </figure>
+
+      <figure className="rounded-2xl border border-line bg-surface p-4 shadow-card">
+        <p className="text-[10.5px] font-medium uppercase tracking-wide text-ink-3">Your Showcase and CV</p>
+        <p className="mt-2 text-[14px] font-semibold text-ink">{name}</p>
+        <p className="text-[12px] text-ink-2">{[p.title, aff].filter(Boolean).join(", ")}</p>
+        {p.orcid && orcidOk(p.orcid) && (
+          <p className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-ink-3">
+            <ShieldCheck className="size-3" /> ORCID {p.orcid}
+          </p>
+        )}
+        {p.areas.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {p.areas.map((a) => (
+              <span key={a} className="rounded-full bg-sunken px-2 py-0.5 text-[10.5px] text-ink-2">
+                {a}
+              </span>
+            ))}
+          </div>
+        )}
+        <ul className="mt-3 flex flex-col gap-1 border-t border-line pt-2 text-[11.5px]">
+          {[...p.positions, ...p.education].filter((e) => e.role).slice(0, 4).map((e) => (
+            <li key={e.id} className="flex justify-between gap-2">
+              <span className="min-w-0 truncate text-ink">{e.role}</span>
+              <span className="num shrink-0 text-ink-3">{years(e)}</span>
+            </li>
+          ))}
+        </ul>
+      </figure>
+    </aside>
+  );
+}

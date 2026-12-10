@@ -1,0 +1,495 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * ScholarVault Next: design tokens.
+ * Warm white paper, white surfaces, ink text, one accent. The accent is set
+ * by data-accent on <html> so the preview can compare options; production
+ * keeps one.
+ */
+:root {
+    --paper: #faf8f4;
+    --surface: #ffffff;
+    --sunken: #f3f0ea;
+    --ink: #1b1a17;
+    --ink-2: #5e5a51;
+    --ink-3: #8e897e;
+    --line: #e9e5dd;
+    --line-strong: #d9d3c7;
+
+    --brand: #b06e16;
+    --brand-ink: #7a4a0c;
+    --brand-wash: #f7ecdb;
+
+    --ok: #2e7d4f;
+    --ok-wash: #e6f2ea;
+    --warn: #b7791f;
+    --warn-wash: #fbf0dc;
+    --bad: #b3412e;
+    --bad-wash: #f8e5e1;
+    --info: #3b6fd1;
+    --info-wash: #e6edfa;
+
+    /* shadcn / coss / Hairline names, mapped onto ours */
+    --background: var(--paper);
+    --foreground: var(--ink);
+    --card: var(--surface);
+    --card-foreground: var(--ink);
+    --popover: var(--surface);
+    --popover-foreground: var(--ink);
+    --primary: var(--ink);
+    --primary-foreground: #fbfaf7;
+    --secondary: var(--sunken);
+    --secondary-foreground: var(--ink);
+    --muted: var(--sunken);
+    --muted-foreground: var(--ink-2);
+    --accent: #f1ede5;
+    --accent-foreground: var(--ink);
+    --destructive: var(--bad);
+    --destructive-foreground: var(--bad);
+    --border: var(--line);
+    --input: var(--line-strong);
+    --ring: var(--brand);
+    --info-foreground: var(--info);
+    --success: var(--ok);
+    --success-foreground: var(--ok);
+    --warning: var(--warn);
+    --warning-foreground: var(--warn);
+    --chart-1: var(--brand);
+    --chart-2: #3b6fd1;
+    --chart-3: #2e7d4f;
+    --chart-4: #8a5cc2;
+    --chart-5: #8e897e;
+    --radius: 0.625rem;
+
+    --shadow-card: 0 1px 0 rgb(27 26 23 / 0.04), 0 1px 2px rgb(27 26 23 / 0.04);
+    --shadow-float: 0 1px 2px rgb(27 26 23 / 0.06), 0 12px 32px -12px rgb(27 26 23 / 0.18);
+}
+
+:root[data-accent="saffron"] { --brand: #c4621b; --brand-ink: #8a3f0b; --brand-wash: #fbe9db; }
+:root[data-accent="indigo"] { --brand: #4b4fd1; --brand-ink: #2f2f99; --brand-wash: #e9e9fb; }
+:root[data-accent="teal"] { --brand: #0f766e; --brand-ink: #0a4f49; --brand-wash: #e0f1ef; }
+
+.dark {
+    --paper: #151412;
+    --surface: #1c1b18;
+    --sunken: #23211d;
+    --ink: #f1ede5;
+    --ink-2: #b4ada0;
+    --ink-3: #847e72;
+    --line: #2e2b26;
+    --line-strong: #3b3832;
+    --brand: #e0a145;
+    --brand-ink: #f3c37c;
+    --brand-wash: #33271a;
+    --ok: #6cc08f;
+    --ok-wash: #1d2c22;
+    --warn: #e3b05c;
+    --warn-wash: #33291a;
+    --bad: #ec8a76;
+    --bad-wash: #36201c;
+    --info: #85a8ef;
+    --info-wash: #1d2436;
+    --accent: #2a2823;
+    --primary-foreground: #151412;
+    /* The mapped names again, so they resolve to the dark values inside a .dark island too
+       (the live Virtual Stage room), not only when the whole page is dark. */
+    --background: var(--paper);
+    --foreground: var(--ink);
+    --card: var(--surface);
+    --card-foreground: var(--ink);
+    --popover: var(--surface);
+    --popover-foreground: var(--ink);
+    --primary: var(--ink);
+    --secondary: var(--sunken);
+    --secondary-foreground: var(--ink);
+    --muted: var(--sunken);
+    --muted-foreground: var(--ink-2);
+    --accent-foreground: var(--ink);
+    --destructive: var(--bad);
+    --border: var(--line);
+    --input: var(--line-strong);
+    --ring: var(--brand);
+    --shadow-card: 0 0 0 1px rgb(255 255 255 / 0.02);
+    --shadow-float: 0 12px 32px -12px rgb(0 0 0 / 0.6);
+    --destructive-foreground: var(--color-red-400);
+    --info-foreground: var(--color-blue-400);
+    --success: var(--color-emerald-500);
+    --success-foreground: var(--color-emerald-400);
+    --warning: var(--color-amber-500);
+    --warning-foreground: var(--color-amber-400);
+}
+
+@theme inline {
+    --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+
+    --color-paper: var(--paper);
+    --color-surface: var(--surface);
+    --color-sunken: var(--sunken);
+    --color-ink: var(--ink);
+    --color-ink-2: var(--ink-2);
+    --color-ink-3: var(--ink-3);
+    --color-line: var(--line);
+    --color-line-strong: var(--line-strong);
+    --color-brand: var(--brand);
+    --color-brand-ink: var(--brand-ink);
+    --color-brand-wash: var(--brand-wash);
+    --color-ok: var(--ok);
+    --color-ok-wash: var(--ok-wash);
+    --color-warn: var(--warn);
+    --color-warn-wash: var(--warn-wash);
+    --color-bad: var(--bad);
+    --color-bad-wash: var(--bad-wash);
+    --color-info-wash: var(--info-wash);
+
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+    --color-info: var(--info);
+    --color-info-foreground: var(--info-foreground);
+    --color-success: var(--success);
+    --color-success-foreground: var(--success-foreground);
+    --color-warning: var(--warning);
+    --color-warning-foreground: var(--warning-foreground);
+    --color-chart-1: var(--chart-1);
+    --color-chart-2: var(--chart-2);
+    --color-chart-3: var(--chart-3);
+    --color-chart-4: var(--chart-4);
+    --color-chart-5: var(--chart-5);
+
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) + 4px);
+    --radius-2xl: calc(var(--radius) + 8px);
+
+    --shadow-card: var(--shadow-card);
+    --shadow-float: var(--shadow-float);
+  @keyframes ui-col-in {
+  from {
+    max-width: 0;
+    opacity: 0;
+        }
+  to {
+    max-width: 1em;
+    opacity: 1;
+        }
+    }
+  @keyframes ui-col-out {
+  from {
+    max-width: 1em;
+    opacity: 1;
+        }
+  to {
+    max-width: 0;
+    opacity: 0;
+        }
+    }
+  @keyframes ui-shimmer {
+  0% {
+    background-position: 150% 0;
+        }
+  100% {
+    background-position: -50% 0;
+        }
+    }
+  @keyframes ui-fade-in {
+  from {
+    opacity: 0;
+        }
+  to {
+    opacity: 1;
+        }
+    }
+  @keyframes ui-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+        }
+  to {
+    opacity: 1;
+    transform: none;
+        }
+    }
+  @keyframes ui-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+        }
+  to {
+    opacity: 1;
+    transform: none;
+        }
+    }
+  @keyframes ui-blink {
+  0%, 100% {
+    opacity: 1;
+        }
+  50% {
+    opacity: 0;
+        }
+    }
+  @keyframes ui-sheen {
+  from {
+    mask-position: 150% 0;
+        }
+  to {
+    mask-position: -50% 0;
+        }
+    }
+  @keyframes ui-breathe {
+  0%, 100% {
+    transform: scale(0.82);
+    opacity: 0.55;
+        }
+  50% {
+    transform: scale(1);
+    opacity: 1;
+        }
+    }
+  @keyframes ui-drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.6);
+        }
+  to {
+    opacity: 1;
+    transform: none;
+        }
+    }
+  @keyframes ui-scan {
+  from {
+    transform: translateX(-100%);
+        }
+  to {
+    transform: translateX(250%);
+        }
+    }
+  @keyframes ui-ping {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+        }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+        }
+    }
+  @keyframes ui-empty-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(4px);
+        }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+        }
+    }
+  @keyframes ui-empty-out {
+  from {
+    opacity: 1;
+    transform: none;
+    filter: none;
+        }
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+    filter: blur(4px);
+        }
+    }
+  @keyframes ui-progress {
+  from {
+    transform: scaleX(0);
+        }
+  to {
+    transform: scaleX(1);
+        }
+    }
+  --animate-skeleton: skeleton 2s -1s infinite linear
+;
+  @keyframes skeleton {
+  to {
+    background-position: -200% 0;
+        }
+    }
+  @keyframes ui-skeleton {
+  from {
+    transform: translateX(-100%);
+        }
+  to {
+    transform: translateX(100%);
+        }
+    }
+  @keyframes ui-draw {
+  from {
+    stroke-dashoffset: 24;
+        }
+  to {
+    stroke-dashoffset: 0;
+        }
+    }
+  @keyframes ui-note-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-from));
+        }
+  to {
+    opacity: 1;
+    transform: none;
+        }
+    }}
+@layer base {
+    * { border-color: var(--border); }
+    html { background: var(--paper); color: var(--ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+    /* viewport-fit=cover (index.html) lets env(safe-area-inset-*) report the notch and home bar; keep content off the notch in landscape. */
+    body { font-feature-settings: "cv11", "ss01", "tnum" 0; padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px); }
+    ::selection { background: var(--brand-wash); color: var(--ink); }
+    /* Phones: no grey flash on tap, and no wait for a double-tap zoom. Pinch zoom still works. */
+    a, button, [role="button"], input, select, textarea, summary, label {
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+    }
+}
+
+/*
+ * iOS Safari zooms the page when a field under 16px gets focus, and stays
+ * zoomed. On touch screens every text field is at least 16px. Outside a
+ * layer on purpose, so it wins over text-xs / text-[13px] on the field;
+ * desktop (a fine pointer) keeps the smaller sizes. Large fields (text-lg,
+ * text-xl and up) keep their own size.
+ */
+@media (pointer: coarse) {
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"], [type="file"], [type="button"], [type="submit"], [type="reset"], [type="color"], [class*="text-lg"], [class*="xl"]),
+    textarea:not([class*="text-lg"], [class*="xl"]),
+    select:not([class*="text-lg"], [class*="xl"]) {
+        font-size: max(16px, 1em);
+    }
+}
+
+@utility num { font-variant-numeric: tabular-nums; }
+
+/*
+ * A 44 x 44 px tap area on touch screens around a smaller control, with no
+ * change to how it looks or where it sits. The element must already be
+ * positioned (relative, absolute, fixed or sticky) and must not use ::after.
+ * Desktop (a fine pointer) is untouched.
+ */
+@utility tap {
+  @media (pointer: coarse) {
+    &::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      transform: translate(-50%, -50%);
+    }
+  }
+}
+/* ── Display and reading (src/app/display.ts) ─────────────── */
+:root { --ui-zoom: 1; }
+/* The app shell fills the screen at any zoom. */
+.h-app { height: calc(100dvh / var(--ui-zoom)); }
+:root[data-a11y-contrast] { --ink-2: var(--ink); --ink-3: #4a463e; --line: #bdb5a6; --line-strong: #8e877a; }
+.dark[data-a11y-contrast] { --ink-2: var(--ink); --ink-3: #cfc8bb; --line: #57524a; --line-strong: #6e685e; }
+:root[data-a11y-spacing] body { letter-spacing: 0.012em; word-spacing: 0.06em; }
+:root[data-a11y-spacing] p, :root[data-a11y-spacing] li { line-height: 1.7 !important; }
+:root[data-a11y-links] a { text-decoration: underline; text-underline-offset: 2px; }
+:root[data-a11y-motion] *, :root[data-a11y-motion] *::before, :root[data-a11y-motion] *::after {
+  animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important;
+}
+/* Certificate check: the record "develops" in, like a print in a tray. */
+@keyframes sv-develop {
+  0% { opacity: 0.15; filter: blur(6px) sepia(0.9) contrast(0.6); transform: scale(0.985); }
+  60% { opacity: 1; filter: blur(1px) sepia(0.35) contrast(0.9); }
+  100% { opacity: 1; filter: none; transform: none; }
+}
+.sv-develop { animation: sv-develop 1.4s cubic-bezier(0.16, 1, 0.3, 1) both; }
+/* A slow light across something new (the certificate arrival). */
+@keyframes sv-sheen { 0%, 55% { transform: translateX(0); } 100% { transform: translateX(400%); } }
+.sv-sheen { animation: sv-sheen 3.6s cubic-bezier(0.45, 0, 0.2, 1) 0.8s infinite; }
+@media (prefers-reduced-motion: reduce) { .sv-sheen { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sv-develop { animation: none; } }
+
+/* Academic CV: printing keeps only the A4 proof. */
+@media print {
+  body:has(#cv-print) * { visibility: hidden; }
+  #cv-print, #cv-print * { visibility: visible; }
+  #cv-print { position: absolute; inset: 0 auto auto 0; width: 100%; padding: 14mm 16mm; }
+}
+/* Rich text (components/doc/rich-text.tsx): only the marks a document prints. */
+.sv-rich p { margin: 0 0 0.45em; }
+.sv-rich p:last-child { margin-bottom: 0; }
+.sv-rich ul, .sv-rich ol { margin: 0.2em 0 0.45em; padding-left: 1.25em; }
+.sv-rich ul { list-style: disc; }
+.sv-rich ol { list-style: decimal; }
+.sv-rich li > p { margin: 0; }
+.sv-rich li::marker { color: var(--ink-3); }
+.sv-rich a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: 2px; }
+.sv-rich strong { font-weight: 650; }
+.sv-rich p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: var(--ink-3); }
+
+/* Scratch card: a light band crosses the foil now and then until touched. */
+.sv-foil-shine {
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 252, 240, 0.55) 48%, transparent 60%);
+  background-size: 250% 100%;
+  background-position: 130% 0;
+  mix-blend-mode: soft-light;
+  animation: sv-foil-shine 4.2s ease-in-out 1s infinite;
+}
+@keyframes sv-foil-shine {
+  0%, 55% { background-position: 130% 0; }
+  85%, 100% { background-position: -30% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sv-foil-shine { animation: none; }
+}
+/* BoardUI ports (src/components/boardui): the indeterminate progress sweep,
+   and the soft fade on a number each time it changes. */
+@keyframes bui-progress-sweep {
+  from { translate: -100% 0; }
+  to { translate: 250% 0; }
+}
+@keyframes bui-number-fade {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+.bui-number-fade { animation: bui-number-fade 220ms ease-out; }
+
+/* What's new art: source marks that drift a few pixels, out of step. */
+@keyframes sv-float {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 0 -4px; }
+}
+.sv-float { display: block; animation: sv-float 3.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .sv-float { animation: none; } }
+
+/* The stage timer's last ten seconds (HostPanel TimerPill): a slow pulse, once a second. */
+@keyframes sv-urgent {
+  50% {
+    opacity: 0.45;
+  }
+}

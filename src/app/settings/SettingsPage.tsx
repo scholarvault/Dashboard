@@ -1,0 +1,607 @@
+/**
+ * Settings: how the app behaves for you. Who you are lives in Profile.
+ *
+ * Sections as production has them (Account, Appearance, Notifications, Plan, Connected apps,
+ * Privacy and data, Help), plus Sounds. A side list on wide screens; on phones a list you tap
+ * into, with Back. Each section has its own link (#appearance, #privacy …), so Profile's
+ * "Account settings" and old links open the right one.
+ *
+ * Only what works is here: anything not built yet says so in words, with no control.
+ * Display, sounds and the sample are saved on this device, for every workspace.
+ */
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Bell,
+  UsersRound,
+  Trash2,
+  ShieldCheck,
+  Search,
+  MonitorSmartphone,
+  Mail,
+  Globe,
+  Cookie,
+  ChevronLeft,
+  ChevronRight,
+  CircleHelp,
+  Compass,
+  Contrast,
+  Download,
+  FlaskConical,
+  KeyRound,
+  Link2,
+  LockKeyhole,
+  LogOut,
+  Monitor,
+  Moon,
+  MoveHorizontal,
+  Palette,
+  PauseCircle,
+  Play,
+  Plug,
+  RotateCcw,
+  Sparkle,
+  Sun,
+  Type,
+  UserRound,
+  VibrateOff,
+  Volume2,
+  WalletCards,
+} from "lucide-react";
+import { ShortcutSheet } from "@/components/hairline/shortcut-sheet";
+import { openWelcome, resetOnboarding, startTour } from "@/app/onboarding/onboarding";
+import { setDemo } from "@/app/demo";
+import { DeleteAccount } from "./DeleteAccount";
+import { setPrivacy, usePrivacy } from "./privacy";
+import { toast } from "@/components/hairline/toast-stack";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+import { cue, useSounds, type Cue } from "@/app/flow/sound";
+import { resetFlow } from "@/app/flow/store";
+import { resetCv } from "@/app/cv/cv";
+import { resetMs } from "@/app/ms/ms";
+import { resetRefer } from "@/app/refer/refer";
+import { resetRecords } from "@/app/research/records";
+import { resetConferences } from "@/app/organizer/conferences";
+import { resetProfile, useProfile, useProfilePhoto } from "@/app/profile/profile";
+import { useViewer } from "@/app/conference/viewer";
+import { resetDisplay, setDisplay, SIZES, useDisplay, type Display } from "@/app/display";
+import { setTheme, useTheme, type ThemePref } from "@/app/theme";
+import { accountsOn, openAccount, signOut } from "@/app/account";
+import { SHORTCUTS } from "@/app/shortcuts";
+
+type SectionId = "account" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
+const SECTIONS: { id: SectionId; label: string; icon: typeof Bell; line: string }[] = [
+  { id: "account", label: "Account", icon: UserRound, line: "Sign-in, security and devices" },
+  { id: "appearance", label: "Appearance", icon: Palette, line: "Theme, size and reading aids" },
+  { id: "sounds", label: "Sounds", icon: Volume2, line: "Short sounds for a few moments" },
+  { id: "notifications", label: "Notifications", icon: Bell, line: "Where updates reach you" },
+  { id: "plan", label: "Plan and billing", icon: WalletCards, line: "Your plan, credits and invites" },
+  { id: "connections", label: "Connected apps", icon: Plug, line: "Sign-in accounts and research sources" },
+  { id: "privacy", label: "Privacy and data", icon: LockKeyhole, line: "Who sees you, your data, deleting" },
+  { id: "help", label: "Help", icon: CircleHelp, line: "Shortcuts, help and what's new" },
+];
+const isSection = (h: string): h is SectionId => SECTIONS.some((s) => s.id === h);
+
+/** The open section, kept in the address's #hash. "" means none chosen (the phone list). */
+function useSection(): [SectionId | "", (id: SectionId | "") => void] {
+  const read = () => {
+    const h = location.hash.slice(1);
+    return isSection(h) ? h : "";
+  };
+  const [id, setId] = useState<SectionId | "">(read);
+  useEffect(() => {
+    const on = () => setId(read());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  const go = (next: SectionId | "") => {
+    history.replaceState(history.state, "", next ? `#${next}` : location.pathname + location.search);
+    setId(next);
+  };
+  return [id, go];
+}
+
+export function SettingsPage() {
+  const [section, go] = useSection();
+  const shown = section || "account";
+  const S = SECTIONS.find((s) => s.id === shown)!;
+
+  return (
+    <div className="mx-auto w-full max-w-5xl">
+      {/* Phones: the list, or one section with Back. */}
+      <div className="md:hidden">
+        <AnimatePresence mode="popLayout" initial={false}>
+          {section ? (
+            <motion.div key={section} initial={{ x: 24, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 24, opacity: 0 }} transition={{ type: "spring", stiffness: 420, damping: 38 }}>
+              <button type="button" onClick={() => go("")} className="mb-3 -ml-1 inline-flex h-9 items-center gap-1 rounded-lg px-1.5 text-[13px] font-medium text-ink-2 hover:text-ink">
+                <ChevronLeft className="size-4" /> Settings
+              </button>
+              <Body id={section} />
+            </motion.div>
+          ) : (
+            <motion.ul key="list" initial={{ x: -24, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: -24, opacity: 0 }} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+              {SECTIONS.map((s) => (
+                <li key={s.id}>
+                  <button type="button" onClick={() => go(s.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
+                    <Icon icon={s.icon} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14px] font-medium text-ink">{s.label}</span>
+                      <span className="block truncate text-[12px] text-ink-3">{s.line}</span>
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 text-ink-3" />
+                  </button>
+                </li>
+              ))}
+            </motion.ul>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Wider: the side list and the open section. */}
+      <div className="hidden gap-6 md:grid md:grid-cols-[220px_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className="sticky top-4 self-start">
+          <ul className="flex flex-col gap-0.5">
+            {SECTIONS.map((s) => {
+              const on = s.id === shown;
+              return (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    aria-current={on ? "page" : undefined}
+                    onClick={() => go(s.id)}
+                    className={cn("relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors", on ? "font-medium text-ink" : "text-ink-2 hover:bg-sunken/70 hover:text-ink")}
+                  >
+                    {on && <motion.span layoutId="settings-on" className="absolute inset-0 rounded-lg bg-sunken" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
+                    <s.icon className="relative size-4 shrink-0" />
+                    <span className="relative">{s.label}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+        <div className="min-w-0">
+          <header className="mb-4">
+            <h2 className="text-[18px] font-semibold tracking-[-0.01em] text-ink">{S.label}</h2>
+            <p className="text-[12.5px] text-ink-3">{S.line}</p>
+          </header>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={shown} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }}>
+              <Body id={shown} />
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Body({ id }: { id: SectionId }) {
+  switch (id) {
+    case "account":
+      return <Account />;
+    case "appearance":
+      return <Appearance />;
+    case "sounds":
+      return <Sounds />;
+    case "notifications":
+      return <Notifications />;
+    case "plan":
+      return <Plan />;
+    case "connections":
+      return <Connections />;
+    case "privacy":
+      return <Privacy />;
+    case "help":
+      return <Help />;
+  }
+}
+
+/* ── pieces ───────────────────────────────────────────────── */
+
+function Icon({ icon: I }: { icon: typeof Bell }) {
+  return (
+    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-ink-2">
+      <I className="size-4" />
+    </span>
+  );
+}
+
+function Group({ title, children, foot }: { title?: string; children: ReactNode; foot?: ReactNode }) {
+  return (
+    <section className="mb-4 overflow-hidden rounded-2xl border border-line bg-surface">
+      {title && <h3 className="border-b border-line px-4 py-2.5 text-[12px] font-medium text-ink-3">{title}</h3>}
+      <div className="divide-y divide-line">{children}</div>
+      {foot && <p className="border-t border-line px-4 py-2.5 text-[11.5px] text-ink-3">{foot}</p>}
+    </section>
+  );
+}
+
+function Row({ icon, label, hint, children }: { icon?: typeof Bell; label: ReactNode; hint?: ReactNode; children?: ReactNode }) {
+  const I = icon;
+  return (
+    <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-3">
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        {I && <I className="mt-0.5 size-4 shrink-0 text-ink-3" />}
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium text-ink">{label}</p>
+          {hint && <p className="text-[12px] text-ink-3">{hint}</p>}
+        </div>
+      </div>
+      {children && <div className="flex shrink-0 items-center gap-2 sm:justify-end">{children}</div>}
+    </div>
+  );
+}
+
+/** A link to a page in the current workspace, styled as a button. */
+function PageButton({ page, hash, children }: { page: string; hash?: string; children: ReactNode }) {
+  const { space = "research" } = useParams({ strict: false }) as { space?: string };
+  return (
+    <Button size="sm" variant="outline" render={<Link to="/$space/$page" params={{ space, page }} hash={hash} />}>
+      {children}
+    </Button>
+  );
+}
+
+/* ── Account ──────────────────────────────────────────────── */
+
+function Account() {
+  const v = useViewer();
+  const p = useProfile();
+  const photo = useProfilePhoto();
+  const name = v.name || p.printName;
+  const on = accountsOn();
+  return (
+    <>
+      <Group>
+        <div className="flex items-center gap-3 px-4 py-4">
+          <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-full bg-sunken text-[15px] font-semibold text-ink-2">
+            {photo ? <img src={photo} alt="" className="size-full object-cover" /> : name.split(/\s+/).map((s) => s[0]).join("").slice(0, 2)}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] font-semibold text-ink">{name}</p>
+            <p className="truncate text-[12.5px] text-ink-3">{v.email || "No email: not signed in"}</p>
+          </div>
+          {v.sample && <span className="rounded bg-sunken px-1.5 py-px text-[10px] font-medium text-ink-3">Sample</span>}
+        </div>
+        <Row icon={UserRound} label="Your profile" hint="Your photo, the name on your certificates, affiliation, ORCID iD, positions and degrees.">
+          <PageButton page="profile">Edit profile</PageButton>
+        </Row>
+      </Group>
+      <Group title="Sign-in and security" foot={on ? "Each opens your account, handled by Clerk, our sign-in provider." : "Preview mode: sign-in is off here, so these say what they'd do."}>
+        <Row icon={Mail} label="Email addresses" hint="Your sign-in email, and a backup in case you lose access to it.">
+          <Button size="sm" variant="outline" onClick={openAccount}>
+            Manage
+          </Button>
+        </Row>
+        <Row icon={KeyRound} label="Password" hint="Change your password. Passkeys show here too once they are switched on for ScholarVault.">
+          <Button size="sm" variant="outline" onClick={openAccount}>
+            Change
+          </Button>
+        </Row>
+        <Row icon={ShieldCheck} label="Two-step verification" hint="A code from an authenticator app as well as your password. Recommended; shows in your account once it is switched on for ScholarVault.">
+          <Button size="sm" variant="outline" onClick={openAccount}>
+            Set up
+          </Button>
+        </Row>
+        <Row icon={MonitorSmartphone} label="Devices and sessions" hint="Where you're signed in now. Sign out of any you don't recognise.">
+          <Button size="sm" variant="outline" onClick={openAccount}>
+            Review
+          </Button>
+        </Row>
+        <Row icon={LogOut} label="Sign out" hint="On this device only.">
+          <Button size="sm" variant="outline" onClick={signOut}>
+            Sign out
+          </Button>
+        </Row>
+      </Group>
+    </>
+  );
+}
+
+/* ── Appearance ───────────────────────────────────────────── */
+
+const THEMES: { id: ThemePref; label: string; icon: typeof Sun }[] = [
+  { id: "light", label: "Light", icon: Sun },
+  { id: "dark", label: "Dark", icon: Moon },
+  { id: "system", label: "Same as device", icon: Monitor },
+];
+
+const AIDS: { k: keyof Omit<Display, "size">; icon: typeof Contrast; title: string; line: string }[] = [
+  { k: "contrast", icon: Contrast, title: "High contrast", line: "Darker text and stronger borders" },
+  { k: "spacing", icon: MoveHorizontal, title: "Reading spacing", line: "More room between letters, words and lines" },
+  { k: "links", icon: Link2, title: "Underline links", line: "Every link is underlined" },
+  { k: "motion", icon: PauseCircle, title: "Less motion", line: "Turns off transitions and smooth scrolling" },
+  { k: "noHaptics", icon: VibrateOff, title: "No vibration", line: "Phones stop the small taps when you press buttons" },
+];
+
+function Appearance() {
+  const d = useDisplay();
+  const theme = useTheme();
+  return (
+    <>
+      <Group foot="Saved on this device, for Research, Review and Organizer alike.">
+        <div className="px-4 py-3">
+          <p className="mb-1 flex items-center gap-1.5 text-[13px] font-medium text-ink">
+            <Moon className="size-3.5 text-ink-3" /> Theme
+          </p>
+          <p className="mb-3 text-xs text-ink-3">The account menu switches it too. Same as device follows your system.</p>
+          <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2">
+            {THEMES.map((t) => {
+              const on = theme.pref === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setTheme(t.id)}
+                  className={cn("flex flex-col items-center gap-1.5 rounded-xl border px-1 py-2.5 text-center transition-colors", on ? "border-ink bg-ink text-paper" : "border-line bg-paper text-ink hover:bg-sunken")}
+                >
+                  <t.icon className="size-4" />
+                  <span className="text-[11px] font-medium">{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="px-4 py-3">
+          <p className="mb-1 flex items-center gap-1.5 text-[13px] font-medium text-ink">
+            <Type className="size-3.5 text-ink-3" /> Size
+          </p>
+          <p className="mb-3 text-xs text-ink-3">Scales text, widgets and icons together. Compact fits more on a phone.</p>
+          <div role="radiogroup" aria-label="Size" className="grid grid-cols-4 gap-2">
+            {SIZES.map((s, i) => {
+              const on = d.size === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setDisplay({ size: s.id })}
+                  className={cn("flex flex-col items-center gap-1 rounded-xl border px-1 py-2.5 text-center transition-colors", on ? "border-ink bg-ink text-paper" : "border-line bg-paper text-ink hover:bg-sunken")}
+                >
+                  <span className="font-semibold leading-none" style={{ fontSize: 13 + i * 3 }}>
+                    Aa
+                  </span>
+                  <span className="text-[11px] font-medium">{s.label}</span>
+                  <span className={cn("hidden text-[10px] leading-tight sm:block", on ? "text-paper/70" : "text-ink-3")}>{s.hint}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </Group>
+      <Group title="Reading aids" foot="Your system's reduced-motion setting is always followed as well.">
+        {AIDS.map((a) => (
+          <label key={a.k} className="flex cursor-pointer items-center gap-3 px-4 py-3">
+            <a.icon className="size-4 shrink-0 text-ink-3" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium text-ink">{a.title}</span>
+              <span className="block text-xs text-ink-3">{a.line}</span>
+            </span>
+            <Switch checked={d[a.k]} onCheckedChange={(v) => setDisplay({ [a.k]: v })} />
+          </label>
+        ))}
+      </Group>
+      <div className="flex justify-end">
+        <Button size="sm" variant="ghost" onClick={resetDisplay}>
+          <RotateCcw /> Reset appearance
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/* ── Sounds ───────────────────────────────────────────────── */
+
+const CUES: { id: Cue; label: string; when: string }[] = [
+  { id: "chime", label: "Notification", when: "Something for you arrives" },
+  { id: "paid", label: "Paid", when: "A payment goes through" },
+  { id: "copied", label: "Copied", when: "A link or number is copied, a change ticked off" },
+  { id: "card", label: "Certificate", when: "A certificate arrives or is re-issued" },
+  { id: "sent", label: "Sent", when: "A file or request goes to the other side" },
+  { id: "error", label: "Didn't work", when: "A payment is declined" },
+];
+
+function Sounds() {
+  const [on, setOn] = useSounds();
+  return (
+    <Group foot="Off unless you turn them on. Everything they mark is also shown on screen.">
+      <label className="flex cursor-pointer items-center gap-3 px-4 py-3">
+        <Volume2 className="size-4 shrink-0 text-ink-3" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-medium text-ink">Play sounds</span>
+          <span className="block text-xs text-ink-3">Short, quiet sounds for a few moments</span>
+        </span>
+        <Switch checked={on} onCheckedChange={setOn} aria-label="Play sounds" />
+      </label>
+      <ul className="grid gap-px bg-line sm:grid-cols-2">
+        {CUES.map((c) => (
+          <li key={c.id} className="flex items-center gap-3 bg-surface px-4 py-2.5">
+            <span className="min-w-0 flex-1">
+              <span className={cn("block text-[13px] font-medium", on ? "text-ink" : "text-ink-3")}>{c.label}</span>
+              <span className="block text-[11px] text-ink-3">{c.when}</span>
+            </span>
+            <Button size="xs" variant="ghost" onClick={() => cue(c.id, true)} aria-label={`Play the ${c.label} sound`}>
+              <Play /> Play
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Group>
+  );
+}
+
+/* ── Notifications ────────────────────────────────────────── */
+
+function Notifications() {
+  return (
+    <Group foot="Choosing which updates also come by email arrives with live accounts; until then nothing is emailed from here.">
+      <Row icon={Bell} label="In the app" hint="Papers, certificates, payments, reviews, deadlines and checks all arrive in your Inbox.">
+        <PageButton page="inbox">Open Inbox</PageButton>
+      </Row>
+      <Row icon={Volume2} label="A sound when one arrives" hint="Off by default. Turn it on in Sounds." />
+    </Group>
+  );
+}
+
+/* ── Plan and billing ─────────────────────────────────────── */
+
+function Plan() {
+  return (
+    <Group>
+      <Row icon={WalletCards} label="Plan and credits" hint="What your plan includes, the credits you have left, and receipts.">
+        <PageButton page="plan">Open</PageButton>
+      </Row>
+      <Row icon={UserRound} label="Invite a colleague" hint="Share your code; you both get credits once they send their first paper.">
+        <PageButton page="invite">Invite</PageButton>
+      </Row>
+    </Group>
+  );
+}
+
+/* ── Connected apps ───────────────────────────────────────── */
+
+function Connections() {
+  return (
+    <Group>
+      <Row icon={Plug} label="Research sources" hint="ORCID, OpenAlex, Crossref, Zotero and the other sources for your library and profile.">
+        <PageButton page="connectors">Connectors</PageButton>
+      </Row>
+      <Row icon={KeyRound} label="Sign-in accounts" hint="Google, ORCID or LinkedIn: the accounts you can sign in with.">
+        <Button size="sm" variant="outline" onClick={openAccount}>
+          Manage
+        </Button>
+      </Row>
+    </Group>
+  );
+}
+
+/* ── Privacy and data ─────────────────────────────────────── */
+
+/** Everything this device keeps for ScholarVault (sv:* in localStorage), as one JSON file. */
+function downloadData() {
+  const out: Record<string, unknown> = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k?.startsWith("sv:")) continue;
+    const raw = localStorage.getItem(k);
+    try {
+      out[k] = JSON.parse(raw ?? "null");
+    } catch {
+      out[k] = raw;
+    }
+  }
+  const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), from: location.host, data: out }, null, 2)], { type: "application/json" });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "scholarvault-data.json" });
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast.success("Your data is downloading", { description: `${Object.keys(out).length} items from this device.` });
+}
+
+function resetSample() {
+  resetFlow();
+  resetProfile();
+  resetCv();
+  resetMs();
+  resetRefer();
+  resetRecords();
+  resetConferences();
+  try {
+    localStorage.removeItem("sv:showcase:v1");
+  } catch {
+    /* private mode */
+  }
+  toast("Sample reset", { description: "Papers, certificates, the inbox, your profile, showcase, CV and manuscript are back to the start." });
+}
+
+function Privacy() {
+  const v = useViewer();
+  const priv = usePrivacy();
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <>
+      <Group title="Who can see you" foot="Saved on this device for now. With real data on, these follow your account.">
+        <Row icon={Globe} label="Public Showcase" hint={priv.showcase ? "Anyone with the link sees your Showcase: papers, certificates and research areas you chose to show." : "Off: the link says there's no showcase there, the same as a mistyped address."}>
+          <Switch checked={priv.showcase} onCheckedChange={(on) => setPrivacy({ showcase: on })} aria-label="Public Showcase" />
+        </Row>
+        <Row icon={Search} label="Let search engines list it" hint={priv.indexing ? "Google and others may show your Showcase in search results." : "Off: the page asks search engines not to list it. People with the link still see it."}>
+          <Switch checked={priv.indexing} disabled={!priv.showcase} onCheckedChange={(on) => setPrivacy({ indexing: on })} aria-label="Let search engines list your Showcase" />
+        </Row>
+        <Row icon={UsersRound} label="Organizers you submit to" hint="See your name, affiliation, country and account email, so they can reach you about your paper. Needed to take part, so it can't be turned off." />
+      </Group>
+      <Group title="Your data">
+        <Row icon={Download} label="Download my data" hint="Everything this device keeps for ScholarVault (profile, papers, CV, settings) as one JSON file you can open anywhere.">
+          <Button size="sm" variant="outline" onClick={downloadData}>
+            <Download /> Download
+          </Button>
+        </Row>
+        <Row icon={Cookie} label="Cookies and tracking" hint="No advertising or analytics trackers in the app. The only cookie is the sign-in one, which keeps you signed in." />
+        <Row icon={CircleHelp} label="Ask about your data" hint="What we hold, correcting it, or removing something: write to us from Help and feedback.">
+          <PageButton page="help">Write to us</PageButton>
+        </Row>
+        <Row icon={FlaskConical} label="Reset the sample" hint="Puts the sample papers, certificate corrections, notifications, profile, showcase, CV and manuscript back to the start.">
+          <Button size="sm" variant="outline" onClick={resetSample}>
+            <RotateCcw /> Reset
+          </Button>
+        </Row>
+      </Group>
+      <Group title="Leaving">
+        <Row icon={Trash2} label="Delete your account" hint="Your profile, library, Showcase and sign-in. Issued certificates stay checkable. You'll be asked to confirm.">
+          <Button size="sm" variant="destructive-outline" onClick={() => setDeleting(true)}>
+            Delete…
+          </Button>
+        </Row>
+      </Group>
+      <DeleteAccount open={deleting} onOpenChange={setDeleting} email={v.email} onDownload={downloadData} />
+    </>
+  );
+}
+
+/* ── Help ─────────────────────────────────────────────────── */
+
+function Help() {
+  const navigate = useNavigate();
+  // A brand-new account, on this device: Demo data off, no profile, and the welcome opens on Home.
+  const startOver = () => {
+    resetOnboarding();
+    resetProfile();
+    setDemo(false);
+    navigate({ to: "/$space", params: { space: "research" } });
+  };
+  return (
+    <>
+      <Group title="Getting started">
+        <Row icon={Compass} label="Take the tour" hint="A one-minute look round the workspace, from Home to your account menu.">
+          <Button size="sm" variant="outline" onClick={startTour}>
+            Start
+          </Button>
+        </Row>
+        <Row icon={UserRound} label="Set up your profile" hint="The three steps a new account sees: your name as it prints, where you work, what you research.">
+          <Button size="sm" variant="outline" onClick={openWelcome}>
+            Open
+          </Button>
+        </Row>
+        <Row icon={Sparkle} label="Start as a new account" hint="See ScholarVault as someone who just signed up: Demo data off, the sample profile cleared, the welcome on Home.">
+          <Button size="sm" variant="outline" onClick={startOver}>
+            <RotateCcw /> Start over
+          </Button>
+        </Row>
+      </Group>
+      <Group>
+        <Row icon={CircleHelp} label="Help and feedback" hint="Answers, and a way to tell us what's wrong or missing.">
+          <PageButton page="help">Open</PageButton>
+        </Row>
+        <Row icon={Bell} label="What's new" hint="Every change, newest first.">
+          <PageButton page="new">Open</PageButton>
+        </Row>
+      </Group>
+      <ShortcutSheet groups={SHORTCUTS} className="!max-w-none" />
+    </>
+  );
+}

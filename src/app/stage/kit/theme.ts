@@ -1,0 +1,122 @@
+/**
+ * The Virtual Stage in ScholarVault's clothes: RealtimeKit's design tokens set
+ * from our own (src/index.css), applied with provideRtkDesignSystem on the
+ * room's root element only, so nothing else on the page changes.
+ *
+ * Cream and ink, as everywhere else: the UI Kit's "brand" (primary buttons,
+ * active toggles, focus) is ink, not amber; amber stays rare. Video tiles sit
+ * on warm near-black, like the green room in the meeting composer.
+ */
+import type { provideRtkDesignSystem } from "@cloudflare/realtimekit-react-ui";
+
+type Tokens = Parameters<typeof provideRtkDesignSystem>[1];
+
+export const STAGE_TOKENS: Tokens = {
+  theme: "light",
+  fontFamily: '"Inter Variable", ui-sans-serif, system-ui, sans-serif',
+  borderRadius: "extra-rounded",
+  borderWidth: "thin",
+  spacingBase: 4,
+  colors: {
+    // ink, light to dark (--ink-3, --ink-2, --ink)
+    brand: { 300: "#8E897E", 400: "#5E5A51", 500: "#1B1A17", 600: "#141310", 700: "#0D0C0A" },
+    // --paper, --sunken, --line, --line-strong, one step darker
+    background: { 1000: "#FAF8F4", 900: "#F3F0EA", 800: "#E9E5DD", 700: "#D9D3C7", 600: "#C9C2B4" },
+    text: "#1B1A17",
+    "text-on-brand": "#FAF8F4",
+    "video-bg": "#24211D",
+    danger: "#B3412E",
+    success: "#2E7D4F",
+    warning: "#B7791F",
+  },
+};
+
+/**
+ * In the call itself the room goes dark, video first, as Meet and Zoom do: the
+ * light tokens above stay for the green room and waiting room. Our dark theme's
+ * colours (src/index.css .dark), with cream as the "brand" (active toggles),
+ * so it is still ink-on-cream, turned over.
+ */
+export const LIVE_TOKENS: Tokens = {
+  ...STAGE_TOKENS,
+  theme: "dark",
+  colors: {
+    // cream, dim to bright (--ink-3, --ink-2, --ink in dark)
+    brand: { 300: "#847E72", 400: "#B4ADA0", 500: "#F1EDE5", 600: "#E4DED3", 700: "#D6CFC2" },
+    // dark --paper, --surface, --sunken, --line, --line-strong
+    background: { 1000: "#151412", 900: "#1C1B18", 800: "#23211D", 700: "#2E2B26", 600: "#3B3832" },
+    text: "#F1EDE5",
+    "text-on-brand": "#151412",
+    "video-bg": "#1C1B18",
+    danger: "#D2553F",
+    success: "#6CC08F",
+    warning: "#E3B05C",
+  },
+};
+
+/**
+ * The few places the tokens can't reach, as CSS added inside the UI Kit's
+ * shadow roots (see shadow-patch.ts), keyed by the component that holds them.
+ * Each exists because ink is both our brand colour and our text colour,
+ * which RealtimeKit's own themes never are.
+ */
+const TOUCH_TEXT = "@media (pointer: coarse){input,textarea{font-size:16px!important}}";
+
+export const STAGE_PATCHES: Record<string, string> = {
+  // The selected tab's count badge writes the text colour on the brand colour: ink on ink.
+  "rtk-sidebar-ui": ".tab-participant-count-badge.selected-tab{color:rgb(var(--rtk-colors-text-on-brand-1000))}",
+  // The "people waiting" count sits on the brand colour in the text colour (ink on ink) and over the
+  // icon. Make it a small red count in the corner, as notification counts are everywhere else.
+  "rtk-participants-toggle":
+    ".waiting-participants-count{top:2px;right:2px;transform:none;height:16px;min-width:16px;padding:0 4px;font-size:10px;font-weight:600;background-color:rgb(var(--rtk-colors-danger));color:#fff}",
+  // Avatars are the brand colour, which disappears on the dark video tile.
+  // Use the green room's avatar from MeetingComposer: amber initials on a faint amber disc.
+  // The grid slots the avatar into the tile, so ::slotted reaches it; the self preview renders it inside.
+  "rtk-participant-tile": "::slotted(rtk-avatar),rtk-avatar{background-color:rgb(224 161 69 / 0.15);color:#e0a145}",
+  // Phones: no device caret beside mic and camera (each button drops from 68 px to 40 px, so the
+  // dock fits); choosing a microphone or camera is in Settings, under More. As Meet does on phones.
+  "rtk-mic-toggle": "@media (max-width: 639px){rtk-menu{display:none}}",
+  "rtk-camera-toggle": "@media (max-width: 639px){rtk-menu{display:none}}",
+  // The sharer's own view is a small preview over "Your screen is being shared" and three big
+  // buttons (Stop, Share Different Screen, Minimize Preview). As in Meet, the preview fills the
+  // stage instead, and those controls live in the slim bar at the top and the zoom pill at the
+  // bottom (Presenting.tsx). "No one is viewing your screen" goes too: it counts only people with
+  // your share in front of them, so a share waiting in the stack (Stage.tsx) reads as ignored.
+  "rtk-screenshare-view":
+    "#self-message,.validation-status,.validation-border{display:none}" +
+    ":host(.isSelf) #video-container,:host(.isSelf) #video-container.expand,:host([size].isSelf) #video-container{position:absolute!important;inset:0!important;display:block!important;width:100%!important;max-width:none!important;height:100%!important;border-radius:0!important}",
+  // iPhone Safari zooms the whole page into any text box under 16 px when it's tapped, and stays
+  // zoomed after the keyboard closes. The kit's are 13 to 14 px (chat, people search, new poll):
+  // 16 px on touch screens.
+  "rtk-text-composer-view": TOUCH_TEXT,
+  "rtk-participants": TOUCH_TEXT,
+  "rtk-poll-form": TOUCH_TEXT,
+  // Full names (see fullName below) end in an ellipsis when the tile is too narrow, not at 13 letters.
+  "rtk-name-tag": ":host{max-width:100%;min-width:0}.name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+};
+
+/**
+ * The kit cuts every name to 13 characters (8 on small tiles) whatever the tile's width, so
+ * "Sample Guest 2" and "Sample Guest 3" both read "Sample Guest ...". The tag keeps the full name in
+ * its title attribute: write it back into the text, keeping the kit's "(You)" or "Screen - " around it.
+ * Only the text node's data changes, so the kit's own later renders still land and are fixed again.
+ */
+export function fullName(tag: Element) {
+  const sr = tag.shadowRoot;
+  if (!sr) return;
+  const fix = () => {
+    const full = tag.getAttribute("title");
+    const node = sr.querySelector(".name")?.firstChild;
+    if (!full || !(node instanceof Text) || node.data.includes(full)) return;
+    const t = node.data;
+    const you = full.endsWith(")") ? "" : (/ \([^()]+\)$/.exec(t)?.[0] ?? "");
+    const dash = t.indexOf(" - ");
+    const pre = dash > -1 && !full.includes(" - ") ? t.slice(0, dash + 3) : "";
+    node.data = pre + full + you;
+  };
+  fix();
+  const watch = new MutationObserver(fix);
+  watch.observe(sr, { childList: true, subtree: true, characterData: true });
+  watch.observe(tag, { attributes: true, attributeFilter: ["title"] });
+  return () => watch.disconnect();
+}

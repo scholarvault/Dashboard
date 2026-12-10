@@ -1,0 +1,171 @@
+/**
+ * While you present, as Google Meet does it: your preview fills the stage, with two small pills
+ * and nothing else over it.
+ *  - Top: what you're sharing, its sound, share something else, pop out, and Stop presenting.
+ *  - Bottom of your preview (PresentTools): the shared tab's zoom and full screen.
+ * The kit's own "Your screen is being shared" block and its big buttons are hidden (theme.ts).
+ * Sharing no longer pulls you away from the room (share.ts), so this is where you land.
+ */
+import { useEffect, useRef, useState } from "react";
+import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
+import { AppWindow, FileText, FileUp, Maximize2, Minimize2, MonitorUp, Mouse, PictureInPicture2, RefreshCw, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useShared, useSharedScroll, useSharedZoom } from "./share";
+import { useDocShow } from "./doc-present";
+import { PageControls } from "./DocPresent";
+
+type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
+
+/** Whether you are sharing your screen right now. */
+export function useSelfSharing(meeting: Meeting) {
+  const [on, setOn] = useState(meeting.self.screenShareEnabled);
+  useEffect(() => {
+    const sync = ({ screenShareEnabled }: { screenShareEnabled: boolean }) => setOn(screenShareEnabled);
+    meeting.self.on("screenShareUpdate", sync);
+    return () => void meeting.self.removeListener("screenShareUpdate", sync);
+  }, [meeting]);
+  return on;
+}
+
+const WHAT: Record<string, string> = { browser: "a tab", window: "a window", monitor: "your screen" };
+
+const glass = "border border-white/10 bg-[#151412]/80 text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl";
+const iconBtn = "grid size-7 shrink-0 sm:size-8 place-items-center rounded-full text-ink-2 hover:bg-white/10 hover:text-ink disabled:opacity-40";
+
+export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meeting; pip: boolean; onPresentFile?: () => void }) {
+  const shared = useShared();
+  // A file presented from a phone (doc-present.ts) rather than a shared screen.
+  const doc = useDocShow();
+  const isDoc = doc.status === "presenting";
+  // Scrolling the shared tab from your preview runs here, for as long as you present.
+  const scroll = useSharedScroll(shared);
+  const audio = meeting.self.screenShareTracks?.audio as MediaStreamTrack | undefined;
+  const [sound, setSound] = useState(true);
+  const [switching, setSwitching] = useState(false);
+  useEffect(() => setSound(audio?.enabled ?? true), [audio]);
+  const popOut = () => {
+    const p = meeting.participants.pip;
+    try {
+      if (!p.initComplete) p.init();
+      if (p.isActive) p.disable();
+      else p.enable();
+    } catch {
+      /* no floating window here */
+    }
+  };
+  // The browser's picker again; the new choice replaces the old one without stopping.
+  const shareOther = async () => {
+    setSwitching(true);
+    await meeting.self.enableScreenShare().catch(() => {});
+    setSwitching(false);
+  };
+  const Icon = isDoc ? FileText : shared.surface === "browser" ? AppWindow : MonitorUp;
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3">
+      <div role="status" className={cn("pointer-events-auto flex max-w-full items-center gap-0.5 rounded-full p-0.5 pl-2.5 text-xs sm:p-1 sm:pl-3 sm:text-[13px]", glass)}>
+        <span className="relative mr-1.5 flex size-2 shrink-0">
+          <span className="absolute inset-0 animate-ping rounded-full bg-[#6CC08F] opacity-60" />
+          <span className="relative size-2 rounded-full bg-[#6CC08F]" />
+        </span>
+        <Icon className="mr-1.5 size-4 shrink-0 text-ink-2" />
+        <span className="mr-1 min-w-0 truncate font-medium">
+          <span className="sm:hidden">Presenting</span>
+          <span className="max-sm:hidden">
+            You're presenting <span className="text-ink-2">{isDoc ? doc.name : (WHAT[shared.surface ?? ""] ?? "")}</span>
+          </span>
+        </span>
+        {(scroll === "click" || scroll === "blocked") && (
+          <span
+            className="mx-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-brand-wash px-2.5 text-xs font-medium text-brand-ink max-sm:hidden"
+            title={scroll === "click" ? "Click your preview once, then scroll over it to scroll the shared tab" : "Your browser blocks this site from scrolling shared tabs. Allow it in the site's settings (Shared tabs), then share again"}
+          >
+            <Mouse className="size-3.5" /> {scroll === "click" ? "Click preview to scroll" : "Scrolling blocked"}
+          </span>
+        )}
+        <span className="mx-1 h-5 w-px shrink-0 bg-white/15" />
+        {audio && (
+          <button
+            type="button"
+            aria-pressed={sound}
+            aria-label={sound ? "Mute the shared tab's sound" : "Unmute the shared tab's sound"}
+            title={sound ? "Sound is shared" : "Sound not shared"}
+            onClick={() => {
+              audio.enabled = !audio.enabled;
+              setSound(audio.enabled);
+            }}
+            className={iconBtn}
+          >
+            {sound ? <Volume2 className="size-4" /> : <VolumeX className="size-4 text-bad" />}
+          </button>
+        )}
+        {isDoc ? (
+          <button type="button" aria-label="Present another file" title="Present another file" onClick={onPresentFile} className={iconBtn}>
+            <FileUp className="size-4" />
+          </button>
+        ) : (
+          <button type="button" aria-label="Share something else" title="Share a different tab, window or screen" disabled={switching} onClick={() => void shareOther()} className={iconBtn}>
+            <RefreshCw className={cn("size-4", switching && "animate-spin")} />
+          </button>
+        )}
+        {pip && (
+          <button type="button" aria-label="Pop out" onClick={popOut} className={iconBtn} title="Pop out: keep the call in a small window while you work in the shared tab">
+            <PictureInPicture2 className="size-4" />
+          </button>
+        )}
+        <button type="button" onClick={() => void meeting.self.disableScreenShare().catch(() => {})} className="ml-1 inline-flex h-7 shrink-0 items-center rounded-full bg-[#F1EDE5] px-3 text-xs sm:h-8 sm:px-3.5 font-semibold text-[#151412] hover:bg-white">
+          Stop presenting
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * On your own preview, bottom centre: the shared tab's zoom (where the browser offers it) and
+ * full screen for the stage, as in Meet. Rendered by Stage.tsx over your share only.
+ */
+export function PresentTools() {
+  const doc = useDocShow();
+  const shared = useShared();
+  const zoom = useSharedZoom(shared);
+  const ref = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const sync = () => setFull(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  const toggleFull = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void ref.current?.closest<HTMLElement>("[data-present-frame]")?.requestFullscreen().catch(() => {});
+  };
+  const fullOk = typeof document !== "undefined" && document.fullscreenEnabled;
+  // A presented file gets page controls in the same spot instead (DocPresent.tsx).
+  if (doc.status === "presenting") return <PageControls />;
+  if (!zoom.can && !fullOk) return null;
+  return (
+    <div ref={ref} className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+      <div className={cn("pointer-events-auto flex items-center gap-0.5 rounded-full p-1 text-[13px]", glass)}>
+        {zoom.can && (
+          <>
+            <button type="button" aria-label="Zoom out" title="Zoom out the shared tab" onClick={zoom.zoomOut} className={iconBtn}>
+              <ZoomOut className="size-4" />
+            </button>
+            <button type="button" aria-label="Reset zoom" title="Back to 100%" onClick={zoom.reset} className="h-8 min-w-12 rounded-full px-1 font-mono text-xs tabular-nums text-ink-2 hover:bg-white/10 hover:text-ink">
+              {zoom.level ? `${zoom.level}%` : "Zoom"}
+            </button>
+            <button type="button" aria-label="Zoom in" title="Zoom in the shared tab" onClick={zoom.zoomIn} className={iconBtn}>
+              <ZoomIn className="size-4" />
+            </button>
+          </>
+        )}
+        {zoom.can && fullOk && <span className="mx-0.5 h-5 w-px bg-white/15" />}
+        {fullOk && (
+          <button type="button" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} onClick={toggleFull} className={iconBtn}>
+            {full ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

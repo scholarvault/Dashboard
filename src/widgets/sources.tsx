@@ -1,0 +1,168 @@
+/**
+ * Outside services, drawn with their real marks. Shared by Research in
+ * numbers, Showcase, the reviewer record, the Connectors page and sign-in.
+ *
+ * Marks come from two open icon packs, trimmed to what we use by
+ * scripts/gen-brand-icons.mjs: full-colour logos (@iconify-json/logos) and
+ * one-colour marks in the brand's own colour (simple-icons). Services with
+ * no openly licensed mark (OpenAlex, Crossref, Unpaywall, DOAJ, Outlook,
+ * Clarity) keep a lettered tile until we take their official SVG from each
+ * press kit. Dodo Payments and Federal Bank use their official marks, given
+ * to us by the user, in public/brands.
+ */
+import { Landmark, Sparkles } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { BRAND_ICONS } from "./brand-icons.generated";
+
+export type SourceId =
+  | "scholarvault"
+  | "orcid"
+  | "scholar"
+  | "scopus"
+  | "openalex"
+  | "wos"
+  | "semantic"
+  | "crossref"
+  | "arxiv"
+  | "pubmed"
+  | "unpaywall"
+  | "doaj"
+  | "drive"
+  | "zotero"
+  | "mendeley"
+  | "overleaf"
+  | "notion"
+  | "linkedin"
+  | "gcal"
+  | "outlook"
+  | "ga4"
+  | "gsc"
+  | "bing"
+  | "clarity"
+  | "sentry"
+  | "resend"
+  | "brevo"
+  | "hostinger"
+  | "dodo"
+  | "omniware"
+  | "bank"
+  | "ai"
+  | "realtime"
+  | "crossrefDeposit"
+  | "whatsapp"
+  | "google"
+  | "gmeet"
+  | "zoom"
+  | "github"
+  | "zenodo"
+  | "figshare"
+  | "researchgate"
+  | "anthropic"
+  | "openai";
+
+export const SOURCES: Record<SourceId, { name: string; mark: string; color: string }> = {
+  scholarvault: { name: "ScholarVault", mark: "SV", color: "#1f1b16" },
+  orcid: { name: "ORCID", mark: "iD", color: "#7a9a2a" },
+  scholar: { name: "Google Scholar", mark: "GS", color: "#3b6fd6" },
+  scopus: { name: "Scopus", mark: "Sc", color: "#c2621a" },
+  openalex: { name: "OpenAlex", mark: "OA", color: "#7c4dcc" },
+  wos: { name: "Web of Science", mark: "WS", color: "#5a3a9e" },
+  semantic: { name: "Semantic Scholar", mark: "S2", color: "#1f6f8b" },
+  crossref: { name: "Crossref", mark: "Cr", color: "#b23a3a" },
+  arxiv: { name: "arXiv", mark: "aX", color: "#9e2a2a" },
+  pubmed: { name: "PubMed / Europe PMC", mark: "PM", color: "#2b5d9e" },
+  unpaywall: { name: "Unpaywall", mark: "UP", color: "#2f7d4f" },
+  doaj: { name: "DOAJ", mark: "DJ", color: "#c48a12" },
+  drive: { name: "Google Drive", mark: "Dr", color: "#1f8a5b" },
+  zotero: { name: "Zotero", mark: "Z", color: "#b8322a" },
+  mendeley: { name: "Mendeley", mark: "Me", color: "#a52834" },
+  overleaf: { name: "Overleaf", mark: "Ov", color: "#3f8f3f" },
+  notion: { name: "Notion", mark: "N", color: "#2b2b2b" },
+  linkedin: { name: "LinkedIn", mark: "in", color: "#2a66a8" },
+  gcal: { name: "Google Calendar", mark: "Ca", color: "#2f6fd1" },
+  outlook: { name: "Outlook Calendar", mark: "Ol", color: "#1d5fae" },
+  ga4: { name: "Google Analytics 4", mark: "GA", color: "#d8781b" },
+  gsc: { name: "Google Search Console", mark: "SC", color: "#3d6fc4" },
+  bing: { name: "Bing Webmaster Tools", mark: "b", color: "#16806f" },
+  clarity: { name: "Microsoft Clarity", mark: "Cl", color: "#2a62c9" },
+  sentry: { name: "Sentry", mark: "Se", color: "#4a3b6b" },
+  resend: { name: "Resend", mark: "R", color: "#222222" },
+  brevo: { name: "Brevo", mark: "B", color: "#0b6e4f" },
+  hostinger: { name: "Hostinger", mark: "H", color: "#5b3fc4" },
+  dodo: { name: "Dodo Payments", mark: "Do", color: "#6f9a1a" },
+  omniware: { name: "Federal Bank · Omniware", mark: "FB", color: "#1d4f91" },
+  bank: { name: "Bank transfer", mark: "₹", color: "#4b5563" },
+  ai: { name: "AI assistant key", mark: "AI", color: "#a8741a" },
+  realtime: { name: "Cloudflare RealtimeKit", mark: "RT", color: "#d1691d" },
+  crossrefDeposit: { name: "Crossref DOI deposit", mark: "DOI", color: "#b23a3a" },
+  whatsapp: { name: "WhatsApp Business", mark: "WA", color: "#1f8a4c" },
+  google: { name: "Google", mark: "G", color: "#4285f4" },
+  gmeet: { name: "Google Meet", mark: "Me", color: "#00897b" },
+  zoom: { name: "Zoom", mark: "Z", color: "#0b5cff" },
+  github: { name: "GitHub", mark: "GH", color: "#181717" },
+  zenodo: { name: "Zenodo", mark: "Ze", color: "#1682d4" },
+  figshare: { name: "Figshare", mark: "Fi", color: "#556472" },
+  researchgate: { name: "ResearchGate", mark: "RG", color: "#00ccbb" },
+  anthropic: { name: "Anthropic", mark: "A", color: "#191919" },
+  openai: { name: "OpenAI", mark: "O", color: "#191919" },
+};
+
+/** Which mark each service uses; crossrefDeposit shares Crossref's tile. */
+const MARK_OF: Partial<Record<SourceId, string>> = { crossrefDeposit: "crossref" };
+/** Official marks kept as images. */
+const LOGO_FILE: Partial<Record<SourceId, string>> = { dodo: "/brands/dodo.png", omniware: "/brands/federal-bank.png" };
+
+export function SourceTile({ id, size = "md", className }: { id: SourceId; size?: "sm" | "md" | "lg" | "xl"; className?: string }) {
+  const s = SOURCES[id];
+  const icon = BRAND_ICONS[MARK_OF[id] ?? id];
+  const box = cn(
+    "grid shrink-0 place-items-center",
+    size === "sm" && "size-5 rounded-[5px]",
+    size === "md" && "size-7 rounded-md",
+    size === "lg" && "size-9 rounded-lg",
+    size === "xl" && "size-11 rounded-xl",
+  );
+  const glyph = cn(size === "sm" && "size-3", size === "md" && "size-4", size === "lg" && "size-5", size === "xl" && "size-6");
+  if (icon)
+    return (
+      <span aria-hidden className={cn(box, "border border-line bg-white", className)}>
+        <svg viewBox={icon.viewBox} className={glyph} dangerouslySetInnerHTML={{ __html: icon.body }} />
+      </span>
+    );
+  if (id === "bank" || id === "ai") {
+    const Icon = id === "bank" ? Landmark : Sparkles;
+    return (
+      <span aria-hidden className={cn(box, "border border-line bg-white text-ink-2", className)}>
+        <Icon className={glyph} />
+      </span>
+    );
+  }
+  const file = LOGO_FILE[id];
+  if (file)
+    return <img aria-hidden src={file} alt="" draggable={false} className={cn(box, "border border-line bg-white object-contain", id === "omniware" && "p-[2px]", className)} />;
+  if (id === "scholarvault")
+    return (
+      <img aria-hidden src="/icons/favicon-180.png" alt="" draggable={false} className={cn(box, "object-cover", className)} />
+    );
+  return (
+    <span
+      aria-hidden
+      title="Lettered until we use the official mark"
+      className={cn(box, "font-bold tracking-tight text-white", size === "sm" && "text-[8px]", size === "md" && "text-[10px]", size === "lg" && "text-[12px]", size === "xl" && "text-[13px]", className)}
+      style={{ background: s.color }}
+    >
+      {s.mark}
+    </span>
+  );
+}
+
+/** A row of overlapping tiles: which sources feed a number. */
+export function SourceStack({ ids, className }: { ids: SourceId[]; className?: string }) {
+  return (
+    <span className={cn("inline-flex", className)}>
+      {ids.map((id, i) => (
+        <SourceTile key={id} id={id} size="sm" className={cn("ring-2 ring-surface", i > 0 && "-ml-1.5")} />
+      ))}
+    </span>
+  );
+}
