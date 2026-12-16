@@ -61,7 +61,8 @@ jobs:
       - run: pnpm exec vite build
       - name: No deploy token yet
         if: env.CLOUDFLARE_API_TOKEN == ''
-        run: echo "### Built, not published: add the CLOUDFLARE_API_TOKEN secret to publish previews." >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "### Built, not published yet. Add the CLOUDFLARE_API_TOKEN secret to publish previews." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload a preview version
         id: upload
         if: env.CLOUDFLARE_API_TOKEN != ''
@@ -104,4 +105,5 @@ jobs:
           echo "### Live → https://dashboard.thescholarvault.workers.dev" >> "$GITHUB_STEP_SUMMARY"
       - name: No deploy token yet
         if: env.CLOUDFLARE_API_TOKEN == ''
-        run: echo "### Built, not deployed: add the CLOUDFLARE_API_TOKEN secret to deploy from GitHub." >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "### Built, not deployed yet. Add the CLOUDFLARE_API_TOKEN secret to deploy from GitHub." >> "$GITHUB_STEP_SUMMARY"
