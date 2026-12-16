@@ -1,0 +1,56 @@
+# Rollout and rollback: buttons in GitHub's Actions tab ("Run workflow").
+#
+#   gradual    send a percentage of visitors to a version, the rest stay on the current one
+#              (for example 10, then 50, then 100). Version IDs are in Cloudflare or `wrangler versions list`.
+#   rollback   go back to the previous version at once (or to a version you name)
+name: Rollout or rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do"
+        type: choice
+        options: [gradual, rollback]
+        default: gradual
+      version:
+        description: "Version ID (gradual: the new version; rollback: optional, blank = previous)"
+        required: false
+      percent:
+        description: "Gradual: percent of visitors on the new version (1–100)"
+        required: false
+        default: "10"
+      reason:
+        description: "Why (shown in Cloudflare's deployment history)"
+        required: false
+        default: "Released from GitHub"
+
+env:
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Gradual rollout
+        if: inputs.action == 'gradual'
+        run: |
+          set -e
+          NEW="${{ inputs.version }}"; P="${{ inputs.percent }}"
+          [ -n "$NEW" ] || { echo "Give the version ID to roll out."; exit 1; }
+          CUR=$(npx --yes wrangler deployments status --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const v=(d.versions||[]).find(x=>x.version_id!=='$NEW');console.log(v?v.version_id:'')")
+          if [ "$P" = "100" ] || [ -z "$CUR" ]; then
+            npx --yes wrangler versions deploy "$NEW@100%" --message "${{ inputs.reason }}" --yes
+          else
+            npx --yes wrangler versions deploy "$NEW@$P%" "$CUR@$((100-P))%" --message "${{ inputs.reason }}" --yes
+          fi
+      - name: Roll back
+        if: inputs.action == 'rollback'
+        run: npx --yes wrangler rollback ${{ inputs.version }} --message "${{ inputs.reason }}" --yes

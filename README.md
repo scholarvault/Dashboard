@@ -140,16 +140,26 @@ The Worker reads these as **Cloudflare secrets** (names only; values are never c
 
 The build also needs `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` as a **build variable**, because the sign-in screen is built into the app.
 
-## Deploy
+## Release
 
-The Worker is named **`dashboard`** (`wrangler.jsonc`). With Cloudflare Workers Builds connected to this repository:
+GitHub Actions builds; Cloudflare only receives the finished Worker (`.github/workflows/`).
 
-| Branch | Goes to |
+```
+work on preview ──► GitHub: typecheck + lint ║ build + publish preview
+                       └─► https://preview-dashboard.thescholarvault.workers.dev   (test here)
+merge preview → main ──► GitHub: typecheck + lint ──► deploy
+                       └─► https://dashboard.thescholarvault.workers.dev           (live)
+```
+
+| | What happens |
 |---|---|
-| `preview` | a preview URL, for checking before release |
-| `main` | production |
+| Push to `preview` | Typecheck and lint run beside the build; the preview link updates in about a minute |
+| Pull request | Its own preview link (`pr-<n>-dashboard…`), posted on the pull request |
+| Merge to `main` | Deploys to the live site only if typecheck and lint passed |
+| **Rollout or rollback** (Actions tab) | Send 10%, 50% or 100% of visitors to a new version, or go back to the previous version at once |
+| `.md` changes alone | No build |
 
-Build command `pnpm build`, deploy command `npx wrangler deploy`. Secrets are set once in the Worker's settings, or with `pnpm deploy:secrets` and then `npx wrangler deploy --secrets-file .env.deploy-secrets.json`.
+GitHub needs one secret, `CLOUDFLARE_API_TOKEN` (Cloudflare → My Profile → API Tokens → *Edit Cloudflare Workers*), and two variables, `CLOUDFLARE_ACCOUNT_ID` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. The Worker's own settings (Supabase, Clerk, AI keys) are Cloudflare secrets: `pnpm deploy:secrets`, then `npx wrangler secret bulk .env.deploy-secrets.json --name dashboard`.
 
 ## Data and privacy
 
