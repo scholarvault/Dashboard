@@ -135,7 +135,9 @@ const Digit = React.memo(function Digit({ digit, trend, duration, reduced, rollI
   return (
     // overflow-clip, not just clip-path: clip-path hides the 0–9 strip from sight but it still counts as content, so a
     // scrolling parent (a menu, an inbox list) grew a scrollbar for nine invisible digits. Local patch, keep on reinstall.
-    <span className="relative inline-block overflow-clip [clip-path:inset(0)]">
+    // align-top (17 Dec 2026): Safari puts a clipped inline-block's baseline at its bottom edge, so digits rode a few
+    // pixels high on iPhones ("4 of 6", "9% used"). Top-aligning the box (one line tall) keeps them on the text line.
+    <span className="relative inline-block overflow-clip align-top [clip-path:inset(0)]">
       <span className="invisible">{digit}</span>
       <span
         ref={stripRef}

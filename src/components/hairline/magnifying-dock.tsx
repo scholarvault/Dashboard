@@ -159,6 +159,51 @@ export function MagnifyingDock({
     lens.set({ selected, open, panelWidth: panelW });
   });
 
+  // Swipe along the dock (17 Dec 2026): a finger that slides across it lights each tool under it, with a light tick,
+  // and lifting opens that one, the way an iPhone's tab bar answers a drag. A plain tap still works as a click.
+  // On touch the label always clears on lift: there is no hover to end it otherwise (it used to stick).
+  const drag = React.useRef<{ id: number; x0: number; moved: boolean; at: number | null } | null>(null);
+  const indexAt = (x: number, y: number) => {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-dock-index]");
+    return el ? Number(el.dataset.dockIndex) : null;
+  };
+  const onRowDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse") return;
+    drag.current = { id: e.pointerId, x0: e.clientX, moved: false, at: indexAt(e.clientX, e.clientY) };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* a pointer the browser no longer tracks: the swipe still works without capture */
+    }
+    lens.pointer(e);
+  };
+  const onRowMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    lens.pointer(e);
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    if (Math.abs(e.clientX - d.x0) > 8) d.moved = true;
+    const at = indexAt(e.clientX, e.clientY);
+    if (at !== null && at !== d.at) {
+      d.at = at;
+      if (d.moved) void import("@/lib/haptics").then((m) => m.haptic("select")).catch(() => {});
+    }
+  };
+  const onRowEnd = (e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
+    const d = drag.current;
+    drag.current = null;
+    if (e.pointerType !== "mouse") lens.leave();
+    if (!d || cancelled) return;
+    // Touch handles both a tap and a swipe here (the finger was captured, so the browser's own click may land on the
+    // row or not at all): open where the finger lifted, and swallow the click the lift may still send.
+    const at = d.moved ? (indexAt(e.clientX, e.clientY) ?? d.at) : d.at;
+    if (at !== null) {
+      choose(at);
+      const stop = (ev: Event) => (ev.stopPropagation(), ev.preventDefault());
+      window.addEventListener("click", stop, { capture: true, once: true });
+      window.setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 400);
+    }
+  };
+
   // Sizes the open panel from its content, and the panel width from the space the dock has.
   React.useLayoutEffect(() => {
     const el = content.current;
@@ -229,10 +274,13 @@ export function MagnifyingDock({
         ref={(el) => { lens.attachRow(el); }}
         role="toolbar"
         aria-label={label}
-        onPointerMove={(e) => lens.pointer(e)}
-        onPointerLeave={() => lens.leave()}
-        className="absolute bottom-0 left-1/2 z-10 flex -translate-x-1/2 items-end"
-        style={{ padding: INSET, paddingTop: INSET + (open ? 0 : Math.ceil(S * (M - 1))), gap: GAP }}
+        onPointerDown={onRowDown}
+        onPointerMove={onRowMove}
+        onPointerUp={(e) => onRowEnd(e)}
+        onPointerCancel={(e) => onRowEnd(e, true)}
+        onPointerLeave={(e) => e.pointerType === "mouse" && lens.leave()}
+        className="absolute bottom-0 left-1/2 z-10 flex -translate-x-1/2 items-end select-none [-webkit-touch-callout:none]"
+        style={{ padding: INSET, paddingTop: INSET + (open ? 0 : Math.ceil(S * (M - 1))), gap: GAP, touchAction: "none" }}
       >
         <div ref={(el) => { lens.attachPad(el); }} aria-hidden="true" className="absolute left-0 origin-bottom rounded-[12px] bg-muted" style={{ bottom: INSET, width: S, height: S }} />
 
@@ -246,12 +294,14 @@ export function MagnifyingDock({
                   lens.attachIcon(index, el);
                 }}
                 type="button"
+                data-dock-index={index}
                 aria-label={item.label}
                 {...(item.content ? { 'aria-expanded': open && isSelected, 'aria-controls': `${id}-panel` } : { 'aria-pressed': isSelected })}
                 disabled={item.disabled}
                 tabIndex={isSelected ? 0 : -1}
                 onClick={() => choose(index)}
-                onFocus={() => lens.set({ focus: index })}
+                // Keyboard focus only: a tap also focuses the button, and that used to leave its label stuck on phones.
+                onFocus={(e) => e.currentTarget.matches(":focus-visible") && lens.set({ focus: index })}
                 onBlur={() => lens.set({ focus: null })}
                 onKeyDown={(event) => onToolKey(event, index)}
                 className={`tap cursor-pointer disabled:cursor-default absolute inset-0 flex origin-bottom items-center justify-center rounded-[12px] transition-colors duration-200 disabled:opacity-35 ${

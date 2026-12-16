@@ -173,7 +173,8 @@ function Ring({ left, total, size = 44, children }: { left: number; total: numbe
   const c = 2 * Math.PI * r;
   return (
     <span className="relative grid shrink-0 place-items-center" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="absolute inset-0 -rotate-90" aria-hidden>
+      {/* !size-full + viewBox: a Button shrinks every svg inside it to 16 px, which clipped this ring. */}
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="absolute inset-0 !size-full -rotate-90" aria-hidden>
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeOpacity={0.15} strokeWidth={2.5} />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - left / total)} className="transition-[stroke-dashoffset] duration-1000 ease-linear" />
       </svg>

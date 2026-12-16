@@ -247,7 +247,7 @@ export function HostPanel({ meeting, room, post, stage, onClose }: { meeting: Me
   );
 
   return (
-    <aside className="flex h-full flex-col bg-surface" aria-label="Host controls">
+    <aside className="flex h-full min-w-0 flex-col overflow-x-hidden bg-surface" aria-label="Host controls">
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">
         <Crown className="size-4 text-ink-2" />
         <h2 className="flex-1 text-sm font-semibold">Host controls</h2>
@@ -301,7 +301,7 @@ export function HostPanel({ meeting, room, post, stage, onClose }: { meeting: Me
         <section className="space-y-2">
           <Label>Room</Label>
           <div className="divide-y divide-line rounded-2xl border border-line">
-            <label className="flex items-start justify-between gap-3 px-3 py-2.5">
+            <label className="flex min-w-0 items-start justify-between gap-3 px-3 py-2.5 [&>span:first-child]:min-w-0 [&>span:first-child]:flex-1 [&>*:last-child]:shrink-0">
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 text-[13px] font-medium">
                   {locked ? <Lock className="size-3.5" /> : <LockOpen className="size-3.5 text-ink-3" />} Lock the room
@@ -310,7 +310,7 @@ export function HostPanel({ meeting, room, post, stage, onClose }: { meeting: Me
               </span>
               <Switch checked={locked} disabled={!ready} onCheckedChange={(on) => void put("locked", on)} />
             </label>
-            <label className="flex items-start justify-between gap-3 px-3 py-2.5">
+            <label className="flex min-w-0 items-start justify-between gap-3 px-3 py-2.5 [&>span:first-child]:min-w-0 [&>span:first-child]:flex-1 [&>*:last-child]:shrink-0">
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 text-[13px] font-medium">
                   {chatOff ? <MessageSquareOff className="size-3.5" /> : <MessageSquare className="size-3.5 text-ink-3" />} Attendees can chat
@@ -319,7 +319,7 @@ export function HostPanel({ meeting, room, post, stage, onClose }: { meeting: Me
               </span>
               <Switch checked={!chatOff} disabled={!ready} onCheckedChange={(on) => void put("chat", on ? "everyone" : "hosts")} />
             </label>
-            <label className="flex items-start justify-between gap-3 px-3 py-2.5">
+            <label className="flex min-w-0 items-start justify-between gap-3 px-3 py-2.5 [&>span:first-child]:min-w-0 [&>span:first-child]:flex-1 [&>*:last-child]:shrink-0">
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 text-[13px] font-medium">
                   <SmilePlus className={cn("size-3.5", !reactOff && "text-ink-3")} /> Attendees can react
@@ -328,7 +328,7 @@ export function HostPanel({ meeting, room, post, stage, onClose }: { meeting: Me
               </span>
               <Switch checked={!reactOff} disabled={!ready} onCheckedChange={(on) => void put("react", on ? "on" : "off")} />
             </label>
-            <label className="flex items-start justify-between gap-3 px-3 py-2.5">
+            <label className="flex min-w-0 items-start justify-between gap-3 px-3 py-2.5 [&>span:first-child]:min-w-0 [&>span:first-child]:flex-1 [&>*:last-child]:shrink-0">
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 text-[13px] font-medium">
                   <Hand className={cn("size-3.5", !handsOff && "text-ink-3")} /> Attendees can raise a hand

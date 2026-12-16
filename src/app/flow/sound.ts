@@ -13,7 +13,7 @@
  *   error     something didn't work
  */
 import { useSyncExternalStore } from "react";
-import { playSound } from "@/components/hairline/ui-sounds";
+import { audio, playSound } from "@/components/hairline/ui-sounds";
 
 export type Cue = "paid" | "copied" | "card" | "chime" | "sent" | "error";
 const KEY = "sv:sounds";
@@ -67,12 +67,10 @@ export function cue(name: Cue, force = false) {
   }
 }
 
-let ctx: AudioContext | null = null;
 function chime() {
-  const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return;
-  ctx ??= new Ctx();
-  if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+  // The shared, already unlocked context (ui-sounds.ts): a second one would start locked on an iPhone.
+  const ctx = audio();
+  if (!ctx) return;
   const t = ctx.currentTime + 0.01;
   // Two soft bell partials, a fifth apart, the second a beat later.
   for (const [freq, at, level] of [

@@ -3,7 +3,8 @@ export type UiSound = "fold" | "unfold" | "drop" | "tick" | "pop" | "success" | 
 let context: AudioContext | null = null;
 let noise: AudioBuffer | null = null;
 
-function audio() {
+/** The one audio context every sound shares (the chime too). */
+export function audio() {
   if (typeof window === "undefined") return null;
   if (!context) {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -12,6 +13,31 @@ function audio() {
   }
   if (context.state === "suspended") void context.resume().catch(() => {});
   return context;
+}
+
+/**
+ * iPhone (17 Dec 2026): Safari plays web audio only from a context unlocked inside a real tap, and the installed app
+ * suspends it again whenever it goes to the background. So the first tap anywhere (and the first after coming back)
+ * starts the shared context and plays one silent sample, and every sound after that can play. iOS's silent switch
+ * still mutes web audio; that is the phone's choice, not ours.
+ */
+if (typeof window !== "undefined") {
+  const unlock = () => {
+    const ctx = audio();
+    if (!ctx) return;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, 22050);
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      /* nothing to unlock */
+    }
+  };
+  for (const type of ["pointerdown", "touchend", "keydown"]) window.addEventListener(type, unlock, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && context?.state !== "running") for (const type of ["pointerdown", "touchend"]) window.addEventListener(type, unlock, { capture: true, passive: true, once: true });
+  });
 }
 
 function noiseBuffer(ctx: AudioContext) {

@@ -226,7 +226,22 @@ function PeopleRail({ people, meeting }: { people: Peer[]; meeting: Meeting }) {
 
 const BACK: Record<View, string> = { auto: "auto", side: "side by side", speaker: "speaker", gallery: "gallery" };
 
+/** A phone held upright (17 Dec 2026): tiles take the screen's shape, as video calls do, instead of 16:9 letterboxes. */
+function usePortraitPhone() {
+  const q = "(max-width: 640px) and (orientation: portrait)";
+  const [on, setOn] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const sync = () => setOn(m.matches);
+    m.addEventListener("change", sync);
+    return () => m.removeEventListener("change", sync);
+  }, []);
+  return on;
+}
+
 export function Stage({ meeting, view, control }: { meeting: Meeting; view: View; control: ShareControl }) {
+  const portrait = usePortraitPhone();
+  const shape = portrait ? "9:16" : "16:9";
   const { people, shares, speaker } = useStageRoster(meeting);
   const [picked, setPicked] = useState<string | null>(null);
   const newest = shares[0]?.id ?? null;
@@ -298,11 +313,11 @@ export function Stage({ meeting, view, control }: { meeting: Meeting; view: View
   return (
     <div className="relative h-full w-full">
       {view === "speaker" && people.length > 1 && speaker ? (
-        <RtkSpotlightGrid participants={people.filter((p) => p.id !== speaker.id)} pinnedParticipants={[speaker]} meeting={meeting} className="h-full w-full" />
+        <RtkSpotlightGrid participants={people.filter((p) => p.id !== speaker.id)} pinnedParticipants={[speaker]} meeting={meeting} aspectRatio={shape} className="h-full w-full" />
       ) : view === "gallery" && people.length ? (
-        <RtkSimpleGrid participants={people} meeting={meeting} className="h-full w-full" />
+        <RtkSimpleGrid participants={people} meeting={meeting} aspectRatio={shape} className="h-full w-full" />
       ) : (
-        <RtkGrid className="h-full w-full" />
+        <RtkGrid aspectRatio={shape} className="h-full w-full" />
       )}
       <ShareStack shares={waiting} meeting={meeting} onPick={pick} control={control} />
     </div>

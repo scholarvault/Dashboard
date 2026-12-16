@@ -18,6 +18,7 @@
  * the role is the Worker's decision (identity.ts, worker/stage.ts).
  * Leaving, being removed or turned away each end on a short card.
  */
+import { canFloatVideo, floatVideo, useAutoFloat } from "./video-pip";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { motion } from "motion/react";
@@ -569,6 +570,9 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
   useChatOff(shell, stage.chatOff && meeting.self.presetName === "sv_stage_attendee");
   const pip = meeting.participants.pip?.isSupported() ?? false;
   useAutoPip(meeting, pip);
+  // iPhone (17 Dec 2026): Safari floats a real <video>, not RealtimeKit's canvas (video-pip.ts).
+  const videoPip = !pip && canFloatVideo();
+  useAutoFloat(meeting as never, videoPip);
   useShareStaysHere();
   const presenting = useSelfSharing(meeting);
   const full = useFullscreen(shell);
@@ -664,7 +668,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           <ReactionLayer items={reactions.items} />
           <RtkNotifications {...(phone ? { config: PHONE_NOTIFICATIONS as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end" />
         </div>
-        <div className={cn("min-h-0 bg-surface transition-[width] duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "w-full sm:w-[360px]" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[76px] max-sm:top-[49px] max-sm:z-20")}>
+        <div className={cn("min-h-0 bg-surface transition-[width] duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "sm:w-[360px] max-sm:w-auto max-sm:overflow-x-hidden" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[76px] max-sm:top-[49px] max-sm:z-20")}>
           {sidebar.open ? <RtkSidebar className="h-full" /> : hostOpen && canHost ? <HostPanel meeting={meeting} room={room} post={me.post} stage={stage} onClose={() => setHostOpen(false)} /> : null}
         </div>
       </div>
@@ -721,6 +725,11 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
               {full.can && (
                 <MenuItem onClick={full.toggle}>
                   {full.on ? <Minimize /> : <Maximize />} {full.on ? "Exit full screen" : "Full screen"}
+                </MenuItem>
+              )}
+              {videoPip && (
+                <MenuItem onClick={() => void floatVideo(meeting as never)}>
+                  <PictureInPicture2 /> Float the call
                 </MenuItem>
               )}
               {pip && (
@@ -806,6 +815,11 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
             </span>
             <RtkSettingsToggle variant="horizontal" />
             {pip && <RtkPipToggle variant="horizontal" />}
+            {videoPip && (
+              <button type="button" onClick={() => void floatVideo(meeting as never)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
+                <PictureInPicture2 className="size-5" /> Float the call
+              </button>
+            )}
             {full.can && (
               <button type="button" onClick={full.toggle} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
                 {full.on ? <Minimize className="size-5" /> : <Maximize className="size-5" />} {full.on ? "Exit full screen" : "Full screen"}
