@@ -2,20 +2,25 @@
  * Sample papers for the review desk (Demo data on). Fictional text, no real
  * authors. The ids match the sample "Assigned to you" widget.
  */
+import type { ReactNode } from "react";
+
 export type Paper = {
   id: string;
   title: string;
   conference: string;
   track: string;
   type: string;
-  pages: number;
-  dueDays: number;
+  /** Unknown for a real paper (only the PDF knows). */
+  pages?: number;
+  /** Null when the chair set no due date; negative when it is late. */
+  dueDays: number | null;
   keywords: string[];
   /** What the automatic conflict check compared, and whether it passed. */
   checks: { label: string; ok: boolean }[];
   /** Set when the check found something the reviewer should weigh. */
   overlap: string | null;
-  sections: { id: string; title: string; body: string[] }[];
+  /** `node` adds content under a section's text (the real paper's Open the paper panel). */
+  sections: { id: string; title: string; body: string[]; node?: ReactNode }[];
 };
 
 const CLEAR_CHECKS = [

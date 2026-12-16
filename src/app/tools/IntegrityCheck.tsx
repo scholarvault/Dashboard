@@ -15,9 +15,11 @@
  *              go elsewhere while a long one runs.
  *
  * It doesn't compare your text with other people's work, and says so.
- * Demo: one sample draft. With real data on: production's /api/integrity on
- * the Worker, the file read from the Vault in Supabase Storage.
+ * Demo: one sample draft. With real data on (16 Dec 2026): your own Vault files, read in this browser and checked
+ * by integrity-run.ts (references on the Worker, sites against your conference checks, wording here). Production
+ * never had an integrity route; this is the first real one.
  */
+import { useAccount } from "@/app/account-state";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
@@ -33,8 +35,10 @@ import { checkFinished } from "@/app/flow/store";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
-type MarkKind = "ref-ok" | "ref-retracted" | "ref-missing" | "repeat" | "long" | "risk";
-type Finding = { id: string; kind: MarkKind; severity: "high" | "medium" | "low" | "fine"; title: string; note: string };
+import { runIntegrity, type Finding, type IntegrityResult, type MarkKind, type Piece } from "./integrity-run";
+import { useRealVault } from "@/app/real/researcher";
+import { useTokenGetter } from "@/app/api";
+import { toast } from "@/components/hairline/toast-stack";
 const MARK: Record<MarkKind, string> = {
   "ref-ok": "decoration-ok/70 underline decoration-2 underline-offset-[3px]",
   "ref-retracted": "bg-bad-wash text-bad decoration-bad underline decoration-2 underline-offset-[3px]",
@@ -76,7 +80,6 @@ const VAULT = [
   { name: "edge-caching-portals.pdf", size: "2.2 MB", sample: false },
 ];
 
-type Piece = string | { text: string; id: string };
 function parse(src: string): Piece[][] {
   return src.split("\n\n").map((para) => {
     const out: Piece[] = [];
@@ -110,12 +113,7 @@ export function IntegrityCheck() {
     }, 1800);
   };
 
-  if (!demo)
-    return (
-      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="Check a draft before you send it" description="Pick a draft and it's read the way a careful screener would: references resolved, retracted work caught, cited sites checked, repeats found. Demo data is off." />
-      </div>
-    );
+  if (!demo) return <RealIntegrity />;
 
   const sample = VAULT.find((v) => v.name === file)?.sample;
   return (
@@ -166,29 +164,34 @@ export function IntegrityCheck() {
             </Button>
           </motion.div>
         )}
-        {done && !busy && sample && <Result key="result" at={done} pick={pick} onPick={setPick} />}
+        {done && !busy && sample && <Result key="result" data={{ name: "retraction-signals.pdf", at: done, paras: parse(DRAFT), findings: FINDINGS, stats: STATS, refsChecked: 4, refsTotal: 4 }} sample pick={pick} onPick={setPick} />}
         {!done && !busy && <Idle key="idle" />}
       </AnimatePresence>
     </div>
   );
 }
 
-function Result({ at, pick, onPick }: { at: string; pick: string | null; onPick: (id: string | null) => void }) {
-  const paras = useMemo(() => parse(DRAFT), []);
-  const issues = Object.values(FINDINGS)
-    .filter((f) => f.severity !== "fine" && f.id !== "rep2")
-    .sort((a, b) => ["high", "medium", "low"].indexOf(a.severity) - ["high", "medium", "low"].indexOf(b.severity));
+function Result({ data, sample = false, pick, onPick }: { data: IntegrityResult; sample?: boolean; pick: string | null; onPick: (id: string | null) => void }) {
+  const { at, paras, stats } = data;
+  const FINDINGS = data.findings;
+  // A repeated phrase is one thing to look at, however many times it appears.
+  const issues = useMemo(() => {
+    const notes = new Set<string>();
+    return Object.values(FINDINGS)
+      .filter((f) => f.severity !== "fine" && !(f.kind === "repeat" && (notes.has(f.note) || !notes.add(f.note))))
+      .sort((a, b) => ["high", "medium", "low"].indexOf(a.severity) - ["high", "medium", "low"].indexOf(b.severity));
+  }, [FINDINGS]);
   const picked = pick ? FINDINGS[pick] : null;
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.4, ease: EASE }} className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
       <article className="min-w-0 rounded-2xl border border-line bg-surface shadow-card">
         <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
           <FileText className="size-4 text-ink-3" />
-          <span className="text-[12.5px] font-medium text-ink">retraction-signals.pdf</span>
+          <span className="min-w-0 truncate text-[12.5px] font-medium text-ink">{data.name}</span>
           <span className="text-[11px] text-ink-3">
             checked <RelativeTime date={at} />
           </span>
-          <span className="rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample</span>
+          {sample ? <span className="rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample</span> : <span className="text-[11px] text-ink-3">· {data.refsChecked} of {data.refsTotal} references checked</span>}
         </header>
         <div className="px-4 py-4 sm:px-6 sm:py-5">
           {paras.map((pieces, i) => {
@@ -248,9 +251,10 @@ function Result({ at, pick, onPick }: { at: string; pick: string | null; onPick:
         <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
           <p className="flex items-baseline gap-1.5">
             <NumberRoll value={issues.length} from={0} className="num text-3xl font-semibold tracking-tight text-ink" />
-            <span className="text-[13px] text-ink-2">things to look at</span>
+            <span className="text-[13px] text-ink-2">{issues.length === 1 ? "thing" : "things"} to look at</span>
           </p>
-          <ul className="mt-3 flex flex-col gap-1">
+          {issues.length === 0 && <p className="mt-1 text-[12.5px] text-ok">Nothing stands out. Every reference resolved and the wording reads cleanly.</p>}
+          <ul className="mt-3 flex max-h-[50vh] flex-col gap-1 overflow-y-auto">
             {issues.map((f) => (
               <li key={f.id}>
                 <button type="button" onClick={() => onPick(f.id)} className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-paper", pick === f.id && "bg-paper")}>
@@ -268,7 +272,7 @@ function Result({ at, pick, onPick }: { at: string; pick: string | null; onPick:
         <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
           <h3 className="text-[13px] font-semibold text-ink">The text in numbers</h3>
           <dl className="mt-2.5 grid grid-cols-2 gap-2">
-            {STATS.map((s) => (
+            {stats.map((s) => (
               <div key={s.label} className="rounded-lg bg-paper px-2.5 py-2">
                 <dt className="text-[10.5px] text-ink-3">{s.label}</dt>
                 <dd className="num text-[17px] font-semibold text-ink">{s.value}</dd>
@@ -281,6 +285,90 @@ function Result({ at, pick, onPick }: { at: string; pick: string | null; onPick:
         </section>
       </aside>
     </motion.div>
+  );
+}
+
+/** With real data: your Vault's drafts, a live progress line while it runs, then the same reader. */
+function RealIntegrity() {
+  const vault = useRealVault();
+  const account = useAccount();
+  const token = useTokenGetter();
+  const [running, setRunning] = useState<string | null>(null);
+  const [step, setStep] = useState("");
+  const [result, setResult] = useState<IntegrityResult | null>(null);
+  const [pick, setPick] = useState<string | null>(null);
+  const docs = (vault.data?.documents ?? []).filter((d) => /\.(pdf|docx|txt|md|tex)$/i.test(d.name));
+  const run = async (d: { id: string; name: string }) => {
+    setRunning(d.id);
+    setResult(null);
+    setPick(null);
+    try {
+      const r = await runIntegrity(d, await token(), setStep, account.gold);
+      setResult(r);
+      const n = Object.values(r.findings).filter((f) => f.severity !== "fine").length;
+      toast.success("Integrity check finished", { description: `${d.name}: ${n ? `${n} things to look at` : "nothing stands out"}.` });
+    } catch (e) {
+      toast.error("The check didn't finish", { description: e instanceof Error ? e.message : undefined });
+    } finally {
+      setRunning(null);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-4">
+      <section className="rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-[15px] font-semibold tracking-tight text-ink">Check a draft</h2>
+          <InfoTip>It checks your references, the sites you cite and your own wording. It doesn't compare your text with other people's work.</InfoTip>
+          <span className="ml-auto text-[11px] text-ink-3">From your Research Vault</span>
+        </div>
+        {vault.isLoading ? (
+          <div className="mt-3 h-16 animate-pulse rounded-xl bg-sunken" />
+        ) : docs.length === 0 ? (
+          <div className="mt-3">
+            <EmptyState scene="inbox" title="No drafts in your Vault yet" description="Add the draft you are about to send (PDF, Word or text). The check reads its references, the sites it cites and its own wording." />
+            <Button size="sm" variant="outline" className="mx-auto mt-2 flex" render={<Link to="/$space/$page" params={{ space: "research", page: "vault" }} />}>
+              Open your Vault <ArrowRight />
+            </Button>
+          </div>
+        ) : (
+          <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {docs.slice(0, 12).map((d) => (
+              <li key={d.id}>
+                <button type="button" disabled={Boolean(running)} onClick={() => void run(d)} aria-pressed={result?.name === d.name} className={cn("flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors hover:border-line-strong disabled:opacity-60", result?.name === d.name || running === d.id ? "border-ink bg-paper" : "border-line")}>
+                  <FileText className="size-4 shrink-0 text-ink-3" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12.5px] font-medium text-ink">{d.name}</span>
+                    <span className="block text-[10.5px] text-ink-3">{d.size > 1048576 ? `${(d.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(d.size / 1024))} KB`}</span>
+                  </span>
+                  {running === d.id ? <Loader2 className="size-4 animate-spin text-ink-3" /> : result?.name === d.name ? <Check className="size-4 text-ok" /> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <AnimatePresence mode="wait">
+        {running && (
+          <motion.p key="busy" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2.5 rounded-2xl border border-line bg-surface p-4 text-[13px] text-ink-2 shadow-card" aria-live="polite">
+            <Loader2 className="size-4 animate-spin" /> {step || "Starting"}…
+          </motion.p>
+        )}
+        {result && !running && (
+          <motion.div key="result" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex flex-col gap-4">
+            {result.partial && (
+              <p className="rounded-2xl bg-brand-wash/70 px-4 py-3 text-[12.5px] leading-relaxed text-ink">
+                On Free, the check reads the first part of a paper. <b>Gold</b> checks the whole paper and every reference.{" "}
+                <Link to="/$space/$page" params={{ space: "research", page: "plan" }} className="font-medium underline-offset-2 hover:underline">
+                  See Gold
+                </Link>
+              </p>
+            )}
+            <Result data={result} pick={pick} onPick={setPick} />
+          </motion.div>
+        )}
+        {!result && !running && <Idle key="idle" />}
+      </AnimatePresence>
+    </div>
   );
 }
 

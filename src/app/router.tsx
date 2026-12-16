@@ -11,6 +11,10 @@
  *   /preview               the approved design preview, kept as the reference
  *   /c/:slug[/submit|/register]  a hosted conference's public page and its two flows
  */
+import { SidebarScene } from "@/components/fx/winter";
+import { InviteLanding } from "./refer/InviteLanding";
+import { useApplyPendingInvite } from "./refer/pending-invite";
+import { usePhoto } from "@/app/clerk";
 import { lazy, Suspense, type ReactNode } from "react";
 import { HandleSSOCallback, useAuth, useUser } from "@clerk/react";
 import { openShortcuts, ShortcutsDialog } from "./shortcuts";
@@ -23,13 +27,26 @@ import { GuestLogin, OrganizerLogin, ResearcherLogin, ReviewerLogin } from "@/au
 import { WORKSPACES } from "@/shell/nav";
 import type { Role } from "@/widgets/catalog";
 import { SidebarTrigger } from "@/components/hairline/sidebar";
+import { Toaster } from "@/components/hairline/toast-stack";
 import { Switch } from "@/components/ui/switch";
 import { WidgetStateProvider } from "@/widgets/kit";
-import { REAL_DATA, useMe } from "./api";
+import { useMe, useReviewHome } from "./api";
 import { AppShell } from "./AppShell";
 import { BoardPage } from "./BoardPage";
 import { CLERK_ON, LOCAL_NO_SIGN_IN } from "./clerk";
-import { useDemo } from "./demo";
+import { DEMO_ALLOWED, useDemo } from "./demo";
+import { SampleGate } from "./SampleGate";
+import { useFilePendingApplication } from "@/auth/apply-store";
+import { useAccount } from "./account-state";
+import { useProfileSync } from "./profile/ProfileSync";
+import { usePapersSync } from "./papers/usePapersSync";
+import { FestiveLayer } from "@/components/fx/festive";
+import { FestivalLayer } from "@/components/fx/festival-looks";
+import { InstallLayer } from "@/app/install/InstallSheet";
+import { OfficialForm, RealEdition } from "./conference/real-edition";
+import { findPaper } from "./public/records";
+import { useFlow } from "./flow/store";
+import { SidebarCredits } from "./SidebarCredits";
 import { PhoneDock } from "./PhoneDock";
 import { AccessLink, LegacyRecord } from "./public/AccessLink";
 import { PaperPassport } from "./public/PaperPassport";
@@ -37,14 +54,14 @@ import { PublicCv } from "./cv/PublicCv";
 import { CredentialCheck, LegacyCredential } from "./public/CredentialCheck";
 import { ClaimLink } from "./public/ClaimLink";
 import { ApplyFlow } from "./conference/ApplyFlow";
-import { NoPaper, ReviewDesk } from "./review/ReviewDesk";
+import { ReviewDesk } from "./review/ReviewDesk";
 import { HOME, NotBuilt, pageFor, pageLabel, WidgetsPage } from "./pages";
-import { ORGANIZER_OVERVIEW, phaseScenario, SCENARIOS } from "./scenarios";
+import { ORGANIZER_OVERVIEW, phaseScenario, SCENARIOS, RESEARCHER_RETURNING, REVIEWER_REVIEWING } from "./scenarios";
 import { useConferences, useCurrentConference } from "./organizer/conferences";
 import { ConferenceCrumb } from "./organizer/ui";
 const OrganizerLayer = lazy(() => import("./organizer/OrganizerLayer").then((m) => ({ default: m.OrganizerLayer })));
 /** Organizer pages about one conference: their header names it, with the switcher. */
-const ORG_WIDE = new Set(["overview", "inbox", "messages", "stage", "connectors", "settings", "plan", "invite", "help", "profile", "new", "series", "editions"]);
+const ORG_WIDE = new Set(["overview", "inbox", "messages", "money", "stage", "connectors", "settings", "plan", "invite", "help", "profile", "new", "series", "editions"]);
 import { ConferencePage } from "./conference/ConferencePage";
 import { RegisterFlow } from "./conference/RegisterFlow";
 import { SubmitFlow } from "./conference/SubmitFlow";
@@ -59,12 +76,63 @@ type Space = keyof typeof SPACES;
 const SLUG: Record<Role, Space> = { researcher: "research", reviewer: "review", organizer: "organize" };
 const SIGN_IN: Record<Role, string> = { researcher: "/sign-in", reviewer: "/review/sign-in", organizer: "/organize/sign-in" };
 
+/** Public pages still served from samples: shown only with Demo data on (the creator's dev server). */
+/** The paper's page: the designed page on the account's real paper (demo off), or the sample (demo on). */
+function PaperPage() {
+  usePapersSync();
+  return <PaperPassport />;
+}
+
+/** Signed in: the real abstract form in the dashboard. A visitor without an account: the official form. */
+/** Signed in: your designed registration on the real edition (RealEdition gives it the real categories). */
+function RegisterForAccount() {
+  // The accepted-paper picker reads the account's real papers; opened directly, nothing else has loaded them yet.
+  usePapersSync();
+  const me = useMe();
+  return me.live && me.data ? <RegisterFlow /> : <OfficialForm kind="register" />;
+}
+
+/** /p/:reference/register: the designed registration for a real accepted paper. */
+function PaperRegister() {
+  usePapersSync();
+  const [demo] = useDemo();
+  const { reference } = useParams({ strict: false }) as { reference: string };
+  useFlow();
+  if (demo) return <RegisterFlow />;
+  const p = findPaper(reference, false);
+  if (!p) return <div className="mx-auto mt-16 h-48 max-w-2xl animate-pulse rounded-2xl bg-sunken" />;
+  return (
+    <RealEdition slug={p.edition.slug}>
+      <RegisterFlow />
+    </RealEdition>
+  );
+}
+
+/** Signed in: the designed submission on the real edition (its tracks, dates and open/closed); it posts to the real route. */
+function SubmitForAccount() {
+  const me = useMe();
+  return me.live && me.data ? <SubmitFlow /> : <OfficialForm kind="submit" />;
+}
+
+/** A conference's public page: the sample with Demo data on, otherwise the real edition from Supabase. */
+function realConference<P extends object>(C: React.ComponentType<P>, live: React.ReactNode) {
+  return function RealConference(props: P) {
+    return (
+      <SampleGate fallback={<RealEdition>{live}</RealEdition>}>
+        <C {...props} />
+      </SampleGate>
+    );
+  };
+}
+
 /* ── sign-in screens ─────────────────────────────────────── */
 
 function SignInScreen({ role, children }: { role: AuthRole; children: ReactNode }) {
   const navigate = useNavigate();
   const { isSignedIn } = useAuthState();
-  if (isSignedIn && role !== "guest") return <Navigate to={AFTER[role]} />;
+  // Development only: /sign-in?look shows the page while signed in (or with sign-in off), to design and check it.
+  const look = import.meta.env.DEV && typeof window !== "undefined" && new URLSearchParams(window.location.search).has("look");
+  if (isSignedIn && role !== "guest" && !look) return <Navigate to={AFTER[role]} />;
   return (
     <SignedInHandler value={() => navigate({ to: AFTER[role] })}>
       <div className="h-app overflow-hidden">{children}</div>
@@ -90,7 +158,21 @@ function Workspace() {
   const navigate = useNavigate();
   const auth = useAuthState();
   const me = useMe();
+  // The account photo (Clerk) or this device's copy; initials when there is none (src/app/clerk.tsx).
+  const photo = usePhoto().url;
+  // An invite picked up from an invite link is applied once the person is signed in (src/app/refer/pending-invite.ts).
+  useApplyPendingInvite(auth.isSignedIn);
   const [demo, setDemo] = useDemo();
+  // An application made on a sign-in page is filed once the person is in (src/auth/apply-store.ts).
+  useFilePendingApplication(auth.isSignedIn && me.live);
+  // New or returning, Gold or free: picks the board's arrangement (src/app/account-state.ts).
+  const account = useAccount();
+  // A reviewer with assignments gets the designed "Reviewing" board on real data.
+  const reviewHome = useReviewHome();
+  // The profile reads and writes the account when real data is on (src/app/profile/ProfileSync.tsx).
+  useProfileSync();
+  // Real papers into the designed papers pages (src/app/papers/usePapersSync.ts).
+  usePapersSync();
   const role = SPACES[params.space as Space];
   const conferences = useConferences();
   const conf = useCurrentConference();
@@ -114,12 +196,12 @@ function Workspace() {
         onNav={go}
         onRole={(r) => navigate({ to: "/$space", params: { space: SLUG[r] } })}
         onUserMenu={(id) => (id === "theme" ? toggleTheme() : id === "keys" ? openShortcuts() : id === "out" ? signOut() : ["settings", "profile", "plan", "invite", "help"].includes(id) ? go(id) : undefined)}
-        user={{ name: me.data?.name ?? auth.name ?? "Shyam R", detail: me.data?.plan ? `${me.data.plan[0].toUpperCase()}${me.data.plan.slice(1)} plan` : LOCAL_NO_SIGN_IN ? "Sign-in off" : CLERK_ON ? undefined : "Preview mode" }}
-        notice={REAL_DATA ? false : <DemoNotice on={demo} onChange={setDemo} />}
+        user={{ name: me.data?.name ?? auth.name ?? "Your account", avatar: photo ?? undefined, detail: me.data?.plan ? `${me.data.plan[0].toUpperCase()}${me.data.plan.slice(1)} plan` : LOCAL_NO_SIGN_IN ? "Sign-in off" : CLERK_ON ? undefined : "Preview mode" }}
+        notice={<div className="flex flex-col gap-2"><SidebarScene /><SidebarCredits />{DEMO_ALLOWED && <DemoNotice on={demo} onChange={setDemo} />}</div>}
       >
         {role === "reviewer" && page === "assignments" && params.item ? (
           <div className="flex h-full min-w-0 flex-1 flex-col">
-            {demo ? <ReviewDesk id={params.item} onBack={() => go("assignments")} /> : <NoPaper onBack={() => go("assignments")} />}
+            <ReviewDesk id={params.item} onBack={() => go("assignments")} />
           </div>
         ) : p.kind === "board" ? (
           organizer ? (
@@ -130,9 +212,9 @@ function Workspace() {
             )
           ) : (
             <BoardPage
-              key={`${role}-${demo}`}
+              key={`${role}-${demo}-${account.kind}-${(reviewHome.data?.items.length ?? 0) > 0}`}
               role={role}
-              scenario={demo ? SCENARIOS[role][Math.min(1, SCENARIOS[role].length - 1)] : SCENARIOS[role][0]}
+              scenario={demo ? SCENARIOS[role][Math.min(1, SCENARIOS[role].length - 1)] : role === "researcher" && account.kind === "returning" ? RESEARCHER_RETURNING : role === "reviewer" && (reviewHome.data?.items.length ?? 0) > 0 ? REVIEWER_REVIEWING : SCENARIOS[role][0]}
               empty={!demo}
               eyebrow={ws.name}
               title={label}
@@ -146,7 +228,7 @@ function Workspace() {
                 {organizer && !ORG_WIDE.has(page) ? <ConferenceCrumb fallback={ws.name} /> : <p className="truncate text-[11px] text-ink-3">{ws.name}</p>}
                 <h1 className="truncate text-sm font-semibold text-ink">{label}</h1>
               </div>
-              {role !== "reviewer" && <FlowBell side={role === "organizer" ? "organizer" : "author"} className="ml-auto" />}
+              {role === "reviewer" ? !demo && <FlowBell side="author" reviewer className="ml-auto" /> : <FlowBell side={role === "organizer" ? "organizer" : "author"} className="ml-auto" />}
             </header>
             <main className={p.kind === "full" ? "min-h-0 flex-1 pb-20 md:pb-0" : "min-h-0 flex-1 overflow-y-auto px-3 pb-28 pt-3 sm:px-5 sm:pt-5 md:pb-5"}>
               <WidgetStateProvider state={demo ? null : "empty"} strict={!demo}>
@@ -156,7 +238,11 @@ function Workspace() {
           </div>
         )}
       </AppShell>
-      {role !== "reviewer" && <FlowToasts side={role === "organizer" ? "organizer" : "author"} dock />}
+      {/* The reviewer side has no flow notices, but its buttons report through toasts, so it needs a toaster too. */}
+      {role !== "reviewer" ? <FlowToasts side={role === "organizer" ? "organizer" : "author"} dock /> : <Toaster position="bottom-right" hotkey="" />}
+      <FestiveLayer />
+      <FestivalLayer />
+      <InstallLayer />
       <UpdateNotice space={SLUG[role]} page={page} />
       <ShortcutsDialog />
       <FirstRun role={role} page={page} accountName={me.data?.name ?? auth.name ?? ""} />
@@ -229,16 +315,18 @@ const signIn = createRoute({ getParentRoute: () => root, path: "/sign-in", compo
 const reviewSignIn = createRoute({ getParentRoute: () => root, path: "/review/sign-in", component: () => <SignInScreen role="reviewer"><ReviewerLogin /></SignInScreen> });
 const organizeSignIn = createRoute({ getParentRoute: () => root, path: "/organize/sign-in", component: () => <SignInScreen role="organizer"><OrganizerLogin /></SignInScreen> });
 const join = createRoute({ getParentRoute: () => root, path: "/join", component: () => <SignInScreen role="guest"><GuestLogin /></SignInScreen> });
+// An invite link (16 Dec 2026): who invited you, then Continue with email; the code is applied after sign-in.
+const inviteLink = createRoute({ getParentRoute: () => root, path: "/i/$code", component: InviteLanding });
 const sso = createRoute({ getParentRoute: () => root, path: "/sso-callback", component: SsoCallback });
 /** Public pages of hosted conferences: anyone can read; submitting and registering ask for sign-in. */
-const conf = createRoute({ getParentRoute: () => root, path: "/c/$slug", component: ConferencePage });
-const confSubmit = createRoute({ getParentRoute: () => root, path: "/c/$slug/submit", component: SubmitFlow });
-const confApply = createRoute({ getParentRoute: () => root, path: "/c/$slug/apply/$role", component: ApplyFlow });
-const legacyApply = createRoute({ getParentRoute: () => root, path: "/conferences/$slug/apply/$role", component: ApplyFlow });
-const confRegister = createRoute({ getParentRoute: () => root, path: "/c/$slug/register", component: RegisterFlow });
+const conf = createRoute({ getParentRoute: () => root, path: "/c/$slug", component: realConference(ConferencePage, <ConferencePage />) });
+const confSubmit = createRoute({ getParentRoute: () => root, path: "/c/$slug/submit", component: realConference(SubmitFlow, <SubmitForAccount />) });
+const confApply = createRoute({ getParentRoute: () => root, path: "/c/$slug/apply/$role", component: realConference(ApplyFlow, <OfficialForm kind="apply" />) });
+const legacyApply = createRoute({ getParentRoute: () => root, path: "/conferences/$slug/apply/$role", component: realConference(ApplyFlow, <OfficialForm kind="apply" />) });
+const confRegister = createRoute({ getParentRoute: () => root, path: "/c/$slug/register", component: realConference(RegisterFlow, <RegisterForAccount />) });
 /** The paper passport, its email links, and production's old record links. */
-const passport = createRoute({ getParentRoute: () => root, path: "/p/$reference", component: PaperPassport });
-const passportRegister = createRoute({ getParentRoute: () => root, path: "/p/$reference/register", component: RegisterFlow });
+const passport = createRoute({ getParentRoute: () => root, path: "/p/$reference", component: PaperPage });
+const passportRegister = createRoute({ getParentRoute: () => root, path: "/p/$reference/register", component: PaperRegister });
 const access = createRoute({ getParentRoute: () => root, path: "/c/$slug/access", component: AccessLink });
 const legacyAccess = createRoute({ getParentRoute: () => root, path: "/conference/$slug/access", component: AccessLink });
 const legacyRecord = createRoute({ getParentRoute: () => root, path: "/conference/$slug/submission/$reference", component: LegacyRecord });
@@ -250,6 +338,7 @@ const showcase = createRoute({ getParentRoute: () => root, path: "/s/$slug", com
 const team = createRoute({ getParentRoute: () => root, path: "/team", component: lazyRouteComponent(() => import("./team/TeamConsole"), "TeamConsole") });
 const meet = createRoute({ getParentRoute: () => root, path: "/meet/$room", component: lazyRouteComponent(() => import("./stage/StageRoom"), "StageRoom") });
 const claim = createRoute({ getParentRoute: () => root, path: "/claim/$token", component: ClaimLink });
+const quickPay = createRoute({ getParentRoute: () => root, path: "/q/$code", component: lazyRouteComponent(() => import("./public/QuickPayPage"), "QuickPayPage") });
 const legacyClaim = createRoute({ getParentRoute: () => root, path: "/claim/conference/$token", component: ClaimLink });
 const space = createRoute({
   getParentRoute: () => root,
@@ -264,7 +353,7 @@ const page = createRoute({ getParentRoute: () => space, path: "$page" });
 const item = createRoute({ getParentRoute: () => page, path: "$item" });
 
 export const router = createRouter({
-  routeTree: root.addChildren([index, preview, signIn, reviewSignIn, organizeSignIn, join, sso, conf, confSubmit, confRegister, confApply, legacyApply, passport, passportRegister, access, legacyAccess, legacyRecord, credential, legacyCredential, legacyCertificate, claim, legacyClaim, sharedCv, showcase, team, meet, space.addChildren([page.addChildren([item])])]),
+  routeTree: root.addChildren([index, preview, signIn, reviewSignIn, organizeSignIn, join, inviteLink, sso, conf, confSubmit, confRegister, confApply, legacyApply, passport, passportRegister, access, legacyAccess, legacyRecord, credential, legacyCredential, legacyCertificate, claim, legacyClaim, quickPay, sharedCv, showcase, team, meet, space.addChildren([page.addChildren([item])])]),
   defaultPreload: "intent",
 });
 

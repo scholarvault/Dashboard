@@ -114,6 +114,30 @@ export const SCENARIOS: Record<Role, Scenario[]> = {
   ],
 };
 
+/**
+ * A returning researcher on real data (Demo data off): what they have leads, then what they can do next. No banner and
+ * no agent, because both would be invented; widgets without data say how they fill.
+ */
+export const RESEARCHER_RETURNING: Scenario = {
+  id: "returning",
+  label: "Returning",
+  // The same widgets, in the same order, as the designed board (SCENARIOS.researcher "active"), on real records (1:1 rule, 13 Dec 2026).
+  order: ["ai", "next", "ready", "agenda", "numbers", "pipeline", "cites", "agents", "showcase", "impact", "journals", "feed", "integrity-check", "studio", "read", "drafts", "pbas", "citers", "connectors", "pulse", "activity"],
+  why: "Arranged from your account",
+  whyLong: "What needs you leads: next actions, readiness and what is coming up. Then your papers, checks and impact. Widgets without a record yet say how they fill.",
+  agent: null,
+};
+
+/** A reviewer with assignments on real data (Demo data off): the designed "Reviewing" board, without the sample's why line. */
+export const REVIEWER_REVIEWING: Scenario = {
+  id: "reviewing",
+  label: "Reviewing",
+  order: ["stats", "assigned", "coi", "integrity", "rubric", "due", "anchors"],
+  why: "Arranged by due date",
+  whyLong: "Your assignments lead, soonest due first. The rubric and conflict declaration sit beside the list.",
+  agent: null,
+};
+
 /** Overview, every conference: the organizer's first page when they run more than one. */
 export const ORGANIZER_OVERVIEW: Scenario = {
   id: "overview",

@@ -9,7 +9,10 @@
  * tagged by where they came from. A sheet of papers from another system can
  * be brought in with the CSV import.
  *
- * Sample only: no email is sent and nothing is saved.
+ * Sample with Demo data on (no email is sent and nothing is saved). With it
+ * off, the Abstracts board passes `real`: the conference's own submissions,
+ * and each result PATCHes production's submissions route when the undo
+ * window closes (the author is emailed by that route).
  */
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -30,6 +33,8 @@ type Verdict = "passed" | "revision_required" | "failed";
 type Delivery = "queued" | "sent" | "delivered" | "bounced";
 type Source = "page" | "embed" | "account" | "import";
 type Item = {
+  /** conference_submissions.id, on real records. */
+  subId?: string;
   reference: string;
   title: string;
   author: string;
@@ -48,6 +53,16 @@ type Item = {
   delivery?: Delivery;
   /** Came back from the author with a new file, after changes were asked. */
   revised?: { files: PaperFile[]; notes: ChangeNote[]; afterReview: boolean };
+};
+
+export type ScreenItem = Item;
+/** The queue on real records: what waits, what was screened, and production's screening action. */
+export type ScreeningFeed = {
+  waiting: Item[];
+  done: Item[];
+  loading?: boolean;
+  decide: (item: Item, verdict: Verdict, reason: string) => Promise<void>;
+  openFile: (item: Item) => void;
 };
 
 const H = 3600_000;
@@ -104,8 +119,9 @@ function revisedItem(p: Paper, files: PaperFile[], notes: ChangeNote[]): Item {
   };
 }
 
-export function ScreeningQueue() {
-  const [demo] = useDemo();
+export function ScreeningQueue({ real }: { real?: ScreeningFeed } = {}) {
+  const [sampleDemo] = useDemo();
+  const demo = sampleDemo && !real;
   const flow = useFlow();
   // Where the sample round trip left each paper: asked, passed or declined papers have left the queue; revised ones are back.
   const [waiting, setWaiting] = useState<Item[]>(() => (demo ? SAMPLE.filter((x) => !["changes", "passed", "declined", "revised"].includes(flow.papers[x.reference]?.status ?? "")) : []));
@@ -133,6 +149,12 @@ export function ScreeningQueue() {
       setDone((d) => d.filter((x) => x.reference !== ref));
     }
   }, [flow.papers, demo]);
+  // Real records arrive after the first render, and again after each change.
+  useEffect(() => {
+    if (!real) return;
+    setWaiting(real.waiting);
+    setDone(real.done);
+  }, [real?.waiting, real?.done]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pending, setPending] = useState<{ item: Item; until: number } | null>(null);
   const rows = useRef(new Map<string, HTMLElement>());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -140,6 +162,17 @@ export function ScreeningQueue() {
   /** After the undo window: the email goes, and its delivery is followed. */
   const commit = (item: Item) => {
     setPending(null);
+    if (real) {
+      setDone((d) => [{ ...item, delivery: "queued" }, ...d]);
+      real.decide(item, item.verdict!, item.reason ?? "").then(
+        () => setDone((d) => d.map((x) => (x.reference === item.reference ? { ...x, delivery: "sent" } : x))),
+        (e: unknown) => {
+          setDone((d) => d.filter((x) => x.reference !== item.reference));
+          setWaiting((w) => [{ ...item, verdict: undefined, reason: undefined, note: `Not saved: ${e instanceof Error ? e.message : "the server didn't answer"}` }, ...w]);
+        },
+      );
+      return;
+    }
     // Papers that have a page tell their author, through the sample's inbox.
     if (findPaper(item.reference, true)) {
       if (item.verdict === "revision_required") {
@@ -182,12 +215,14 @@ export function ScreeningQueue() {
   useEffect(() => () => clearTimeout(timer.current), []);
 
   return (
-    <OutlineFrame title="Screening" items={SECTIONS.map((s) => ({ ...s, level: 2 }))}>
+    <OutlineFrame title="Screening" items={(real ? SECTIONS.slice(0, 2) : SECTIONS).map((s) => ({ ...s, level: 2 }))}>
       <div className="flex flex-col gap-10">
         <section id="sq-waiting" className="scroll-mt-4">
           <SectionHead icon={<ScrollText />} title={`Waiting · ${waiting.length}`} line="A first look before reviewers: is it complete, in scope, and from a real person? Each result emails the author a link to their paper's page." />
-          {!demo ? (
-            <Empty line="Demo data is off. New papers appear here as they arrive." />
+          {!demo && !real ? (
+            <Empty line="New papers appear here as they arrive." />
+          ) : real?.loading ? (
+            <div className="h-40 animate-pulse rounded-2xl border border-line bg-surface" aria-busy="true" />
           ) : waiting.length === 0 ? (
             <Empty line="Nothing waiting. New papers from your page, embedded forms and signed-in authors land here." />
           ) : (
@@ -200,7 +235,7 @@ export function ScreeningQueue() {
                     else rows.current.delete(it.reference);
                   }}
                 >
-                  <Row item={it} onDecide={decide} />
+                  <Row item={it} onDecide={decide} onFile={real ? () => real.openFile(it) : undefined} live={!!real} />
                 </li>
               ))}
             </ul>
@@ -220,10 +255,12 @@ export function ScreeningQueue() {
           )}
         </section>
 
-        <section id="sq-import" className="scroll-mt-4">
-          <SectionHead icon={<FileUp />} title="Bring papers in" line="Collected papers on a Google Form or a sheet? Import them; each gets a reference and waits here like any other." />
-          <ImportPapers onImported={(items) => setWaiting((w) => [...items, ...w])} />
-        </section>
+        {!real && (
+          <section id="sq-import" className="scroll-mt-4">
+            <SectionHead icon={<FileUp />} title="Bring papers in" line="Collected papers on a Google Form or a sheet? Import them; each gets a reference and waits here like any other." />
+            <ImportPapers onImported={(items) => setWaiting((w) => [...items, ...w])} />
+          </section>
+        )}
       </div>
 
       {pending && <UndoBar item={pending.item} until={pending.until} onUndo={undo} />}
@@ -235,7 +272,7 @@ function Empty({ line }: { line: string }) {
   return <p className="rounded-xl border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">{line}</p>;
 }
 
-function Row({ item, onDecide }: { item: Item; onDecide: (item: Item, verdict: Verdict, reason: string) => void }) {
+function Row({ item, onDecide, onFile, live }: { item: Item; onDecide: (item: Item, verdict: Verdict, reason: string) => void; onFile?: () => void; live?: boolean }) {
   const [open, setOpen] = useState<Verdict | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
@@ -262,9 +299,15 @@ function Row({ item, onDecide }: { item: Item; onDecide: (item: Item, verdict: V
       ) : (
         <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
           <Check ok={item.emailConfirmed} yes="Email confirmed" no="Email not confirmed" />
-          <span className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-ink-2">
-            <FileText className="size-3 text-ink-3" /> {item.file} · {item.size}
-          </span>
+          {onFile && item.file !== "No file yet" ? (
+            <button type="button" onClick={onFile} className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-ink-2 hover:bg-sunken">
+              <FileText className="size-3 text-ink-3" /> {item.file} · {item.size} <ExternalLink className="size-3 text-ink-3" />
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-ink-2">
+              <FileText className="size-3 text-ink-3" /> {item.file} · {item.size}
+            </span>
+          )}
         </div>
       )}
       {item.note && <p className="mt-2 rounded-lg bg-warn-wash/50 px-3 py-1.5 text-[11px] text-ink-2">{item.note}</p>}
@@ -279,7 +322,7 @@ function Row({ item, onDecide }: { item: Item; onDecide: (item: Item, verdict: V
               <Textarea id={`why-${item.reference}`} rows={open === "revision_required" ? 3 : 2} value={reason} onChange={(x) => (setReason(x.target.value), setError(""))} placeholder={open === "failed" ? "e.g. Outside the conference's scope." : "e.g. Shorten the abstract to 300 words.\nRemove author names from the PDF."} />
             </>
           )}
-          <EmailPreview item={item} verdict={open} reason={reason} />
+          <EmailPreview item={item} verdict={open} reason={reason} live={live} />
           {error && <p className="text-[11px] text-bad">{error}</p>}
           <div className="flex flex-wrap gap-2">
             <Button
@@ -374,12 +417,14 @@ function Check({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
 }
 
 /** The email as the author will get it. Production's template, rewritten plainly. */
-function EmailPreview({ item, verdict, reason }: { item: Item; verdict: Verdict; reason: string }) {
+function EmailPreview({ item, verdict, reason, live }: { item: Item; verdict: Verdict; reason: string; live?: boolean }) {
   const first = item.author.split(" ")[0];
   const link = paperUrl(item.reference);
   const body =
     verdict === "passed"
-      ? `Your paper passed the first check and is now with reviewers. You'll hear the decision by 15 January.`
+      ? live
+        ? "Your paper passed the first check and is now with reviewers. You'll hear the decision after review."
+        : `Your paper passed the first check and is now with reviewers. You'll hear the decision by 15 January.`
       : verdict === "revision_required"
         ? (() => {
             const asks = reason.split(/\n+/).map((l) => l.trim()).filter(Boolean);
@@ -399,7 +444,7 @@ function EmailPreview({ item, verdict, reason }: { item: Item; verdict: Verdict;
         {body}
       </p>
       <p className="num mt-2 text-brand-ink">{link}</p>
-      <p className="mt-2 text-[10px] text-ink-3">Not sent from this preview.</p>
+      <p className="mt-2 text-[10px] text-ink-3">{live ? "Goes when the five-second undo closes." : "Not sent from this preview."}</p>
     </div>
   );
 }

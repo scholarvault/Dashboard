@@ -27,6 +27,9 @@ import { cn } from "@/lib/utils";
 import type { Role } from "./catalog";
 import type { Auth, Connector } from "./connectors";
 import { SOURCES, SourceTile, type SourceId } from "./sources";
+import { setConnectorOverride, refreshLiveConnections, useLiveConnections } from "./connector-state";
+import { useDemo } from "@/app/demo";
+import { WhatsAppConnectorPanel } from "./whatsapp-connector-panel";
 
 const isOn = (c: Connector) => ["connected", "worker", "syncing", "failed", "rekey"].includes(c.status);
 
@@ -85,6 +88,24 @@ const SLOTS: Partial<Record<SourceId, Slot[]>> = {
     { key: "key", label: "API key", secret: true, match: /key|api/i },
     { key: "model", label: "Model", optional: true, match: /model/i },
   ],
+  brevo: [{ key: "key", label: "API key (xkeysib-…)", secret: true, match: /key|token/i }],
+  sendpulse: [
+    { key: "clientId", label: "Client ID", match: /client|user|id/i },
+    { key: "secret", label: "Client secret", secret: true, match: /secret|key/i },
+  ],
+  telegram: [
+    { key: "token", label: "Bot token", secret: true, match: /token|key/i },
+    { key: "chatId", label: "Committee chat ID", optional: true, match: /chat/i },
+  ],
+  posthog: [
+    { key: "key", label: "Project API key (phc_…)", secret: true, match: /key|token/i },
+    { key: "host", label: "Host", optional: true, match: /host|url/i },
+  ],
+  cfAnalytics: [{ key: "token", label: "Web Analytics site token", secret: true, match: /token|key/i }],
+  healthchecks: [{ key: "url", label: "Site or endpoint to watch", optional: true, match: /url|site|host|endpoint/i }],
+  zenodo: [{ key: "key", label: "Personal access token", secret: true, optional: true, match: /token|key/i }],
+  ror: [{ key: "query", label: "Institution to look up", optional: true, match: /query|name|org|institution/i }],
+  ics: [{ key: "slug", label: "Conference slug", optional: true, match: /slug|id|conference/i }],
 };
 
 /** Fake values only, so the preview can show the sorting without a real secret. */
@@ -123,6 +144,13 @@ function sniff(text: string, slots: Slot[]): Sniffed {
   for (const raw of rest.split(/\n+/)) {
     const line = raw.trim();
     if (!line) continue;
+    // BotFather tokens and similar "id:secret" strings are one value, not key = value.
+    if (/^\d{5,}:[A-Za-z0-9_-]{10,}$/.test(line)) {
+      const s = free((x) => !!x.secret);
+      if (s) out.values[s.key] = line;
+      else out.unknown.push(line.slice(0, 12));
+      continue;
+    }
     const kv = line.match(/^([\w .-]+?)\s*[=:]\s*(.+)$/);
     if (kv && !/^sc-domain$/i.test(kv[1]) && !/^https?$/i.test(kv[1])) {
       const s = free((x) => x.match.test(kv[1]));
@@ -163,6 +191,11 @@ const FIRST_READ: Partial<Record<SourceId, [string, string][]>> = {
 
 type Phase = "idle" | "auth" | "trace" | "ok" | "bad";
 
+/** Connectors the Worker can really check from here (POST /api/organizer/connectors/test). */
+const SERVER_TEST = new Set<SourceId>(["ror", "zenodo", "brevo", "sendpulse", "telegram", "healthchecks", "ics", "posthog", "cfAnalytics"]);
+
+type LiveRead = { ok: boolean; firstRead: [string, string][]; summary: string };
+
 export function ConnectDialog({ c, role, trigger }: { c: Connector; role: Role; trigger: ReactNode }) {
   const s = SOURCES[c.id];
   const ways = [c.auth, ...(c.also ?? [])];
@@ -171,6 +204,10 @@ export function ConnectDialog({ c, role, trigger }: { c: Connector; role: Role; 
   const [attempt, setAttempt] = useState(0);
   const [paste, setPaste] = useState("");
   const [manual, setManual] = useState<Record<string, string>>({});
+  const [live, setLive] = useState<LiveRead | null>(null);
+  const [livePending, setLivePending] = useState(false);
+  /** What the last real probe said, so a failed check names its own reason. */
+  const liveRow = useLiveConnections()[c.id];
   const slots = SLOTS[c.id] ?? [{ key: "key", label: "API key", secret: true, match: /key|token/i }];
   const sn = useMemo(() => sniff(paste, slots), [paste, slots]);
   const values = { ...sn.values, ...manual };
@@ -178,16 +215,54 @@ export function ConnectDialog({ c, role, trigger }: { c: Connector; role: Role; 
   const complete = needed.every((x) => values[x.key]);
   const keyed = way === "API key" || way === "Institution key";
   const willFail = c.status === "failed" && attempt === 0;
+  /** WhatsApp is a live adapter: real handshake, QR pairing, number check, webhook URL. */
+  const isWhatsApp = c.id === "whatsapp";
+
+  async function runServerTest() {
+    setLivePending(true);
+    setLive(null);
+    try {
+      const res = await fetch("/api/organizer/connectors/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: c.id, values }),
+      });
+      const data = (await res.json()) as { ok?: boolean; summary?: string; firstRead?: [string, string][] };
+      setLive({ ok: Boolean(data.ok), summary: data.summary ?? "", firstRead: data.firstRead ?? [] });
+      if (data.ok) {
+        setConnectorOverride(c.id, {
+          status: "connected",
+          lastCheckedAt: new Date().toISOString(),
+          summary: data.summary ?? "",
+        });
+        // Persist it: the badge reads the database, not this browser.
+        void fetch(`/api/connectors/${c.id}/connect`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ config: { label: SOURCES[c.id].name } }),
+        })
+          .then(() => refreshLiveConnections())
+          .catch(() => {});
+      }
+    } catch {
+      setLive({ ok: false, summary: "Could not reach the Worker check endpoint.", firstRead: [] });
+    } finally {
+      setLivePending(false);
+    }
+  }
 
   function run() {
     setPhase(way === "Sign in" ? "auth" : "trace");
     if (way === "Sign in") setTimeout(() => setPhase("trace"), 1300);
+    if (SERVER_TEST.has(c.id)) void runServerTest();
   }
   function reset() {
     setPhase("idle");
     setAttempt(0);
     setPaste("");
     setManual({});
+    setLive(null);
+    setLivePending(false);
   }
 
   return (
@@ -209,12 +284,14 @@ export function ConnectDialog({ c, role, trigger }: { c: Connector; role: Role; 
             </div>
             {c.status === "worker" && phase === "idle" && <Note tone="ok">Working now on the key set as a Worker secret. Add your own below to use it instead.</Note>}
             {c.status === "rekey" && phase === "idle" && <Note tone="warn">The saved key stopped working. Paste a new one; nothing else changes.</Note>}
-            {c.status === "failed" && phase === "idle" && <Note tone="warn">The last check stopped at "Read one record" (sample). Paste the key again and we'll show you where it breaks.</Note>}
+            {c.status === "failed" && phase === "idle" && <Note tone="warn">The last check failed{liveRow?.last_check_note ? `: ${liveRow.last_check_note}` : ""}. Paste the key again and we'll show you where it breaks.</Note>}
           </div>
 
           <div className="flex flex-col gap-5 px-6 pb-6">
             {c.status === "soon" ? (
               <Soon name={s.name} />
+            ) : isWhatsApp && phase === "idle" ? (
+              <WhatsAppConnectorPanel />
             ) : phase === "idle" ? (
               <>
                 {ways.length > 1 && <Ways ways={ways} way={way} onChange={setWay} name={s.name} />}
@@ -237,10 +314,13 @@ export function ConnectDialog({ c, role, trigger }: { c: Connector; role: Role; 
                 phase={phase}
                 fail={willFail}
                 sa={sn.sa?.email}
+                live={live}
+                livePending={livePending}
                 onEnd={(ok) => setPhase(ok ? "ok" : "bad")}
                 onRetry={() => {
                   setAttempt((a) => a + 1);
                   setPhase("trace");
+                  if (SERVER_TEST.has(c.id)) void runServerTest();
                 }}
                 key={attempt}
               />
@@ -265,7 +345,11 @@ export function ConnectDialog({ c, role, trigger }: { c: Connector; role: Role; 
                 <RotateCcw /> Start over
               </Button>
             )}
-            <Primary c={c} way={way} phase={phase} complete={complete} onRun={run} />
+            {isWhatsApp && phase === "idle" ? (
+              <SheetClose render={<Button />}>Done</SheetClose>
+            ) : (
+              <Primary c={c} way={way} phase={phase} complete={complete} onRun={run} />
+            )}
           </div>
         </div>
       </SheetPopup>
@@ -367,7 +451,9 @@ function Consent({ c }: { c: Connector }) {
 function Paste({ id, paste, setPaste, slots, values, sn, setManual }: { id: SourceId; paste: string; setPaste: (v: string) => void; slots: Slot[]; values: Record<string, string>; sn: Sniffed; setManual: (k: string, v: string) => void }) {
   const [focus, setFocus] = useState(false);
   const [copied, setCopied] = useState(false);
-  const sample = SAMPLE[id];
+  const [demo] = useDemo();
+  // The fake-values paste is a demo aid: with Demo data off only real keys go in.
+  const sample = demo ? SAMPLE[id] : undefined;
   return (
     <>
       <div className={cn("relative rounded-2xl border-2 border-dashed transition", focus ? "border-ink/40 bg-surface" : paste ? "border-line bg-surface" : "border-line-strong bg-paper")}>
@@ -493,7 +579,8 @@ const TRACE = (c: Connector, way: Auth) => [
   `Map it to ${c.feeds?.length ?? 1} widget${(c.feeds?.length ?? 1) === 1 ? "" : "s"}`,
 ];
 
-function Trace({ c, way, phase, fail, sa, onEnd, onRetry }: { c: Connector; way: Auth; phase: Phase; fail: boolean; sa?: string; onEnd: (ok: boolean) => void; onRetry: () => void }) {
+function Trace({ c, way, phase, fail, sa, live, livePending, onEnd, onRetry }: { c: Connector; way: Auth; phase: Phase; fail: boolean; sa?: string; live?: LiveRead | null; livePending?: boolean; onEnd: (ok: boolean) => void; onRetry: () => void }) {
+  const [demo] = useDemo();
   const steps = TRACE(c, way);
   const stopAt = fail ? 2 : steps.length;
   const [at, setAt] = useState(0);
@@ -501,12 +588,14 @@ function Trace({ c, way, phase, fail, sa, onEnd, onRetry }: { c: Connector; way:
   useEffect(() => {
     if (phase !== "trace") return;
     if (at >= stopAt) {
-      onEnd(!fail);
+      // A real check decides the outcome; wait for it rather than guessing.
+      if (livePending) return;
+      onEnd(live ? live.ok : !fail);
       return;
     }
     const id = setTimeout(() => setAt(at + 1), 620);
     return () => clearTimeout(id);
-  }, [at, phase, stopAt, fail, onEnd]);
+  }, [at, phase, stopAt, fail, live, livePending, onEnd]);
 
   if (phase === "auth")
     return (
@@ -517,22 +606,25 @@ function Trace({ c, way, phase, fail, sa, onEnd, onRetry }: { c: Connector; way:
       </div>
     );
 
-  const read = FIRST_READ[c.id] ?? [["Record", "read"]];
+  // A real first read when the Worker returned one; the sample read only with Demo data on, never invented numbers.
+  const read: [string, string][] = live?.firstRead?.length ? live.firstRead : demo ? (FIRST_READ[c.id] ?? [["Record", "read"]]) : [];
   return (
     <div className="flex flex-col gap-4">
       <ol className="relative flex flex-col">
         {steps.map((st, i) => {
-          const done = i < at;
-          const bad = phase === "bad" && i === stopAt;
-          const live = phase === "trace" && i === at;
+          const failedAt = live && !live.ok ? Math.min(2, steps.length - 1) : stopAt;
+          const shown = phase === "bad" ? failedAt : at;
+          const done = i < shown;
+          const bad = phase === "bad" && i === failedAt;
+          const running = phase === "trace" && i === at;
           return (
             <li key={st} className="relative flex gap-3 pb-4 last:pb-0">
               {i < steps.length - 1 && <span className={cn("absolute left-[11px] top-6 h-[calc(100%-16px)] w-px", done ? "bg-ok" : "bg-line-strong")} />}
-              <span className={cn("relative z-10 grid size-6 shrink-0 place-items-center rounded-full border transition", done ? "border-ok bg-ok text-white" : bad ? "border-bad bg-bad text-white" : live ? "border-ink bg-surface" : "border-line-strong bg-surface")}>
-                {done ? <Check className="size-3.5" /> : bad ? <TriangleAlert className="size-3" /> : live ? <Loader2 className="size-3 animate-spin" /> : null}
+              <span className={cn("relative z-10 grid size-6 shrink-0 place-items-center rounded-full border transition", done ? "border-ok bg-ok text-white" : bad ? "border-bad bg-bad text-white" : running ? "border-ink bg-surface" : "border-line-strong bg-surface")}>
+                {done ? <Check className="size-3.5" /> : bad ? <TriangleAlert className="size-3" /> : running ? <Loader2 className="size-3 animate-spin" /> : null}
               </span>
               <div className="min-w-0 flex-1 pt-0.5">
-                <p className={cn("text-[13px]", done || live || bad ? "font-medium text-ink" : "text-ink-3")}>{st}</p>
+                <p className={cn("text-[13px]", done || running || bad ? "font-medium text-ink" : "text-ink-3")}>{st}</p>
                 {bad && (
                   <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="mt-2 rounded-xl border border-bad/25 bg-bad-wash/50 p-3">
                     <p className="text-[13px] text-ink">
@@ -540,6 +632,8 @@ function Trace({ c, way, phase, fail, sa, onEnd, onRetry }: { c: Connector; way:
                         <>
                           GA4 answered <span className="font-mono text-xs">403</span>: the service account can't read this property yet.
                         </>
+                      ) : live?.summary ? (
+                        <>{live.summary}</>
                       ) : (
                         <>{SOURCES[c.id].name} accepted the key but returned nothing. The key may not have read access.</>
                       )}
@@ -563,19 +657,22 @@ function Trace({ c, way, phase, fail, sa, onEnd, onRetry }: { c: Connector; way:
       <AnimatePresence>
         {phase === "ok" && (
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col gap-4">
+            {read.length > 0 && (
             <div className="rounded-2xl border border-line bg-paper p-3.5">
               <p className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-ink-3">
-                First read <span className="rounded-full bg-sunken px-1.5 py-px text-[9px]">Sample</span>
+                First read <span className={cn("rounded-full px-1.5 py-px text-[9px]", live ? "bg-ok-wash text-ok" : "bg-sunken text-ink-3")}>{live ? "Live" : "Sample"}</span>
               </p>
               <dl className="mt-2 flex flex-col gap-1.5">
                 {read.map(([k, v]) => (
                   <div key={k} className="flex items-baseline justify-between gap-3 text-[13px]">
                     <dt className="text-ink-2">{k}</dt>
-                    <dd className="num font-medium text-ink">{v}</dd>
+                    <dd className="num min-w-0 truncate text-right font-medium text-ink">{v}</dd>
                   </div>
                 ))}
               </dl>
+              {live?.summary && <p className="mt-2 border-t border-line pt-2 text-[11px] leading-relaxed text-ink-3">{live.summary}</p>}
             </div>
+            )}
             {c.feeds && (
               <div>
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-3">Show it on</p>

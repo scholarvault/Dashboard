@@ -4,18 +4,113 @@
  * stack, which fans out on hover like bencho's), with the "chime" cue if
  * sounds are on. Authors see the author side, organizers the organizer side.
  */
-import { useEffect, useMemo } from "react";
+import { onArrival } from "@/app/install/permissions";
+import { useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { NotificationInbox, type InboxItem } from "@/components/hairline/notification-inbox";
 import { toast, Toaster } from "@/components/hairline/toast-stack";
 import { archive, markShown, setRead, useFlow, type Side } from "./store";
 import { cue } from "./sound";
 import { useDemo } from "@/app/demo";
+import { useNotificationFeed, usePost } from "@/app/api";
+import { burst } from "@/components/fx/festive";
+import { useQueryClient } from "@tanstack/react-query";
 
 /** Fresh enough to toast: older notices only wait in the inbox. */
 const FRESH_MS = 2 * 60_000;
 
-export function FlowBell({ side, className }: { side: Side; className?: string }) {
+/** Production's links point at its own dashboard; these are the same places here. */
+export function dashboardHref(url: string | null): string | undefined {
+  if (!url) return undefined;
+  if (url.startsWith("/dashboard/reviewer")) return "/review/assignments";
+  if (url.startsWith("/dashboard/conferences/") || url.startsWith("/conference/")) return "/research/papers";
+  if (url.startsWith("/dashboard/credentials") || url.includes("/certificates")) return "/research/certificates";
+  if (url.startsWith("/dashboard")) return "/research/home";
+  return url;
+}
+
+/** Good news worth a small celebration. */
+const GOOD = /submission_accepted|registration_confirmed|payment_confirmed|credential_issued|credential_reissued|referral_reward|revision_received/;
+
+/** Organizer notices go to the organizer's bell; everything else to the author's. */
+const ORGANIZER_TYPES = /^organizer_|review_submitted|role_application|inbound_lead/;
+/** Reviewer notices go to the reviewer's bell. */
+const REVIEWER_TYPES = /^review_(assigned|revision_ready)|^reviewer_/;
+type BellKind = "organizer" | "author" | "reviewer";
+export const noticeAudience = (t: string): BellKind => (ORGANIZER_TYPES.test(t) ? "organizer" : REVIEWER_TYPES.test(t) ? "reviewer" : "author");
+
+export function FlowBell({ side, className, reviewer = false }: { side: Side; className?: string; reviewer?: boolean }) {
+  const [demo] = useDemo();
+  if (!demo) return <RealBell kind={reviewer ? "reviewer" : side === "organizer" ? "organizer" : "author"} className={className} />;
+  return <SampleBell side={side} className={className} />;
+}
+
+/** The bell on real data: conference_notifications for this account, marked read on the server. */
+function RealBell({ kind, className }: { kind: BellKind; className?: string }) {
+  const feed = useNotificationFeed();
+  const post = usePost();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const items: InboxItem[] = useMemo(
+    () =>
+      feed.items
+        .filter((n) => noticeAudience(n.notification_type) === kind)
+        .map((n) => ({ id: n.id, title: n.title, body: n.body ?? "", at: n.created_at, read: Boolean(n.read_at), href: dashboardHref(n.action_url), actor: n.edition ? { name: n.edition.short_name ?? n.edition.name } : undefined })),
+    [feed.items, kind],
+  );
+  // Good news gets a moment: confetti (balloons for a certificate) and a toast, once per notice, this device.
+  useEffect(() => {
+    let seen: string[] = [];
+    try {
+      seen = JSON.parse(localStorage.getItem("sv:celebrated:v1") ?? "[]");
+    } catch {
+      /* private mode */
+    }
+    const fresh = feed.items.find((n) => !n.read_at && GOOD.test(n.notification_type) && !seen.includes(n.id) && Date.now() - Date.parse(n.created_at) < 3 * 86_400_000);
+    if (!fresh) return;
+    try {
+      localStorage.setItem("sv:celebrated:v1", JSON.stringify([...seen, fresh.id].slice(-200)));
+    } catch {
+      /* private mode */
+    }
+    burst(/credential/.test(fresh.notification_type) ? "balloons" : "confetti");
+    toast.success(fresh.title, { description: fresh.body ?? undefined });
+  }, [feed.items]);
+  // Arrivals (16 Dec 2026): the first load only sets the baseline; anything newer after that gets a sound, a haptic
+  // and (in the background) a system notification. The unread count always goes on the app icon's badge.
+  const baseline = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (feed.isLoading) return;
+    const mine = feed.items.filter((n) => noticeAudience(n.notification_type) === kind);
+    const unread = mine.filter((n) => !n.read_at);
+    const newest = [...mine].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    if (baseline.current === undefined) {
+      baseline.current = newest?.created_at ?? null;
+      onArrival(unread.length);
+      return;
+    }
+    const since = baseline.current;
+    const fresh = unread.filter((n) => !since || n.created_at > since).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    if (newest) baseline.current = newest.created_at;
+    onArrival(unread.length, fresh ? { title: fresh.title, body: fresh.body ?? undefined, url: dashboardHref(fresh.action_url) ?? undefined } : undefined);
+  }, [feed.items, feed.isLoading, kind]);
+  const markRead = async (ids: string[]) => {
+    await post("/me/notifications/read", { ids }).catch(() => undefined);
+    await qc.invalidateQueries({ queryKey: ["me-notifications"] });
+  };
+  return (
+    <NotificationInbox
+      className={className}
+      value={items}
+      onRead={(ids, read) => (read ? void markRead(ids) : undefined)}
+      onArchive={(ids) => void markRead(ids)}
+      onOpen={(item) => item.href && navigate({ to: item.href })}
+      label={kind === "organizer" ? "Organizer inbox" : kind === "reviewer" ? "Reviewer inbox" : "Your inbox"}
+    />
+  );
+}
+
+function SampleBell({ side, className }: { side: Side; className?: string }) {
   const flow = useFlow();
   const [demo] = useDemo();
   const navigate = useNavigate();

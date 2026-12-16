@@ -45,6 +45,9 @@ export type Person = {
   photo?: string;
   orcid?: string;
   status: Status;
+  /** Real records: "site" rows are production's site lists (conf_speakers, conf_committee); "role" rows are conference roles. */
+  source?: "site" | "role";
+  roleCode?: string;
 };
 
 export const STATUS: Record<Status, { label: string; site: string; tone: string; description: string }> = {
@@ -69,25 +72,52 @@ export const normalizeOrcid = (raw: string) => raw.trim().replace(/^https?:\/\/(
 
 const blank = (kind: Kind): Person => ({ id: "", kind, name: "", designation: "", institution: "", status: "invited", talkType: kind === "speaker" ? TALK_TYPES[0] : undefined });
 
-export function PersonDialog({ open, onOpenChange, kind, editing, onSave }: { open: boolean; onOpenChange: (o: boolean) => void; kind: Kind; editing: Person | null; onSave: (p: Person) => void }) {
+export function PersonDialog({ open, onOpenChange, kind, editing, onSave, real }: { open: boolean; onOpenChange: (o: boolean) => void; kind: Kind; editing: Person | null; onSave: (p: Person) => void | Promise<void>; real?: boolean }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-3xl" bottomStickOnMobile>
-        {open && <Body key={editing?.id ?? `new-${kind}`} kind={kind} editing={editing} onDone={(p) => (onSave(p), onOpenChange(false))} />}
+        {open && <Body key={editing?.id ?? `new-${kind}`} kind={kind} editing={editing} real={real} onDone={async (p) => (await onSave(p), onOpenChange(false))} />}
       </DialogPopup>
     </Dialog>
   );
 }
 
-function Body({ kind, editing, onDone }: { kind: Kind; editing: Person | null; onDone: (p: Person) => void }) {
+/** The public ORCID record (pub.orcid.org, no sign-in): name, biography, current employer and role. */
+async function readOrcid(id: string): Promise<Partial<Person>> {
+  const get = async (path: string) => {
+    const r = await fetch(`https://pub.orcid.org/v3.0/${id}/${path}`, { headers: { Accept: "application/json" } });
+    if (!r.ok) throw new Error(r.status === 404 ? "No public ORCID record with that iD." : "ORCID didn't answer. Try again.");
+    return r.json();
+  };
+  const [person, jobs] = await Promise.all([get("person"), get("employments").catch(() => null)]);
+  const given = person?.name?.["given-names"]?.value ?? "";
+  const family = person?.name?.["family-name"]?.value ?? "";
+  const job = jobs?.["affiliation-group"]?.[0]?.summaries?.[0]?.["employment-summary"];
+  return { name: `${given} ${family}`.trim() || undefined, bio: person?.biography?.content || undefined, institution: job?.organization?.name || undefined, designation: job?.["role-title"] || undefined };
+}
+
+function Body({ kind, editing, onDone, real }: { kind: Kind; editing: Person | null; onDone: (p: Person) => void | Promise<void>; real?: boolean }) {
   const [p, setP] = useState<Person>(editing ?? blank(kind));
   const set = (patch: Partial<Person>) => setP((x) => ({ ...x, ...patch }));
   const [orcidState, setOrcidState] = useState<"idle" | "fetching" | "filled">("idle");
   const what = kind === "speaker" ? "speaker" : "committee member";
   const orcidBad = !!p.orcid && !orcidValid(p.orcid);
 
+  const [orcidNote, setOrcidNote] = useState("");
   const fillFromOrcid = async () => {
     setOrcidState("fetching");
+    if (real) {
+      try {
+        const got = await readOrcid(normalizeOrcid(p.orcid ?? ""));
+        set({ orcid: normalizeOrcid(p.orcid ?? ""), name: p.name || got.name || "", designation: p.designation || got.designation || "", institution: p.institution || got.institution || "", bio: p.bio || got.bio });
+        setOrcidNote(got.bio || got.institution ? "Filled from their public ORCID record. Check it before saving." : "Their ORCID record is public but has little in it; fill the rest by hand.");
+        setOrcidState("filled");
+      } catch (e) {
+        setOrcidNote(e instanceof Error ? e.message : "ORCID didn't answer.");
+        setOrcidState("idle");
+      }
+      return;
+    }
     await wait(900);
     set({
       orcid: normalizeOrcid(p.orcid ?? ""),
@@ -103,15 +133,15 @@ function Body({ kind, editing, onDone }: { kind: Kind; editing: Person | null; o
     <>
       <DialogHeader>
         <DialogTitle>{editing ? `Edit ${editing.name}` : `Add a ${what}`}</DialogTitle>
-        <DialogDescription>Shown on the conference site by the status you pick. Sample: nothing is published.</DialogDescription>
+        <DialogDescription>Shown on the conference site by the status you pick.{real ? " Saving updates the lists your site reads." : " Sample: nothing is published."}</DialogDescription>
       </DialogHeader>
       <DialogPanel className="grid gap-5 md:grid-cols-[minmax(0,1fr)_220px]">
         <StepsForm
           className="min-w-0"
           submitLabels={{ idle: editing ? "Save changes" : `Add ${what}`, pending: "Saving", success: "Saved" }}
           onSubmit={async () => {
-            await wait(600);
-            onDone({ ...p, id: p.id || `${kind}-${Date.now()}`, name: p.name.trim() });
+            if (!real) await wait(600);
+            await onDone({ ...p, id: p.id || (real ? "" : `${kind}-${Date.now()}`), name: p.name.trim() });
           }}
           steps={[
             {
@@ -145,7 +175,7 @@ function Body({ kind, editing, onDone }: { kind: Kind; editing: Person | null; o
                         <Sparkles /> {orcidState === "fetching" ? "Reading" : orcidState === "filled" ? "Filled" : "Fill from ORCID"}
                       </Button>
                     </div>
-                    <p className="mt-1.5 text-[11px] text-ink-3">{orcidState === "filled" ? "Name, role, institution and biography filled. Sample details." : "Fills name, institution and biography from their public record."}</p>
+                    <p className="mt-1.5 text-[11px] text-ink-3">{orcidNote || (orcidState === "filled" ? "Name, role, institution and biography filled. Sample details." : "Fills name, institution and biography from their public record.")}</p>
                   </div>
                   <Input label="Full name" value={p.name} onValueChange={(name) => set({ name })} placeholder="Dr. A. Example" />
                   <div className="grid gap-3 sm:grid-cols-2">

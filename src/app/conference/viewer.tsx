@@ -8,6 +8,8 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { LogIn } from "lucide-react";
 import { CLERK_ON } from "@/app/clerk";
 import { usePreview } from "@/app/public/preview";
+import { useDemo } from "@/app/demo";
+import { useMe } from "@/app/api";
 
 export type Viewer = { signedIn: boolean; name: string; first: string; email: string; sample: boolean };
 
@@ -17,7 +19,17 @@ const NOBODY: Viewer = { signedIn: false, name: "", first: "", email: "", sample
 export function useViewer(): Viewer {
   // CLERK_ON never changes while the app runs, so the hook order is stable.
   /* eslint-disable react-hooks/rules-of-hooks */
-  if (!CLERK_ON) return usePreview().as === "guest" ? NOBODY : SAMPLE;
+  if (!CLERK_ON) {
+    // No sign-in (the creator's dev server): the sample person only with Demo data on; otherwise the real account
+    // this computer reads (LOCAL_USER_ID through /api/me), or nobody.
+    const preview = usePreview();
+    const [demo] = useDemo();
+    const me = useMe();
+    if (preview.as === "guest") return NOBODY;
+    if (demo) return SAMPLE;
+    const name = me.data?.name ?? "";
+    return name || me.data?.email ? { signedIn: true, name, first: name.split(" ")[0] ?? "", email: me.data?.email ?? "", sample: false } : NOBODY;
+  }
   const { isSignedIn, user } = useUser();
   /* eslint-enable react-hooks/rules-of-hooks */
   if (!isSignedIn || !user) return NOBODY;

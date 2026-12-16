@@ -3,7 +3,10 @@
  * open as themselves; pages that are a set of approved widgets show those
  * widgets in a grid. A row with nothing built yet says so plainly.
  */
-import { lazy, Suspense, type ComponentType } from "react";
+import { SampleGate } from "./SampleGate";
+import { FestiveLoading } from "@/components/fx/festival-looks";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { Construction } from "lucide-react";
 import { FOOTER, NAV, ORGANIZER_ALIAS } from "@/shell/nav";
 import { CATALOG, type Role } from "@/widgets/catalog";
@@ -28,12 +31,21 @@ function page<K extends string, P extends Record<string, any> = Record<string, n
   return Page;
 }
 
+/**
+ * Shown while a page's code downloads. Not at first (16 Dec 2026): most pages arrive within a few hundred
+ * milliseconds, and a card that appears and vanishes at once reads as a glitch. After 450 ms it fades in.
+ */
 function PageLoading() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setShow(true), 450);
+    return () => window.clearTimeout(t);
+  }, []);
+  if (!show) return <div aria-busy="true" aria-label="Loading the page" className="min-h-40" />;
   return (
-    <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading the page">
-      <div className="h-8 w-48 animate-pulse rounded-lg bg-sunken" />
-      <div className="h-40 animate-pulse rounded-2xl bg-sunken" />
-      <div className="h-24 animate-pulse rounded-2xl bg-sunken/70" />
+    <div className="grid min-h-[60dvh] animate-[sv-fade-in_.25s_ease-out] place-items-center" role="status" aria-busy="true" aria-label="Loading the page">
+      {/* Centred, with today's festival from the admin's calendar when decorations are on. */}
+      <FestiveLoading />
     </div>
   );
 }
@@ -56,7 +68,7 @@ const AcademicCV = page(() => import("@/app/tools/AcademicCV"), "AcademicCV");
 const MessagesStudio = page(() => import("@/preview/organizer/OrganizerPages"), "MessagesStudio");
 const OrganizerInbox = page(() => import("@/preview/organizer/OrganizerPages"), "OrganizerInbox");
 const SeriesPage = page(() => import("@/preview/organizer/OrganizerPages"), "SeriesPage");
-const StagesPage = page(() => import("@/preview/organizer/OrganizerPages"), "StagesPage");
+const StageGate = page(() => import("./organizer/stage/StageGate"), "StageGate");
 const SettingsPage = page(() => import("./settings/SettingsPage"), "SettingsPage");
 type TabProps = { tab?: string };
 const AbstractsPage = page<"AbstractsPage", TabProps>(() => import("./organizer/OrganizerSections"), "AbstractsPage");
@@ -67,6 +79,7 @@ const PeopleBoard = page<"PeopleBoard", { tab?: string }>(() => import("./organi
 const RequestsBoard = page(() => import("./organizer/requests/RequestsBoard"), "RequestsBoard");
 const LetterStudio = page(() => import("./organizer/letter/LetterStudio"), "LetterStudio");
 const OrganizerConnectors = page(() => import("./organizer/OrganizerSections"), "OrganizerConnectors");
+const MoneyStudio = page(() => import("./organizer/money/MoneyStudio"), "MoneyStudio");
 const BillingPage = page(() => import("./billing/BillingPage"), "BillingPage");
 const ReferPage = page(() => import("./refer/ReferPage"), "ReferPage");
 const HelpPage = page(() => import("./help/HelpPage"), "HelpPage");
@@ -117,24 +130,28 @@ const PAGES: Record<Role, Record<string, Page>> = {
     // Overview: every conference. Home: the open conference's board, arranged by its phase.
     overview: { kind: "board" },
     home: { kind: "board" },
-    inbox: { kind: "page", C: OrganizerInbox },
+    // Inbox and Series read real records with Demo data off; Editions shows the real conference widgets instead.
+    inbox: { kind: "page", C: () => <OrganizerInbox /> },
     messages: { kind: "page", C: MessagesStudio },
-    stage: { kind: "page", C: StagesPage },
+    money: { kind: "page", C: MoneyStudio },
+    stage: { kind: "page", C: StageGate },
     connectors: { kind: "page", C: OrganizerConnectors },
     abstracts: { kind: "page", C: () => <AbstractsPage /> },
     screening: { kind: "page", C: () => <AbstractsPage tab="screening" /> },
-    letter: { kind: "page", C: LetterStudio },
+    letter: { kind: "page", C: () => <LetterStudio /> },
     reviewers: { kind: "page", C: () => <AbstractsPage tab="review" /> },
     people: { kind: "page", C: () => <PeopleBoard /> },
-    requests: { kind: "page", C: RequestsBoard },
-    registrations: { kind: "page", C: RegistrationsBoard },
+    requests: { kind: "page", C: () => <RequestsBoard /> },
+    registrations: { kind: "page", C: () => <RegistrationsBoard /> },
     credentials: { kind: "page", C: () => <CertificatesPage /> },
     corrections: { kind: "page", C: () => <CertificatesPage tab="corrections" /> },
-    "conference-page": { kind: "page", C: ConferencePageAdmin },
+    "conference-page": { kind: "page", C: () => <ConferencePageAdmin /> },
     "edition-settings": { kind: "page", C: () => <ConferenceSettingsPage /> },
+    // The conference's own connection settings are a sample; with Demo data off, the real Connectors page.
     connections: { kind: "page", C: () => <ConferenceSettingsPage tab="connections" /> },
-    series: { kind: "page", C: SeriesPage },
-    editions: { kind: "page", C: EditionsPage },
+    series: { kind: "page", C: () => <SeriesPage /> },
+    // The same five-tab edition workspace; with Demo data off each tab is the designed page on the open conference's records.
+    editions: { kind: "page", C: () => <SampleGate fallback={<RealEditionTabs />}><EditionsPage /></SampleGate> },
     settings: { kind: "page", C: SettingsPage },
     plan: { kind: "page", C: BillingPage },
     invite: { kind: "page", C: ReferPage },
@@ -148,7 +165,7 @@ const PAGES: Record<Role, Record<string, Page>> = {
     invitations: { kind: "widgets", ids: ["invites", "availability"] },
     guidelines: { kind: "widgets", ids: ["anchors", "rubric"] },
     conflicts: { kind: "widgets", ids: ["expertise", "coi"] },
-    recognition: { kind: "widgets", ids: ["recognition", "stats", "feedback"] },
+    recognition: { kind: "widgets", ids: ["rate", "recognition", "stats", "feedback"] },
     connectors: { kind: "page", C: () => <ConnectorsDirectory role="reviewer" /> },
     settings: { kind: "page", C: SettingsPage },
     plan: { kind: "page", C: BillingPage },
@@ -202,6 +219,40 @@ export function NotBuilt({ label }: { label: string }) {
       </span>
       <p className="mt-4 text-[15px] font-semibold text-ink">{label} isn't built yet</p>
       <p className="mt-1 text-[13px] leading-relaxed text-ink-2">It's on the implementation plan.</p>
+    </div>
+  );
+}
+
+/** Editions on real data: the edition workspace's five tabs, each the designed page that already reads the open conference. */
+function RealEditionTabs() {
+  const [tab, setTab] = useState("abstracts");
+  const tabs: [string, string, ComponentType][] = [
+    ["abstracts", "Abstracts", () => <AbstractsPage />],
+    ["people", "People and programme", () => <PeopleBoard />],
+    ["requests", "Requests", RequestsBoard],
+    ["registrations", "Registrations and payments", RegistrationsBoard],
+    ["certificates", "Certificates", () => <CertificatesPage />],
+  ];
+  return (
+    <div className="overflow-hidden rounded-2xl border border-line bg-paper shadow-card">
+      <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="gap-0">
+        <div className="overflow-x-auto border-b border-line bg-surface px-4">
+          <TabsList variant="underline" className="w-max justify-start">
+            {tabs.map(([id, label]) => (
+              <TabsTab key={id} value={id}>
+                {label}
+              </TabsTab>
+            ))}
+          </TabsList>
+        </div>
+        <div className="p-4">
+          {tabs.map(([id, , C]) => (
+            <TabsPanel key={id} value={id}>
+              {tab === id && <C />}
+            </TabsPanel>
+          ))}
+        </div>
+      </Tabs>
     </div>
   );
 }

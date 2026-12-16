@@ -16,7 +16,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { LATEST, markSeen, RELEASE, useSeen } from "./releases";
+import { highlightsFor, LATEST, markSeen, RELEASE, useSeen, type Space } from "./releases";
+import { useIsAdmin } from "@/app/api";
 
 const LATER = "sv:new:later";
 /** Something open on screen: a dialog, sheet, menu or list. A closed drawer (inert, off screen) doesn't count. */
@@ -31,7 +32,10 @@ export function UpdateNotice({ space, page }: { space: string; page: string }) {
   const seen = useSeen();
   const navigate = useNavigate();
   const [show, setShow] = useState(false);
-  const due = RELEASE.notify && seen !== LATEST && page !== "new";
+  const admin = useIsAdmin() === true;
+  const highlights = highlightsFor(space as Space, admin);
+  // Nothing new for this workspace: no notice (the seen mark still updates on the page).
+  const due = RELEASE.notify && seen !== LATEST && page !== "new" && highlights.length > 0;
 
   useEffect(() => {
     if (seen === "") return void markSeen("first-visit");
@@ -74,18 +78,18 @@ export function UpdateNotice({ space, page }: { space: string; page: string }) {
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-medium text-ink-3">New in ScholarVault · {RELEASE.name}</p>
-              <p className="mt-0.5 text-[14px] font-semibold text-ink">{RELEASE.highlights.length} new things to try</p>
+              <p className="mt-0.5 text-[14px] font-semibold text-ink">{highlights.length} new things to try</p>
             </div>
             <button type="button" onClick={dismiss} aria-label="Dismiss: I've seen it" className="-mr-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-sunken hover:text-ink">
               <X className="size-4" />
             </button>
           </div>
           <ul className="flex flex-col px-2">
-            {RELEASE.highlights.map((h, i) => {
+            {highlights.map((h, i) => {
               const Icon = h.icon;
               return (
                 <motion.li key={h.id} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.12 + i * 0.07 }}>
-                  <button type="button" onClick={() => (setShow(false), markSeen("clicked"), navigate({ to: "/$space/$page", params: { space: "research", page: h.page } }))} className="group flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-sunken/70">
+                  <button type="button" onClick={() => (setShow(false), markSeen("clicked"), navigate({ to: "/$space/$page", params: { space: h.space, page: h.page } }))} className="group flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-sunken/70">
                     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-ink-2">
                       <Icon className="size-4" />
                     </span>

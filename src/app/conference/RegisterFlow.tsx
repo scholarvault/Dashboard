@@ -11,8 +11,9 @@
  * device; no gateway is called.
  */
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { BadgeCheck, Banknote, Clock3, CreditCard, Landmark, Lock, ReceiptText, RotateCcw, Smartphone, TicketPercent, TriangleAlert } from "lucide-react";
+import { BadgeCheck, Banknote, Crown, Clock3, CreditCard, Landmark, Lock, ReceiptText, RotateCcw, Smartphone, TicketPercent, TriangleAlert } from "lucide-react";
 import type { ComboboxOption } from "@/components/hairline/combobox";
 import { PayButton } from "@/components/hairline/pay-button";
 import { cue } from "@/app/flow/sound";
@@ -28,6 +29,9 @@ import { usePageState } from "@/app/public/preview";
 import { findPaper, papersFor } from "@/app/public/records";
 import { GSTIN, IN_STATES, inr, usd, type Edition } from "./edition";
 import { useEdition } from "./ConferencePage";
+import { useTokenGetter } from "@/app/api";
+import { realPaperId } from "@/app/flow/store";
+import { burst } from "@/components/fx/festive";
 import { Choice, Field, FlowFrame, Summary } from "./SubmitFlow";
 import { useViewer } from "./viewer";
 
@@ -55,6 +59,34 @@ function readCode(code: string): { off: number; label: string } | { error: strin
   if (c.startsWith("HALF50-")) return { off: 0.5, label: "Half student grant" };
   if (c === "USED-0001") return { error: "This code was already used on 2 Dec." };
   return { error: "We don't recognise that code. Check it against the email it came in." };
+}
+
+/** A paper's real grant (production's waiver on the submission), as the code box reads it with Demo data off. */
+type Grant = { kind: "full" | "half"; code: string; redeemed: boolean };
+function readRealCode(code: string, grant: Grant | undefined): { off: number; label: string } | { error: string } | null {
+  const c = code.trim().toUpperCase();
+  if (!c) return null;
+  if (!grant || grant.code.trim().toUpperCase() !== c) return { error: "That code isn't on the paper you chose. Check it against the email it came in." };
+  if (grant.redeemed) return { error: "This code was already used for a registration." };
+  return grant.kind === "full" ? { off: 1, label: "Full fee waiver" } : { off: 0.5, label: "50% fee concession" };
+}
+
+/** Production's registration options: Gold member price per category, or the optional Gold bundle (Demo data off). */
+type GoldOption = { gold_available: boolean; gold_amount: number | null; gold_savings: number | null };
+function useRegistrationOptions(slug: string, on: boolean) {
+  const token = useTokenGetter();
+  return useQuery({
+    queryKey: ["registration-options", slug],
+    enabled: on,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const t = await token();
+      const res = await fetch(`/api/conferences/${encodeURIComponent(slug)}/registration-options`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+      if (!res.ok) return { goldMember: false, byId: {} as Record<string, GoldOption> };
+      const j = (await res.json()) as { goldMember?: boolean; categories?: (GoldOption & { id: string })[] };
+      return { goldMember: Boolean(j.goldMember), byId: Object.fromEntries((j.categories ?? []).map((c) => [c.id, c])) as Record<string, GoldOption> };
+    },
+  });
 }
 
 export function RegisterFlow() {
@@ -86,14 +118,29 @@ export function RegisterFlow() {
   // Pay
   const [code, setCode] = useState(fromPaper?.grant && !fromPaper.grant.redeemed ? fromPaper.grant.code : "");
   const [applied, setApplied] = useState<{ off: number; label: string } | null>(() => {
-    const r = fromPaper?.grant && !fromPaper.grant.redeemed ? readCode(fromPaper.grant.code) : null;
+    const r = fromPaper?.grant && !fromPaper.grant.redeemed ? (demo ? readCode(fromPaper.grant.code) : readRealCode(fromPaper.grant.code, fromPaper.grant)) : null;
     return r && "off" in r ? r : null;
   });
   const [codeError, setCodeError] = useState("");
   const [method, setMethod] = useState<Method>("omniware");
+  const token = useTokenGetter();
+  const [real, setReal] = useState<{ id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } | null>(null);
 
   const fee = e.fees.find((f) => f.id === cat);
-  const base = fee ? (currency === "INR" ? fee.inr : fee.usd) : 0;
+  const standard = fee ? (currency === "INR" ? fee.inr : fee.usd) : 0;
+  // Gold (Demo data off, as production): a Gold member gets the category's Gold price automatically; anyone else may
+  // add the Gold bundle. The server checks the plan again and charges the same; a waiver applies after it.
+  const options = useRegistrationOptions(e.slug, !demo);
+  const goldMember = Boolean(options.data?.goldMember);
+  const [goldAddon, setGoldAddon] = useState(false);
+  const goldOf = (f: typeof fee, cur: "INR" | "USD") => {
+    const id = f?.ids?.[cur];
+    const o = id ? options.data?.byId[id] : undefined;
+    return o?.gold_available && o.gold_amount ? { amount: Number(o.gold_amount), savings: Number(o.gold_savings ?? 0) } : null;
+  };
+  const gold = demo ? null : goldOf(fee, currency);
+  const goldActive = Boolean(gold && (goldMember || goldAddon));
+  const base = goldActive && gold ? gold.amount : standard;
   const amount = Math.round(base * (1 - (applied?.off ?? 0)));
   const money = (n: number) => (currency === "INR" ? inr(n) : usd(n));
   const email = v.signedIn ? v.email : guestEmail;
@@ -123,10 +170,38 @@ export function RegisterFlow() {
                   <span className="block text-[13px] font-medium text-ink">{f.label}</span>
                   <span className="block truncate text-[11px] text-ink-3">{f.who}</span>
                 </span>
-                <span className="num text-[14px] font-semibold text-ink">{currency === "INR" ? inr(f.inr) : usd(f.usd)}</span>
+                {(() => {
+                  const g = goldMember ? goldOf(f, currency) : null;
+                  const list = currency === "INR" ? f.inr : f.usd;
+                  const fmt = currency === "INR" ? inr : usd;
+                  return g ? (
+                    <span className="flex shrink-0 flex-col items-end leading-tight">
+                      <span className="num text-[11px] text-ink-3 line-through">{fmt(list)}</span>
+                      <span className="num text-[14px] font-semibold text-ink">{fmt(g.amount)}</span>
+                    </span>
+                  ) : (
+                    <span className="num text-[14px] font-semibold text-ink">{fmt(list)}</span>
+                  );
+                })()}
               </button>
             ))}
           </div>
+          {gold && goldMember && (
+            <p className="flex items-center gap-2 rounded-lg bg-brand-wash/50 px-3 py-2 text-xs text-ink-2">
+              <Crown className="size-4 shrink-0 text-brand" /> ScholarVault Gold is active: the Gold member price is applied, you save {money(gold.savings)}.
+            </p>
+          )}
+          {gold && !goldMember && (
+            <label className={cn("flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-2.5", goldAddon ? "border-brand bg-brand-wash/50" : "border-line hover:bg-sunken/60")}>
+              <Switch checked={goldAddon} onCheckedChange={setGoldAddon} aria-label="Add ScholarVault Gold" className="mt-0.5" />
+              <span className="min-w-0 flex-1 text-xs text-ink-2">
+                <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                  <Crown className="size-3.5 text-brand" /> Add ScholarVault Gold
+                </span>
+                Register with the Gold bundle for {money(gold.amount)} instead of {money(standard)}. Optional: you can register without it.
+              </span>
+            </label>
+          )}
           {fee && PRESENTS.has(fee.id) && (
             <Field label="Your accepted paper" hint="Presenters register against an accepted paper.">
               {accepted.length ? (
@@ -237,6 +312,16 @@ export function RegisterFlow() {
       description: amount === 0 ? "Your code covers the whole fee." : "Have a waiver or discount code? Add it first.",
       content: (
         <div className="flex flex-col gap-3">
+          {!demo && fee && (
+            <dl className="flex flex-col gap-1.5 rounded-xl border border-line bg-surface p-3 text-[13px]">
+              <Row k={`${fee.label} · standard fee`} v={money(standard)} muted={goldActive || Boolean(applied)} />
+              {goldActive && gold && !goldMember && <Row k="ScholarVault Gold bundle" v="Included" muted />}
+              {goldActive && gold && gold.savings > 0 && <Row k={goldMember ? "Gold member price" : "Gold bundle price"} v={`− ${money(gold.savings)}`} muted />}
+              {applied && <Row k={applied.label} v={`− ${money(base - amount)}`} muted />}
+              <div className="my-0.5 border-t border-line" />
+              <Row k="Total" v={amount > 0 ? money(amount) : "Nothing to pay"} strong />
+            </dl>
+          )}
           <div className="rounded-xl border border-line bg-surface p-3">
             <p className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
               <TicketPercent className="size-4 text-ink-3" /> Waiver or discount code
@@ -255,7 +340,7 @@ export function RegisterFlow() {
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    const r = readCode(code);
+                    const r = demo ? readCode(code) : readRealCode(code, accepted.find((p) => p.reference === paper)?.grant);
                     if (!r) return;
                     if ("error" in r) setCodeError(r.error);
                     else setApplied(r);
@@ -266,7 +351,7 @@ export function RegisterFlow() {
               </div>
             )}
             {codeError && <p className="mt-1.5 text-[11px] text-bad">{codeError}</p>}
-            {!applied && <p className="mt-1.5 text-[11px] text-ink-3">Sample codes: WAIVE100-ICDS, HALF50-ICDS, USED-0001.</p>}
+            {!applied && demo && <p className="mt-1.5 text-[11px] text-ink-3">Sample codes: WAIVE100-ICDS, HALF50-ICDS, USED-0001.</p>}
           </div>
           {amount > 0 && currency === "INR" && (
             <div role="radiogroup" aria-label="How you'll pay" className="grid gap-1.5">
@@ -285,8 +370,32 @@ export function RegisterFlow() {
       <StepsForm
         steps={steps}
         submitLabels={{ idle: amount === 0 ? "Confirm my seat" : payMethod === "bank" ? "Show bank details" : "Continue to payment", pending: "Holding your seat", success: "Seat held" }}
-        onSubmit={() => new Promise((r) => setTimeout(r, 700))}
-        done={<Checkout edition={e} label={fee?.label ?? ""} base={base} amount={amount} discount={applied?.label} money={money} demo={demo} paper={paper} gst={invoice && currency === "INR" ? gstin : ""} method={payMethod} email={email} outcome={previewOutcome} />}
+        onSubmit={
+          demo
+            ? () => new Promise((r) => setTimeout(r, 700))
+            : async () => {
+                // Real: the registration on the server, linked to the accepted paper (ported production route).
+                const categoryId = fee?.ids?.[currency];
+                if (!categoryId) throw new Error("This category isn't open in that currency.");
+                const t = await token();
+                const res = await fetch(`/api/conferences/${encodeURIComponent(e.slug)}/registrations`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+                  body: JSON.stringify({
+                    category_id: categoryId,
+                    participation_mode: e.mode === "In person" ? "physical" : "virtual",
+                    submission_id: paper ? realPaperId(paper) : null,
+                    gold_addon: !goldMember && goldAddon,
+                    custom_answers: { submitted_from: "dashboard", institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
+                  }),
+                });
+                const j = (await res.json().catch(() => ({}))) as { error?: string; registration?: { id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } };
+                if (!res.ok || !j.registration) throw new Error(j.error ?? `The server answered ${res.status}`);
+                setReal(j.registration);
+                if (j.registration.payment_status === "waived") burst("confetti");
+              }
+        }
+        done={demo ? <Checkout edition={e} label={fee?.label ?? ""} base={base} amount={amount} discount={applied?.label} money={money} demo={demo} paper={paper} gst={invoice && currency === "INR" ? gstin : ""} method={payMethod} email={email} outcome={previewOutcome} /> : <RealCheckout registration={real} label={fee?.label ?? ""} />}
       />
     </FlowFrame>
   );
@@ -432,6 +541,56 @@ function Row({ k, v, muted, strong }: { k: string; v: string; muted?: boolean; s
     <div className="flex items-baseline justify-between gap-3">
       <dt className={cn("min-w-0 truncate", muted ? "text-ink-3" : "text-ink-2", strong && "font-semibold text-ink")}>{k}</dt>
       <dd className={cn("num shrink-0", strong ? "text-[15px] font-semibold text-ink" : "text-ink")}>{v}</dd>
+    </div>
+  );
+}
+
+/**
+ * After a real registration: the payment page from the gateway (POST /api/conferences/registrations/:id/checkout,
+ * ported): Federal Bank Omniware for rupees, Dodo for dollars. Nothing to pay: the seat is confirmed.
+ */
+function RealCheckout({ registration: r, label }: { registration: { id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } | null; label: string }) {
+  const token = useTokenGetter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!r) return null;
+  const money = new Intl.NumberFormat(r.currency === "USD" ? "en-US" : "en-IN", { style: "currency", currency: r.currency, maximumFractionDigits: 0 }).format(Number(r.amount_due));
+  if (r.payment_status === "waived")
+    return (
+      <div className="flex flex-col gap-2 p-1">
+        <p className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-ok">
+          <BadgeCheck className="size-4" /> Your seat is confirmed
+        </p>
+        <p className="text-[13px] text-ink-2">{r.registration_number} · {label}. Nothing to pay. Your confirmation is on its way by email.</p>
+      </div>
+    );
+  const pay = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const t = await token();
+      const res = await fetch(`/api/conferences/registrations/${r.id}/checkout`, { method: "POST", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: "{}" });
+      const j = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!res.ok || !j.url) throw new Error(j.error ?? "The payment page didn't open");
+      window.location.href = j.url;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The payment page didn't open");
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3 p-1">
+      <div>
+        <p className="text-[13px] font-semibold text-ink">Seat held · {r.registration_number}</p>
+        <p className="text-[13px] text-ink-2">
+          {label}: <b className="num">{money}</b>. Pay now to confirm; the link is also in your email and inbox.
+        </p>
+      </div>
+      {error && <p className="rounded-lg bg-bad-wash px-3 py-2 text-xs text-bad">{error}</p>}
+      <Button className="self-start" disabled={busy} onClick={() => void pay()}>
+        {r.currency === "USD" ? <CreditCard /> : <Smartphone />} {busy ? "Opening the payment page" : `Pay ${money}`}
+      </Button>
+      <p className="text-[11px] text-ink-3">{r.currency === "USD" ? "Card payment through Dodo Payments." : "UPI, cards and net banking through Federal Bank Omniware."}</p>
     </div>
   );
 }

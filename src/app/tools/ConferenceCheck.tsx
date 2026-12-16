@@ -23,7 +23,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, ArrowRight, Bookmark, BookmarkCheck, Check, CircleDashed, Globe, Loader2, Quote, RotateCcw, Search, ShieldCheck, UserRoundCheck } from "lucide-react";
 import { CopyButton } from "@/components/hairline/copy-button";
-import { EmptyState } from "@/components/hairline/empty-state";
 import { NumberRoll } from "@/components/hairline/number-roll";
 import { RelativeTime } from "@/components/hairline/relative-time";
 import { toast } from "@/components/hairline/toast-stack";
@@ -33,6 +32,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
+import { useTokenGetter } from "@/app/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { askExpert, useExpertReviews, useMyChecks } from "@/app/real/researcher";
+import { AuditCard, type Audit } from "@/chat/audit-card";
+import { useNavigate } from "@tanstack/react-router";
 import { askTeam, saveCall, savedCalls, teamRequests, useFlow } from "@/app/flow/store";
 import { Ring, VerdictPill, type Verdict } from "@/widgets/kit";
 import { findReport as find, GROUP, REPORTS, SAMPLE_INPUTS, type CheckState, type Group, type Report } from "@/app/research/venues";
@@ -47,19 +51,70 @@ type Run = { q: string; report?: Report; at: string };
 
 export function ConferenceCheck() {
   const [demo] = useDemo();
-  const [q, setQ] = useState("");
+  // A link shared into the app (or ?url= from elsewhere) is waiting in the box; nothing runs until they press Check.
+  const [q, setQ] = useState(() => (typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("url") ?? ""));
   const [busy, setBusy] = useState<number | null>(null);
   const [run, setRun] = useState<Run | null>(null);
-  const [history, setHistory] = useState<Run[]>(() => [
+  // Real data (16 Dec 2026): the upgraded audit, as the same card Ask AI shows.
+  const [audit, setAudit] = useState<Audit | null>(null);
+  const [auditErr, setAuditErr] = useState<{ text: string; limit: boolean } | null>(null);
+  const navigate = useNavigate();
+  const token = useTokenGetter();
+  const mine = useMyChecks(20);
+  const [ownRuns] = useState<Run[]>([]);
+  const qc = useQueryClient();
+  const [sample, setSample] = useState<Run[]>(() => [
     { q: "globalsummit-eng.example", report: REPORTS[1], at: "2026-11-20T09:40:00+05:30" },
     { q: "scholarvault.in/c/icds-2027", report: REPORTS[0], at: "2026-11-18T12:05:00+05:30" },
   ]);
+
+  // Demo off: your real checks (verification_history), newest first, plus any opened this visit.
+  const realRuns: Run[] = (mine.data?.items ?? []).map((r) => ({ q: r.url ?? r.domain, report: r, at: r.at }));
+  const history = demo ? sample : [...ownRuns, ...realRuns.filter((r) => !ownRuns.some((o) => o.report?.id === r.report?.id))];
+  const setHistory = setSample;
+
+  /** Demo off: the latest stored check of that site. A site never checked goes to Ask AI, which reads it now. */
+  const goReal = async (t: string) => {
+    setBusy(0);
+    setAudit(null);
+    setAuditErr(null);
+    const steps = STEPS.map((_, i) => setTimeout(() => setBusy((b) => (b === null ? b : Math.max(b, i + 1))), 2400 * (i + 1)));
+    try {
+      const tok = await token();
+      const r = await fetch("/api/audit", { method: "POST", headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: JSON.stringify({ query: t }) });
+      const j = (await r.json().catch(() => ({}))) as { audit?: Audit; error?: string; code?: string };
+      if (j.audit) {
+        setAudit(j.audit);
+        setRun({ q: t, at: j.audit.checkedAt });
+        void qc.invalidateQueries({ queryKey: ["checks"] });
+      } else setAuditErr({ text: j.error ?? "The audit didn't finish. Try again in a minute.", limit: j.code === "limit" });
+    } catch (e) {
+      setAuditErr({ text: e instanceof Error ? e.message : "The audit didn't finish.", limit: false });
+    } finally {
+      steps.forEach(clearTimeout);
+      setBusy(null);
+    }
+  };
+
+  /** A past audit from history, reopened as the card: no new audit, nothing counted. */
+  const openReal = async (r: Run) => {
+    setQ(r.q);
+    setAuditErr(null);
+    const id = r.report?.id;
+    if (!id || !/^SCH-/i.test(id)) return setRun(r);
+    const tok = await token();
+    const res = await fetch(`/api/audit/view/${encodeURIComponent(id)}`, { headers: tok ? { Authorization: `Bearer ${tok}` } : {} });
+    const j = (await res.json().catch(() => ({}))) as { audit?: Audit };
+    if (j.audit) (setAudit(j.audit), setRun({ q: r.q, at: j.audit.checkedAt }));
+    else (setAudit(null), setRun(r));
+  };
 
   const go = (text: string) => {
     const t = text.trim();
     if (!t || busy !== null) return;
     setQ(t);
     setRun(null);
+    if (!demo) return void goReal(t);
     setBusy(0);
     STEPS.forEach((_, i) => setTimeout(() => setBusy(i + 1), 550 * (i + 1)));
     setTimeout(() => {
@@ -77,9 +132,26 @@ export function ConferenceCheck() {
     handled.current = true;
     const shared = new URLSearchParams(location.search).get("report");
     const r = REPORTS.find((x) => x.id === shared);
+    if (shared && !demo) {
+      go(shared);
+      return;
+    }
     if (r) {
       setQ(r.domain);
       setRun({ q: r.domain, report: r, at: new Date().toISOString() });
+      return;
+    }
+    // Ask AI's venue card links here with ?q=<site>, so the full check starts on that site.
+    // The router may write a string search value as JSON ("…"); read either.
+    let asked = new URLSearchParams(location.search).get("q");
+    try {
+      const j = asked ? JSON.parse(asked) : null;
+      if (typeof j === "string") asked = j;
+    } catch {
+      /* plain text */
+    }
+    if (asked) {
+      go(asked);
       return;
     }
     try {
@@ -109,15 +181,15 @@ export function ConferenceCheck() {
             </span>
             <div className="min-w-0">
               <h2 className="text-[15px] font-semibold tracking-tight text-ink">Is this conference real?</h2>
-              <p className="text-xs text-ink-3">Before you pay or submit anywhere new. Eleven checks, with the evidence for each.</p>
+              <p className="text-xs text-ink-3">{demo ? "Before you pay or submit anywhere new. Eleven checks, with the evidence for each." : "Before you pay or submit anywhere new. We read its website now and check five areas, by its name or its link."}</p>
             </div>
           </div>
           <form onSubmit={submit} className="mt-4 flex flex-col gap-2 sm:flex-row">
             <div className="relative min-w-0 flex-1">
               <Globe className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paste its website, or type its name" aria-label="Conference website or name" className="h-10 pl-9" disabled={!demo} />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paste its website, or type its name" aria-label="Conference website or name" className="h-10 pl-9" />
             </div>
-            <Button type="submit" className="h-10" disabled={!demo || busy !== null || !q.trim()}>
+            <Button type="submit" className="h-10" disabled={busy !== null || !q.trim()}>
               {busy !== null ? <Loader2 className="animate-spin" /> : <Search />} Check it
             </Button>
           </form>
@@ -133,17 +205,29 @@ export function ConferenceCheck() {
           )}
         </section>
 
-        {!demo ? (
-          <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-            <EmptyState scene="inbox" title="Check a conference" description="Paste a conference's website and the check reads it: who runs it, what it promises, where the money goes. Demo data is off." />
-          </div>
-        ) : (
+        {
           <AnimatePresence mode="wait">
             {busy !== null ? (
               <Working key="working" step={busy} q={q} />
+            ) : !demo && audit ? (
+              <motion.div key={`audit-${audit.reportId}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                <AuditCard a={audit} onAsk={(text) => void navigate({ to: "/$space/$page", params: { space: "research", page: "ask" }, search: { q: text } as never })} />
+              </motion.div>
+            ) : !demo && auditErr ? (
+              <motion.section key="audit-err" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className={cn("rounded-2xl p-5", auditErr.limit ? "bg-ink text-[#f4efe4]" : "border border-line bg-surface shadow-card")}>
+                <p className={cn("text-[14px] font-semibold", auditErr.limit ? "text-[#f1d27a]" : "text-ink")}>{auditErr.limit ? "That's this month's free audits" : "We couldn't audit that"}</p>
+                <p className={cn("mt-1 text-[13px] leading-relaxed", auditErr.limit ? "text-[#f4efe4]/85" : "text-ink-2")}>{auditErr.text}</p>
+                {auditErr.limit && (
+                  <Button size="sm" className="mt-3 bg-[#f1d27a] text-ink hover:bg-[#f1d27a]/90" onClick={() => void navigate({ to: "/$space/$page", params: { space: "research", page: "plan" } })}>
+                    See Gold
+                  </Button>
+                )}
+              </motion.section>
             ) : run ? (
               run.report ? (
-                <ReportView key={run.report.id + run.at} r={run.report} at={run.at} />
+                <ReportView key={run.report.id + run.at} r={run.report} at={run.at} sample={demo} />
+              ) : !demo ? (
+                <NotOnRecord key="none-real" q={run.q} />
               ) : (
                 <motion.section key="none" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="rounded-2xl border border-line bg-surface p-5 shadow-card">
                   <p className="text-[14px] font-semibold text-ink">Not one of the samples</p>
@@ -163,14 +247,12 @@ export function ConferenceCheck() {
               <Explainer key="explain" />
             )}
           </AnimatePresence>
-        )}
+        }
       </div>
-      {demo && (
-        <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:self-start">
-          <History runs={history} onOpen={(r) => (setQ(r.q), setRun(r))} />
-          <ExpertReviews />
-        </aside>
-      )}
+      <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:self-start">
+        <History runs={history} onOpen={(r) => (demo ? (setQ(r.q), setRun(r)) : void openReal(r))} sample={demo} total={demo ? undefined : mine.data?.total} loading={!demo && mine.isLoading} />
+        <ExpertReviews />
+      </aside>
     </div>
   );
 }
@@ -235,7 +317,7 @@ const TONE: Record<Verdict, { band: string; ring: "ok" | "warn" | "bad" | "brand
   pending: { band: "from-sunken", ring: "brand", word: "Still checking" },
 };
 
-function ReportView({ r, at }: { r: Report; at: string }) {
+function ReportView({ r, at, sample = true }: { r: Report; at: string; sample?: boolean }) {
   const flow = useFlow();
   const [pick, setPick] = useState<string | null>(() => r.checks.find((c) => c.state === "fail" || c.state === "warn")?.id ?? null);
   const picked = r.checks.find((c) => c.id === pick);
@@ -254,7 +336,7 @@ function ReportView({ r, at }: { r: Report; at: string }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <VerdictPill verdict={r.verdict} />
-            <span className="rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample report</span>
+            {sample && <span className="rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample report</span>}
           </div>
           <h2 className="mt-1.5 text-lg font-semibold tracking-tight text-ink">{TONE[r.verdict].word}</h2>
           <p className="text-[13px] font-medium text-ink-2">{r.name}</p>
@@ -375,12 +457,53 @@ function ReportView({ r, at }: { r: Report; at: string }) {
   );
 }
 
+/** Demo off, a site with no check on record: Ask AI reads it now, with ScholarVault's audit engine. */
+function NotOnRecord({ q }: { q: string }) {
+  const ask = `/research/ask?q=${encodeURIComponent(`Is this conference real? ${q}`)}`;
+  return (
+    <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="rounded-2xl border border-line bg-surface p-5 shadow-card">
+      <p className="text-[14px] font-semibold text-ink">No check on record for this site yet</p>
+      <p className="mt-1 text-[13px] leading-relaxed text-ink-2">
+        Ask AI reads <span className="num text-ink">{q}</span> now with ScholarVault's audit engine and watch list, and answers with a verdict and the evidence for it.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" render={<a href={ask} />}>
+          Check it in Ask AI <ArrowRight />
+        </Button>
+      </div>
+    </motion.section>
+  );
+}
+
 /** Ask a person: a request to the ScholarVault team, answered to your inbox. */
 function ExpertAsk({ r }: { r: Report }) {
   const flow = useFlow();
+  const [demo] = useDemo();
+  const real = useExpertReviews();
+  const token = useTokenGetter();
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
-  const asked = teamRequests(flow).find((x) => x.topic === "expert_review" && x.ref === r.domain);
+  const [sending, setSending] = useState(false);
+  const realAsked = real.data?.items.find((x) => x.url.includes(r.domain));
+  const asked = demo ? teamRequests(flow).find((x) => x.topic === "expert_review" && x.ref === r.domain) : realAsked ? { status: realAsked.status === "answered" || realAsked.status === "resolved" ? "answered" : "open" } : undefined;
+  const send = async () => {
+    if (demo) {
+      askTeam({ topic: "expert_review", subject: r.name, body: text.trim() || `Please check ${r.domain}.`, ref: r.domain });
+      toast.success("Sent to the ScholarVault team", { description: "Their answer comes to your inbox." });
+      return;
+    }
+    setSending(true);
+    try {
+      await askExpert({ url: (r as Report & { url?: string | null }).url ?? r.domain, name: r.name, message: text.trim().length >= 10 ? text.trim() : `Please check ${r.domain} by hand. ${text.trim()}`.trim() }, await token());
+      await qc.invalidateQueries({ queryKey: ["real-researcher", "expert-reviews"] });
+      toast.success("Sent to the ScholarVault team", { description: "Their answer comes to your email." });
+    } catch (e) {
+      toast.error("Not sent", { description: e instanceof Error ? e.message : "Try again in a minute." });
+    } finally {
+      setSending(false);
+    }
+  };
   if (asked)
     return (
       <p className="flex items-center gap-1.5 text-[12px] text-ink-2">
@@ -402,13 +525,7 @@ function ExpertAsk({ r }: { r: Report }) {
             <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button
-              size="sm"
-              onClick={() => {
-                askTeam({ topic: "expert_review", subject: r.name, body: text.trim() || `Please check ${r.domain}.`, ref: r.domain });
-                toast.success("Sent to the ScholarVault team", { description: "Their answer comes to your inbox." });
-              }}
-            >
+            <Button size="sm" disabled={sending} onClick={() => void send()}>
               Ask for an expert review
             </Button>
           </div>
@@ -420,16 +537,17 @@ function ExpertAsk({ r }: { r: Report }) {
 
 /* ── beside it ──────────────────────────────────────────── */
 
-function History({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run) => void }) {
+function History({ runs, onOpen, sample = true, total, loading = false }: { runs: Run[]; onOpen: (r: Run) => void; sample?: boolean; total?: number; loading?: boolean }) {
   return (
     <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
       <div className="flex items-center gap-1.5">
         <h2 className="text-[13px] font-semibold text-ink">Your checks</h2>
-        <span className="ml-auto rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample</span>
+        {sample ? <span className="ml-auto rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample</span> : total ? <span className="num ml-auto text-[11px] text-ink-3">{total} in all</span> : null}
       </div>
+      {!sample && !loading && runs.length === 0 && <p className="mt-2 text-xs text-ink-3">None yet. Each site you check is kept here.</p>}
       <ul className="mt-2.5 flex flex-col">
         <AnimatePresence initial={false}>
-          {runs.map((h) => (
+          {runs.slice(0, 10).map((h) => (
             <motion.li key={h.report?.id ?? h.q} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }}>
               <button type="button" onClick={() => onOpen(h)} className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-2 text-left transition-colors hover:bg-paper">
                 <span className={cn("size-2 shrink-0 rounded-full", h.report?.verdict === "verified" ? "bg-ok" : h.report?.verdict === "caution" ? "bg-warn" : "bg-bad")} />
@@ -452,7 +570,11 @@ function History({ runs, onOpen }: { runs: Run[]; onOpen: (r: Run) => void }) {
 
 function ExpertReviews() {
   const flow = useFlow();
-  const reviews = teamRequests(flow).filter((r) => r.topic === "expert_review");
+  const [demo] = useDemo();
+  const real = useExpertReviews();
+  const reviews: { id: string; subject: string; status: string; answer?: string; at: string }[] = demo
+    ? teamRequests(flow).filter((r) => r.topic === "expert_review")
+    : (real.data?.items ?? []).map((x) => ({ id: x.id, subject: x.name, status: x.status === "answered" || x.status === "resolved" ? "answered" : "open", at: x.at }));
   return (
     <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
       <div className="flex items-center gap-1.5">

@@ -17,6 +17,7 @@
  * Data: profile.ts (sample, this device). With real data on:
  * user_profiles, as production's /api/profile reads it.
  */
+import { CLERK_ON, usePhoto } from "@/app/clerk";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
@@ -33,7 +34,8 @@ import { useDemo } from "@/app/demo";
 import { useViewer } from "@/app/conference/viewer";
 import { systemNote } from "@/app/flow/store";
 import { openWelcome, profileTasks, useOnboarding } from "@/app/onboarding/onboarding";
-import { blobToDataUrl, isSampleProfile, orcidOk, saveProfile, setProfilePhoto, useProfile, useProfilePhoto, years, type Entry, type Profile } from "./profile";
+import { useTokenGetter } from "@/app/api";
+import { blobToDataUrl, isSampleProfile, orcidOk, saveProfile, useProfile, years, type Entry, type Profile } from "./profile";
 import { ProfileCard } from "./ProfileCard";
 
 type Seen = "everyone" | "organizers" | "you";
@@ -53,7 +55,8 @@ export function ProfilePage() {
   const nameChanged = p.printName.trim() !== saved.printName;
   const orcidBad = p.orcid.trim() !== "" && !orcidOk(p.orcid.trim());
   const set = <K extends keyof Profile>(k: K, val: Profile[K]) => setP({ ...p, [k]: val });
-  const photo = useProfilePhoto();
+  const accountPhoto = usePhoto();
+  const photo = accountPhoto.url;
   const ob = useOnboarding();
   const form = useRef<HTMLDivElement>(null);
   /** Scrolls to a field and puts the cursor in it. */
@@ -89,9 +92,13 @@ export function ProfilePage() {
   const save = () => {
     if (orcidBad || p.printName.trim().length < 2) return;
     const clean = { ...p, printName: p.printName.trim() };
-    saveProfile(clean);
-    systemNote("platform", "Profile saved", nameChanged ? `New certificates will say “${clean.printName}”. Ones already issued keep the old name until their organizer corrects them.` : "Your CV, Showcase and new submissions use it from now on.", "/research/profile");
-    toast.success("Profile saved");
+    // Saved to the account with real data on; the toast waits for the server so a failure is never shown as saved.
+    void Promise.resolve(saveProfile(clean))
+      .then(() => {
+        systemNote("platform", "Profile saved", nameChanged ? `New certificates will say “${clean.printName}”. Ones already issued keep the old name until their organizer corrects them.` : "Your CV, Showcase and new submissions use it from now on.", "/research/profile");
+        toast.success("Profile saved");
+      })
+      .catch((e: unknown) => toast.error(e instanceof Error ? e.message : "Your profile wasn't saved"));
   };
 
   return (
@@ -108,13 +115,13 @@ export function ProfilePage() {
                 size={56}
                 outputSize={256}
                 outputType="image/jpeg"
-                hint={demo ? "JPG, PNG or WebP. Kept on this device for the sample." : "JPG, PNG or WebP. Kept on this device for now."}
+                hint={demo ? "JPG, PNG or WebP. Kept on this device for the sample." : CLERK_ON ? "JPG, PNG or WebP. Saved to your account, so it shows on every device." : "JPG, PNG or WebP. Kept on this device (sign-in is off here)."}
                 onSave={async (blob) => {
                   const url = await blobToDataUrl(blob);
-                  setProfilePhoto(url);
+                  await accountPhoto.save(blob, url);
                   return url;
                 }}
-                onRemove={() => setProfilePhoto(null)}
+                onRemove={() => void accountPhoto.save(null, null)}
               />
             </div>
             <Field label="Name on your certificates" seen="everyone">
@@ -174,9 +181,10 @@ export function ProfilePage() {
                 <Settings2 className="size-3.5" /> Account settings
               </Link>
             </div>
-            <Field label="Phone (optional)" seen="you">
+            <Field label="Mobile (optional)" seen="you">
               <input value={p.phone} onChange={(e) => set("phone", e.target.value)} inputMode="tel" placeholder="+91 …" className={INPUT} />
             </Field>
+            {!demo && <WhatsAppSwitch />}
           </Card>
         </div>
 
@@ -343,5 +351,35 @@ function Landing({ p, email }: { p: Profile; email: string }) {
         </ul>
       </figure>
     </aside>
+  );
+}
+
+/** Important conference updates on WhatsApp (decisions with the acceptance letter, revisions, registration). */
+function WhatsAppSwitch() {
+  const token = useTokenGetter();
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    void (async () => {
+      const t = await token();
+      const r = await fetch("/api/me/profile", { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+      const j = (await r.json().catch(() => ({}))) as { whatsapp?: boolean };
+      setOn(j.whatsapp !== false);
+    })();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const flip = async (next: boolean) => {
+    setOn(next);
+    const t = await token();
+    const r = await fetch("/api/me/profile", { method: "PUT", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify({ whatsapp: next }) });
+    if (!r.ok) {
+      setOn(!next);
+      toast.error("That wasn't saved");
+    } else toast.success(next ? "WhatsApp updates on" : "WhatsApp updates off");
+  };
+  if (on === null) return null;
+  return (
+    <label className="flex items-center justify-between gap-3 rounded-lg bg-sunken/70 px-3 py-2 text-[12px] text-ink-2">
+      <span>Send important updates to this number on WhatsApp: decisions with the acceptance letter, revision requests, registration.</span>
+      <input type="checkbox" checked={on} onChange={(e) => void flip(e.target.checked)} />
+    </label>
   );
 }

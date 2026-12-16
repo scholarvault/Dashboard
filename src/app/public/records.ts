@@ -146,8 +146,14 @@ const PAPERS: Paper[] = [
   },
 ];
 
+/** The account's real papers (Demo data off), in the same shape as the samples. Set by usePapersSync. */
+let REAL_PAPERS: Paper[] | null = null;
+export function setRealPaperList(p: Paper[] | null) {
+  REAL_PAPERS = p;
+}
+
 export function findPaper(reference: string, demo: boolean): Paper | null {
-  if (!demo) return null;
+  if (!demo) return REAL_PAPERS?.find((x) => x.reference.toLowerCase() === reference.trim().toLowerCase()) ?? null;
   const p = PAPERS.find((x) => x.reference.toLowerCase() === reference.trim().toLowerCase());
   return p ? withFlow(p) : null;
 }
@@ -160,7 +166,7 @@ function withFlow(p: Paper): Paper {
   const decided = p.decision !== "pending";
   switch (f.status) {
     case "changes":
-      return { ...p, events, screening: decided ? p.screening : "revision_required", revisionDue: f.ask?.due ?? p.revisionDue, feedback: f.ask?.notes.map((n) => n.text).join(" ") ?? p.feedback };
+      return { ...p, events, screening: decided ? p.screening : "revision_required", revisionDue: f.ask?.due || p.revisionDue, feedback: f.ask?.notes.map((n) => n.text).join(" ") ?? p.feedback };
     case "revised":
       // A revision after review goes back to the reviewers; one before review, back to screening.
       return decided && p.decision !== "accepted" && p.decision !== "rejected" ? { ...p, events, decision: "pending", screening: "passed" } : { ...p, events, screening: decided ? p.screening : "pending" };
@@ -175,13 +181,38 @@ function withFlow(p: Paper): Paper {
 
 /** Papers that list this email: what a sign-up or sign-in would attach to the account. */
 export function papersFor(email: string, demo: boolean): Paper[] {
-  if (!demo || !email) return [];
+  if (!demo) return REAL_PAPERS ?? [];
+  if (!email) return [];
   return PAPERS.filter((p) => p.authors.some((a) => a.email.toLowerCase() === email.toLowerCase())).map(withFlow);
 }
 
 export const SAMPLE_REFERENCES = PAPERS.map((p) => p.reference);
 
 /* ── certificates ───────────────────────────────────────── */
+
+/** What a university checks, kept in Supabase per edition (settings.public_record), served by worker/records.ts. */
+export type PublicRecord = {
+  descriptor: string;
+  countries: string[];
+  proceedings: { title?: string; isbn?: string; doi?: string; publisher?: string } | null;
+  site: string | null;
+  afterNote: string | null;
+};
+
+/** The public paper record (GET /api/public/paper/:reference): no emails, payments or feedback. */
+export type PublicPaper = {
+  reference: string;
+  title: string;
+  type: string;
+  track: string | null;
+  keywords: string[];
+  decision: string;
+  screening: string;
+  submittedAt: string | null;
+  authors: { name: string; institution: string; country: string; presenting: boolean; corresponding: boolean }[];
+  certificates: { number: string; kind: string; recipient: string; issuedAt: string | null }[];
+  edition: { slug: string; name: string; short: string; startsAt: string | null; endsAt: string | null; over: boolean; place: string; organizer: string; record: PublicRecord };
+};
 
 export type CredentialStatus = "issued" | "revoked" | "superseded";
 export type Credential = {
@@ -191,7 +222,19 @@ export type Credential = {
   recipient: string;
   /** What it is for, one line. */
   for: string;
-  edition: { name: string; series: string; dates: string; mode: string; organizer: string };
+  edition: {
+    name: string;
+    series: string;
+    dates: string;
+    mode: string;
+    organizer: string;
+    /** From the server (worker/records.ts): the full name, where, whether it's over, and the public record facts. */
+    slug?: string;
+    fullName?: string;
+    place?: string;
+    over?: boolean;
+    record?: PublicRecord;
+  };
   issuedAt: string;
   revokedAt?: string;
   reason?: string;
@@ -337,9 +380,16 @@ export function findCredential(number: string, demo: boolean): Credential | null
   return r && c.status === "issued" ? { ...c, status: "superseded", supersededBy: r.by, reason: r.reason } : c;
 }
 
+/** The account's real certificates (Demo data off), in the same shape as the samples. Set by usePapersSync. */
+let REAL_CREDENTIALS: Credential[] | null = null;
+export function setRealCredentialList(c: Credential[] | null) {
+  REAL_CREDENTIALS = c;
+}
+
 /** Every certificate on this account: what the Certificates page lists. */
 export function credentialsFor(email: string, demo: boolean): Credential[] {
-  if (!demo || !email) return [];
+  if (!demo) return REAL_CREDENTIALS ?? [];
+  if (!email) return [];
   return [...CREDENTIALS, ...issuedHere()].filter((c) => c.holder?.toLowerCase() === email.toLowerCase()).map((c) => findCredential(c.number, demo)!);
 }
 

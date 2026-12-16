@@ -14,11 +14,9 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowRight, BadgeCheck, CircleSlash, Download, FileCheck2, FileWarning, Fingerprint, BriefcaseBusiness, PencilLine, Printer, Replace, ScanSearch } from "lucide-react";
-import { CopyButton } from "@/components/hairline/copy-button";
+import { ArrowRight, BadgeCheck, CircleSlash, Download, FileCheck2, FileWarning, Fingerprint, BriefcaseBusiness, PencilLine, Replace, ScanSearch } from "lucide-react";
 import { DropZoneMembrane } from "@/components/hairline/drop-zone-membrane";
 import { Feedback } from "@/components/hairline/feedback";
-import { LiveQR } from "@/components/hairline/live-qr";
 import { NotFound } from "@/components/hairline/not-found";
 import { Skeleton } from "@/components/hairline/skeleton";
 import { Stamp } from "@/components/hairline/stamp";
@@ -29,8 +27,13 @@ import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
 import { useFlow } from "@/app/flow/store";
 import { ErrorState, PublicFrame } from "./PublicFrame";
+import { EventFacts, ProceedingsCard, ProofBanner, ShareProof } from "./RecordProof";
 import { usePageState } from "./preview";
 import { credentialUrl, findCredential, SAMPLE_CREDENTIALS, type Credential } from "./records";
+import { useQuery } from "@tanstack/react-query";
+
+/** A record from the server carries the issued file's checksums; a sample doesn't. */
+type RealCredential = Credential & { checksums?: string[] };
 
 type View = "auto" | "loading" | "error";
 const STATES = {
@@ -57,16 +60,28 @@ export function CredentialCheck() {
     return () => clearTimeout(t);
   }, [number]);
 
-  const cred = findCredential(number ?? "", demo);
+  // Demo data: the samples. Otherwise the real record (GET /api/public/credential/:number), the same one production
+  // shows at /credentials/:number, so every QR code already printed keeps working.
+  const real = useQuery({
+    queryKey: ["public-credential", number],
+    enabled: !demo && Boolean(number) && number !== "check",
+    queryFn: async () => {
+      const r = await fetch(`/api/public/credential/${encodeURIComponent(number)}`);
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(String(r.status));
+      return (await r.json()) as RealCredential;
+    },
+  });
+  const cred: RealCredential | null = demo ? findCredential(number ?? "", demo) : (real.data ?? null);
   let body: ReactNode;
   if (!number || number === "check") body = <Lookup demo={demo} />;
-  else if (view === "loading" || booting) body = <CredentialSkeleton />;
-  else if (view === "error") body = <ErrorState reference="ERR-CERT01" onRetry={() => location.reload()} title="We couldn't check this certificate" line="This is a problem on our side, not with the certificate. Try again in a moment." />;
+  else if (view === "loading" || booting || (!demo && real.isLoading)) body = <CredentialSkeleton />;
+  else if (view === "error" || (!demo && real.error)) body = <ErrorState reference="ERR-CERT01" onRetry={() => location.reload()} title="We couldn't check this certificate" line="This is a problem on our side, not with the certificate. Try again in a moment." />;
   else if (!cred) body = <Missing number={number} demo={demo} />;
   else body = <Record cred={cred} />;
 
   return (
-    <PublicFrame states={number && number !== "check" ? STATES : undefined}>
+    <PublicFrame width={cred && number !== "check" ? "lg" : "md"} states={number && number !== "check" ? STATES : undefined}>
       {body}
     </PublicFrame>
   );
@@ -85,7 +100,7 @@ function Lookup({ demo }: { demo: boolean }) {
           <ScanSearch className="size-5" />
         </span>
         <h1 className="mt-4 text-2xl font-semibold tracking-tight">Check a certificate</h1>
-        <p className="mt-1 text-[13px] text-ink-2">Every ScholarVault certificate has a number like SVC-ICDS26-000184, printed under the QR code.</p>
+        <p className="mt-1 text-[13px] text-ink-2">Every ScholarVault certificate has its own number, starting SV-, printed under the QR code.</p>
         <form
           className="mt-5 flex gap-2"
           onSubmit={(x) => {
@@ -93,7 +108,7 @@ function Lookup({ demo }: { demo: boolean }) {
             if (q.trim()) go(q);
           }}
         >
-          <Input value={q} onChange={(x) => setQ(x.target.value)} placeholder="SVC-…" className="num uppercase" aria-label="Certificate number" />
+          <Input value={q} onChange={(x) => setQ(x.target.value)} placeholder="SV-…" className="num uppercase" aria-label="Certificate number" />
           <Button type="submit">Check</Button>
         </form>
         {demo ? (
@@ -105,7 +120,7 @@ function Lookup({ demo }: { demo: boolean }) {
             ))}
           </div>
         ) : (
-          <p className="mt-4 text-[11px] text-ink-3">Demo data is off, so no sample certificates are listed.</p>
+          <p className="mt-4 text-[11px] text-ink-3">No certificates are listed for this address yet.</p>
         )}
       </div>
       <div className="flex items-center gap-3 text-[11px] text-ink-3">
@@ -117,7 +132,7 @@ function Lookup({ demo }: { demo: boolean }) {
 }
 
 /** Drop a certificate PDF: its fingerprint is compared with every issued file, on this device. */
-function FileCheck({ demo, expected }: { demo: boolean; expected?: Credential }) {
+function FileCheck({ demo, expected }: { demo: boolean; expected?: RealCredential }) {
   const [result, setResult] = useState<{ match: Credential | null; hash: string; name: string } | null>(null);
   const navigate = useNavigate();
   return (
@@ -140,7 +155,9 @@ function FileCheck({ demo, expected }: { demo: boolean; expected?: Credential })
           progress(0.7);
           const pool = expected ? [expected] : demo ? SAMPLE_CREDENTIALS.map((c) => findCredential(c.number, demo)!).filter(Boolean) : [];
           let match: Credential | null = null;
-          for (const c of pool) if ((await sha256(samplePdf(c))) === hash) match = c;
+          // A real certificate: the issued file's own SHA-256, as stored when it was issued.
+          if (expected?.checksums) match = expected.checksums.includes(hash.toLowerCase()) ? expected : null;
+          else for (const c of pool) if ((await sha256(samplePdf(c))) === hash) match = c;
           progress(1);
           await wait(250);
           setResult({ match, hash, name: file.name });
@@ -212,10 +229,12 @@ const LOOK = {
   superseded: { mark: "Replaced", tone: "warning", line: "A corrected certificate replaced this one.", icon: <Replace /> },
 } as const;
 
-function Record({ cred }: { cred: Credential }) {
+function Record({ cred }: { cred: RealCredential }) {
   const look = LOOK[cred.status];
   const url = typeof window === "undefined" ? credentialUrl(cred.number) : `${location.origin}${credentialUrl(cred.number)}`;
   const [stamped, setStamped] = useState(false);
+  // On a phone the seal would sit on the name; it shrinks into the corner.
+  const narrow = typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches;
   useEffect(() => {
     const t = setTimeout(() => setStamped(true), 900);
     return () => clearTimeout(t);
@@ -223,102 +242,96 @@ function Record({ cred }: { cred: Credential }) {
   const issued = new Date(cred.issuedAt);
   const linkedIn = `https://www.linkedin.com/profile/add?${new URLSearchParams({ startTask: "CERTIFICATION_NAME", name: `${cred.kind}, ${cred.edition.name}`, organizationName: cred.edition.series, issueYear: String(issued.getFullYear()), issueMonth: String(issued.getMonth() + 1), certUrl: url, certId: cred.number })}`;
 
+  const e = cred.edition;
+  const tone = cred.status === "issued" ? "valid" : cred.status === "superseded" ? "warn" : "bad";
   return (
-    <div className="flex flex-col gap-5">
-      <div className={cn("flex items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-medium", cred.status === "issued" ? "bg-ok-wash/60 text-ok" : cred.status === "revoked" ? "bg-bad-wash/60 text-bad" : "bg-warn-wash/60 text-warn")} role="status">
-        <span className="[&_svg]:size-4">{look.icon}</span> {look.line}
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+      <div className="flex min-w-0 flex-col gap-5">
+        <ProofBanner
+          tone={tone}
+          title={cred.status === "issued" ? "This certificate is genuine and valid" : cred.status === "revoked" ? "This certificate was revoked" : "This certificate was replaced"}
+          refLabel="Certificate"
+          reference={cred.number}
+          line={
+            <>
+              {cred.kind} awarded to <b className="font-semibold text-ink">{cred.recipient}</b>
+              {e.organizer ? `, issued by ${e.organizer}` : ""} on {when(cred.issuedAt)}.
+            </>
+          }
+        />
+
+        <Stamp on={stamped} mark={look.mark} detail={cred.number} tone={look.tone} shape="seal" position="top-right" size={narrow ? 0.42 : 0.62} rotate={-10}>
+          <article key={cred.number} className="sv-develop relative overflow-hidden rounded-3xl border border-line bg-surface p-6 shadow-card print:shadow-none">
+            <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 size-56 rounded-full bg-brand/10 blur-3xl" />
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brand-ink">{cred.kind}</p>
+            <p className="mt-5 text-[12px] text-ink-3">This certificate is awarded to</p>
+            <p className={cn("mt-0.5 text-[26px] font-semibold leading-tight tracking-tight", cred.status !== "issued" && "text-ink-2 line-through decoration-1")}>{cred.recipient}</p>
+            <p className="mt-2 max-w-[52ch] text-[13px] leading-relaxed text-ink-2">{cred.for}</p>
+            <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line pt-4 text-xs">
+              <div>
+                <dt className="text-ink-3">Issued</dt>
+                <dd className="font-medium text-ink">{when(cred.issuedAt)}</dd>
+                {e.organizer && <dd className="text-[11px] text-ink-3">by {e.organizer}</dd>}
+              </div>
+              <div>
+                <dt className="text-ink-3">Status</dt>
+                <dd className={cn("font-medium", cred.status === "issued" ? "text-ok" : cred.status === "revoked" ? "text-bad" : "text-warn")}>{look.mark}</dd>
+                <dd className="text-[11px] text-ink-3">{cred.status === "issued" ? "Valid today" : "See below"}</dd>
+              </div>
+            </dl>
+            {cred.paper && !cred.checksums && (
+              <Link to="/p/$reference" params={{ reference: cred.paper }} className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-brand-ink hover:underline print:hidden">
+                The paper behind it <ArrowRight className="size-3" />
+              </Link>
+            )}
+            {!cred.checksums && <p className="mt-4 text-[10px] text-ink-3">Sample record. Names and numbers are made up.</p>}
+          </article>
+        </Stamp>
+
+        {cred.status === "revoked" && (
+          <Notice tone="bad" title={`Revoked on ${when(cred.revokedAt!)}`}>
+            {cred.reason}
+          </Notice>
+        )}
+        {cred.status === "superseded" && (
+          <Notice tone="warn" title="Use the corrected certificate">
+            {cred.reason}{" "}
+            <Link to="/v/$number" params={{ number: cred.supersededBy! }} className="num font-medium text-brand-ink hover:underline">
+              {cred.supersededBy}
+            </Link>
+          </Notice>
+        )}
+
+        <EventFacts name={e.fullName || e.series || e.name} short={e.name} record={e.record} dates={e.dates} place={e.place ?? e.mode} organizer={e.organizer} over={e.over} />
+        {e.record?.proceedings && <ProceedingsCard proceedings={e.record.proceedings} />}
       </div>
 
-      <Stamp on={stamped} mark={look.mark} detail={cred.number} tone={look.tone} shape="seal" position="top-right" size={0.62} rotate={-10}>
-        <article key={cred.number} className="sv-develop relative overflow-hidden rounded-2xl border border-line bg-surface p-6 shadow-card print:shadow-none">
-          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-ink-3">{cred.kind}</p>
-          <p className="mt-4 text-[11px] text-ink-3">Awarded to</p>
-          <h1 className={cn("text-2xl font-semibold tracking-tight", cred.status !== "issued" && "text-ink-2 line-through decoration-1")}>{cred.recipient}</h1>
-          <p className="mt-2 max-w-[44ch] text-[13px] leading-relaxed text-ink-2">{cred.for}</p>
-          <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line pt-4 text-xs">
-            <div>
-              <dt className="text-ink-3">Conference</dt>
-              <dd className="text-ink">{cred.edition.name}</dd>
-              <dd className="text-[11px] text-ink-3">{cred.edition.series}</dd>
-            </div>
-            <div>
-              <dt className="text-ink-3">Held</dt>
-              <dd className="text-ink">{cred.edition.dates}</dd>
-              <dd className="text-[11px] text-ink-3">{cred.edition.mode}</dd>
-            </div>
-            <div>
-              <dt className="text-ink-3">Issued</dt>
-              <dd className="text-ink">{when(cred.issuedAt)}</dd>
-              <dd className="text-[11px] text-ink-3">by {cred.edition.organizer}</dd>
-            </div>
-            <div>
-              <dt className="text-ink-3">Number</dt>
-              <dd className="num flex items-center gap-1 text-ink">
-                {cred.number} <CopyButton text={cred.number} label="Copy number" size="sm" variant="ghost" />
-              </dd>
-            </div>
-          </dl>
-          {cred.paper && (
-            <Link to="/p/$reference" params={{ reference: cred.paper }} className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-brand-ink hover:underline print:hidden">
-              The paper behind it <ArrowRight className="size-3" />
-            </Link>
-          )}
-          <p className="mt-4 text-[10px] text-ink-3">Sample record. Names and numbers are made up.</p>
-        </article>
-      </Stamp>
-
-      {cred.status === "revoked" && (
-        <Notice tone="bad" title={`Revoked on ${when(cred.revokedAt!)}`}>
-          {cred.reason}
-        </Notice>
-      )}
-      {cred.status === "superseded" && (
-        <Notice tone="warn" title="Use the corrected certificate">
-          {cred.reason}{" "}
-          <Link to="/v/$number" params={{ number: cred.supersededBy! }} className="num font-medium text-brand-ink hover:underline">
-            {cred.supersededBy}
-          </Link>
-        </Notice>
-      )}
-
-      {cred.status === "issued" && (
-        <section className="grid gap-4 rounded-2xl border border-line bg-surface p-4 sm:grid-cols-[auto_1fr] print:hidden">
-          <div className="mx-auto">
-            <LiveQR value={url} size={132} label={`Link to certificate ${cred.number}`} />
-          </div>
-          <div className="flex min-w-0 flex-col gap-2">
-            <p className="text-[13px] font-semibold text-ink">Share it</p>
-            <p className="text-[11px] text-ink-3">Anyone with this link sees this record, the same as scanning the QR.</p>
-            <div className="flex items-center gap-1 rounded-lg bg-sunken px-2 py-1.5">
-              <span className="num min-w-0 flex-1 truncate text-[11px] text-ink-2">{url}</span>
-              <CopyButton text={url} label="Copy link" size="sm" variant="ghost" />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" render={<a href={linkedIn} target="_blank" rel="noreferrer" />}>
-                <BriefcaseBusiness /> Add to LinkedIn
-              </Button>
+      <aside className="flex min-w-0 flex-col gap-5 lg:sticky lg:top-20">
+        {cred.status === "issued" && (
+          <ShareProof stacked url={url} label={`Link to certificate ${cred.number}`}>
+            <Button size="sm" variant="outline" render={<a href={linkedIn} target="_blank" rel="noreferrer" />}>
+              <BriefcaseBusiness /> Add to LinkedIn
+            </Button>
+            {!cred.checksums && (
               <Button size="sm" variant="outline" onClick={() => download(cred)}>
                 <Download /> PDF (sample)
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => print()}>
-                <Printer /> Print
-              </Button>
-            </div>
-          </div>
-        </section>
-      )}
-
+            )}
+          </ShareProof>
+        )}
       {cred.status === "issued" && (
         <div className="print:hidden">
           <FileCheck demo expected={cred} />
         </div>
       )}
 
-      <div className="print:hidden">
-        <Correction cred={cred} />
-      </div>
+      {!cred.checksums && (
+        <div className="print:hidden">
+          <Correction cred={cred} />
+        </div>
+      )}
 
-      <details className="group rounded-xl border border-line bg-surface px-4 py-3 text-xs text-ink-2 print:hidden">
+      <details className="group rounded-2xl border border-line bg-surface px-4 py-3 text-xs text-ink-2 print:hidden">
         <summary className="cursor-pointer list-none text-[13px] font-medium text-ink">How this check works</summary>
         <p className="mt-2 leading-relaxed">ScholarVault keeps the record of every certificate it issues for an edition: who it is for, what it is for, and a fingerprint of the PDF. This page reads that record, so a printed copy can't say more than the record does. A revoked or replaced certificate stays on record with the reason, so an old copy can't pass as current.</p>
       </details>
@@ -338,6 +351,7 @@ function Record({ cred }: { cred: Credential }) {
           }}
         />
       </div>
+      </aside>
     </div>
   );
 }

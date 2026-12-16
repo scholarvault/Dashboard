@@ -7,9 +7,14 @@
  *  - The roster is a Hairline DataTable (cards on a phone), filtered by a
  *    segmented control. Day-of attendance is one tap-through control:
  *    Check in → Attended → Presented, which certificates read later.
- * Sample people and money; nothing is charged, sent or saved.
+ * Sample people and money with Demo data on. With it off, the open
+ * conference's registrations through production's participants route
+ * (GET /api/conferences/organizer/:slug/participants: registrations,
+ * categories, payments, attendance), mapped to the same rows. Approve wire,
+ * Not received, Check in and the On the day control PATCH that route.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useOrgApi, useOrgQuery, useRealMode, useRefreshOrg } from "@/app/real/organizer";
 import { motion } from "motion/react";
 import { BadgeCheck, CircleDashed, HandCoins, Mail, ShoppingCart, Wallet } from "lucide-react";
 import { ApprovalCard } from "@/components/hairline/approval-card";
@@ -25,7 +30,45 @@ import { AsyncButton, wait } from "../kit";
 
 type State = "paid" | "wire" | "waiting" | "waived";
 type Step = 0 | 1 | 2 | 3;
-type Reg = { id: string; name: string; inst: string; cat: string; via: string; amount: number; cur: "₹" | "$"; state: State; step: Step; utr?: string };
+type Reg = { id: string; name: string; inst: string; cat: string; via: string; amount: number; cur: "₹" | "$"; state: State; step: Step; utr?: string; regId?: string; at?: string; confirmed?: boolean };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ProdReg = Record<string, any>;
+const STEP_OF: Record<string, Step> = { registered: 0, checked_in: 1, attended: 2, presented: 3 };
+const STEP_TO = ["registered", "checked_in", "attended", "presented"] as const;
+const PROVIDER: Record<string, string> = { federal_omniware: "Omniware", omniware: "Omniware", dodo: "Dodo", bank_transfer: "Bank wire", bank: "Bank wire", quickpay: "QuickPay" };
+/** One registration from production's participants route, as a roster row. */
+function toReg(r: ProdReg): Reg {
+  const ca = r.custom_answers ?? {};
+  const snap = r.attendee_snapshot ?? {};
+  const pays: ProdReg[] = r.payments ?? [];
+  const paidVia = pays.find((p) => p.status === "paid") ?? pays[0];
+  const utr: string | undefined = ca.utr_number ?? ca.utr ?? undefined;
+  const isWire = Boolean(utr) || pays.some((p) => /bank|wire|neft/i.test(String(p.provider)));
+  const state: State = r.payment_status === "paid" ? "paid" : r.payment_status === "waived" ? "waived" : isWire ? "wire" : "waiting";
+  const participant = Array.isArray(r.participant) ? r.participant[0] : r.participant;
+  return {
+    id: r.registration_number ?? r.id, regId: r.id,
+    name: snap.name ?? snap.full_name ?? "Delegate", inst: snap.institution ?? snap.organization ?? "",
+    cat: r.category?.name ?? String(r.participant_type ?? "").replace(/_/g, " "),
+    via: state === "waived" ? "Waived" : state === "waiting" ? (pays.length ? "Checkout not finished" : "Not paid yet") : paidVia ? `${PROVIDER[paidVia.provider] ?? paidVia.provider}${utr ? ` · UTR ${utr}` : ""}` : utr ? `Bank wire · UTR ${utr}` : "",
+    amount: Number(r.amount_due ?? 0), cur: r.currency === "INR" || !r.currency ? "₹" : "$", state,
+    step: STEP_OF[String(participant?.participation_status ?? "registered")] ?? 0, utr, at: r.created_at,
+    confirmed: r.registration_status === "confirmed",
+  };
+}
+
+/** Fourteen days of takings from real registrations (paid, by the day they registered). */
+function lastFortnight(rows: Reg[]) {
+  const out: { value: number; label: string }[] = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    const key = d.toLocaleDateString("en-CA");
+    out.push({ value: rows.filter((r) => r.state === "paid" && r.cur === "₹" && r.at && new Date(r.at).toLocaleDateString("en-CA") === key).reduce((a, r) => a + r.amount, 0), label: d.toLocaleDateString("en-IN", { day: "numeric", month: "short" }) });
+  }
+  return out;
+}
 
 const ROWS: Reg[] = [
   { id: "REG-261204-7ACE", name: "P. Iyer", inst: "Sample engineering college", cat: "Faculty", via: "Omniware · UPI", amount: 4999, cur: "₹", state: "paid", step: 3 },
@@ -51,14 +94,40 @@ const DAYS = [8, 12, 9, 15, 22, 18, 14, 25, 31, 27, 19, 34, 41, 38].map((v, i) =
 
 export function RegistrationsBoard() {
   const c = useCurrentConference();
-  const [rows, setRows] = useState(ROWS);
+  const real = useRealMode();
+  const q = useOrgQuery<{ registrations: ProdReg[] }>("org-participants", (slug) => `/conferences/organizer/${slug}/participants`);
+  const api = useOrgApi();
+  const refresh = useRefreshOrg();
+  const [rows, setRows] = useState(real ? [] : ROWS);
+  useEffect(() => {
+    if (real) setRows((q.data?.registrations ?? []).filter((r) => r.registration_status !== "cancelled" && r.payment_status !== "cancelled" && r.payment_status !== "refunded").map(toReg));
+  }, [real, q.data]);
   const [filter, setFilter] = useState<"all" | State>("all");
-  const n = c?.numbers;
+  const sample = c?.numbers;
+  // With real data every figure is counted from the rows themselves, so the money card and the roster agree.
+  const n = real
+    ? { registered: rows.length, paid: rows.filter((r) => r.state === "paid").length, revenue: Math.round(rows.filter((r) => r.state === "paid" && r.cur === "₹").reduce((a, r) => a + r.amount, 0)), revenueUsd: Math.round(rows.filter((r) => r.state === "paid" && r.cur === "$").reduce((a, r) => a + r.amount, 0) * 100) / 100 }
+    : sample;
   const wires = rows.filter((r) => r.state === "wire");
-  const unfinished = (n ? n.registered - n.paid : 0) || rows.filter((r) => r.state === "waiting").length;
+  const unfinished = real ? rows.filter((r) => r.state === "waiting").length : (n ? n.registered - n.paid : 0) || rows.filter((r) => r.state === "waiting").length;
   const shown = useMemo(() => rows.filter((r) => filter === "all" || r.state === filter), [rows, filter]);
-  const setStep = (id: string, step: Step) => setRows((all) => all.map((r) => (r.id === id ? { ...r, step } : r)));
+  /** Real: production's participants PATCH. Sample: this tab only. */
+  const patch = async (r: Reg, body: Record<string, unknown>) => {
+    await api(`/conferences/organizer/${q.slug}/participants`, { method: "PATCH", body: JSON.stringify({ registration_id: r.regId, ...body }) });
+  };
+  const setStep = (id: string, step: Step) => {
+    const r = rows.find((x) => x.id === id);
+    setRows((all) => all.map((x) => (x.id === id ? { ...x, step } : x)));
+    if (!real || !r) return;
+    patch(r, { action: "participation", status: STEP_TO[step] }).then(
+      () => refresh("org-participants"),
+      (e: unknown) => (setRows((all) => all.map((x) => (x.id === id ? { ...x, step: r.step } : x))), toast.error("Attendance didn't save", { description: e instanceof Error ? e.message : undefined })),
+    );
+  };
+  const byCat = Object.entries(rows.reduce<Record<string, number>>((m, r) => ((m[r.cat || "Other"] = (m[r.cat || "Other"] ?? 0) + 1), m), {})).sort((a, b) => b[1] - a[1]);
 
+  if (real && q.isLoading) return <div className="h-64 animate-pulse rounded-2xl border border-line bg-surface" aria-busy="true" />;
+  if (real && q.error) return <p className="rounded-xl bg-bad-wash p-4 text-[13px] text-bad">{(q.error as Error).message}</p>;
   if (!n || n.registered === 0)
     return (
       <div className="flex flex-col items-start gap-2 rounded-2xl border border-dashed border-line-strong p-6">
@@ -78,7 +147,9 @@ export function RegistrationsBoard() {
           <p className="num mt-1 flex items-baseline gap-1 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
             ₹<NumberRoll value={n.revenue} />
           </p>
-          <Sparkline data={DAYS} variant="area" height={56} showScrubber prefix="₹" label="Collected per day, last 14 days" className="mt-3 w-full" />
+          {/* Dollars counted apart, never converted (16 Dec 2026). */}
+          {n && "revenueUsd" in n && n.revenueUsd ? <p className="num mt-0.5 text-sm font-medium text-ink-2">+ ${n.revenueUsd.toLocaleString("en-US")} in USD</p> : null}
+          <Sparkline data={real ? lastFortnight(rows) : DAYS} variant="area" height={56} showScrubber prefix="₹" label="Collected per day, last 14 days" className="mt-3 w-full" />
           <dl className="mt-4 grid grid-cols-4 gap-2 border-t border-line pt-3">
             {[
               ["Registered", n.registered],
@@ -97,9 +168,9 @@ export function RegistrationsBoard() {
         </section>
         <DonutChart
           title="Who registered"
-          description="By category · sample"
+          description={real ? "By category" : "By category · sample"}
           centerLabel="registered"
-          data={[
+          data={real ? byCat.slice(0, 5).map(([label, value], i) => ({ id: label, label, value, color: `var(--chart-${i + 1})` })) : [
             { id: "faculty", color: "var(--chart-1)", label: "Faculty", value: Math.round(n.registered * 0.44) },
             { id: "student", color: "var(--chart-2)", label: "Student", value: Math.round(n.registered * 0.36) },
             { id: "intl", color: "var(--chart-3)", label: "International", value: Math.round(n.registered * 0.1) },
@@ -122,13 +193,27 @@ export function RegistrationsBoard() {
                   details={[
                     { label: "Amount", value: <span className="num">₹{w.amount.toLocaleString("en-IN")}</span> },
                     { label: "UTR", value: <span className="font-mono">{w.utr}</span> },
-                    { label: "Bank statement", value: <span className="text-ok">Matched on 6 Dec</span> },
+                    ...(real ? [] : [{ label: "Bank statement", value: <span className="text-ok">Matched on 6 Dec</span> }]),
                   ]}
-                  reason="Approving confirms the registration and emails the delegate. Sample: nothing is sent."
+                  reason={real ? "Check the UTR on your bank statement first. Approving confirms the registration and emails the delegate their receipt." : "Approving confirms the registration and emails the delegate. Sample: nothing is sent."}
                   approveLabel="Approve wire"
                   denyLabel="Not received"
-                  onApprove={() => setTimeout(() => setRows((all) => all.map((r) => (r.id === w.id ? { ...r, state: "paid", via: `Bank wire · UTR ${w.utr}` } : r))), 900)}
-                  onDeny={() => setTimeout(() => setRows((all) => all.map((r) => (r.id === w.id ? { ...r, state: "waiting" } : r))), 900)}
+                  onApprove={() =>
+                    real
+                      ? patch(w, { action: "confirm_bank_wire" }).then(
+                          () => (setRows((all) => all.map((r) => (r.id === w.id ? { ...r, state: "paid", via: `Bank wire · UTR ${w.utr}` } : r))), toast.success(`Wire from ${w.name} approved`, { description: "Confirmed, and the receipt is on its way." }), refresh("org-participants")),
+                          (e: unknown) => void toast.error("Not approved", { description: e instanceof Error ? e.message : undefined }),
+                        )
+                      : setTimeout(() => setRows((all) => all.map((r) => (r.id === w.id ? { ...r, state: "paid", via: `Bank wire · UTR ${w.utr}` } : r))), 900)
+                  }
+                  onDeny={() =>
+                    real
+                      ? patch(w, { action: "reject_bank_wire" }).then(
+                          () => (setRows((all) => all.map((r) => (r.id === w.id ? { ...r, state: "waiting" } : r))), refresh("org-participants")),
+                          (e: unknown) => void toast.error("That didn't save", { description: e instanceof Error ? e.message : undefined }),
+                        )
+                      : setTimeout(() => setRows((all) => all.map((r) => (r.id === w.id ? { ...r, state: "waiting" } : r))), 900)
+                  }
                   className="h-full"
                 />
               </motion.div>
@@ -142,10 +227,14 @@ export function RegistrationsBoard() {
                   <p className="text-[13px] font-semibold text-ink">
                     <span className="num">{unfinished}</span> started but did not pay
                   </p>
-                  <p className="mt-0.5 text-xs leading-relaxed text-ink-3">Each gets one reminder with their own checkout link, so they pick up where they stopped.</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{real ? "Their checkout link stays open: send it from Messages, or filter the roster to Not paid." : "Each gets one reminder with their own checkout link, so they pick up where they stopped."}</p>
                 </div>
               </div>
-              <AsyncButton
+              {real ? (
+                <button type="button" className="self-start text-xs font-medium text-ink underline underline-offset-2" onClick={() => setFilter("waiting")}>
+                  Show them
+                </button>
+              ) : <AsyncButton
                 run={async () => {
                   await wait(900);
                   toast.success(`${unfinished} reminders ready`, { description: "Sample: nothing was sent." });
@@ -153,7 +242,7 @@ export function RegistrationsBoard() {
                 labels={{ idle: "Remind them", pending: "Preparing", success: "Ready" }}
                 icon={<Mail />}
                 className="self-start"
-              />
+              />}
             </div>
           </div>
         </section>
@@ -197,15 +286,22 @@ export function RegistrationsBoard() {
               id: "checkin",
               label: "Check in",
               progress: ["Checking in", "Checked in"],
-              run: (sel) => {
-                const ids = new Set(sel.filter((r) => r.state === "paid" || r.state === "waived").map((r) => r.id));
-                setRows((all) => all.map((r) => (ids.has(r.id) && r.step === 0 ? { ...r, step: 1 } : r)));
+              run: async (sel) => {
+                const due = sel.filter((r) => (r.state === "paid" || r.state === "waived") && r.step === 0);
+                const ids = new Set(due.map((r) => r.id));
+                setRows((all) => all.map((r) => (ids.has(r.id) ? { ...r, step: 1 } : r)));
+                if (real) {
+                  const res = await Promise.allSettled(due.map((r) => patch(r, { action: "participation", status: "checked_in" })));
+                  const bad = res.filter((x) => x.status === "rejected").length;
+                  if (bad) toast.error(`${bad} not checked in`, { description: "Only confirmed, paid or waived registrations can be." });
+                  refresh("org-participants");
+                }
               },
             },
-            { id: "remind", label: "Remind to pay", progress: ["Preparing", "Ready"], run: async () => void (await wait(700), toast.success("Reminders ready", { description: "Sample: nothing was sent." })) },
+            ...(real ? [] : [{ id: "remind", label: "Remind to pay", progress: ["Preparing", "Ready"] as [string, string], run: async () => void (await wait(700), toast.success("Reminders ready", { description: "Sample: nothing was sent." })) }]),
           ]}
         />
-        <p className="text-[11px] text-ink-3">Sample delegates and money. A wire is approved only once its UTR matches the bank statement. Attendance feeds who gets which certificate.</p>
+        <p className="text-[11px] text-ink-3">{real ? "A wire is approved only once its UTR matches the bank statement. Attendance feeds who gets which certificate." : "Sample delegates and money. A wire is approved only once its UTR matches the bank statement. Attendance feeds who gets which certificate."}</p>
       </section>
     </div>
   );

@@ -7,3 +7,14 @@ dist
 
 # Stage browser test screenshots
 tests/stage/out/
+
+# Documents made for participants (personal data): never committed
+deliverables/
+
+# Not part of the app (16 Dec 2026): internal notes, agent instructions, design log, tests and logs stay local.
+docs/
+CLAUDE.md
+DESIGN.md
+tests/
+.claude/
+*.log

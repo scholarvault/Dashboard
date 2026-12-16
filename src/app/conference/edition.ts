@@ -4,7 +4,8 @@
  * edition from Supabase. ICDS 2027 is the demo edition used across the app.
  */
 export type Track = { id: string; name: string; line: string };
-export type Fee = { id: string; label: string; who: string; inr: number; usd: number };
+/** `ids`: the real category per currency (Demo data off), for the registration route. */
+export type Fee = { id: string; label: string; who: string; inr: number; usd: number; ids?: { INR?: string; USD?: string } };
 export type KeyDate = { id: string; label: string; date: string; state: "done" | "next" | "later" };
 
 export type Edition = {

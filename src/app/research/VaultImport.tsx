@@ -85,7 +85,7 @@ export function VaultImport({ open, onOpenChange, onKept, narrow }: { open: bool
 
   const keep = () => {
     const n = keepRecords(found.filter((r) => picked.has(r.id)));
-    toast.success(n ? `${n} record${n === 1 ? "" : "s"} kept in your vault` : "Those are already in your vault", { description: "Under Records. Kept in this browser until real data is on." });
+    toast.success(n ? `${n} record${n === 1 ? "" : "s"} kept in your vault` : "Those are already in your vault", { description: "Under Records." });
     reset();
     onOpenChange(false);
     onKept?.();

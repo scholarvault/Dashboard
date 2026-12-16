@@ -17,9 +17,14 @@
  * opens into the person's evidence, role controls and certificates (with a
  * Hairline Stamp on each issued one); publishing happens in a side sheet with
  * a Hairline DropZone and a live PDF preview.
- * Sample people and files; nothing is stored, emailed or published.
+ * Sample people and files with Demo data on. With it off, the open
+ * conference's roster from production's credentials route (registrations and
+ * invited roles, with their certificates); every button calls production's
+ * own route: publish (credentials POST), revoke, reissue, resend, role and
+ * eligibility (recipients PATCH), add a recipient (recipients POST), claim
+ * links (recipient-claims POST), and the PDF through a five-minute link.
  */
-import { useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Award, Check, Download, ExternalLink, FileUp, Link2, Mail, Minus, RotateCcw, ShieldCheck, ShieldX, UserPlus, X } from "lucide-react";
 import { Checkbox } from "@/components/hairline/checkbox";
@@ -39,6 +44,8 @@ import { Sheet, SheetDescription, SheetHeader, SheetPanel, SheetPopup, SheetTitl
 import { cn } from "@/lib/utils";
 import { useCurrentConference } from "../conferences";
 import { AsyncButton, wait } from "../kit";
+import { longDay, useOrgApi, useOrgQuery, useRealMode, useRefreshOrg, useRealSlug } from "@/app/real/organizer";
+import { useTokenGetter } from "@/app/api";
 
 type CredType = "presentation" | "participation" | "attendance" | "speaker" | "reviewer" | "committee" | "chair" | "moderator";
 const TYPES: Record<CredType, { label: string; title: string }> = {
@@ -63,7 +70,7 @@ const ROLES = [
   { value: "reviewer", label: "Reviewer", type: "reviewer" },
 ] as const;
 
-type Cred = { id: string; number: string; type: CredType; title: string; status: "issued" | "revoked" | "superseded"; file: string; url?: string; at: string; reason?: string };
+type Cred = { id: string; number: string; type: CredType; title: string; status: "issued" | "revoked" | "superseded"; file: string; url?: string; at: string; reason?: string; real?: boolean };
 type Row = {
   id: string;
   kind: "registration" | "person";
@@ -80,7 +87,56 @@ type Row = {
   owed: CredType[];
   creds: Cred[];
   claim?: { url: string; expires: string };
+  /** Real records: the registration or the person, for production's routes. */
+  regId?: string;
+  personId?: string;
 };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ProdRecipient = Record<string, any>;
+const asType = (t: string | null | undefined): CredType => {
+  const v = String(t ?? "").toLowerCase();
+  if (v in TYPES) return v as CredType;
+  if (/keynote|speaker|panel/.test(v)) return "speaker";
+  if (/chair/.test(v)) return "chair";
+  if (/committee/.test(v)) return "committee";
+  if (/present|author/.test(v)) return "presentation";
+  return "participation";
+};
+/** A recipient from production's credentials route, as a roster row. */
+function toRow(r: ProdRecipient): Row {
+  const p = Array.isArray(r.participant) ? r.participant[0] : r.participant;
+  const creds: Cred[] = (p?.credentials ?? []).map((c: ProdRecipient) => ({
+    id: c.id, number: c.credential_number, type: asType(c.credential_type), title: c.title ?? TYPES[asType(c.credential_type)].title,
+    status: c.status === "revoked" ? "revoked" : c.status === "superseded" ? "superseded" : "issued", file: String(c.storage_path ?? "").split("/").pop() || `${c.credential_number}.pdf`,
+    at: longDay(c.issued_at), reason: c.revocation_reason ?? undefined, real: true,
+  }));
+  const snap = r.attendee_snapshot ?? {};
+  if (r.recipient_kind === "person") {
+    const type = asType(r.credential_type);
+    return {
+      id: r.id, kind: "person", personId: r.person_id, name: snap.name ?? "Recipient", email: snap.email ?? "", roles: r.role_display_name ?? String(r.role_code).replace(/_/g, " "),
+      roleCode: r.role_code, roleStatus: r.role_status, elig: r.eligibility_status, owed: [type], creds,
+    };
+  }
+  const status = String(p?.participation_status ?? "registered");
+  const presenter = /present|author/i.test(String(r.participant_type ?? ""));
+  return {
+    id: r.id, kind: "registration", regId: r.id, name: snap.name ?? "Delegate", email: snap.email ?? "", roles: String(r.participant_type ?? "Delegate").replace(/_/g, " ").replace(/^./, (x: string) => x.toUpperCase()),
+    reg: r.registration_number, paid: ["paid", "waived"].includes(r.payment_status), attended: ["attended", "presented"].includes(status), presented: presenter ? status === "presented" : null,
+    owed: presenter ? ["participation", "presentation"] : ["participation"], creds,
+  };
+}
+
+/** Production's credential actions for the open conference; undefined with sample data. */
+type RealOps = {
+  slug: string;
+  json: <T>(path: string, body: unknown, method?: string) => Promise<T>;
+  form: <T>(path: string, form: FormData) => Promise<T>;
+  pdf: (id: string) => Promise<void>;
+  done: () => void;
+};
+const RealCtx = createContext<RealOps | undefined>(undefined);
 
 const today = () => new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 const cred = (n: number, type: CredType): Cred => ({ id: `cr${n}`, number: `SV-CRED-${String(4100 + n)}`, type, title: TYPES[type].title, status: "issued", file: `${type}-${n}.pdf`, at: "22 Feb 2027" });
@@ -103,7 +159,41 @@ const label = (v: string) => v.replaceAll("_", " ").replace(/^\w/, (l) => l.toUp
 
 export function IssuedBoard() {
   const c = useCurrentConference();
-  const [rows, setRows] = useState(ROWS);
+  const real = useRealMode();
+  const slug = useRealSlug();
+  const q = useOrgQuery<{ recipients: ProdRecipient[]; setupRequired?: boolean; setupMessage?: string | null }>("org-credentials", (s) => `/conferences/organizer/${s}/credentials`);
+  const api = useOrgApi();
+  const token = useTokenGetter();
+  const refresh = useRefreshOrg();
+  const [rows, setRows] = useState(real ? [] : ROWS);
+  useEffect(() => {
+    if (real) setRows((q.data?.recipients ?? []).map(toRow));
+  }, [real, q.data]);
+  const ops: RealOps | undefined = real && slug
+    ? {
+        slug,
+        json: (path, body, method = "POST") => api(path, { method, body: JSON.stringify(body) }),
+        form: async (path, form) => {
+          const t = await token();
+          const res = await fetch(`/api${path}`, { method: "POST", body: form, headers: t ? { Authorization: `Bearer ${t}` } : {} });
+          const out = (await res.json().catch(() => ({}))) as { error?: string };
+          if (!res.ok) throw new Error(out.error ?? `The server answered ${res.status}`);
+          return out as never;
+        },
+        pdf: async (id) => {
+          const w = window.open("", "_blank");
+          try {
+            const r = await api<{ url: string }>(`/real/organizer/${slug}/credentials/${id}/pdf`);
+            if (w) w.location.href = r.url;
+            else window.open(r.url, "_blank", "noopener");
+          } catch (e) {
+            w?.close();
+            toast.error("No PDF", { description: e instanceof Error ? e.message : undefined });
+          }
+        },
+        done: () => refresh("org-credentials"),
+      }
+    : undefined;
   const [publishFor, setPublishFor] = useState<Row | null>(null);
   const [adding, setAdding] = useState(false);
   const locked = c && c.phase !== "completed" && c.phase !== "live";
@@ -112,13 +202,18 @@ export function IssuedBoard() {
   const issuedCount = rows.reduce((a, r) => a + issuedOf(r).length, 0);
   const update = (id: string, f: (r: Row) => Row) => setRows((all) => all.map((r) => (r.id === id ? f(r) : r)));
 
+  if (real && q.isLoading) return <div className="h-64 animate-pulse rounded-2xl border border-line bg-surface" aria-busy="true" />;
+  if (real && q.error) return <p className="rounded-xl bg-bad-wash p-4 text-[13px] text-bad">{(q.error as Error).message}</p>;
+
   return (
+    <RealCtx.Provider value={ops}>
     <div className="flex flex-col gap-4">
+      {real && q.data?.setupRequired && <p className="rounded-xl bg-warn-wash px-3 py-2 text-xs text-warn">{q.data.setupMessage}</p>}
       {locked && (
         <div className="flex items-start gap-3 rounded-xl border border-line bg-paper p-3 text-xs text-ink-2">
           <Award className="mt-0.5 size-4 shrink-0 text-ink-3" />
           <p>
-            Certificates open when {c?.short} ends. Until then this shows who will be owed what, from registrations and roles so far. <span className="text-ink-3">Sample.</span>
+            Certificates open when {c?.short} ends. Until then this shows who will be owed what, from registrations and roles so far.{!real && <span className="text-ink-3"> Sample.</span>}
           </p>
         </div>
       )}
@@ -195,6 +290,13 @@ export function IssuedBoard() {
             run: async (sel) => {
               const n = sel.filter((r) => issuedOf(r).length).length;
               if (!n) throw new Error("none issued");
+              if (ops) {
+                const all = sel.flatMap((r) => issuedOf(r));
+                const res = await Promise.allSettled(all.map((cr) => ops.json(`/conferences/organizer/${ops.slug}/credentials/${cr.id}/resend`, {})));
+                const bad = res.filter((x) => x.status === "rejected").length;
+                toast.success(`${all.length - bad} ${all.length - bad === 1 ? "email" : "emails"} queued`, { description: bad ? `${bad} didn't go.` : undefined });
+                return;
+              }
               await wait(800);
               toast.success(`${n} ${n === 1 ? "email" : "emails"} queued`, { description: "Sample: nothing was sent." });
             },
@@ -202,11 +304,12 @@ export function IssuedBoard() {
         ]}
         renderDetail={(r) => <Detail r={r} onPublish={() => setPublishFor(r)} onChange={(f) => update(r.id, f)} />}
       />
-      <p className="text-[11px] text-ink-3">Sample people and files. A PDF you pick stays in this tab; nothing is stored or emailed. Corrections that authors ask for are in the Corrections tab.</p>
+      <p className="text-[11px] text-ink-3">{real ? "Publishing stores the PDF privately, adds its verify page and emails the person. Corrections that authors ask for are in the Corrections tab." : "Sample people and files. A PDF you pick stays in this tab; nothing is stored or emailed. Corrections that authors ask for are in the Corrections tab."}</p>
 
       <Publisher row={publishFor} onClose={() => setPublishFor(null)} onPublished={(id, cr) => update(id, (r) => ({ ...r, creds: [...r.creds, cr] }))} />
       <AddRecipient open={adding} onOpenChange={setAdding} onAdd={(r) => setRows((all) => [...all, r])} />
     </div>
+    </RealCtx.Provider>
   );
 }
 
@@ -243,25 +346,45 @@ function State({ r }: { r: Row }) {
 
 function Detail({ r, onPublish, onChange }: { r: Row; onPublish: () => void; onChange: (f: (r: Row) => Row) => void }) {
   const ok = eligible(r);
+  const ops = useContext(RealCtx);
+  /** Real: production's recipients PATCH; the pill moves back if it fails. */
+  const setRole = (patch: Partial<Row>, body: Record<string, unknown>) => {
+    const before = { roleStatus: r.roleStatus, elig: r.elig };
+    onChange((x) => ({ ...x, ...patch }));
+    if (!ops) return;
+    ops.json(`/conferences/organizer/${ops.slug}/recipients`, { person_id: r.personId, role_code: r.roleCode, ...body }, "PATCH").then(
+      () => ops.done(),
+      (e: unknown) => (onChange((x) => ({ ...x, ...before })), toast.error("That didn't save", { description: e instanceof Error ? e.message : undefined })),
+    );
+  };
+  const makeClaim = () => {
+    if (!ops) return void (onChange((x) => ({ ...x, claim: { url: `https://scholarvault.in/claim/sample-${x.id}-${Date.now().toString(36)}`, expires: "in 7 days" } })), toast.success("One-time claim link made", { description: "Valid 7 days. Copy it now: it isn't shown again after a refresh. Sample." }));
+    ops.json<{ claim: { claim_url: string; expires_at: string } }>(`/conferences/organizer/${ops.slug}/recipient-claims`, { person_id: r.personId, expires_in_days: 7 }).then(
+      (out) => (onChange((x) => ({ ...x, claim: { url: out.claim.claim_url, expires: longDay(out.claim.expires_at) } })), toast.success("One-time claim link made", { description: "Valid 7 days, and emailed to them. Copy it now: it isn't shown again after a refresh." })),
+      (e: unknown) => void toast.error("No claim link", { description: e instanceof Error ? e.message : undefined }),
+    );
+  };
   return (
     <div className="flex flex-col gap-3 py-1">
       {r.kind === "person" && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl bg-paper p-2.5">
           <span className="text-xs text-ink-3">Role</span>
-          <PillSelect size="sm" label="Role status" value={r.roleStatus} onValueChange={(v) => onChange((x) => ({ ...x, roleStatus: v as Row["roleStatus"] }))} options={ROLE_STATUSES.map((v) => ({ value: v, label: label(v) }))} />
+          <PillSelect size="sm" label="Role status" value={r.roleStatus} onValueChange={(v) => setRole({ roleStatus: v as Row["roleStatus"] }, { role_status: v })} options={ROLE_STATUSES.map((v) => ({ value: v, label: label(v) }))} />
           <span className="text-xs text-ink-3">Eligibility</span>
-          <PillSelect size="sm" label="Eligibility" value={r.elig} onValueChange={(v) => onChange((x) => ({ ...x, elig: v as Row["elig"] }))} options={ELIGIBILITY.map((v) => ({ value: v, label: label(v), description: v === "overridden" ? "Eligible by the chair's decision" : undefined }))} />
+          <PillSelect size="sm" label="Eligibility" value={r.elig} onValueChange={(v) => setRole({ elig: v as Row["elig"] }, { eligibility_status: v, ...(v === "overridden" ? { organizer_notes: "Eligible by the chair's decision" } : {}) })} options={ELIGIBILITY.map((v) => ({ value: v, label: label(v), description: v === "overridden" ? "Eligible by the chair's decision" : undefined }))} />
           <span className="ml-auto">
             {r.claim ? (
               <span className="flex items-center gap-1.5">
                 <span className="hidden max-w-48 truncate font-mono text-[10px] text-ink-3 sm:inline">{r.claim.url}</span>
                 <CopyButton text={r.claim.url} size="xs" label="Copy claim link" />
-                <Button size="xs" variant="ghost" onClick={() => (onChange((x) => ({ ...x, claim: undefined })), toast.success("Claim link revoked"))}>
-                  Revoke
-                </Button>
+                {!ops && (
+                  <Button size="xs" variant="ghost" onClick={() => (onChange((x) => ({ ...x, claim: undefined })), toast.success("Claim link revoked"))}>
+                    Revoke
+                  </Button>
+                )}
               </span>
             ) : (
-              <Button size="xs" variant="outline" onClick={() => (onChange((x) => ({ ...x, claim: { url: `https://scholarvault.in/claim/sample-${x.id}-${Date.now().toString(36)}`, expires: "in 7 days" } })), toast.success("One-time claim link made", { description: "Valid 7 days. Copy it now: it isn't shown again after a refresh. Sample." }))}>
+              <Button size="xs" variant="outline" onClick={makeClaim}>
                 <Link2 /> Claim link
               </Button>
             )}
@@ -297,6 +420,7 @@ function Detail({ r, onPublish, onChange }: { r: Row; onPublish: () => void; onC
 
 function CredCard({ r, cr, onChange }: { r: Row; cr: Cred; onChange: (f: (r: Row) => Row) => void }) {
   const [action, setAction] = useState<"revoke" | "reissue" | null>(null);
+  const ops = useContext(RealCtx);
   const live = cr.status === "issued";
   return (
     <div className="flex w-56 flex-col gap-2">
@@ -311,15 +435,26 @@ function CredCard({ r, cr, onChange }: { r: Row; cr: Cred; onChange: (f: (r: Row
         </div>
       </Stamp>
       <div className="flex flex-wrap gap-1">
-        <Button size="xs" variant="ghost" onClick={() => toast.success(`Verify page for ${cr.number}`, { description: "Opens the public verification page in the live app. Sample." })}>
+        <Button size="xs" variant="ghost" onClick={() => (ops ? window.open(`/v/${encodeURIComponent(cr.number)}`, "_blank", "noopener") : toast.success(`Verify page for ${cr.number}`, { description: "Opens the public verification page in the live app. Sample." }))}>
           <ExternalLink /> Verify
         </Button>
-        <Button size="xs" variant="ghost" onClick={() => (cr.url ? window.open(cr.url, "_blank", "noopener") : toast.success(`${cr.file}`, { description: "Sample certificate: no file stored." }))}>
+        <Button size="xs" variant="ghost" onClick={() => (cr.url ? window.open(cr.url, "_blank", "noopener") : ops && cr.real ? void ops.pdf(cr.id) : toast.success(`${cr.file}`, { description: "Sample certificate: no file stored." }))}>
           <Download /> PDF
         </Button>
         {live && (
           <>
-            <Button size="xs" variant="ghost" onClick={() => toast.success(`Email to ${r.name} queued`, { description: "Sample: nothing was sent." })}>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() =>
+                ops
+                  ? ops.json(`/conferences/organizer/${ops.slug}/credentials/${cr.id}/resend`, {}).then(
+                      () => void toast.success(`Email to ${r.name} queued`, { description: r.email || undefined }),
+                      (e: unknown) => void toast.error("Not resent", { description: e instanceof Error ? e.message : undefined }),
+                    )
+                  : toast.success(`Email to ${r.name} queued`, { description: "Sample: nothing was sent." })
+              }
+            >
               <Mail /> Resend
             </Button>
             <Button size="xs" variant="ghost" className="text-bad" onClick={() => setAction("revoke")}>
@@ -337,14 +472,25 @@ function CredCard({ r, cr, onChange }: { r: Row; cr: Cred; onChange: (f: (r: Row
         action={action}
         cr={cr}
         onClose={() => setAction(null)}
-        onDone={(reason, title, file) => {
+        onDone={async (reason, title, file) => {
+          if (ops) {
+            if (action === "revoke") await ops.json(`/conferences/organizer/${ops.slug}/credentials/${cr.id}/revoke`, { reason });
+            else {
+              const f = new FormData();
+              f.set("reason", reason);
+              f.set("title", title);
+              if (file) f.set("certificate", file);
+              await ops.form(`/conferences/organizer/${ops.slug}/credentials/${cr.id}/reissue`, f);
+            }
+            ops.done();
+          }
           if (action === "revoke") onChange((x) => ({ ...x, creds: x.creds.map((y) => (y.id === cr.id ? { ...y, status: "revoked", reason } : y)) }));
           else
             onChange((x) => ({
               ...x,
               creds: [...x.creds.map((y) => (y.id === cr.id ? { ...y, status: "superseded" as const, reason } : y)), { ...cr, id: `${cr.id}-r${Date.now()}`, number: `${cr.number}-R`, title, status: "issued", file: file?.name ?? cr.file, url: file ? URL.createObjectURL(file) : cr.url, at: today(), reason: undefined }],
             }));
-          toast.success(action === "revoke" ? "Certificate revoked" : "Corrected certificate issued", { description: action === "revoke" ? "Its verify page now says Revoked. Sample." : "The original is marked superseded. Sample." });
+          toast.success(action === "revoke" ? "Certificate revoked" : "Corrected certificate issued", { description: action === "revoke" ? `Its verify page now says Revoked.${ops ? "" : " Sample."}` : `The original is marked superseded.${ops ? "" : " Sample."}` });
           setAction(null);
         }}
       />
@@ -352,7 +498,8 @@ function CredCard({ r, cr, onChange }: { r: Row; cr: Cred; onChange: (f: (r: Row
   );
 }
 
-function LifecycleDialog({ action, cr, onClose, onDone }: { action: "revoke" | "reissue" | null; cr: Cred; onClose: () => void; onDone: (reason: string, title: string, file?: File) => void }) {
+function LifecycleDialog({ action, cr, onClose, onDone }: { action: "revoke" | "reissue" | null; cr: Cred; onClose: () => void; onDone: (reason: string, title: string, file?: File) => void | Promise<void> }) {
+  const ops = useContext(RealCtx);
   const [reason, setReason] = useState("");
   const [title, setTitle] = useState(cr.title);
   const [file, setFile] = useState<File | undefined>();
@@ -380,8 +527,13 @@ function LifecycleDialog({ action, cr, onClose, onDone }: { action: "revoke" | "
             className={action === "revoke" ? "bg-bad text-white hover:bg-bad/90" : undefined}
             labels={{ idle: action === "revoke" ? "Revoke" : "Reissue", pending: "Working", success: "Done" }}
             run={async () => {
-              await wait(700);
-              onDone(reason.trim(), title.trim(), file);
+              if (!ops) await wait(700);
+              try {
+                await onDone(reason.trim(), title.trim(), file);
+              } catch (e) {
+                toast.error("That didn't go through", { description: e instanceof Error ? e.message : undefined });
+                throw e;
+              }
               setReason("");
               setFile(undefined);
             }}
@@ -416,6 +568,7 @@ function Publisher({ row, onClose, onPublished }: { row: Row | null; onClose: ()
 }
 
 function PublisherBody({ row, onDone }: { row: Row; onDone: (cr: Cred) => void }) {
+  const ops = useContext(RealCtx);
   const first = row.owed.find((t) => !issuedOf(row).some((c) => c.type === t)) ?? row.owed[0];
   const [type, setType] = useState<CredType>(first);
   const [role, setRole] = useState(TYPES[first].label);
@@ -474,6 +627,27 @@ function PublisherBody({ row, onDone }: { row: Row; onDone: (cr: Cred) => void }
           icon={<Award />}
           labels={{ idle: "Publish certificate", pending: "Publishing", success: "Published" }}
           run={async () => {
+            if (ops) {
+              const f = new FormData();
+              f.set("target_type", row.kind);
+              if (row.regId) f.set("registration_id", row.regId);
+              if (row.personId) f.set("person_id", row.personId);
+              if (row.roleCode) f.set("role_code", row.roleCode);
+              f.set("credential_type", type);
+              f.set("title", title.trim());
+              f.set("role_label", role.trim());
+              f.set("certificate", file!);
+              try {
+                const out = await ops.form<{ credential: { id: string; credential_number: string; issued_at: string } }>(`/conferences/organizer/${ops.slug}/credentials`, f);
+                onDone({ id: out.credential.id, number: out.credential.credential_number, type, title: title.trim(), status: "issued", file: file!.name, url, at: longDay(out.credential.issued_at), real: true });
+                toast.success(`${title.trim()} published for ${row.name}`, { description: "Its verify page is live and the email is on its way." });
+                ops.done();
+              } catch (e) {
+                toast.error("Not published", { description: e instanceof Error ? e.message : undefined });
+                throw e;
+              }
+              return;
+            }
             await wait(900);
             onDone({ id: `cr${Date.now()}`, number: `SV-CRED-${String(Date.now()).slice(-4)}`, type, title: title.trim(), status: "issued", file: file!.name, url, at: today() });
             toast.success(`${title.trim()} published for ${row.name}`, { description: "Sample: kept in this tab; nothing was stored or emailed." });
@@ -489,6 +663,7 @@ function PublisherBody({ row, onDone }: { row: Row; onDone: (cr: Cred) => void }
 }
 
 function AddRecipient({ open, onOpenChange, onAdd }: { open: boolean; onOpenChange: (o: boolean) => void; onAdd: (r: Row) => void }) {
+  const ops = useContext(RealCtx);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [inst, setInst] = useState("");
@@ -517,10 +692,22 @@ function AddRecipient({ open, onOpenChange, onAdd }: { open: boolean; onOpenChan
             disabled={!ok}
             labels={{ idle: "Add", pending: "Adding", success: "Added" }}
             run={async () => {
-              await wait(600);
               const r = ROLES.find((x) => x.value === role)!;
-              onAdd({ id: `p${Date.now()}`, kind: "person", name: name.trim(), email: email.trim(), roles: r.label, roleCode: r.value, roleStatus: "invited", elig: "pending", owed: [r.type], creds: [] });
-              toast.success(`${name.trim()} added`, { description: "Sample: no email went out." });
+              if (ops) {
+                const roleCode = r.value === "committee" ? "committee_member" : r.value;
+                try {
+                  await ops.json(`/conferences/organizer/${ops.slug}/recipients`, { display_name: name.trim(), email: email.trim(), institution: inst.trim() || undefined, role_code: roleCode, role_status: "invited", eligibility_status: "pending" });
+                } catch (e) {
+                  toast.error("Not added", { description: e instanceof Error ? e.message : undefined });
+                  throw e;
+                }
+                ops.done();
+                toast.success(`${name.trim()} added`, { description: "Mark their role Completed and Eligible to issue." });
+              } else {
+                await wait(600);
+                onAdd({ id: `p${Date.now()}`, kind: "person", name: name.trim(), email: email.trim(), roles: r.label, roleCode: r.value, roleStatus: "invited", elig: "pending", owed: [r.type], creds: [] });
+                toast.success(`${name.trim()} added`, { description: "Sample: no email went out." });
+              }
               setName("");
               setEmail("");
               setInst("");

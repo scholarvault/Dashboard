@@ -15,6 +15,7 @@
  *
  * Sample data with Demo data on, like the rest of the page; off, a new account's own numbers.
  */
+import { usePhoto } from "@/app/clerk";
 import { useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
@@ -26,14 +27,14 @@ import { SAMPLE_CREDENTIALS, SAMPLE_REFERENCES } from "@/app/public/records";
 import { PAPERS as REVIEWS } from "@/app/review/papers";
 import { useRecords } from "@/app/research/records";
 import { SHOWCASE_SLUG } from "@/app/research/ShowcasePage";
-import { orcidOk, useProfilePhoto, type Profile } from "./profile";
+import { orcidOk, type Profile } from "./profile";
 
 /** The day the sample is set on (the same as the home board's activity). */
 const TODAY = "2026-12-05";
 
 /** `sample`: Demo data is on, so the numbers and the year are the sample's; off, a new account's own (none yet). */
 export function ProfileCard({ p, sample = true, onEdit }: { p: Profile; sample?: boolean; onEdit: () => void }) {
-  const photo = useProfilePhoto();
+  const photo = usePhoto().url;
   const records = useRecords();
   const days = useMemo(() => (sample ? yearOfDays() : []), [sample]);
   const name = p.printName.trim() || "Your name";

@@ -34,6 +34,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetPopup } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
+import { useTokenGetter } from "@/app/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { messageOrganizers } from "@/app/real/researcher";
 import { useViewer } from "@/app/conference/viewer";
 import { papersFor, type Paper, type PaperEvent } from "@/app/public/records";
 import { TOPIC_LABEL, useFlow, writeToOrganizers, type PaperFlow, type PaperTopic } from "@/app/flow/store";
@@ -67,7 +70,7 @@ function useRows() {
   const v = useViewer();
   const flow = useFlow();
   return useMemo(() => {
-    if (!demo) return null;
+    // Demo off: papersFor gives the account's real papers (usePapersSync), in the same shape.
     return papersFor(v.email, demo)
       .map((p): Row => {
         const state = stateOf(p);
@@ -105,7 +108,7 @@ export function MyPapers() {
         <EmptyState
           scene="inbox"
           title="No papers yet"
-          description={rows ? "Papers you send to a conference on ScholarVault gather here, signed in or not, matched by your confirmed email." : "Papers you send to conferences gather here, with whose move it is. Demo data is off."}
+          description={rows ? "Papers you send to a conference on ScholarVault gather here, signed in or not, matched by your confirmed email." : "Papers you send to conferences gather here, with whose move it is."}
           secondaryAction={{ label: "Find a call for papers", href: "/research/conferences" }}
         />
       </div>
@@ -355,6 +358,7 @@ function Block({ title, tip, children }: { title: string; tip?: ReactNode; child
 }
 
 function Detail({ r, flow }: { r: Row; flow?: PaperFlow }) {
+  const [demo] = useDemo();
   const { p } = r;
   const [more, setMore] = useState(false);
   const events = [...p.events].sort((a, b) => b.at.localeCompare(a.at));
@@ -459,7 +463,7 @@ function Detail({ r, flow }: { r: Row; flow?: PaperFlow }) {
                 </span>
                 {i === 0 && <span className="rounded-full bg-ok-wash px-1.5 py-px text-[10px] font-medium text-ok">Current</span>}
                 <HintGroup>
-                  <Hint label={f.url ? "Download this version" : "Sample file: there's nothing to download in the demo"}>
+                  <Hint label={f.url ? "Download this version" : demo ? "Sample file: there's nothing to download in the demo" : "The conference keeps this copy; it opens from the paper's page"}>
                     <Button size="icon-xs" variant="ghost" aria-label={`Download v${f.v}`} disabled={!f.url} render={f.url ? <a href={f.url} download={f.name} /> : undefined}>
                       <Download />
                     </Button>
@@ -512,12 +516,36 @@ function WriteForm({ p }: { p: Paper }) {
   const [topic, setTopic] = useState<PaperTopic | null>(null);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [demo] = useDemo();
+  const token = useTokenGetter();
+  const qc = useQueryClient();
+  const send = async (t: PaperTopic) => {
+    if (demo) {
+      writeToOrganizers(p.reference, t, text.trim(), p.edition.name);
+      setSent(true);
+      toast.success("Sent to the organizers", { description: `${TOPIC_LABEL[t]} about ${p.reference}.` });
+      return;
+    }
+    // Real: a notice to the conference's chairs and organizers, and a receipt in your inbox.
+    setSending(true);
+    try {
+      await messageOrganizers(p.reference, t, text.trim(), await token());
+      void qc.invalidateQueries({ queryKey: ["me-notifications"] });
+      setSent(true);
+      toast.success("Sent to the organizers", { description: `${TOPIC_LABEL[t]} about ${p.reference}.` });
+    } catch (e) {
+      toast.error("Not sent", { description: e instanceof Error ? e.message : "Try again in a minute." });
+    } finally {
+      setSending(false);
+    }
+  };
   if (sent)
     return (
       <div className="flex items-start gap-2 rounded-xl bg-ok-wash/50 p-3 text-[12.5px] text-ink-2">
         <Check className="mt-0.5 size-4 shrink-0 text-ok" />
         <span>
-          Sent to the {p.edition.name} organizers. It's in this paper's history, and their answer comes to your inbox.{" "}
+          Sent to the {p.edition.name} organizers. {demo ? "It's in this paper's history, and their answer comes to your inbox." : "A receipt is in your inbox, and their answer comes there too."}{" "}
           <button type="button" onClick={() => (setSent(false), setTopic(null), setText(""))} className="font-medium text-ink underline-offset-2 hover:underline">
             Write another
           </button>
@@ -556,12 +584,8 @@ function WriteForm({ p }: { p: Paper }) {
               <Button
                 size="sm"
                 className="self-end"
-                disabled={text.trim().length < 6}
-                onClick={() => {
-                  writeToOrganizers(p.reference, topic, text.trim(), p.edition.name);
-                  setSent(true);
-                  toast.success("Sent to the organizers", { description: `${TOPIC_LABEL[topic]} about ${p.reference}.` });
-                }}
+                disabled={text.trim().length < 6 || sending}
+                onClick={() => void send(topic)}
               >
                 <Send /> Send
               </Button>

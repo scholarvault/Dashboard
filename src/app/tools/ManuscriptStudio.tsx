@@ -22,7 +22,8 @@
  * Sample, kept on this device. Nothing is written for you: a section with no
  * material stays a gap.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { takeHandoff } from "@/chat/handoff";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { BookMarked, Check, ChevronDown, ClipboardPaste, Download, FileArchive, FileDown, FileText, FileType2, MoreHorizontal, PenLine, Plus, ScanSearch, Sparkles, Trash2, TriangleAlert, X } from "lucide-react";
@@ -84,21 +85,32 @@ export function ManuscriptStudio() {
   const ms = useMs();
   const [tab, setTab] = useState<Tab>("write");
   const [handle, setHandle] = useState<PagedHandle | null>(null);
-  const d = ms.drafts.find((x) => x.id === ms.active) ?? ms.drafts[0];
+  const profileForHandoff = useProfile();
+  const viewerForHandoff = useViewer();
+  // "Continue in Manuscript Studio" from Ask AI: a new manuscript with the title, and the text as its background.
+  useEffect(() => {
+    const h = takeHandoff("studio");
+    if (!h) return;
+    const d0 = newDraft((h.title || "Untitled manuscript").slice(0, 200), profileForHandoff.printName || viewerForHandoff.name, profileForHandoff.institution, viewerForHandoff.email);
+    if (h.text) updateDraft(d0.id, { abstract: { ...d0.abstract, background: h.text.slice(0, 4000) } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // The studio is local and works for real: drafts live on this device. With
+  // the sample switch off, the sample draft is not yours, so it does not count.
+  const found = ms.drafts.find((x) => x.id === ms.active) ?? ms.drafts[0];
+  const d = demo || !found?.sample ? found : undefined;
   const blocks = useMemo(() => (d ? msBlocks(d) : []), [d]);
   const parts = useMemo(() => (d ? assemble(d) : []), [d]);
 
-  if (!demo)
-    return (
-      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="Start a manuscript" description="Write it once, shape it for IEEE, ACM, Springer, Elsevier, APA or Nature, and take it out as PDF, Word or LaTeX. Demo data is off." />
-      </div>
-    );
   if (!d)
     return (
-      <div className="flex flex-col items-start gap-3 rounded-2xl border border-line bg-surface p-6 shadow-card">
-        <p className="text-[13px] text-ink-2">No drafts yet.</p>
-        <NewDraft />
+      <div className="flex flex-col gap-4">
+        <div className="rounded-2xl border border-line bg-surface p-6 shadow-card">
+          <EmptyState scene="inbox" title="Start a manuscript" description="Write it once, shape it for IEEE, ACM, Springer, Elsevier, APA or Nature, and take it out as PDF, Word or LaTeX." />
+        </div>
+        <div className="flex justify-center">
+          <NewDraft />
+        </div>
       </div>
     );
 

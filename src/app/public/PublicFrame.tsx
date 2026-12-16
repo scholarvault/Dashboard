@@ -186,7 +186,7 @@ function SamplePreview({ states }: { states?: PreviewStates }) {
         ] as MenuEntry[])
       : []),
   ];
-  if (!items.length) return null;
+  if (!items.length || !demo) return null;
   return (
     <div>
       <DropdownMenu

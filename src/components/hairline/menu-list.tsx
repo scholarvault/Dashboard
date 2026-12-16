@@ -15,7 +15,7 @@ import { EASE_OUT, useInteractionReducedMotion } from "./ui-interaction-motion";
  * ───────────────────────────────────────────────────────── */
 
 export type MenuEntry =
-  | { type?: "item"; id: string; label: string; icon?: React.ReactNode; shortcut?: string; destructive?: boolean; disabled?: boolean; onSelect?: () => void; /** In a phone drawer: stay open after choosing (a next step there, or a change made in place). */ keepOpen?: boolean }
+  | { type?: "item"; id: string; label: string; /** A second, quieter line under the label (wraps, never cut off). */ description?: string; icon?: React.ReactNode; shortcut?: string; destructive?: boolean; disabled?: boolean; onSelect?: () => void; /** In a phone drawer: stay open after choosing (a next step there, or a change made in place). */ keepOpen?: boolean }
   | { type: "checkbox"; id: string; label: string; icon?: React.ReactNode; checked: boolean; onCheckedChange: (checked: boolean) => void; disabled?: boolean }
   | { type: "label"; label: string }
   | { type: "separator" };
@@ -143,7 +143,7 @@ export function MenuList({ items, onClose, autoFocus = "none", label }: MenuList
             tabIndex={-1}
             onPointerMove={() => !row.disabled && active !== row.id && focusRow(row.id)}
             onClick={() => !row.disabled && pick(row)}
-            className={`relative flex h-8 select-none items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] outline-none ${
+            className={`relative flex select-none items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] outline-none ${"description" in row && row.description ? "min-h-8 py-1.5" : "h-8"} ${
               row.disabled ? "cursor-default opacity-40" : "cursor-pointer"
             } ${destructive ? "text-red-600 dark:text-red-400" : active === row.id ? "text-foreground" : "text-foreground/85"}`}
           >
@@ -154,7 +154,14 @@ export function MenuList({ items, onClose, autoFocus = "none", label }: MenuList
             ) : (
               row.icon && <span className={`flex size-4 items-center justify-center [&_svg]:size-3.5 ${destructive ? "" : "text-muted-foreground"}`}>{row.icon}</span>
             )}
-            <span className="flex-1 truncate">{row.label}</span>
+            {"description" in row && row.description ? (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{row.label}</span>
+                <span className="block text-[11.5px] leading-snug text-muted-foreground">{row.description}</span>
+              </span>
+            ) : (
+              <span className="min-w-0 flex-1 truncate">{row.label}</span>
+            )}
             {!check && "shortcut" in row && row.shortcut && <kbd className="font-mono text-[11px] text-muted-foreground">{row.shortcut}</kbd>}
           </div>
         );

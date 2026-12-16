@@ -57,7 +57,8 @@ export type Correction = {
   number: string;
   recipient: string;
   at: string;
-  items: { field: CorrectionField; now: string; should: string }[];
+  /** `label`: on real requests, the holder's own choice ("Printed wrong"), shown instead of the field name. */
+  items: { field: CorrectionField; now: string; should: string; label?: string }[];
   why: string;
   proof?: string;
   status: "open" | "approved" | "declined" | "withdrawn";
@@ -230,8 +231,47 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
+/* ── real data overlay (12 Dec 2026) ──────────────────────
+ * With Demo data off, the designed pages read the account's real papers through this same store: setRealPapers()
+ * puts each paper's flow (files, the committee's asks, status) over the sample state, and the actions below talk to
+ * the server instead of this browser. The designed components don't change.
+ */
+let realFlows: Record<string, PaperFlow> | null = null;
+let realIds: Record<string, string> = {};
+let realSender: ((id: string, file: File, response: string) => Promise<void>) | null = null;
+let overlay: { base: State; out: State } | null = null;
+function view(): State {
+  const base = load();
+  if (!realFlows) return base;
+  if (overlay?.base !== base) overlay = { base, out: { ...base, papers: realFlows } };
+  return overlay.out;
+}
+/** The submission id behind a real paper reference (Demo data off). */
+export const realPaperId = (ref: string): string | null => realIds[ref] ?? null;
+
+export function setRealPapers(flows: Record<string, PaperFlow> | null, ids: Record<string, string> = {}, send: typeof realSender = null) {
+  // Keep ticks and replies the author already made on this device for an ask that is still open.
+  if (flows && realFlows)
+    for (const [ref, f] of Object.entries(flows)) {
+      const old = realFlows[ref]?.ask;
+      if (f.ask && old) f.ask.notes = f.ask.notes.map((n) => old.notes.find((o) => o.id === n.id) ?? n);
+    }
+  realFlows = flows;
+  realIds = ids;
+  realSender = send;
+  overlay = null;
+  listeners.forEach((l) => l());
+}
+function updateReal(ref: string, fn: (f: PaperFlow) => PaperFlow) {
+  if (!realFlows?.[ref]) return false;
+  realFlows = { ...realFlows, [ref]: fn(realFlows[ref]) };
+  overlay = null;
+  listeners.forEach((l) => l());
+  return true;
+}
+
 export function useFlow(): State {
-  return useSyncExternalStore(subscribe, load, load);
+  return useSyncExternalStore(subscribe, view, view);
 }
 export const readFlow = load;
 
@@ -287,6 +327,7 @@ export function declinePaper(ref: string, reason: string, to: string) {
 /* ── paper: author side ──────────────────────────────────── */
 
 export function tickNote(ref: string, id: string, done: boolean) {
+  if (updateReal(ref, (p) => (p.ask ? { ...p, ask: { ...p.ask, notes: p.ask.notes.map((n) => (n.id === id ? { ...n, done } : n)) } } : p))) return;
   update((s) => {
     const p = paper(s, ref);
     if (!p.ask) return s;
@@ -295,6 +336,7 @@ export function tickNote(ref: string, id: string, done: boolean) {
 }
 
 export function replyNote(ref: string, id: string, reply: string) {
+  if (updateReal(ref, (p) => (p.ask ? { ...p, ask: { ...p.ask, notes: p.ask.notes.map((n) => (n.id === id ? { ...n, reply } : n)) } } : p))) return;
   update((s) => {
     const p = paper(s, ref);
     if (!p.ask) return s;
@@ -303,6 +345,17 @@ export function replyNote(ref: string, id: string, reply: string) {
 }
 
 export function sendRevision(ref: string, file: Omit<PaperFile, "v" | "at">) {
+  // A real paper: the file goes to the server as the next version of the same submission.
+  if (realFlows?.[ref] && realIds[ref] && realSender) {
+    const f = realFlows[ref];
+    const answers = (f.ask?.notes ?? []).map((n, i) => `${i + 1}. ${n.done ? "Done" : "Not yet"}: ${n.text}${n.reply ? ` (Reply: ${n.reply})` : ""}`).join("\n");
+    const response = [file.note, answers].filter(Boolean).join("\n\n") || "Revised version attached.";
+    return (async () => {
+      const blob = await fetch(file.url!).then((r) => r.blob());
+      await realSender!(realIds[ref], new File([blob], file.name, { type: blob.type || "application/pdf" }), response.length >= 20 ? response : `${response} Revised version attached.`);
+      updateReal(ref, (p) => ({ ...p, status: "revised", files: [...p.files, { ...file, v: p.files.length + 1, at: iso() }] }));
+    })();
+  }
   update((s) => {
     const p = paper(s, ref);
     const v = p.files.length + 1;

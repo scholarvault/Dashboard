@@ -9,7 +9,17 @@ export type Format = "auto" | "single" | "dossier";
 export type Scale = "large" | "standard" | "compact";
 export type Delivery = "virtual" | "in-person" | "hybrid";
 export type SealPreset = "gold" | "ink" | "maroon";
-export type Accent = "ink" | "amber" | "navy";
+/** A hex colour (16 Dec 2026: any colour from the picker). Old saved names (ink, amber, navy) still read. */
+export type Accent = string;
+/** The PDF's own gold, used when nothing was picked, so an unchanged letter looks as it always did. */
+export const DEFAULT_ACCENT = "#B48C32";
+const NAMED: Record<string, string> = { ink: "#24211C", amber: "#B5741F", navy: "#23406E" };
+/** Any saved accent as a hex colour. */
+export function accentHex(a: string | undefined | null): string {
+  const v = String(a ?? "").trim();
+  if (NAMED[v]) return NAMED[v];
+  return /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : DEFAULT_ACCENT;
+}
 export type Signature = { mode: "draw" | "upload" | "type"; image?: string; typed?: string };
 export type Chair = { name: string; title: string; org: string; sign: Signature };
 export type Clause = { id: string; title: string; on: boolean; text: string };
@@ -48,20 +58,20 @@ export const REGIMES = [
 export const DEFAULT: Letter = {
   format: "auto",
   scale: "standard",
-  accent: "amber",
+  accent: "#B48C32",
   venue: "Main hall and online sessions",
   address: "Sample Convention Centre, 12 Example Road, New Delhi 110001, India",
   session: "20-minute oral slot (15 min talk + 5 min questions)",
-  proceedings: "Conference proceedings, with a Crossref DOI for each paper",
+  proceedings: "Conference proceedings, as published by the organizers",
   body: `Dear {{author_name}},
 
-On behalf of the Technical Programme Committee of {{conference_name}}, we are pleased to tell you that your paper
+On behalf of the Programme Committee of {{conference_name}}, we are pleased to tell you that your paper
 
 "{{paper_title}}"
 
-has been accepted after double-blind peer review for oral presentation in the {{track}} track. The conference takes place on {{conference_date}} at {{venue}}.
+has been accepted after {{review_process}} for presentation in the {{track}} track at {{conference_name}}, {{event_kind_article}} {{event_kind}} held on {{conference_date}}.
 
-We warmly invite you and your co-authors to present your work. Presented papers are eligible for the proceedings with a persistent DOI and a verifiable ScholarVault credential.`,
+We invite you and your co-authors to present your work. Details of your session will reach you before the conference day.`,
   directives: "Please send the camera-ready version, complete your registration and check your slides (16:9) before the deadline, so your slot and your place in the proceedings are confirmed.",
   regimes: ["us", "uk", "schengen", "india"],
   clauses: [
@@ -73,15 +83,16 @@ We warmly invite you and your co-authors to present your work. Presented papers 
   specs: [
     { id: "duration", label: "Talk length", value: "15 minutes, then 5 minutes of questions", on: true },
     { id: "slides", label: "Slides", value: "16:9 widescreen, PowerPoint or PDF", on: true },
-    { id: "av", label: "Online check", value: "Zoom desktop app 6.0 or later; audio and video check 15 minutes before the session", on: true },
-    { id: "format", label: "Proceedings format", value: "Two-column template, vector figures, references checked before deposit", on: true },
-    { id: "ethics", label: "Ethics", value: "COPE code of conduct; similarity under 15% excluding references; AI assistance declared", on: true },
+    { id: "av", label: "Online check", value: "Your session link and an audio and video check are sent before the conference day", on: true },
+    { id: "format", label: "Proceedings format", value: "The organizers' proceedings template", on: true },
+    { id: "ethics", label: "Ethics", value: "COPE code of conduct; AI assistance declared", on: true },
   ],
   chairs: [
     { name: "Dr. R. Varma", title: "General chair", org: "Sample University", sign: { mode: "type", typed: "R. Varma" } },
     { name: "Dr. S. Pillai", title: "Programme committee chair", org: "Sample Institute of Technology", sign: { mode: "type", typed: "S. Pillai" } },
   ],
-  seal: { on: true, preset: "gold", top: "Official acceptance", bottom: "Verified by ScholarVault" },
+  // Only a seal the organizer uploads is printed (16 Dec 2026).
+  seal: { on: false, preset: "gold", top: "", bottom: "" },
   qr: true,
   contact: "secretariat@example.org",
 };

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { haptic } from "@/lib/haptics";
 import { ChevronRight, ChevronsUpDown, Search } from "lucide-react";
+import { Kbd } from "@/components/ui/kbd";
 import { Avatar } from "./avatar";
 import { DropdownMenu, type MenuEntry } from "./dropdown-menu";
 import { NumberRoll } from "./number-roll";
@@ -822,24 +823,28 @@ export function Sidebar({
   );
 
   const search = onSearch && (
-    <div className="shrink-0 px-2 pb-2">
+    <div className="@container shrink-0 px-2 pb-2">
       <button
         type="button"
         onClick={onSearch}
         aria-keyshortcuts={searchShortcut === "⌘K" ? "Meta+K Control+K" : undefined}
         data-nav-row=""
+        data-tour="search"
         onPointerEnter={(e) => e.pointerType === "mouse" && rail && showPeek({ id: "__search", label: searchLabel, icon: Search }, e.currentTarget)}
         onPointerLeave={(e) => e.pointerType === "mouse" && rail && hidePeek()}
-        className="relative flex h-9 w-full cursor-pointer items-center gap-2.5 overflow-clip rounded-[10px] bg-background pl-[14px] text-[13.5px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="relative flex h-9 w-full cursor-pointer items-center gap-2 overflow-clip rounded-[10px] bg-background pl-3 pr-2 text-[13px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <Search className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span className="whitespace-nowrap" style={LABEL}>
+        <span className="min-w-0 flex-1 truncate" style={LABEL}>
           {searchLabel}
         </span>
         {searchShortcut && (
-          <kbd className="absolute right-2 rounded-[5px] px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]" style={LABEL_FAST}>
+          <Kbd
+            className="ml-auto hidden h-[17px] min-w-0 shrink-0 rounded-[4px] bg-transparent px-1 font-sans text-[10px] font-normal text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] @min-[260px]:inline-flex"
+            style={LABEL_FAST}
+          >
             {searchShortcut}
-          </kbd>
+          </Kbd>
         )}
       </button>
     </div>

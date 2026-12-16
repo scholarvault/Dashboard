@@ -28,6 +28,8 @@ for (const line of readFileSync(".env.local", "utf8").split(/\r?\n/)) {
 const out = {};
 const missing = [];
 for (const k of NEEDED) (env[k] ? (out[k] = env[k]) : missing.push(k));
+// Optional: who runs the platform (Money, WhatsApp engine, AI usage). Without them nobody is admin.
+for (const k of ["PLATFORM_ADMIN_EMAILS", "PLATFORM_ADMIN_IDS", "CONNECTOR_KEY", "FEDERAL_OMNIWARE_API_KEY", "FEDERAL_OMNIWARE_SALT", "FEDERAL_OMNIWARE_STATUS_URL", "RESEND_API_KEY", "NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]) if (env[k]) out[k] = env[k]; // VAPID: push alerts (worker/push.ts)
 const hosts = process.argv[2];
 if (hosts) out.STAGE_HOSTS = hosts;
 

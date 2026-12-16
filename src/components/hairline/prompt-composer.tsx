@@ -43,6 +43,8 @@ export interface PromptComposerProps extends Omit<React.FormHTMLAttributes<HTMLF
   attachments?: React.ReactNode;
   /** Controls at the bottom left, e.g. a mode switcher. */
   toolbar?: React.ReactNode;
+  /** A small control beside Send, e.g. a usage ring. (ScholarVault patch, 13 Dec 2026) */
+  beforeSend?: React.ReactNode;
   maxLength?: number;
   /** Allow sending with no text, e.g. when files are attached. */
   allowEmpty?: boolean;
@@ -104,6 +106,7 @@ export function PromptComposer({
   accept,
   attachments,
   toolbar,
+  beforeSend,
   maxLength,
   allowEmpty = false,
   autoFocus,
@@ -316,6 +319,7 @@ export function PromptComposer({
         )}
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          {beforeSend}
           {maxLength !== undefined && (
             // Opens in near the limit and rolls as you type; red once you're over.
             <span

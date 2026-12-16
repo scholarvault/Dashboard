@@ -34,9 +34,11 @@ export interface DropdownMenuProps {
   label?: string;
   /** Minimum width in px; never narrower than the trigger. */
   minWidth?: number;
+  /** Cap the width so a long row ellipsizes instead of growing past the screen. */
+  maxWidth?: number;
 }
 
-export function DropdownMenu({ trigger, items, side = "bottom", align = "start", open: controlled, onOpenChange, label, minWidth = 200 }: DropdownMenuProps) {
+export function DropdownMenu({ trigger, items, side = "bottom", align = "start", open: controlled, onOpenChange, label, minWidth = 200, maxWidth }: DropdownMenuProps) {
   const reduced = useInteractionReducedMotion();
   const anchor = React.useRef<HTMLSpanElement>(null);
   const surface = React.useRef<HTMLDivElement>(null);
@@ -62,7 +64,8 @@ export function DropdownMenu({ trigger, items, side = "bottom", align = "start",
   React.useLayoutEffect(() => {
     if (!mounted) return;
     setVars(themeVars(anchor.current));
-    setWidth(Math.max(minWidth, anchor.current?.offsetWidth ?? 0));
+    // Never wider than the screen, less a margin (phones): the menu stays fully in view.
+    setWidth(Math.min(Math.max(minWidth, anchor.current?.offsetWidth ?? 0), window.innerWidth - 16));
   }, [mounted, minWidth]);
 
   return (
@@ -94,7 +97,7 @@ export function DropdownMenu({ trigger, items, side = "bottom", align = "start",
             ref={surface}
             id={id}
             className="fixed left-0 top-0 z-[55] overflow-hidden rounded-[14px] bg-popover text-popover-foreground shadow-[0_0_0_1px_var(--border)]"
-            style={{ ...vars, left: place.x, top: place.y, minWidth: width, transformOrigin: place.origin, ...enterStyle(shown, place.side, reduced) }}
+            style={{ ...vars, left: place.x, top: place.y, minWidth: width, maxWidth: Math.min(maxWidth ?? Infinity, typeof window === "undefined" ? Infinity : window.innerWidth - 16), transformOrigin: place.origin, ...enterStyle(shown, place.side, reduced) }}
           >
             <MenuList items={items} label={label} autoFocus={focusOn} onClose={() => setOpen(false, true)} />
           </div>,

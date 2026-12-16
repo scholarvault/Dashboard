@@ -3,9 +3,13 @@
  * with due dates, a conflict-of-interest step before reading, the four
  * rubric criteria (originality, methodology, relevance, clarity), a
  * recommendation, comments to the author and confidential comments to the
- * chair. Sample data for layout review.
+ * chair.
+ *
+ * Each widget keeps its designed sample (Demo data on) and, with Demo data off, renders the same design on the
+ * reviewer's real data from ./reviewer-live.tsx (src/app/real/reviewer.ts). Widgets with no real source yet
+ * (Before you read) show their own empty state.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Award, BookOpenCheck, CalendarClock, ClipboardCheck, FileText, Gauge, MailOpen, ShieldAlert, ShieldQuestion } from "lucide-react";
 import { HoldToConfirm } from "@/components/hairline/hold-to-confirm";
@@ -14,6 +18,17 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { Meter, Ring, Row, SampleNote, Seg, Source, Tag, Widget } from "./kit";
+import { liveState, useReviewHome } from "@/app/api";
+import { useReviewerLive } from "@/app/real/reviewer";
+import * as L from "./reviewer-live";
+import * as S from "./showcase";
+
+/** The designed sample with Demo data on; the same design on real data with it off. */
+function pick(Sample: () => ReactNode, Live: () => ReactNode) {
+  return function Picked() {
+    return useReviewerLive() ? <Live /> : <Sample />;
+  };
+}
 
 const ASSIGNED = [
   { id: "#214", title: "Federated learning for crop yield prediction in semi-arid districts", track: "Applied ML", due: 2, progress: 60, coi: "clear" },
@@ -22,6 +37,15 @@ const ASSIGNED = [
 ];
 
 export function ReviewStatsWidget() {
+  const q = useReviewHome();
+  if (q.live) {
+    const st = q.data?.stats;
+    return (
+      <Widget title="Your reviewing" icon={<Gauge />} meta="all editions" span={3} skeleton="metric" state={liveState(q, (d) => d.stats.assigned === 0)} footer={<Source>conference_review_assignments · live from ScholarVault</Source>} empty={{ icon: <ClipboardCheck />, title: "No reviews yet", body: "When an organizer invites you to review, the paper and its due date appear here. Your identity stays hidden from authors.", action: "See invitations" }}>
+        {st && <StatsBand stats={[{ value: st.assigned, label: "Assigned" }, { value: st.inProgress, label: "In progress" }, { value: st.completed, label: "Completed" }, { value: st.overdue, label: "Overdue" }]} />}
+      </Widget>
+    );
+  }
   return (
     <Widget title="Your reviewing" icon={<Gauge />} meta="all editions" span={3} skeleton="metric" footer={<SampleNote />} empty={{ icon: <ClipboardCheck />, title: "No reviews yet", body: "When an organizer invites you to review, the paper and its due date appear here. Your identity stays hidden from authors.", action: "Read the guidelines" }}>
       <StatsBand
@@ -37,7 +61,7 @@ export function ReviewStatsWidget() {
   );
 }
 
-export function AssignmentsWidget() {
+function AssignmentsSample() {
   const [tab, setTab] = useState<"open" | "done">("open");
   return (
     <Widget
@@ -92,7 +116,7 @@ const RUBRIC = [
 
 const RECS = ["Accept", "Minor revision", "Major revision", "Reject"] as const;
 
-export function RubricWidget() {
+function RubricSample() {
   const [scores, setScores] = useState<Record<string, number>>({ originality: 4, methodology: 3, relevance: 0, clarity: 0 });
   const [rec, setRec] = useState<string | null>(null);
   const filled = Object.values(scores).filter(Boolean).length;
@@ -172,7 +196,7 @@ export function RubricWidget() {
   );
 }
 
-export function ConflictWidget() {
+function ConflictSample() {
   const [answer, setAnswer] = useState<"none" | "yes" | null>(null);
   return (
     <Widget title="Conflict of interest" icon={<ShieldQuestion />} meta="#240 · before you read" empty={{ icon: <ShieldQuestion />, title: "No declarations pending", body: "Each new paper asks once, before the PDF opens." }}>
@@ -220,7 +244,7 @@ export function PaperIntegrityWidget() {
   );
 }
 
-export function ReviewerDueWidget() {
+function ReviewerDueSample() {
   return (
     <Widget title="This month" icon={<CalendarClock />} skeleton="metric" footer={<SampleNote />} empty={{ icon: <CalendarClock />, title: "Nothing due this month", body: "Completed reviews still count toward your reviewer certificate." }}>
       <div className="flex items-baseline gap-2">
@@ -243,7 +267,7 @@ export function ReviewerDueWidget() {
   );
 }
 
-export function InvitationsWidget() {
+function InvitationsSample() {
   return (
     <Widget title="Invitations" icon={<MailOpen />} meta="2 waiting" footer={<SampleNote />} empty={{ icon: <MailOpen />, title: "No invitations", body: "Chairs can invite you from any edition. Accepting adds the paper to your list." }}>
       <ul className="-mx-1 flex flex-col">
@@ -270,7 +294,7 @@ export function InvitationsWidget() {
   );
 }
 
-export function ReviewerRecordWidget() {
+function ReviewerRecordSample() {
   return (
     <Widget title="Reviewer record" icon={<Award />} meta="verifiable" empty={{ icon: <Award />, title: "Your first review earns a certificate", body: "Each completed review adds to a reviewer record you can share or add to your CV." }}>
       <div className="flex items-center gap-3">
@@ -294,7 +318,7 @@ export function ReviewerRecordWidget() {
   );
 }
 
-export function GuidelinesWidget() {
+function GuidelinesSample() {
   return (
     <Widget title="Rubric anchors" icon={<BookOpenCheck />} meta="what a 1, 3 and 5 mean">
       <dl className="flex flex-col gap-2 text-xs">
@@ -313,3 +337,14 @@ export function GuidelinesWidget() {
     </Widget>
   );
 }
+
+export const AssignmentsWidget = pick(AssignmentsSample, L.AssignmentsLive);
+export const RubricWidget = pick(RubricSample, L.RubricLive);
+export const ConflictWidget = pick(ConflictSample, L.ConflictLive);
+export const ReviewerDueWidget = pick(ReviewerDueSample, L.ReviewerDueLive);
+export const InvitationsWidget = pick(InvitationsSample, L.InvitationsLive);
+export const ReviewerRecordWidget = pick(ReviewerRecordSample, L.ReviewerRecordLive);
+export const GuidelinesWidget = pick(GuidelinesSample, L.GuidelinesLive);
+export const ReviewerRecognition = pick(S.ReviewerRecognitionWidget, L.RecognitionLive);
+export const ReviewerAvailability = pick(S.AvailabilityWidget, L.AvailabilityLive);
+export const ReviewerExpertise = pick(S.ExpertiseWidget, L.ExpertiseLive);

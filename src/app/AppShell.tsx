@@ -14,10 +14,12 @@ import { FOOTER, NAV, navFor, ORGANIZER_ALIAS, WORKSPACES } from "@/shell/nav";
 import { useCurrentConference } from "@/app/organizer/conferences";
 import { openNewConference, openSearch } from "@/app/organizer/ui";
 import { useFlow } from "@/app/flow/store";
+import { useReviewHome } from "@/app/api";
 import { useDemo } from "@/app/demo";
 import { useTheme } from "@/app/theme";
 import { useNewDot } from "@/app/help/releases";
 import type { Role } from "@/widgets/catalog";
+import { useIsAdmin } from "@/app/api";
 
 const USER_MENU: MenuEntry[] = [
   { id: "profile", label: "Profile" },
@@ -33,7 +35,7 @@ const USER_MENU: MenuEntry[] = [
   { id: "out", label: "Sign out", destructive: true },
 ];
 
-export type ShellUser = { name: string; detail?: string };
+export type ShellUser = { name: string; detail?: string; avatar?: string };
 
 export function AppShell({
   role,
@@ -69,8 +71,20 @@ export function AppShell({
   const unread = demo ? flow.inbox.filter((n) => n.side === side && !n.read && !n.archived && !(n.snoozed && new Date(n.snoozed).getTime() > Date.now())).length : 0;
   // Organizers: the Conference group's badges follow the open conference; with none yet it offers New conference.
   const conference = useCurrentConference();
-  const base = role === "organizer" ? navFor("organizer", { conference }) : NAV[role];
-  const sections = base.map((sec) => ({ ...sec, items: sec.items.map((i) => (i.id === "inbox" && role !== "reviewer" ? { ...i, badge: unread || undefined } : i)) }));
+  const admin = useIsAdmin();
+  const base = role === "organizer" ? navFor("organizer", { conference, admin: admin === true }) : NAV[role];
+  // Fixed sample counts in the nav (Papers 1, Assignments 3, Invitations 2) only with Demo data on; otherwise real ones.
+  const review = useReviewHome();
+  const realBadge: Record<string, number | undefined> = demo
+    ? {}
+    : { papers: undefined, invitations: undefined, assignments: review.data ? review.data.items.filter((x) => x.status !== "done").length || undefined : undefined };
+  const fix = (items: typeof base[number]["items"]): typeof items =>
+    items.map((i) => {
+      let next = i.id === "inbox" && role !== "reviewer" ? { ...i, badge: unread || undefined } : i;
+      if (i.id in realBadge) next = { ...next, badge: realBadge[i.id] };
+      return next.items ? { ...next, items: fix(next.items) } : next;
+    });
+  const sections = base.map((sec) => ({ ...sec, items: fix(sec.items) }));
   const organizer = role === "organizer";
   // Pages reached from inside another (Screening from Abstracts) keep their row lit.
   const value = organizer ? (ORGANIZER_ALIAS[nav]?.under ?? nav) : nav;
@@ -86,7 +100,7 @@ export function AppShell({
       workspace={workspace.id}
       onWorkspaceChange={(id) => onRole(id as Role)}
       workspaceActions={[
-        { id: "join", label: "Join with an invite code" },
+        { id: "join", label: "Use an invite code", onSelect: () => (onNav("invite"), scrollToInviteBox()) },
         { id: "institution", label: "Request institution access", onSelect: () => setAskInstitution(true) },
       ]}
       user={user}
@@ -164,4 +178,14 @@ function InstitutionRequest({ open, onOpenChange }: { open: boolean; onOpenChang
       </DialogPopup>
     </Dialog>
   );
+}
+
+/** "Use an invite code": once the Invite page has loaded its code box, bring it into view (tries for about 5 seconds). */
+function scrollToInviteBox(tries = 0) {
+  const box = document.getElementById("were-invited");
+  if (box && !document.querySelector("main [aria-busy=true]")) {
+    window.setTimeout(() => box.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
+    return;
+  }
+  if (tries < 25) window.setTimeout(() => scrollToInviteBox(tries + 1), 200);
 }

@@ -6,7 +6,9 @@
  * shelf). Every widget declares its Empty state; the frame draws the rest.
  * All figures are sample data for layout review.
  */
-import { useMemo, useState } from "react";
+import { AiMark } from "@/components/brand/ai-mark";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight,
   Award,
@@ -15,8 +17,9 @@ import {
   Bot,
   Building2,
   CalendarDays,
+  ArrowUp,
+  CalendarClock,
   Check,
-  ChevronDown,
   CircleDot,
   Clock3,
   FileClock,
@@ -36,219 +39,190 @@ import {
   Radio,
   ScanSearch,
   ShieldCheck,
-  Sparkles,
   ThumbsDown,
   TrendingUp,
   UserRound,
   Video,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
-import { DropdownMenu } from "@/components/hairline/dropdown-menu";
 import { NumberRoll } from "@/components/hairline/number-roll";
 import { LiveQR } from "@/components/hairline/live-qr";
-import { ModeSwitcher } from "@/components/hairline/mode-switcher";
 import { OnboardingChecklist } from "@/components/hairline/onboarding-checklist";
-import { PromptComposer } from "@/components/hairline/prompt-composer";
 import { TrendChart } from "@/components/hairline/trend-chart";
 import { UsageMeter } from "@/components/hairline/usage-meter";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { ago, liveState, useResearch, VERIFY_BASE, type Stage } from "@/app/api";
+import { ago, liveState, useMe, ownNumbers, useOpenAlex, useResearch, VERIFY_BASE, type Stage } from "@/app/api";
+import { callEvidence, callVerdict, dateRange, modeLabel, useResearcherOverview, type ResearcherOverview } from "@/app/real/researcher";
+import { useAccount } from "@/app/account-state";
+import { useNavigate } from "@tanstack/react-router";
+import { useDemo } from "@/app/demo";
 import { CALLS } from "@/app/research/venues";
 import { Meter, Ring, Row, SampleNote, Seg, Source, SplitBar, Tag, VerdictPill, Widget, type Verdict } from "./kit";
 
 /* ── Academic Intelligence: the hero composer ─────────────── */
-
-const HERO_MODES = [
-  { value: "quick", label: "Quick", description: "One answer, cited" },
-  { value: "deep", label: "Deep check", description: "Reads full text, checks every claim" },
-  { value: "agent", label: "Agent", description: "Runs a task end to end and reports back" },
-];
-
-const TEMPLATES = [
-  { icon: <ShieldCheck />, label: "Is this conference real?" },
-  { icon: <Quote />, label: "Audit my references" },
-  { icon: <BookMarked />, label: "Literature review on…" },
-  { icon: <PenLine />, label: "Tighten my abstract to 250 words" },
-];
 
 function greeting() {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
 
+/**
+ * The hero as a briefing card (13 Dec 2026, direction 2): a normal-sized card, not a full-width search bar.
+ * The Scholar bot and the greeting; today's one thing that matters, with its action; and a small ask box whose hint
+ * cycles through suggestions (after Aceternity's placeholders-and-vanish input, built here with Motion). Enter on an
+ * empty box takes the suggestion shown; sending hands over to Ask AI (/research/ask?q=…&mode=…).
+ */
+type Starter = { label: string; mode: string; ask: string; complete?: boolean };
+const STARTERS: Starter[] = [
+  { label: "Is this conference real?", mode: "venue", ask: "Is this conference real? " },
+  { label: "Audit my references", mode: "cite", ask: "Audit the references in my paper", complete: true },
+  { label: "Literature review on…", mode: "review", ask: "Literature review on " },
+  { label: "Tighten my abstract to 250 words", mode: "ask", ask: "Tighten my abstract to 250 words: " },
+  { label: "Find an AI conference in Chennai", mode: "ask", ask: "Find an AI conference in Chennai I can still submit to", complete: true },
+];
+
+type Brief = { text: string; action?: { label: string; href: string } };
+/** Today's one thing, from your own records (Demo data off): a revision due, a call closing, your last check. */
+function todaysBrief(ov: ResearcherOverview | undefined): Brief {
+  if (!ov) return { text: "" };
+  const days = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
+  const due = ov.submissions.find((s) => s.revisionDue && days(s.revisionDue) >= 0);
+  if (due) return { text: `Your revision for ${due.edition?.name ?? "a paper"} is due in ${days(due.revisionDue!)} days.`, action: due.number ? { label: "Send it", href: `/p/${due.number}` } : { label: "Papers", href: "/research/papers" } };
+  const saved = ov.saved.filter((s) => s.edition.closesAt && days(s.edition.closesAt) >= 0).sort((a, b) => a.edition.closesAt!.localeCompare(b.edition.closesAt!))[0];
+  const close = saved?.edition ?? ov.open.find((e) => e.closesAt && days(e.closesAt) >= 0);
+  if (close?.closesAt) {
+    const mine = ov.submissions.some((s) => s.edition?.id === close.id);
+    return { text: `${close.name} closes in ${days(close.closesAt)} days.`, action: mine ? { label: "My paper", href: "/research/papers" } : { label: "Submit", href: `/c/${close.slug}` } };
+  }
+  const last = ov.checks.recent[0];
+  if (last) return { text: `Your last check: ${last.title ?? last.domain}, ${last.score} of 100.`, action: { label: "Check another", href: "/research/venue" } };
+  return { text: "Nothing urgent today.", action: { label: "Check a conference", href: "/research/venue" } };
+}
+
 export function AiHeroWidget() {
-  const [value, setValue] = useState("");
-  const [mode, setMode] = useState("deep");
+  const [demo] = useDemo();
+  const me = useMe();
+  const ov = useResearcherOverview();
+  const first = demo ? "Shyam" : (me.data?.name ?? "").trim().split(/\s+/)[0] || undefined;
+  const brief: Brief = demo ? { text: "Two items block your Edge caching paper.", action: { label: "Open it", href: "/research/papers" } } : todaysBrief(ov.data);
   return (
     <Widget
       title="Academic Intelligence"
-      icon={<Sparkles />}
-      meta="sees what is on this board"
-      span={3}
+      meta="your briefing"
+      span={1}
+      // Demo off: a desk with nothing on it yet opens on the welcome line; anything of yours, on today's line.
+      state={liveState(ov, (d) => !d.submissions.length && !d.checks.total && !d.saved.length && !d.registrations.length)}
       skeleton="hero"
       source="The assistant"
       working="Agent: literature review · step 3 of 5"
-      locked={{ reason: "Deep check uses credits you have run out of", action: "Add credits" }}
-      empty={{
-        title: "",
-        body: "",
-        custom: (
-          <HeroBody
-            line="Start by telling us what you work on."
-            sub="We will set up your desk from your ORCID, or from one paper you upload."
-            chips={[]}
-            value={value}
-            onValue={setValue}
-            mode={mode}
-            onMode={setMode}
-            templates={[
-              { icon: <UserRound />, label: "Connect ORCID" },
-              { icon: <FileText />, label: "Upload one paper" },
-              { icon: <ShieldCheck />, label: "Check a conference first" },
-            ]}
-          />
-        ),
-      }}
+      locked={{ reason: "This check uses credits you have run out of", action: "Add credits" }}
+      empty={{ title: "", body: "", custom: <Briefing name={first} brief={{ text: "Tell us what you work on, or connect ORCID, and your desk fills in.", action: { label: "Connect ORCID", href: "/research/connectors" } }} /> }}
     >
-      <HeroBody
-        line="What should we check, find or write today?"
-        sub="Two items block your Edge caching paper. ICDS 2027 closes in 3 days."
-        chips={["Edge caching paper", "ICDS 2027", "Chapter 2 references"]}
-        value={value}
-        onValue={setValue}
-        mode={mode}
-        onMode={setMode}
-        templates={TEMPLATES}
-      />
+      <Briefing name={first} brief={brief} />
     </Widget>
   );
 }
 
-function HeroBody({
-  line,
-  sub,
-  chips,
-  value,
-  onValue,
-  mode,
-  onMode,
-  templates,
-}: {
-  line: string;
-  sub: string;
-  chips: string[];
-  value: string;
-  onValue: (v: string) => void;
-  mode: string;
-  onMode: (v: string) => void;
-  templates: { icon: React.ReactNode; label: string }[];
-}) {
-  // Context the answer may read. Wide: chips you can see. Narrow: one tap-to-open menu.
-  const [off, setOff] = useState<string[]>([]);
-  const on = chips.filter((c) => !off.includes(c));
-  const toggle = (c: string, next: boolean) => setOff((l) => (next ? l.filter((x) => x !== c) : [...l, c]));
-  const modeLabel = HERO_MODES.find((m) => m.value === mode)?.label ?? "Mode";
-  const pill =
-    "tap relative inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-paper px-2.5 text-xs font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-ink-3";
-
-  const narrowToolbar = (
-    <div className="flex min-w-0 items-center gap-1 @md:hidden">
-      <DropdownMenu
-        label="Mode"
-        side="top"
-        minWidth={240}
-        trigger={
-          <button type="button" className={cn(pill, "h-7 border-transparent bg-sunken px-2")}>
-            {modeLabel}
-            <ChevronDown />
-          </button>
-        }
-        items={[
-          { type: "label", label: "How hard should it work" },
-          ...HERO_MODES.map((m) => ({ id: m.value, label: `${m.label} · ${m.description}`, icon: mode === m.value ? <Check /> : <span />, onSelect: () => onMode(m.value) })),
-        ]}
-      />
-      {chips.length > 0 && (
-        <DropdownMenu
-          label="Context"
-          side="top"
-          minWidth={220}
-          trigger={
-            <button type="button" className={cn(pill, "h-7 border-transparent bg-brand-wash px-2 text-brand-ink [&_svg]:text-brand-ink")}>
-              <Layers />
-              {on.length}
-              <ChevronDown />
-            </button>
-          }
-          items={[{ type: "label", label: "The answer may read" }, ...chips.map((c) => ({ type: "checkbox" as const, id: c, label: c, checked: on.includes(c), onCheckedChange: (n: boolean) => toggle(c, n) }))]}
-        />
-      )}
-    </div>
-  );
+function Briefing({ name, brief }: { name?: string; brief: Brief }) {
+  const navigate = useNavigate();
+  const reduce = useReducedMotion();
+  const [value, setValue] = useState("");
+  const [mode, setMode] = useState("ask");
+  const [focused, setFocused] = useState(false);
+  const [hint, setHint] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  // The hint turns every 3 s while the box is empty and not being typed in.
+  useEffect(() => {
+    if (reduce || value || focused) return;
+    const id = window.setInterval(() => setHint((h) => (h + 1) % STARTERS.length), 3000);
+    return () => window.clearInterval(id);
+  }, [reduce, value, focused]);
+  const shown = STARTERS[hint];
+  const go = (q: string, m: string) => void navigate({ to: "/$space/$page", params: { space: "research", page: "ask" }, search: { q, mode: m } as never });
+  const submit = () => {
+    const q = value.trim();
+    if (q) return go(q, mode);
+    // Empty: take the suggestion shown. A complete one is asked; an open one ("Literature review on…") is filled in.
+    if (shown.complete) return go(shown.ask, shown.mode);
+    setValue(shown.ask);
+    setMode(shown.mode);
+    input.current?.focus();
+  };
+  const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
 
   return (
-    <div className="grid gap-4 pt-1 @md:gap-5 lg:grid-cols-[1fr_minmax(0,560px)] lg:items-end">
-      <div className="min-w-0">
-        <p className="text-xl font-semibold leading-snug tracking-tight text-ink @md:text-2xl">
-          {greeting()}, Shyam. <span className="text-ink-3">{line}</span>
-        </p>
-        <p className="mt-2 text-sm text-ink-2">{sub}</p>
-        {/* Wide: every suggestion in view. */}
-        <div className="mt-4 hidden flex-wrap gap-2 @md:flex">
-          {templates.map((t) => (
-            <button key={t.label} type="button" onClick={() => onValue(t.label)} className={pill}>
-              {t.icon}
-              {t.label}
-            </button>
-          ))}
+    // Sized by its own width (13 Dec 2026): stacked when narrow; at Medium or Large one row, the ask box a fixed
+    // width on the right. Nothing stretches into a long bar when the card is made wide.
+    <div className="flex h-full flex-col gap-3 pt-0.5 @2xl:grid @2xl:grid-cols-[240px_minmax(0,1fr)] @2xl:items-center @2xl:gap-x-5 @4xl:flex @4xl:flex-row @4xl:items-center">
+      <div className="flex shrink-0 items-center gap-3 @2xl:row-span-2 @4xl:w-[220px]">
+        <AiMark tile className="size-10 shrink-0" />
+        <div className="min-w-0">
+          <p className="truncate text-[15px] font-semibold leading-tight tracking-tight text-ink">
+            {greeting()}
+            {name ? `, ${name}` : ""}.
+          </p>
+          <p className="text-[12px] text-ink-3">{today}</p>
         </div>
-        {/* Narrow: one button, the list on tap. */}
-        <div className="mt-3 @md:hidden">
-          <DropdownMenu
-            label="Suggestions"
-            minWidth={260}
-            trigger={
-              <button type="button" className={pill}>
-                <Sparkles className="!text-brand" />
-                Suggestions
-                <ChevronDown />
-              </button>
-            }
-            items={templates.map((t) => ({ id: t.label, label: t.label, icon: t.icon, onSelect: () => onValue(t.label) }))}
+      </div>
+
+      {brief.text && (
+        <div className="flex items-center gap-2.5 rounded-xl bg-brand-wash/60 px-3 py-2.5 @2xl:max-w-[420px] @4xl:min-w-0 @4xl:max-w-[460px] @4xl:flex-1">
+          <CalendarClock className="size-4 shrink-0 text-brand-ink" />
+          <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink">{brief.text}</p>
+          {brief.action && (
+            <Link to={brief.action.href as never} className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-semibold text-brand-ink hover:bg-brand-wash">
+              {brief.action.label} <ArrowRight className="size-3.5" />
+            </Link>
+          )}
+        </div>
+      )}
+
+      <form onSubmit={(e) => (e.preventDefault(), submit())} className="mt-auto flex items-center gap-1 @2xl:col-start-2 @2xl:mt-0 @2xl:max-w-[420px] @4xl:ml-auto @4xl:w-[380px] @4xl:max-w-none @4xl:shrink-0 rounded-xl border border-line bg-paper py-1 pl-3 pr-1 transition-[border-color,box-shadow] focus-within:border-line-strong focus-within:ring-[3px] focus-within:ring-ring/15">
+        <div className="relative h-8 min-w-0 flex-1">
+          <input
+            ref={input}
+            value={value}
+            onChange={(e) => (setValue(e.target.value), !e.target.value && setMode("ask"))}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onKeyDown={(e) => {
+              // Tab takes the suggestion shown, like a search box's ghost text.
+              if (e.key === "Tab" && !value) {
+                e.preventDefault();
+                setValue(shown.ask);
+                setMode(shown.mode);
+              }
+            }}
+            aria-label={`Ask, check or draft. Suggestion: ${shown.label}`}
+            className="absolute inset-0 w-full bg-transparent text-[13px] text-ink outline-none"
           />
+          {!value && (
+            <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center overflow-hidden text-[13px] text-ink-3">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={hint}
+                  initial={reduce ? false : { y: 12, opacity: 0, filter: "blur(2px)" }}
+                  animate={{ y: 0, opacity: 1, filter: "blur(0px)" }}
+                  exit={reduce ? undefined : { y: -12, opacity: 0, filter: "blur(2px)" }}
+                  transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}
+                  className="truncate"
+                >
+                  {shown.label}
+                </motion.span>
+              </AnimatePresence>
+            </span>
+          )}
         </div>
-      </div>
-      <div className="min-w-0">
-        {chips.length > 0 && (
-          <div className="mb-2 hidden flex-wrap items-center gap-1.5 @md:flex">
-            <span className="text-[11px] text-ink-3">Context</span>
-            {chips.map((c) => (
-              <button key={c} type="button" onClick={() => toggle(c, !on.includes(c))} aria-pressed={on.includes(c)}>
-                <Tag className={on.includes(c) ? "bg-brand-wash text-brand-ink" : "bg-sunken text-ink-3 line-through"}>{c}</Tag>
-              </button>
-            ))}
-          </div>
-        )}
-        <PromptComposer
-          value={value}
-          onValueChange={onValue}
-          onSubmit={() => onValue("")}
-          status="ready"
-          placeholder="Ask, check or draft"
-          onFilesSelected={() => {}}
-          accept=".pdf,.docx,.tex,.bib"
-          toolbar={
-            <>
-              {narrowToolbar}
-              <div className="hidden @md:block">
-                <ModeSwitcher modes={HERO_MODES} value={mode} onValueChange={onMode} label="Mode" />
-              </div>
-            </>
-          }
-        />
-      </div>
+        <button
+          type="submit"
+          aria-label={value.trim() ? "Ask" : `Ask: ${shown.label}`}
+          className={cn("grid size-8 shrink-0 place-items-center rounded-lg transition-colors", value.trim() ? "bg-ink text-paper hover:bg-ink/85" : "bg-sunken text-ink-3 hover:text-ink")}
+        >
+          <ArrowUp className="size-4" />
+        </button>
+      </form>
     </div>
   );
 }
@@ -256,6 +230,33 @@ function HeroBody({
 /* ── Get set up ───────────────────────────────────────────── */
 
 export function SetupWidget() {
+  const [demo] = useDemo();
+  const acct = useAccount();
+  const navigate = useNavigate();
+  if (!demo && acct.kind !== "preview") {
+    const go = (page: string) => () => void navigate({ to: "/$space/$page", params: { space: "research", page } });
+    const s = acct.setup;
+    const tasks = [
+      { id: "orcid", title: "Connect ORCID", description: "Your works and affiliations fill your desk; nothing is posted.", done: s.orcid, action: s.orcid ? undefined : { label: "Connect", onClick: go("connectors") } },
+      { id: "check", title: "Run a first check", description: "A conference, a reference list or a draft: whatever is next for you.", done: s.check, action: s.check ? undefined : { label: "Check a conference", onClick: go("venue") } },
+      { id: "vault", title: "Put one paper in your Vault", description: "Private to you. Checks and Ask AI can read it.", done: s.vault, action: s.vault ? undefined : { label: "Open Vault", onClick: go("vault") } },
+      { id: "papers", title: "Track a submission", description: "Follow a paper from submitted to certificate.", done: s.papers, action: s.papers ? undefined : { label: "Track one", onClick: go("papers") } },
+    ];
+    const done = tasks.filter((t) => t.done).length;
+    return (
+      <Widget
+        title="Get set up"
+        icon={<ListChecks />}
+        meta={`${done} of ${tasks.length}`}
+        state={acct.kind === "loading" ? "loading" : done === tasks.length ? "empty" : "active"}
+        bodyClassName="px-2 pb-2"
+        footer={<Source>from your account · each step ticks itself</Source>}
+        empty={{ icon: <Check />, title: "You are set up", body: "ORCID, a first check, your Vault and a tracked paper are all in place." }}
+      >
+        <OnboardingChecklist className="!max-w-none !rounded-none !border-0 !bg-transparent !shadow-none" title="Your research desk" tasks={tasks} />
+      </Widget>
+    );
+  }
   return (
     <Widget
       title="Get set up"
@@ -287,17 +288,39 @@ const ACTIONS = [
   { kind: "waiting", title: "Decision on your abstract", sub: "Asian Congress of Bioinformatics · sent 12 days ago", cta: "Nudge" },
 ];
 
+type Action = { kind: string; title: string; sub: string; cta: string; href?: string };
+
+/** What waits on you, from your papers, registrations and drafts (Demo data off). */
+function realActions(ov: ResearcherOverview): Action[] {
+  const out: Action[] = [];
+  for (const s of ov.submissions) {
+    const ref = s.number ?? s.title;
+    if (s.screening === "revision_required" || /revision/.test(s.decision ?? "")) out.push({ kind: "action", title: "Send the revised file", sub: `${s.edition?.name ?? ""} · ${ref}${s.revisionDue ? ` · due ${new Date(s.revisionDue).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}`, cta: "Open", href: s.number ? `/p/${s.number}` : "/research/papers" });
+  }
+  for (const r of ov.registrations) if (r.payment && !["paid", "completed", "waived"].includes(r.payment)) out.push({ kind: "action", title: "Complete conference payment", sub: `${r.edition?.name ?? ""} · registration started ${ago(r.at)}`, cta: "Pay", href: "/research/papers" });
+  for (const d of ov.drafts.filter((x) => x.kind === "submission")) out.push({ kind: "action", title: "Finish your abstract", sub: `${d.edition?.name ?? ""} · saved ${ago(d.updatedAt)}`, cta: "Continue", href: d.edition ? `/c/${d.edition.slug}/submit` : undefined });
+  for (const s of ov.submissions) if (!s.decision || s.decision === "pending") if (!(s.screening === "revision_required")) out.push({ kind: "waiting", title: s.screening === "passed" ? "In peer review" : "Waiting for screening", sub: `${s.edition?.name ?? ""} · sent ${ago(s.updatedAt)}`, cta: "Open", href: s.number ? `/p/${s.number}` : "/research/papers" });
+  return out.slice(0, 4);
+}
+
 export function NextActionsWidget() {
+  const [demo] = useDemo();
+  const ov = useResearcherOverview();
+  const navigate = useNavigate();
+  const list: Action[] = demo || !ov.data ? ACTIONS : realActions(ov.data);
+  const need = list.filter((a) => a.kind === "action").length;
+  const wait = list.length - need;
   return (
     <Widget
       title="Next actions"
       icon={<Inbox />}
-      meta="2 need you · 1 waiting on an editor"
-      footer={<SampleNote />}
+      meta={`${need} need you${wait ? ` · ${wait} waiting on ${demo ? "an editor" : "the organizers"}` : ""}`}
+      footer={demo ? <SampleNote /> : <Source>Your papers, registrations and drafts</Source>}
+      state={liveState(ov, (d) => realActions(d).length === 0)}
       empty={{ icon: <Check />, title: "Nothing needs you", body: "When a payment, an upload or an editor's reply is pending, it shows here first." }}
     >
       <ul className="-mx-1 flex flex-col">
-        {ACTIONS.map((a) => (
+        {list.map((a) => (
           <Row
             key={a.title}
             lead={
@@ -308,7 +331,7 @@ export function NextActionsWidget() {
             title={a.title}
             sub={a.sub}
             trail={
-              <Button size="xs" variant={a.kind === "action" ? "default" : "ghost"}>
+              <Button size="xs" variant={a.kind === "action" ? "default" : "ghost"} onClick={a.href ? () => navigate({ to: a.href! }) : undefined}>
                 {a.cta}
               </Button>
             }
@@ -330,6 +353,47 @@ const METRICS = {
 type MetricId = keyof typeof METRICS;
 
 export function ImpactWidget() {
+  const [demo] = useDemo();
+  const oa = useOpenAlex();
+  if (!demo && oa.live) return <LiveImpact q={oa} />;
+  return <SampleImpact />;
+}
+
+/** Real data: the OpenAlex author for the ORCID iD on the profile, per year (the same widget, real numbers). */
+function LiveImpact({ q }: { q: ReturnType<typeof useOpenAlex> }) {
+  const [metric, setMetric] = useState<"citations" | "works">("citations");
+  const d = ownNumbers(q.data) ? q.data : null;
+  const years = d?.years ?? [];
+  const buckets = useMemo(() => years.map((y) => Date.UTC(y.year, 0, 1)), [years]);
+  const values = years.map((y) => (metric === "citations" ? y.citations : y.works));
+  const total = d ? (metric === "citations" ? d.citations : d.works) : 0;
+  return (
+    <Widget
+      title="Impact"
+      icon={<TrendingUp />}
+      meta={years.length ? `${years[0].year}–${years[years.length - 1].year}` : "all time"}
+      span={2}
+      skeleton="chart"
+      source="OpenAlex"
+      state={liveState(q, (x) => x.status !== "ok")}
+      footer={<Source>OpenAlex · ORCID {d?.orcid}</Source>}
+      empty={{ icon: <TrendingUp />, title: "Connect ORCID to see your impact", body: "Citations, papers and h-index come from OpenAlex once we know which works are yours. Until then we show nothing rather than zero.", action: "Add ORCID", go: "profile" }}
+    >
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="num text-3xl font-semibold tracking-tight text-ink">{total.toLocaleString("en-IN")}</p>
+          <p className="text-xs text-ink-3">
+            {metric === "citations" ? "Citations" : "Papers"} · <span className="font-medium text-ok">h-index {d?.h ?? "—"} · i10 {d?.i10 ?? "—"}</span>
+          </p>
+        </div>
+        <Seg value={metric} onChange={setMetric} options={[{ value: "citations", label: "Citations" }, { value: "works", label: "Papers" }]} />
+      </div>
+      {buckets.length > 1 && <TrendChart className="mt-3" label={`${metric === "citations" ? "Citations" : "Papers"} by year`} buckets={buckets} values={values} interval="year" />}
+    </Widget>
+  );
+}
+
+function SampleImpact() {
   const [metric, setMetric] = useState<MetricId>("citations");
   const m = METRICS[metric];
   const buckets = useMemo(() => Array.from({ length: 12 }, (_, i) => Date.UTC(2026, i, 1)), []);
@@ -469,13 +533,13 @@ export function PipelineWidget() {
 /* ── Research tools ───────────────────────────────────────── */
 
 const TOOLS = [
-  { icon: <ShieldCheck />, name: "Conference check", hint: "11 checks" },
-  { icon: <Quote />, name: "Citation audit", hint: "Crossref" },
-  { icon: <ScanSearch />, name: "Integrity check", hint: "winnowing" },
-  { icon: <Layers />, name: "Manuscript Studio", hint: "to LaTeX" },
-  { icon: <Network />, name: "Citation map", hint: "OpenAlex" },
-  { icon: <PenLine />, name: "Abstract polish", hint: "IMRAD" },
-  { icon: <UserRound />, name: "Academic CV", hint: "from ORCID" },
+  { icon: <ShieldCheck />, name: "Conference check", hint: "11 checks", page: "venue" },
+  { icon: <Quote />, name: "Citation audit", hint: "Crossref", page: "cite" },
+  { icon: <ScanSearch />, name: "Integrity check", hint: "winnowing", page: "integrity" },
+  { icon: <Layers />, name: "Manuscript Studio", hint: "to LaTeX", page: "studio" },
+  { icon: <Network />, name: "Citation map", hint: "OpenAlex", page: "map" },
+  { icon: <PenLine />, name: "Abstract polish", hint: "IMRAD", page: "polish" },
+  { icon: <UserRound />, name: "Academic CV", hint: "from ORCID", page: "cv" },
 ];
 
 export function ToolsWidget() {
@@ -483,19 +547,20 @@ export function ToolsWidget() {
     <Widget title="Research tools" icon={<Library />} meta="7 tools" skeleton="tiles">
       <div className="grid grid-cols-3 gap-2">
         {TOOLS.map((t) => (
-          <button
+          <Link
             key={t.name}
-            type="button"
+            to="/$space/$page"
+            params={{ space: "research", page: t.page }}
             className="group flex flex-col items-start gap-2 rounded-lg border border-line bg-paper p-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface"
           >
             <span className="text-ink-3 transition-colors group-hover:text-brand [&_svg]:size-4">{t.icon}</span>
             <span className="text-xs font-medium leading-tight text-ink">{t.name}</span>
             <span className="font-mono text-[10px] text-ink-3">{t.hint}</span>
-          </button>
+          </Link>
         ))}
-        <button type="button" className="grid place-items-center rounded-lg border border-dashed border-line-strong p-2.5 text-xs text-ink-3 hover:text-ink">
+        <Link to="/$space/$page" params={{ space: "research", page: "venue" }} className="grid place-items-center rounded-lg border border-dashed border-line-strong p-2.5 text-xs text-ink-3 hover:text-ink">
           All tools
-        </button>
+        </Link>
       </div>
     </Widget>
   );
@@ -614,12 +679,21 @@ const RECORD = [
  * exploded stack, which read as misaligned (6 Dec 2026).
  */
 export function RecordWidget() {
+  const [demo] = useDemo();
+  const me = useMe();
+  const research = useResearch();
+  const ov = useResearcherOverview();
+  const orcid = demo ? "0000-…-4554" : me.data?.orcid ? `${me.data.orcid.slice(0, 5)}…-${me.data.orcid.slice(-4)}` : null;
+  const record = demo
+    ? RECORD
+    : RECORD.map((r) => ({ ...r, n: r.page === "papers" ? research.data?.submissions.length ?? 0 : r.page === "certificates" ? research.data?.credentials.length ?? 0 : r.page === "integrity" ? ov.data?.checks.total ?? me.data?.checks ?? 0 : research.data?.vault.count ?? 0, detail: r.page === "papers" ? "Sent through ScholarVault" : r.page === "integrity" ? "Conference checks" : r.detail }));
   return (
     <Widget
       title="Your research record"
       icon={<Layers />}
       meta="one verifiable profile"
-      empty={{ icon: <Layers />, title: "Your record starts with an ID", body: "Connect ORCID and each paper, check and certificate joins one profile you can share.", action: "Connect ORCID" }}
+      state={demo ? undefined : me.isLoading ? "loading" : orcid || record.some((r) => r.n > 0) ? "active" : "empty"}
+      empty={{ icon: <Layers />, title: "Your record starts with an ID", body: "Connect ORCID and each paper, check and certificate joins one profile you can share.", action: "Connect ORCID", go: "profile" }}
     >
       <div className="flex items-center gap-3 rounded-xl border border-line bg-paper px-3 py-2.5">
         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[#a6ce39]/15 text-[#5d7a12] [&_svg]:size-4">
@@ -627,14 +701,20 @@ export function RecordWidget() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[13px] font-medium text-ink">Scholar ID</span>
-          <span className="num block truncate text-[11px] text-ink-3">ORCID 0000-…-4554</span>
+          <span className="num block truncate text-[11px] text-ink-3">{orcid ? `ORCID ${orcid}` : "No ORCID on your profile yet"}</span>
         </span>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ok-wash/70 px-2 py-0.5 text-[11px] font-medium text-ok">
-          <Check className="size-3" /> Verified
-        </span>
+        {orcid ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ok-wash/70 px-2 py-0.5 text-[11px] font-medium text-ok">
+            <Check className="size-3" /> {demo ? "Verified" : "On profile"}
+          </span>
+        ) : (
+          <Link to="/$space/$page" params={{ space: "research", page: "profile" }} className="shrink-0 text-[11px] font-medium text-ink-2 hover:text-ink">
+            Add it
+          </Link>
+        )}
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2">
-        {RECORD.map((r) => (
+        {record.map((r) => (
           <Link
             key={r.page}
             to="/$space/$page"
@@ -832,17 +912,29 @@ export function StageWidget() {
 
 const daysTo = (iso: string) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000));
 
+/** Open calls: ScholarVault-run conferences, then the public index's confirmed calls (Demo data off). */
+function realCalls(ov: ResearcherOverview) {
+  return [
+    ...ov.open.map((e) => ({ id: e.id, name: e.name, closes: e.closesAt ?? "", mode: e.place ? `${modeLabel(e.mode)}, ${e.place}` : modeLabel(e.mode), dates: dateRange(e.startsAt, e.endsAt), fit: "Run on ScholarVault", verdict: "verified" as Verdict })),
+    ...ov.calls.filter((c) => callVerdict(c.evidence) !== "pending").map((c) => ({ id: c.id, name: c.name, closes: c.closes, mode: c.place ? `${modeLabel(c.mode)}, ${c.place}` : modeLabel(c.mode), dates: dateRange(c.starts, c.ends), fit: callEvidence(c.evidence), verdict: callVerdict(c.evidence) })),
+  ].slice(0, 4);
+}
+
 export function CallsWidget() {
+  const [demo] = useDemo();
+  const ov = useResearcherOverview();
+  const list = demo || !ov.data ? [...CALLS].sort((x, y) => x.closes.localeCompare(y.closes)) : realCalls(ov.data);
   return (
     <Widget
       title="Calls for papers"
       icon={<CalendarDays />}
       meta="checked before you see them"
-      footer={<SampleNote />}
-      empty={{ icon: <CalendarDays />, title: "No calls match yet", body: "Tell us your field and we only show calls that passed the conference check.", action: "Choose fields" }}
+      footer={demo ? <SampleNote /> : <Source>ScholarVault conferences and the conference index</Source>}
+      state={liveState(ov, (d) => realCalls(d).length === 0)}
+      empty={{ icon: <CalendarDays />, title: "No calls match yet", body: "Tell us your field and we only show calls that passed the conference check.", action: "Choose fields", go: "profile" }}
     >
       <ul className="-mx-1 flex flex-col">
-        {[...CALLS].sort((x, y) => x.closes.localeCompare(y.closes)).map((c) => (
+        {list.map((c) => (
           <Row
             key={c.id}
             lead={
@@ -863,18 +955,33 @@ export function CallsWidget() {
 
 /* ── Draft shelf ──────────────────────────────────────────── */
 
+const SAMPLE_DRAFTS = [
+  { title: "Edge caching for telemedicine", words: 6214, stage: "Revision", ring: 80 },
+  { title: "Predatory conference risk: a white paper", words: 4020, stage: "Writing Results", ring: 55 },
+  { title: "Abstract: federated crop-yield models", words: 238, stage: "Abstract", ring: 95 },
+];
+const STEP_RING: Record<string, number> = { details: 25, abstract: 50, authors: 70, review: 90 };
+
 export function DraftShelfWidget() {
-  const drafts = [
-    { title: "Edge caching for telemedicine", words: 6214, stage: "Revision", ring: 80 },
-    { title: "Predatory conference risk: a white paper", words: 4020, stage: "Writing Results", ring: 55 },
-    { title: "Abstract: federated crop-yield models", words: 238, stage: "Abstract", ring: 95 },
-  ];
+  const [demo] = useDemo();
+  const ov = useResearcherOverview();
+  // Demo off: abstracts saved on a conference's form (conference_submission_drafts) and in Abstract polish / Manuscript Studio (scholar_abstract_drafts).
+  const drafts =
+    demo || !ov.data
+      ? SAMPLE_DRAFTS
+      : ov.data.drafts.slice(0, 4).map((d) => ({
+          title: d.title || (d.edition ? `Abstract for ${d.edition.name}` : "Untitled draft"),
+          words: d.words ?? 0,
+          stage: d.kind === "submission" ? `${d.edition?.name ?? "Conference"} form${d.step ? ` · ${d.step}` : ""}` : d.kind === "manuscript" ? "Manuscript" : `Abstract${d.format ? ` · ${d.format}` : ""}`,
+          ring: d.kind === "submission" ? STEP_RING[d.step ?? ""] ?? 40 : Math.min(100, Math.round(((d.words ?? 0) / 250) * 100)),
+        }));
   return (
     <Widget
       title="Draft shelf"
       icon={<FileClock />}
-      meta="3 drafts"
-      footer={<SampleNote />}
+      meta={`${demo || !ov.data ? 3 : ov.data.drafts.length} drafts`}
+      footer={demo ? <SampleNote /> : <Source>Your saved abstracts and manuscripts</Source>}
+      state={liveState(ov, (d) => d.drafts.length === 0)}
       empty={{ icon: <FileClock />, title: "No drafts on the shelf", body: "Start an abstract or upload a manuscript. Drafts stay private until you submit.", action: "New draft", secondary: "Upload" }}
     >
       <ul className="-mx-1 flex flex-col">
@@ -887,7 +994,7 @@ export function DraftShelfWidget() {
               </Ring>
             }
             title={d.title}
-            sub={`${d.words.toLocaleString("en-IN")} words · ${d.stage}`}
+            sub={d.words ? `${d.words.toLocaleString("en-IN")} words · ${d.stage}` : d.stage}
             trail={<ArrowRight className="size-4 text-ink-3" />}
           />
         ))}

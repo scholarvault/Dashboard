@@ -197,7 +197,7 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
         </div>
       ) : c.phase === "completed" ? (
         <div className="relative z-10 flex items-center gap-2 border-t border-line pt-2.5">
-          <span className="num text-[11px] text-ink-3">{rupees(c.numbers.revenue)} collected</span>
+          <span className="num text-[11px] text-ink-3">{rupees(c.numbers.revenue)}{c.numbers.revenueUsd ? ` + $${c.numbers.revenueUsd.toLocaleString("en-US")}` : ""} collected</span>
           <Button size="xs" variant="outline" className="ml-auto" onClick={() => openNewConference(c)}>
             <Repeat2 /> Run it again
           </Button>
@@ -213,7 +213,7 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
             <dt>registered</dt>
           </div>
           <div>
-            <dd className="num truncate text-[13px] font-semibold text-ink">{rupees(c.numbers.revenue)}</dd>
+            <dd className="num truncate text-[13px] font-semibold text-ink">{rupees(c.numbers.revenue)}{c.numbers.revenueUsd ? ` + $${c.numbers.revenueUsd.toLocaleString("en-US")}` : ""}</dd>
             <dt>collected</dt>
           </div>
         </dl>

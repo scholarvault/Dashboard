@@ -1,53 +1,162 @@
-# ScholarVault Next
+<p align="center">
+  <img src="public/og-image.jpg" alt="ScholarVault: your research, connected" width="100%">
+</p>
 
-A new dashboard for researchers, reviewers and organizers, built fresh for Cloudflare Workers.
-It is not the `D:\cloudflare-testing` app and shares none of its UI.
+<h1 align="center">ScholarVault Dashboard</h1>
 
-## Where things are
+<p align="center">
+  <b>Trust, check, attend.</b><br>
+  One workspace for researchers, reviewers and conference organizers: find a conference, check it's real,<br>
+  send your paper, follow it to its certificate, and run the whole conference end to end.
+</p>
 
-| Path | What |
+<p align="center">
+  <img alt="Runs on Cloudflare Workers" src="https://img.shields.io/badge/runs%20on-Cloudflare%20Workers-F38020?logo=cloudflare&logoColor=white">
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white">
+  <img alt="Supabase" src="https://img.shields.io/badge/data-Supabase-3FCF8E?logo=supabase&logoColor=white">
+  <img alt="AI by Sarvam" src="https://img.shields.io/badge/AI-Sarvam-1b1a17">
+  <img alt="Installable PWA" src="https://img.shields.io/badge/PWA-installable-5A0FC8">
+</p>
+
+---
+
+## What it does
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 🎓 Research
+- **Conference audit**: ask *"Is ICCIT 2026 genuine?"* by name or link. A verdict in plain words, five areas, who runs it, the site's real age.
+- **Ask AI** that answers with cards and cites its sources, in Indian languages and by voice.
+- **My papers → certificate**: every submission, revision and certificate in one place.
+- **Integrity check** and **Citation audit** on your own drafts.
+- **Research Vault**, **CV**, **Showcase**, **ORCID** numbers.
+
+</td>
+<td width="33%" valign="top">
+
+### 🧐 Review
+- Assignments, due dates and conflicts of interest.
+- A review desk that saves as you write.
+- Rate how conferences treat reviewers. Anonymous; only averages of five or more are shown.
+
+</td>
+<td width="33%" valign="top">
+
+### 🏛️ Organize
+- Calls, abstracts, screening and reviewers.
+- Acceptance letters from the conference's own details.
+- Registrations, QuickPay links, invoices, and a ledger matched with Federal Bank.
+- The Virtual Stage, WhatsApp, and certificates that anyone can verify.
+
+</td>
+</tr>
+</table>
+
+### The conference audit
+
+```
+ "Is ICCIT 2026 genuine?"
+        │
+        ▼
+ finds the official site ─► reads it now (21 private checks) ─► five areas in plain words
+        │                                                        │
+        ▼                                                        ▼
+ real domain age · who runs it · scam reports        Looks genuine · Be careful · Don't pay or submit
+        │
+        ▼
+ Ask a reviewer · Download the evidence PDF · Report a scam · Watch it weekly
+```
+
+The detailed rules stay private, so a predatory site can't learn which one it broke. A site on the watch list always says **Don't pay**, and the score always sits inside its verdict.
+
+### Plans
+
+| | Free | Gold |
+|---|---|---|
+| Ask AI credits | 100 a month | 1,000 a month |
+| Conference audits | 3 a month | Unlimited |
+| Evidence PDF, watch alerts, human reviewer | — | ✓ |
+| Integrity check | First part of a paper | Full paper |
+| Research Vault | 200 MB | 500 MB |
+
+---
+
+## Built with
+
+| Layer | What |
 |---|---|
-| `CLAUDE.md`, `DESIGN.md` | Rules for building UI; brand, components and which goes where |
-| `docs/` | Numbered plans and notes (`01-tech-stack.md` … `07-virtual-stage.md`); `later/` for parked work; `research/screenshots/` |
-| `src/main.tsx`, `src/index.css` | Entry and design tokens: paper, ink, one accent, status colours |
-| `src/app/` | The app: `router.tsx`, `AppShell.tsx`, then one folder per area (`research`, `papers`, `profile`, `settings`, `organizer`, `conference`, `review`, `stage`, …) |
-| `src/app/stage/` | Virtual Stage (`/meet/$room`): see `docs/07-virtual-stage.md` for its folders |
-| `src/auth/` | Sign-in card (Clerk) |
-| `src/components/ui/`, `src/components/hairline/` | coss ui base controls (Base UI); Hairline AI, chart and widget components |
-| `src/widgets/`, `src/chat/`, `src/shell/` | Widgets; generative chat; the three-panel desk |
-| `src/preview/` | The design preview app |
-| `worker/` | Hono API on the Worker (`/api/*`): `index.ts` (routes, sign-in), `stage.ts` (RealtimeKit) |
-| `scripts/` | Icon generators; `deploy-secrets.mjs` |
-| `tests/stage/` | Browser tests for the Virtual Stage (see its README) |
+| App | React 19, TanStack Router and Query, Tailwind CSS 4, Motion |
+| UI | coss ui (Base UI) and our own Hairline components, in a cream-and-ink brand with Inter and Geist Mono |
+| API | [Hono](https://hono.dev) on a Cloudflare Worker (`/api/*`), with a weekly cron for watched conferences |
+| Data | Supabase (Postgres and Storage), shared with the ScholarVault production app |
+| Sign-in | Clerk |
+| AI | Sarvam models only; Firecrawl for reading websites; OpenAlex, Crossref and Retraction Watch for papers |
+| Payments | Dodo Payments (Gold), Federal Bank Omniware (conference fees and QuickPay) |
+| Video | Cloudflare RealtimeKit |
+| App shell | Installable PWA with web push |
 
-## Run it
+## Project layout
 
 ```
+src/
+  app/            pages: router, shell, research, organizer, review, conference, public records …
+  chat/           Ask AI: live answers, cards (audit-card.tsx), attachments, voice
+  components/     ui/ (coss), hairline/ (our components), fx/ (seasonal looks)
+  widgets/        Home board widgets
+worker/
+  index.ts        API routes, sign-in, the scheduled job
+  audit/          conference audit: engine, upgraded layer, routes, weekly watch
+  prod/           routes ported from the production app (conferences, letters, payments)
+  ai.ts           Ask AI: models, tools, cards
+supabase/migrations/   additive SQL (new tables only)
+public/           icons, manifest, service worker, install story
+```
+
+## Run it locally
+
+```bash
 pnpm install
-pnpm dev        # app and Worker together (Vite picks the port; the desktop preview uses 5180)
-pnpm build      # type check + production build
+pnpm dev          # app and Worker together on http://localhost:5000
+pnpm build        # type-check and production build
+pnpm lint
 ```
 
-Settings come from `.env.local` (shared with the beta, git-ignored). Storage is Supabase only:
-no D1, KV or R2.
+Settings live in `.env.local`, which is never committed. Locally, `VITE_SIGN_IN=off` with `LOCAL_USER_ID` lets you try the app as one account without signing in. That only works on `localhost`.
 
-## Deploy to Cloudflare (manual, run by you)
+## Settings
 
-The Worker is `scholarvault-next` and serves at `https://scholarvault-next.<your-subdomain>.workers.dev`.
-It reads Supabase only (no writes) and creates RealtimeKit meetings named `next:<room>`, apart
-from production's rooms.
+The Worker reads these as **Cloudflare secrets** (names only; values are never committed):
 
-1. Sign in to Cloudflare (the saved login has expired): `npx wrangler login`
-2. Build and check without uploading: `pnpm deploy:check`
-3. Make the secrets file from `.env.local`: `pnpm deploy:secrets`. It takes only the 7 settings the
-   Worker reads (Clerk, Supabase, RealtimeKit) and writes `.env.deploy-secrets.json`, which git ignores.
-   To be host in stage rooms on the deployed copy, add your Clerk user id(s):
-   `pnpm deploy:secrets user_abc123`
-4. Deploy: `npx wrangler deploy --secrets-file .env.deploy-secrets.json`
-5. Check: open `/api/health` on the new address. `clerk`, `supabase` and `realtimekit` should all be `true`.
+| Needed | Names |
+|---|---|
+| **Essential** | `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` |
+| Ask AI and the audit | `SARVAM_API_KEY`, `FIRECRAWL_API_KEY` |
+| Platform admin | `PLATFORM_ADMIN_EMAILS` |
+| Payments | `DODO_*`, `FEDERAL_OMNIWARE_*` |
+| Email, push, video, WhatsApp | `RESEND_API_KEY`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `REALTIMEKIT_APP_ID`, `CLOUDFLARE_API_TOKEN`, `EVOLUTION_*` |
 
-Why the host list: the deployed copy signs in with Clerk's test instance (the `pk_test` key in
-`.env.local`). Hosts are found in `conference_members`, whose ids are likely from production sign-in, so a
-test account would otherwise join every room as audience.
+The build also needs `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` as a **build variable**, because the sign-in screen is built into the app.
 
-Later deploys: steps 2 and 4 (secrets carry over; run step 3 again only if they change).
+## Deploy
+
+The Worker is named **`dashboard`** (`wrangler.jsonc`). With Cloudflare Workers Builds connected to this repository:
+
+| Branch | Goes to |
+|---|---|
+| `preview` | a preview URL, for checking before release |
+| `main` | production |
+
+Build command `pnpm build`, deploy command `npx wrangler deploy`. Secrets are set once in the Worker's settings, or with `pnpm deploy:secrets` and then `npx wrangler deploy --secrets-file .env.deploy-secrets.json`.
+
+## Data and privacy
+
+- The database is shared with the production app. Migrations here only **add** tables; nothing is deleted.
+- Deleting an account files a request that the team completes within 30 days.
+- Personal details, participant documents and `.env*` files are never committed.
+
+---
+
+<p align="center"><sub>© 2026 ScholarVault. All rights reserved. What changed, release by release: <a href="CHANGELOG.md">CHANGELOG.md</a></sub></p>

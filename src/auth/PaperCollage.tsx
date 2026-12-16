@@ -8,9 +8,9 @@
  * The pointer tilts the stacks (parallax by depth). Hovering a page lifts
  * it and shows what ScholarVault checked on it. Respects reduced motion.
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue } from "motion/react";
-import { BadgeCheck, LockOpen, ShieldCheck, Quote } from "lucide-react";
+import { BadgeCheck, Building2, FileType2, ListChecks, LockOpen, Network, Quote, ScanText, ShieldCheck, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type Tint = { bg: string; ink: string };
@@ -28,28 +28,39 @@ const T: Record<string, Tint> = {
 type Kind = "chart" | "gel" | "rings" | "leaf" | "seismo" | "article" | "scatter" | "network" | "contour" | "bars";
 type Sheet = { kind: Kind; tint: keyof typeof T; x: number; y: number; r: number; w: number; h: number; z: number; check: string };
 
+/**
+ * What ScholarVault checks on a page: each line is a tool that exists (13 Dec 2026), and none carries an invented
+ * number. Citation audit: DOI, open access, retraction, cited claim, references. Similarity: the pre-submission
+ * check (worker/similarity.ts). Conference check, Abstract polish, Manuscript Studio, Citation map.
+ */
 const CHECKS = [
   { icon: BadgeCheck, label: "DOI matched on Crossref" },
+  { icon: ScanText, label: "Similarity checked: no copied sentences" },
   { icon: LockOpen, label: "Open access copy found" },
+  { icon: Building2, label: "Conference checked: not predatory" },
   { icon: ShieldCheck, label: "Not retracted" },
+  { icon: Sparkles, label: "Abstract tightened to the word limit" },
   { icon: Quote, label: "Cited claim checked" },
+  { icon: FileType2, label: "Manuscript set to the venue's template" },
+  { icon: ListChecks, label: "Every reference resolved" },
+  { icon: Network, label: "Citations mapped" },
 ];
 
 const LEFT: Sheet[] = [
-  { kind: "article", tint: "paper", x: -40, y: -150, r: -4, w: 168, h: 214, z: 1, check: "Cited claim checked" },
-  { kind: "contour", tint: "slate", x: -150, y: -110, r: -9, w: 150, h: 196, z: 2, check: "Open access copy found" },
-  { kind: "seismo", tint: "paper", x: 20, y: -60, r: 3, w: 190, h: 150, z: 3, check: "DOI matched on Crossref" },
-  { kind: "gel", tint: "paper", x: -170, y: 40, r: -2, w: 150, h: 190, z: 4, check: "Not retracted" },
-  { kind: "leaf", tint: "teal", x: -20, y: 70, r: 5, w: 170, h: 214, z: 5, check: "Open access copy found" },
-  { kind: "chart", tint: "paper", x: -110, y: 170, r: -6, w: 176, h: 140, z: 6, check: "Cited claim checked" },
+  { kind: "article", tint: "paper", x: -40, y: -150, r: -4, w: 168, h: 214, z: 1, check: "DOI matched on Crossref" },
+  { kind: "contour", tint: "slate", x: -150, y: -110, r: -9, w: 150, h: 196, z: 2, check: "Similarity checked: no copied sentences" },
+  { kind: "seismo", tint: "paper", x: 20, y: -60, r: 3, w: 190, h: 150, z: 3, check: "Open access copy found" },
+  { kind: "gel", tint: "paper", x: -170, y: 40, r: -2, w: 150, h: 190, z: 4, check: "Conference checked: not predatory" },
+  { kind: "leaf", tint: "teal", x: -20, y: 70, r: 5, w: 170, h: 214, z: 5, check: "Not retracted" },
+  { kind: "chart", tint: "paper", x: -110, y: 170, r: -6, w: 176, h: 140, z: 6, check: "Abstract tightened to the word limit" },
 ];
 const RIGHT: Sheet[] = [
-  { kind: "bars", tint: "paper", x: -60, y: -160, r: 4, w: 150, h: 190, z: 1, check: "DOI matched on Crossref" },
-  { kind: "leaf", tint: "forest", x: 70, y: -140, r: 6, w: 160, h: 210, z: 2, check: "Open access copy found" },
-  { kind: "network", tint: "ochre", x: -30, y: -20, r: -5, w: 160, h: 200, z: 3, check: "Cited claim checked" },
-  { kind: "rings", tint: "paper", x: 90, y: 30, r: 3, w: 160, h: 200, z: 4, check: "Not retracted" },
-  { kind: "scatter", tint: "paper", x: -70, y: 140, r: -2, w: 190, h: 150, z: 5, check: "DOI matched on Crossref" },
-  { kind: "article", tint: "wine", x: 110, y: 170, r: 7, w: 130, h: 160, z: 6, check: "Not retracted" },
+  { kind: "bars", tint: "paper", x: -60, y: -160, r: 4, w: 150, h: 190, z: 1, check: "Cited claim checked" },
+  { kind: "leaf", tint: "forest", x: 70, y: -140, r: 6, w: 160, h: 210, z: 2, check: "Manuscript set to the venue's template" },
+  { kind: "network", tint: "ochre", x: -30, y: -20, r: -5, w: 160, h: 200, z: 3, check: "Every reference resolved" },
+  { kind: "rings", tint: "paper", x: 90, y: 30, r: 3, w: 160, h: 200, z: 4, check: "Citations mapped" },
+  { kind: "scatter", tint: "paper", x: -70, y: 140, r: -2, w: 190, h: 150, z: 5, check: "Similarity checked: no copied sentences" },
+  { kind: "article", tint: "wine", x: 110, y: 170, r: 7, w: 130, h: 160, z: 6, check: "Conference checked: not predatory" },
 ];
 
 export function PaperCollage({ className }: { className?: string }) {
@@ -81,26 +92,64 @@ export function PaperCollage({ className }: { className?: string }) {
 }
 
 /** A small fan for narrow screens: five pages in one row above the card. */
+/**
+ * Phones: five sheets in a fan. Animated (13 Dec 2026): every few seconds the sheets shuffle so a new one comes to
+ * the front; a scan line sweeps it and the check it passed pops up underneath, as the hover does on desktop.
+ */
 export function PaperFan({ className }: { className?: string }) {
   const reduce = useReducedMotion();
   const pick: Sheet[] = [LEFT[1], LEFT[4], RIGHT[2], RIGHT[1], LEFT[5]];
+  const [turn, setTurn] = useState(0);
+  const [entered, setEntered] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setEntered(true), 900);
+    if (reduce) return () => clearTimeout(t);
+    const id = setInterval(() => setTurn((v) => v + 1), 3000);
+    return () => (clearTimeout(t), clearInterval(id));
+  }, [reduce]);
+  const n = pick.length;
+  const C = CHECKS[turn % CHECKS.length]; // every check gets its turn on the front page
   return (
-    <div className={cn("relative mx-auto h-[150px] w-[300px]", className)} aria-hidden>
+    <div className={cn("relative mx-auto h-[168px] w-[300px]", className)} aria-hidden>
       {pick.map((s, i) => {
-        const r = (i - 2) * 9;
+        const slot = ((i - turn) % n + n) % n; // where this sheet sits now, 0..4, 2 = front
+        const off = slot - 2;
+        const isFront = slot === 2;
         return (
           <motion.div
             key={i}
             initial={reduce ? false : { rotate: 0, x: 0, opacity: 0, y: 30 }}
-            animate={{ rotate: r, x: (i - 2) * 46, y: Math.abs(i - 2) * 8, opacity: 1 }}
-            transition={{ delay: 0.15 + i * 0.07, type: "spring", stiffness: 140, damping: 16 }}
+            animate={{ rotate: off * 9, x: off * 46, y: Math.abs(off) * 8 - (isFront && entered ? 6 : 0), opacity: 1, scale: isFront && entered ? 1.06 : 1 }}
+            transition={entered ? { type: "spring", stiffness: 170, damping: 20 } : { delay: 0.15 + i * 0.07, type: "spring", stiffness: 140, damping: 16 }}
             className="absolute left-1/2 top-2 -ml-[48px] origin-bottom"
-            style={{ zIndex: 5 - Math.abs(i - 2) }}
+            style={{ zIndex: isFront ? 10 : 5 - Math.abs(off) }}
           >
-            <Page s={{ ...s, w: 96, h: 124 }} />
+            <div className="relative">
+              <Page s={{ ...s, w: 96, h: 124 }} lifted={isFront && entered} />
+              {isFront && entered && !reduce && (
+                <motion.span
+                  key={turn}
+                  className="pointer-events-none absolute inset-x-0 top-0 h-6 rounded-[3px] bg-gradient-to-b from-transparent via-brand/35 to-transparent"
+                  initial={{ y: -12, opacity: 0 }}
+                  animate={{ y: [-12, 112], opacity: [0, 1, 1, 0] }}
+                  transition={{ duration: 1.3, ease: "easeInOut", times: [0, 0.15, 0.85, 1] }}
+                />
+              )}
+            </div>
           </motion.div>
         );
       })}
+      {entered && (
+        <motion.span
+          key={`check-${turn}`}
+          initial={reduce ? false : { opacity: 0, y: 6, scale: 0.92 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ delay: reduce ? 0 : 1.15, type: "spring", stiffness: 320, damping: 22 }}
+          className="absolute bottom-0 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-ink px-2.5 py-1 text-[11px] font-medium text-primary-foreground shadow-float"
+        >
+          <C.icon className="size-3 text-brand" /> {C.label}
+        </motion.span>
+      )}
     </div>
   );
 }

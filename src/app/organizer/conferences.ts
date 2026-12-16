@@ -12,7 +12,8 @@
  * made with New conference (sv:org:drafts). Samples show only with demo data
  * on; drafts always show, so a new account can start from nothing.
  */
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import { useOrganizerEditions } from "@/app/api";
 import { useDemo } from "@/app/demo";
 
 export type Phase = "draft" | "call" | "review" | "live" | "completed";
@@ -36,12 +37,17 @@ export type Conference = {
   phase: Phase;
   /** A colour for the switcher tile, from the chart palette. */
   tone: 1 | 2 | 3 | 4 | 5;
-  numbers: { papers: number; toScreen: number; inReview: number; accepted: number; registered: number; paid: number; revenue: number };
+  /** revenue: rupees collected; revenueUsd: dollars collected, counted apart (never converted). */
+  numbers: { papers: number; toScreen: number; inReview: number; accepted: number; registered: number; paid: number; revenue: number; revenueUsd?: number };
   needs: { toScreen: number; requests: number; failedPayments: number; overdueReviews: number; corrections: number };
   dates: KeyDate[];
   /** Setup checklist steps already done (drafts). */
   setup?: string[];
   sample: boolean;
+  /** Read from Supabase (conference_editions and its tables), not a local draft. */
+  live?: boolean;
+  /** conference_editions.id, for live ones. */
+  editionId?: string;
 };
 
 const NONE = { papers: 0, toScreen: 0, inReview: 0, accepted: 0, registered: 0, paid: 0, revenue: 0 };
@@ -239,10 +245,21 @@ export function resetConferences() {
   emit();
 }
 
+const NO_LIVE: Conference[] = [];
+
+/** Local drafts, then the editions this account runs in Supabase; the samples only with Demo data on. */
 export function useConferences(): Conference[] {
   const [demo] = useDemo();
   const own = useSyncExternalStore(subscribe, () => drafts);
-  return demo ? [...own, ...SAMPLE_CONFERENCES] : own;
+  const live = useOrganizerEditions();
+  const real = live.data?.editions ?? NO_LIVE;
+  return useMemo(() => (demo ? [...own, ...SAMPLE_CONFERENCES] : [...own, ...real]), [demo, own, real]);
+}
+
+/** Whether the real list is still loading, so a board can wait rather than flash "no conferences". */
+export function useConferencesLoading(): boolean {
+  const live = useOrganizerEditions();
+  return live.live && live.isLoading;
 }
 
 /** The conference that's open, or the most pressing one, or none. */

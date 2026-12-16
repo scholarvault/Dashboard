@@ -39,6 +39,10 @@ import { replyNote, sendRevision, tickNote, useFlow } from "@/app/flow/store";
 import { NoteRow } from "@/app/flow/PaperWork";
 import { VaultImport } from "./VaultImport";
 import { dropRecord, SOURCE_LABEL, useRecords } from "./records";
+import { useQueryClient } from "@tanstack/react-query";
+import { useGetBytes, useTokenGetter } from "@/app/api";
+import { papersFor } from "@/app/public/records";
+import { uploadToVault, useRealVault, type RealVault } from "@/app/real/researcher";
 
 type Shelf = "drafts" | "sent" | "refs" | "data" | "checks";
 const SHELF: Record<Shelf, { label: string; icon: typeof FileText; note: string }> = {
@@ -50,7 +54,48 @@ const SHELF: Record<Shelf, { label: string; icon: typeof FileText; note: string 
 };
 
 type Step = { at: string; text: string; href?: string; tone?: "ok" | "warn" | "brand" };
-type VFile = { id: string; name: string; shelf: Shelf; size: number; at: string; sha: string; sample: boolean; url?: string; history: Step[]; revisionFor?: string; report?: { id: string; verdict: "verified" | "caution" | "risk"; score: number } };
+type VFile = { id: string; name: string; shelf: Shelf; size: number; at: string; sha: string; sample: boolean; url?: string; history: Step[]; revisionFor?: string; report?: { id: string; verdict: "verified" | "caution" | "risk" | "pending"; score: number }; remote?: string };
+
+/** Demo off: vault_documents, saved checks (research_vault_items) and the copies your papers sent, as the designed files. */
+function realFiles(v: RealVault, sent: { ref: string; edition: string; file: { v: number; name: string; size: number; at: string; sha?: string } }[]): VFile[] {
+  const shelfOf = (name: string, category: string | null): Shelf => (/\.(csv|xlsx)$/i.test(name) ? "data" : /\.(bib|ris)$/i.test(name) || /reference/i.test(category ?? "") ? "refs" : "drafts");
+  const verdictWord = { verified: "Verified", caution: "Caution", risk: "Risk", pending: "Pending" } as const;
+  return [
+    ...v.documents.map((d) => ({
+      id: `doc:${d.id}`,
+      name: d.name,
+      shelf: shelfOf(d.name, d.category),
+      size: d.size,
+      at: d.updatedAt,
+      sha: d.sha ?? "",
+      sample: false,
+      remote: d.id,
+      history: [{ at: d.createdAt, text: `Saved${d.category ? ` as ${d.category.toLowerCase()}` : ""}${d.folder ? ` in ${d.folder}` : ""}. Hasn't left the vault.` }],
+    })),
+    ...v.items.map((x) => ({
+      id: `item:${x.id}`,
+      name: `${x.title}.report`,
+      shelf: "checks" as const,
+      size: 0,
+      at: x.at,
+      sha: "",
+      sample: false,
+      remote: undefined,
+      history: [{ at: x.report?.at ?? x.at, text: x.report ? `Conference check: ${verdictWord[x.report.verdict]}, ${x.report.score} of 100` : `Saved from Conference check${x.domain ? ` · ${x.domain}` : ""}`, href: x.report ? `/research/venue?report=${x.report.id}` : undefined, tone: x.report?.verdict === "verified" ? ("ok" as const) : ("warn" as const) }],
+      report: x.report ? { id: x.report.id, verdict: x.report.verdict, score: x.report.score } : undefined,
+    })),
+    ...sent.map((s) => ({
+      id: `sent:${s.ref}:${s.file.v}`,
+      name: s.file.name,
+      shelf: "sent" as const,
+      size: s.file.size,
+      at: s.file.at,
+      sha: s.file.sha ?? "",
+      sample: false,
+      history: [{ at: s.file.at, text: `Sent to ${s.edition} as v${s.file.v}`, href: `/p/${s.ref}`, tone: "brand" as const }],
+    })),
+  ];
+}
 
 const REF = "SV-ICDS-261130-2F9";
 const hex = (seed: string) => {
@@ -97,6 +142,7 @@ const LIMIT = 500 * 1024 * 1024;
 const PER_FILE = 50 * 1024 * 1024;
 const ACCEPT = ".pdf,.docx,.pptx,.xlsx,.csv,.bib,.tex,.txt";
 function size(b: number) {
+  if (b === 0) return "no file";
   if (b < 1024 * 1024) return `${Math.max(1, Math.round(b / 1024))} KB`;
   return `${(b / (1024 * 1024)).toFixed(1)} MB`;
 }
@@ -106,6 +152,10 @@ const TONE = { ok: "bg-ok", warn: "bg-warn", brand: "bg-brand" } as const;
 export function VaultPage() {
   const [demo] = useDemo();
   const flow = useFlow();
+  const real = useRealVault();
+  const token = useTokenGetter();
+  const qc = useQueryClient();
+  const [uploading, setUploading] = useState(false);
   const [added, setAdded] = useState<VFile[]>([]);
   const [shelf, setShelf] = useState<"all" | Shelf | "records">("all");
   const [importing, setImporting] = useState(false);
@@ -117,6 +167,11 @@ export function VaultPage() {
 
   // A revision sent from here (or from My papers) shows in the draft's history.
   const files = useMemo(() => {
+    if (!demo) {
+      if (!real.data) return [];
+      const sentCopies = papersFor("", false).flatMap((p) => (flow.papers[p.reference]?.files ?? []).map((file) => ({ ref: p.reference, edition: p.edition.name, file })));
+      return realFiles(real.data, sentCopies);
+    }
     const sent = flow.papers[REF]?.files.slice(1) ?? [];
     return [...added, ...FILES].map((v) => {
       if (v.revisionFor !== REF) return v;
@@ -124,18 +179,20 @@ export function VaultPage() {
       if (!mine.length) return v;
       return { ...v, history: [...v.history, ...mine.map((s) => ({ at: s.at, text: `Sent to ICDS 2027 as v${s.v}, the revision`, href: `/p/${REF}`, tone: "brand" as const }))] };
     });
-  }, [added, flow]);
+  }, [added, flow, demo, real.data]);
 
   useEffect(() => {
     if (wide && !open && demo) setOpen("v1");
   }, [wide, demo]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!demo)
+  if (!demo && (!real.live || real.isLoading)) return <div className="h-48 animate-pulse rounded-2xl bg-sunken" aria-busy="true" />;
+  if (!demo && real.error)
     return (
       <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="Your Research Vault is empty" description="Keep drafts, data and reference files privately. Saving here never submits anything; sending a file to a conference is always a separate step. Demo data is off." />
+        <EmptyState scene="inbox" title="Your Vault didn't load" description={`Nothing was lost. ${real.error.message}`} />
       </div>
     );
+  const limit = demo ? LIMIT : real.data?.limitBytes ?? LIMIT;
 
   const used = files.reduce((t, v) => t + v.size, 0);
   const list = files.filter((v) => shelf === "all" || v.shelf === shelf).sort((a, b) => b.at.localeCompare(a.at));
@@ -147,6 +204,21 @@ export function VaultPage() {
     for (const file of Array.from(fl)) {
       if (file.size > PER_FILE) {
         toast.error(`${file.name} is over 50 MB`, { description: "Split it, or keep a smaller copy here." });
+        continue;
+      }
+      if (!demo) {
+        // Real: into the private research-vault bucket, with production's rules (PDF, DOCX, PPTX, XLSX).
+        setUploading(true);
+        try {
+          const r = await uploadToVault(file, await token());
+          await qc.invalidateQueries({ queryKey: ["real-researcher", "vault"] });
+          setOpen(`doc:${r.id}`);
+          toast.success("Saved to your Vault", { description: file.name });
+        } catch (e) {
+          toast.error(`${file.name} wasn't saved`, { description: e instanceof Error ? e.message : "Try again in a minute." });
+        } finally {
+          setUploading(false);
+        }
         continue;
       }
       const buf = await file.arrayBuffer();
@@ -170,18 +242,18 @@ export function VaultPage() {
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-semibold text-ink">
-              {files.length} files · {size(used)} of 500 MB
+              {files.length} {files.length === 1 ? "file" : "files"} · {used ? size(used) : "0 KB"} of {Math.round(limit / 1024 / 1024)} MB
             </p>
             <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-sunken">
-              <motion.div className="h-full rounded-full bg-ink" initial={false} animate={{ width: `${Math.max(1, (used / LIMIT) * 100)}%` }} />
+              <motion.div className="h-full rounded-full bg-ink" initial={false} animate={{ width: `${Math.max(1, (used / limit) * 100)}%` }} />
             </div>
             <p className="mt-1 flex items-center gap-1 text-[11.5px] text-ink-3">
-              <Lock className="size-3" /> Private to you. Gold plan: 500 MB, up to 50 MB a file.
+              <Lock className="size-3" /> Private to you.
             </p>
           </div>
-          <input ref={pick} type="file" accept={ACCEPT} multiple hidden onChange={(e) => (onPick(e.target.files), (e.target.value = ""))} />
+          <input ref={pick} type="file" accept={demo ? ACCEPT : ".pdf,.docx,.pptx,.xlsx"} multiple hidden onChange={(e) => (onPick(e.target.files), (e.target.value = ""))} />
           <div className="flex gap-2 max-sm:w-full">
-            <Button size="sm" onClick={() => pick.current?.click()} className="max-sm:flex-1">
+            <Button size="sm" disabled={uploading} onClick={() => pick.current?.click()} className="max-sm:flex-1">
               <Upload /> Add files
             </Button>
             <Button size="sm" variant="outline" onClick={() => setImporting(true)} className="max-sm:flex-1">
@@ -278,7 +350,7 @@ export function VaultPage() {
                       </span>
                     </span>
                     {v.revisionFor && waiting && <span className="shrink-0 rounded bg-warn-wash px-1.5 py-px text-[10.5px] font-medium text-warn">Ready to send</span>}
-                    {!v.sample && <span className="shrink-0 rounded bg-info-wash px-1.5 py-px text-[10.5px] font-medium text-info">This browser</span>}
+                    {!v.sample && demo && <span className="shrink-0 rounded bg-info-wash px-1.5 py-px text-[10.5px] font-medium text-info">This browser</span>}
                   </button>
                 </li>
               );
@@ -326,6 +398,21 @@ function FileSheet({ v, waiting, onClose, onRemove }: { v: VFile | null; waiting
 /* ── One file ─────────────────────────────────────────────── */
 
 function Detail({ v, waiting, onRemove }: { v: VFile; waiting: boolean; onRemove: () => void }) {
+  const getBytes = useGetBytes();
+  const [demo] = useDemo();
+  /** A Vault file of yours, from the private bucket, saved under its own name. */
+  const download = async () => {
+    try {
+      const buf = await getBytes(`/real/researcher/vault/${v.remote}/file`);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([buf]));
+      a.download = v.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } catch (e) {
+      toast.error("Couldn't download it", { description: e instanceof Error ? e.message : "Try again in a minute." });
+    }
+  };
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [note, setNote] = useState("");
@@ -419,16 +506,20 @@ function Detail({ v, waiting, onRemove }: { v: VFile; waiting: boolean; onRemove
               <Radar /> Open the report
             </Button>
           )}
-          {v.url ? (
+          {v.remote ? (
+            <Button size="sm" variant="ghost" onClick={() => void download()}>
+              Download
+            </Button>
+          ) : v.url ? (
             <Button size="sm" variant="ghost" render={<a href={v.url} download={v.name} />}>
               Download
             </Button>
           ) : (
-            <Button size="sm" variant="ghost" disabled title="Sample files have nothing to download">
+            <Button size="sm" variant="ghost" disabled title={demo ? "Sample files have nothing to download" : "The conference keeps this copy; open the paper's page for it"}>
               Download
             </Button>
           )}
-          {!v.sample && (
+          {!v.sample && demo && (
             <Button size="sm" variant="ghost" onClick={onRemove}>
               <X /> Remove
             </Button>
@@ -465,7 +556,7 @@ function Detail({ v, waiting, onRemove }: { v: VFile; waiting: boolean; onRemove
       <div className="mt-5 rounded-xl bg-sunken p-3">
         <div className="flex items-center gap-1.5">
           <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Fingerprint</p>
-          <InfoTip>SHA-256 of the file. If a conference's copy has the same fingerprint, it's the same file, byte for byte. {v.sample ? "This one is a sample." : "Computed in your browser from the file you picked."}</InfoTip>
+          <InfoTip>SHA-256 of the file. If a conference's copy has the same fingerprint, it's the same file, byte for byte. {v.sample ? "This one is a sample." : v.remote ? "Computed when the file was saved to your Vault." : "Computed in your browser from the file you picked."}</InfoTip>
           <span className="flex-1" />
           <CopyButton text={v.sha} label="Copy fingerprint" size="xs" />
         </div>

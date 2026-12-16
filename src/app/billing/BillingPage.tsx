@@ -42,6 +42,7 @@ import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
 import { useProfile } from "@/app/profile/profile";
 import { REWARD, SAMPLE_INVITES } from "@/app/refer/refer";
+import { RealBillingPage } from "./RealBillingPage";
 
 /* Production's GOLD_PRICES. Pricing plans wants yearly as a monthly rate. */
 const PRICES = { INR: { monthly: 599, yearly: 5999 }, USD: { monthly: 12, yearly: 99 } } as const;
@@ -105,7 +106,7 @@ const plansFor = (c: Currency): PricingPlan[] => [
     name: "Free",
     description: "Core research tools, with standard usage.",
     price: { monthly: 0, yearly: 0 },
-    features: ["Standard daily and monthly usage", "Refreshes automatically", "Core research tools", "Research Vault included"],
+    features: ["100 Ask AI credits a month", "3 conference audits a month", "Integrity check on the first part of a paper", "Research Vault, 200 MB"],
   },
   {
     id: "gold",
@@ -114,25 +115,20 @@ const plansFor = (c: Currency): PricingPlan[] => [
     price: { monthly: PRICES[c].monthly, yearly: PRICES[c].yearly / 12 },
     featured: true,
     badge: "Your plan",
-    features: ["Increased daily and monthly usage", "Refreshes automatically", "Research evidence tools", "Deep conference check and evidence reports", "Increased Research Vault access"],
+    features: ["1,000 Ask AI credits a month", "Unlimited conference audits", "Evidence PDF, watch alerts and a human reviewer", "Integrity check on the full paper", "Research Vault, 500 MB"],
   },
 ];
 
 export function BillingPage() {
   const [demo] = useDemo();
+  return demo ? <SampleBillingPage /> : <RealBillingPage />;
+}
+
+function SampleBillingPage() {
   const profile = useProfile();
   const [currency, setCurrency] = useState<Currency>("INR");
   const rewarded = SAMPLE_INVITES.filter((i) => i.stage === "rewarded").length;
   const fromInvites = rewarded * REWARD;
-
-  if (!demo)
-    return (
-      <div className="mx-auto flex max-w-md flex-col items-center rounded-2xl border border-dashed border-line px-6 py-14 text-center">
-        <WalletCards className="size-5 text-ink-3" />
-        <p className="mt-2 text-[14px] font-semibold text-ink">Your plan and credits appear here</p>
-        <p className="mt-1 text-[12.5px] text-ink-3">They come from your account once real data is on. Turn on sample data to try the page.</p>
-      </div>
-    );
 
   const stats: Stat[] = [
     { label: "Credits left", value: LEFT.toLocaleString("en-IN"), series: leftAfter, seriesLabels: DAYS.map(([d]) => d) },
@@ -158,7 +154,7 @@ export function BillingPage() {
                 <span className="flex flex-col gap-1.5">
                   <span className="text-[10px] uppercase tracking-[.14em] text-[#f4efe4]/55">Gold includes</span>
                   <span>Increased daily and monthly usage</span>
-                  <span>Research evidence tools and deep conference checks</span>
+                  <span>Unlimited conference audits, the evidence PDF and a human reviewer</span>
                   <span>More room in your Research Vault</span>
                   <span className="mt-1 text-[10.5px] text-[#f4efe4]/55">Not a payment card. Payments run on Dodo Payments' checkout.</span>
                 </span>
@@ -173,7 +169,7 @@ export function BillingPage() {
               </div>
               <span className="rounded-full bg-sunken px-2 py-0.5 text-[10.5px] font-medium text-ink-3">Sample</span>
             </div>
-            <UsageMeter className="[&_.font-mono]:font-sans" used={USED} limit={ALLOWANCE} unit="credits" label="Used of included" resetAt={new Date("2027-01-01T00:00:00+05:30")} />
+            <UsageMeter className="[&_.font-mono]:font-sans" used={USED} limit={ALLOWANCE} unit="credits" label="Used of included" resetAt={new Date("2027-01-01T00:00:00+05:30")} locales="en-IN" upgradeLabel="Top up" onUpgrade={() => document.getElementById("plans")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
           </div>
           <div className="min-w-0 flex-1 [&>section]:max-w-none">
             <Subscription

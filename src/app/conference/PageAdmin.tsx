@@ -4,10 +4,18 @@
  * to "create"; the organizer finishes it, sets who can see it, and decides who
  * else runs the edition. Roles are production's conference_members roles.
  *
- * Nothing here is saved or sent in this build: settings save to this preview
- * only, and invites are shown, never emailed.
+ * Demo data on: the sample edition; nothing is saved or sent. Demo data off:
+ * the open conference's own page (GET /api/public/conference/:slug through
+ * toEdition), its announcements (conference_banners), the site-connect line,
+ * a checklist that ticks itself from the record, and the real team. Page
+ * settings and team changes have no route here yet, so they say so.
  */
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEditionDetail } from "@/app/api";
+import { toEdition, usePublicConference } from "./real-edition";
+import { useOrgApi, useRealMode, useRealSlug } from "@/app/real/organizer";
+import type { Edition } from "./edition";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Check, Copy, ExternalLink, Globe, Lightbulb, ListChecks, Inbox, Settings2, ShieldCheck, UsersRound } from "lucide-react";
 import { OnboardingChecklist, type OnboardingTask } from "@/components/hairline/onboarding-checklist";
@@ -42,10 +50,30 @@ const SECTIONS = [
   { id: "cp-team", title: "Team" },
 ];
 
+/** The edition the page admin shows: the sample, or the open conference's real one. */
+const EdCtx = createContext<{ e: Edition; real: boolean; slug: string | null }>({ e: SAMPLE_EDITION, real: false, slug: null });
+const useEd = () => useContext(EdCtx);
+
 export function ConferencePageAdmin() {
-  const e = SAMPLE_EDITION;
+  const real = useRealMode();
+  const slug = useRealSlug();
+  const pub = usePublicConference(real && slug ? slug : undefined);
+  if (!real) return <AdminBody />;
+  if (!slug) return <p className="mx-auto mt-10 max-w-md rounded-2xl border border-dashed border-line-strong p-8 text-center text-[13px] text-ink-3">A local draft has no public page yet. Open a saved conference.</p>;
+  if (pub.isLoading) return <div className="h-64 animate-pulse rounded-2xl border border-line bg-surface" aria-busy="true" />;
+  if (pub.error || !pub.data) return <p className="rounded-xl bg-bad-wash p-4 text-[13px] text-bad">{pub.error ? (pub.error as Error).message : "This conference has no public page yet: drafts and archived editions aren't public."}</p>;
   return (
-    <OutlineFrame title="Conference page" items={SECTIONS.map((s) => ({ ...s, level: 2 }))}>
+    <EdCtx.Provider value={{ e: toEdition(pub.data), real: true, slug }}>
+      <AdminBody />
+    </EdCtx.Provider>
+  );
+}
+
+function AdminBody() {
+  const { e, real } = useEd();
+  const sections = real ? SECTIONS.map((x) => (x.id === "cp-intake" ? { id: "cp-intake", title: "Your website" } : x)) : SECTIONS;
+  return (
+    <OutlineFrame title="Conference page" items={sections.map((s) => ({ ...s, level: 2 }))}>
       <div className="flex flex-col gap-10">
         <section id="cp-page" className="scroll-mt-4">
           <PageCard />
@@ -59,8 +87,17 @@ export function ConferencePageAdmin() {
           <PageSettings />
         </section>
         <section id="cp-intake" className="scroll-mt-4">
-          <SectionHead icon={<Inbox />} title="Guest submissions" line="Papers from people without an account, from this page or your own site." />
-          <GuestIntake />
+          {real ? (
+            <>
+              <SectionHead icon={<Globe />} title="Your website" line="One line on your own conference site shows the live announcement, fills deadlines and closes the buttons when the call closes." />
+              <SiteConnect />
+            </>
+          ) : (
+            <>
+              <SectionHead icon={<Inbox />} title="Guest submissions" line="Papers from people without an account, from this page or your own site." />
+              <GuestIntake />
+            </>
+          )}
         </section>
         <section id="cp-team" className="scroll-mt-4">
           <SectionHead icon={<UsersRound />} title="Team" line="Everyone who runs this edition, and what each of them can do." />
@@ -73,8 +110,55 @@ export function ConferencePageAdmin() {
 
 /* ── the page itself ─────────────────────────────────────── */
 
+/** The site-connect line (public/site-connect.js) for this conference. */
+function SiteConnect() {
+  const { slug } = useEd();
+  const [copied, setCopied] = useState(false);
+  const snippet = `<script src="${typeof window === "undefined" ? "" : window.location.origin}/site-connect.js" data-conference="${slug}" defer></script>`;
+  return (
+    <div className="flex max-w-2xl flex-col gap-2 rounded-xl border border-line bg-surface p-3">
+      <pre className="overflow-x-auto rounded-lg bg-sunken px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-2">{snippet}</pre>
+      <Button
+        size="sm"
+        variant="outline"
+        className="self-start"
+        onClick={() => {
+          void navigator.clipboard?.writeText(snippet).catch(() => {});
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1400);
+        }}
+      >
+        {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy the line"}
+      </Button>
+      <p className="text-[11px] text-ink-3">Add it before &lt;/head&gt; on every page of the conference site. Mark a date with data-sv to have it filled.</p>
+    </div>
+  );
+}
+
+/** The conference's announcements (conference_banners), as the page and the site show them. */
+function Announcements() {
+  const { slug } = useEd();
+  const q = useEditionDetail(slug);
+  const banners = q.data?.banners ?? [];
+  if (!banners.length) return null;
+  return (
+    <ul className="divide-y divide-line border-t border-line">
+      {banners.map((b) => (
+        <li key={b.id} className="flex items-center gap-3 px-4 py-2.5 text-[12px]">
+          <span className={cn("size-1.5 shrink-0 rounded-full", b.active ? "bg-ok" : "bg-line-strong")} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium text-ink">{b.title}</span>
+            <span className="block truncate text-ink-3">{[b.body, b.ends ? `until ${day(b.ends.slice(0, 10), { day: "numeric", month: "short" })}` : null, b.audience === "edition_registrants" ? "registrants only" : b.audience === "edition_paid" ? "paid delegates only" : "everyone"].filter(Boolean).join(" · ")}</span>
+          </span>
+          <Tag className={b.active ? "bg-ok-wash text-ok" : ""}>{b.active ? "Live" : "Off"}</Tag>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function PageCard() {
-  const e = SAMPLE_EDITION;
+  const { e, real } = useEd();
   const path = `/c/${e.slug}`;
   const url = typeof window === "undefined" ? path : `${window.location.origin}${path}`;
   const [copied, setCopied] = useState(false);
@@ -88,7 +172,7 @@ function PageCard() {
               <span className="size-1.5 rounded-full bg-ok" /> Public
             </Tag>
             <Tag>Made with the edition</Tag>
-            <Tag>Sample</Tag>
+            {!real && <Tag>Sample</Tag>}
           </div>
           <div>
             <h2 className="text-lg font-semibold tracking-tight text-ink">{e.name} has a public page</h2>
@@ -134,13 +218,14 @@ function PageCard() {
           </div>
         ))}
       </dl>
+      {real && <Announcements />}
     </div>
   );
 }
 
 /** A drawn thumbnail of the public page, so the card shows what people see. */
 function MiniPage({ close }: { close: string }) {
-  const e = SAMPLE_EDITION;
+  const { e } = useEd();
   return (
     <div aria-hidden className="hidden border-l border-line bg-gradient-to-b from-brand-wash/50 to-paper p-4 md:block">
       <div className="h-full rounded-xl border border-line bg-surface p-3 shadow-card">
@@ -168,7 +253,20 @@ function MiniPage({ close }: { close: string }) {
 /* ── finish it ───────────────────────────────────────────── */
 
 function Finish() {
-  const e = SAMPLE_EDITION;
+  const { e, real, slug } = useEd();
+  const navigate = useNavigate();
+  const go = (page: string) => () => navigate({ to: "/$space/$page", params: { space: "organize", page } });
+  const live = (e as Edition & { live?: { website: string | null; people: unknown[] } }).live;
+  if (real) {
+    const snippet = `<script src="${typeof window === "undefined" ? "" : window.location.origin}/site-connect.js" data-conference="${slug}" defer></script>`;
+    const realTasks: OnboardingTask[] = [
+      { id: "basics", title: "Tracks, dates and fees", description: e.tracks.length && e.fees.length ? "Read from the edition. Edit them in Edition settings." : "Add tracks and fee categories in Edition settings.", done: e.tracks.length > 0 && e.fees.length > 0, action: { label: "Edition settings", onClick: async () => void go("edition-settings")() } },
+      { id: "about", title: "Write the about text", description: "Two short paragraphs: who it's for and what happens there.", done: e.about.length > 0, action: { label: "Edition settings", onClick: async () => void go("edition-settings")() } },
+      { id: "chairs", title: "Name the chairs", description: "People trust a call more when they can see who is behind it.", done: (live?.people.length ?? 0) > 0, action: { label: "People", onClick: async () => void go("people")() } },
+      { id: "kit", title: "Put the kit on your own website", description: `One line of code adds the live announcement and deadlines to ${e.mark}'s own site.`, done: Boolean(live?.website), action: { label: "Copy the code", pendingLabel: "Copying", onClick: async () => void (await navigator.clipboard?.writeText(snippet).catch(() => {})) } },
+    ];
+    return <OnboardingChecklist tasks={realTasks} title={`Finish ${e.name}'s page`} doneTitle="The page is complete" doneDescription="Everything a visitor looks for is on it." className="max-w-xl" />;
+  }
   const tasks: OnboardingTask[] = [
     { id: "basics", title: "Tracks, dates and fees", description: "Read from the edition. Edit them in Edition settings.", done: true },
     { id: "about", title: "Write the about text", description: "Two short paragraphs: who it's for and what happens there.", done: true },
@@ -267,18 +365,25 @@ const SETTINGS: SettingsSection[] = [
 ];
 
 function PageSettings() {
+  const { e, real } = useEd();
+  const live = (e as Edition & { live?: { status: string; currency: string } }).live;
   return (
     <div className="flex max-w-2xl flex-col gap-2">
       <SettingsForm
-        sections={SETTINGS}
+        sections={real ? SETTINGS.map((x) => ({ ...x, fields: x.fields.map((f) => (f.name === "slug" ? { ...f, check: undefined } : f)) })) : SETTINGS}
         autosave
-        defaultValue={{ slug: SAMPLE_EDITION.slug, visibility: "public", listed: true, abstracts: true, registration: true, currency: "both", gst: true, contact: "" }}
+        defaultValue={
+          real
+            ? { slug: e.slug, visibility: live?.status === "draft" ? "draft" : "public", listed: live?.status !== "draft", abstracts: e.open.abstracts, registration: e.open.registration, currency: live?.currency === "USD" ? "usd" : "both", gst: true, contact: "" }
+            : { slug: SAMPLE_EDITION.slug, visibility: "public", listed: true, abstracts: true, registration: true, currency: "both", gst: true, contact: "" }
+        }
         onSave={async (patch) => {
+          if (real) throw new SettingsFormError("Not saved: page settings follow the edition. Change dates and status in Edition settings.", {});
           await wait(700);
           if (typeof patch.slug === "string" && TAKEN.has(patch.slug)) throw new SettingsFormError("Not saved.", { slug: "Another page uses this address." });
         }}
       />
-      <p className="text-[11px] text-ink-3">This preview saves settings in the page only. Nothing reaches the live conference.</p>
+      <p className="text-[11px] text-ink-3">{real ? "Read from the edition: the page opens and closes its forms with the edition's dates." : "This preview saves settings in the page only. Nothing reaches the live conference."}</p>
     </div>
   );
 }
@@ -286,7 +391,59 @@ function PageSettings() {
 /* ── team ────────────────────────────────────────────────── */
 
 
+type RealTeam = { team: { id: string; role: string; name: string | null; email: string | null }[] };
+
 function Team() {
+  const { real, slug, e } = useEd();
+  const api = useOrgApi();
+  const q = useQuery({ queryKey: ["org-settings", slug], enabled: real && Boolean(slug), queryFn: () => api<RealTeam>(`/real/organizer/${slug}/settings`) });
+  if (real) {
+    if (q.isLoading) return <div className="h-40 animate-pulse rounded-2xl border border-line bg-surface" aria-busy="true" />;
+    return <RealTeamList key={q.dataUpdatedAt} name={e.name} rows={q.data?.team ?? []} />;
+  }
+  return <SampleTeam />;
+}
+
+/** The real team (conference_members): shown as they are; changes say plainly that they aren't connected here yet. */
+function RealTeamList({ name, rows }: { name: string; rows: RealTeam["team"] }) {
+  const v = useViewer();
+  const notHere = async () => {
+    throw new Error("Team changes aren't connected in this app yet.");
+  };
+  const [members, setMembers] = useState<TeamMember[]>(
+    rows.map((m) => ({ id: m.id, name: m.name ?? m.email ?? "Member", email: m.email ?? "", role: m.role === "chair" ? "Chair" : m.role, status: "active" as const, you: !!v.email && m.email === v.email, locked: m.role === "chair" })),
+  );
+  return (
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_280px]">
+      <TeamMembers
+        title={`People on ${name}`}
+        description="Everyone with an active role on this edition."
+        roles={ROLES.filter((r) => r.id !== "chair").map((r) => ({ value: r.id, label: r.label, description: r.line }))}
+        inviteRole="organizer"
+        value={members}
+        onValueChange={setMembers}
+        onInvite={notHere}
+        onRoleChange={notHere}
+        onRemove={notHere}
+        onResend={notHere}
+        resendAfter={30}
+      />
+      <aside className="rounded-xl border border-line bg-surface p-3">
+        <p className="text-[12px] font-semibold text-ink">What each role can do</p>
+        <ul className="mt-2 flex flex-col gap-2">
+          {ROLES.map((r) => (
+            <li key={r.id} className="text-[12px] leading-snug">
+              <span className="font-medium text-ink">{r.label}</span>
+              <span className="block text-ink-3">{r.line}</span>
+            </li>
+          ))}
+        </ul>
+      </aside>
+    </div>
+  );
+}
+
+function SampleTeam() {
   const v = useViewer();
   const [members, setMembers] = useState<TeamMember[]>([
     { id: "me", name: v.name || "You", email: v.email || "you@example.edu", role: "Chair", status: "active", lastActiveAt: Date.now(), you: true, locked: true },
@@ -382,8 +539,9 @@ const NUDGE = "sv:page-nudge";
 /** Shown above the edition until the organizer opens or hides it. */
 export function PageNudge() {
   const navigate = useNavigate();
+  const real = useRealMode();
   const [hidden, setHidden] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem(NUDGE) === "off");
-  if (hidden) return null;
+  if (hidden || real) return null;
   const hide = () => {
     localStorage.setItem(NUDGE, "off");
     setHidden(true);

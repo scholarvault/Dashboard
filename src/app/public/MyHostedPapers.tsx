@@ -37,7 +37,7 @@ export function MyHostedPapers() {
       </div>
       {papers.length === 0 ? (
         <p className="mt-3 rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-[13px] text-ink-3">
-          {demo ? "No papers yet. Papers you send to a hosted conference, signed in or not, appear here when the email matches." : "Demo data is off. Your hosted-conference papers appear here."}
+          {demo ? "No papers yet. Papers you send to a hosted conference, signed in or not, appear here when the email matches." : "Your hosted-conference papers appear here once you send one."}
         </p>
       ) : (
         <ul className="mt-3 flex flex-col divide-y divide-line">

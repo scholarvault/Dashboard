@@ -8,7 +8,7 @@
  */
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Check, Copy, Globe, Mail, Plug, Presentation, Stamp, Wallet } from "lucide-react";
+import { ArrowRight, Check, Copy, Globe, Mail, MessageCircle, Plug, Presentation, Stamp, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -18,9 +18,13 @@ import { CorrectionsQueue } from "@/app/flow/CorrectionsQueue";
 import { IssuedBoard } from "./certificates/IssuedBoard";
 import { ConferenceSettings } from "./settings/ConferenceSettings";
 import { ConnectorsDirectory } from "@/widgets/connectors-hub";
-import { CONNECTORS, STATUS } from "@/widgets/connectors";
+import { AiUsageCard } from "./AiUsageCard";
+import { CONNECTORS, STATUS, useRealConnectors } from "@/widgets/connectors";
+import { useConnectorOverrides } from "@/widgets/connector-state";
 import { SOURCES, SourceTile, type SourceId } from "@/widgets/sources";
 import { useCurrentConference, type Conference } from "./conferences";
+import { useRealCorrections } from "@/app/real/corrections";
+import { useRealMode } from "@/app/real/organizer";
 
 type Tab = { value: string; label: string; count?: number; C: () => ReactNode };
 
@@ -53,15 +57,22 @@ export { AbstractsBoard as AbstractsPage } from "./abstracts/AbstractsBoard";
 
 export function CertificatesPage({ tab }: { tab?: string }) {
   const c = useCurrentConference();
+  const real = useRealMode();
   return (
     <SectionTabs
       initial={tab}
       tabs={[
         { value: "issued", label: "Issued", C: () => <IssuedBoard /> },
-        { value: "corrections", label: "Corrections", count: c?.needs.corrections, C: () => <CorrectionsQueue /> },
+        { value: "corrections", label: "Corrections", count: c?.needs.corrections, C: () => (real ? <RealCorrectionsTab /> : <CorrectionsQueue />) },
       ]}
     />
   );
+}
+
+/** The designed corrections queue, fed the open conference's own requests (Demo data off). */
+function RealCorrectionsTab() {
+  const feed = useRealCorrections();
+  return <CorrectionsQueue real={feed} />;
 }
 
 export function ConferenceSettingsPage({ tab }: { tab?: string }) {
@@ -86,6 +97,7 @@ export function OrganizerConnectors() {
   return (
     <div className="flex flex-col gap-5">
       <TwoLevels />
+      <AiUsageCard />
       <ConnectorsDirectory role="organizer" />
     </div>
   );
@@ -117,7 +129,17 @@ function TwoLevels() {
 }
 
 const account = (id: SourceId) => CONNECTORS.organizer.find((c) => c.id === id);
-const connected = (id: SourceId) => ["connected", "worker", "syncing", "failed", "rekey"].includes(account(id)?.status ?? "off");
+const ON_STATUSES = ["connected", "worker", "syncing", "failed", "rekey"];
+
+/** Live status: with Demo data off, the account's real connections; with it on, a check saved on this device wins over the sample list. */
+function useAccountStatus() {
+  const overrides = useConnectorOverrides();
+  const real = useRealMode();
+  const live = useRealConnectors("organizer");
+  const statusOf = (id: SourceId) => (real ? (live.find((c) => c.id === id)?.status ?? "off") : (overrides[id]?.status ?? account(id)?.status ?? "off"));
+  const isConnected = (id: SourceId) => ON_STATUSES.includes(statusOf(id));
+  return { statusOf, isConnected };
+}
 
 export function ConferenceConnections() {
   const c = useCurrentConference();
@@ -128,7 +150,11 @@ export function ConferenceConnections() {
 }
 
 function ConnectionsFor({ c, toConnectors }: { c: Conference; toConnectors: () => void }) {
+  const { isConnected } = useAccountStatus();
+  const real = useRealMode();
+  const site = real ? "your conference site" : `${c.id}.example.org`;
   const [sender, setSender] = useState("resend");
+  const [messaging, setMessaging] = useState<Record<string, boolean>>({ whatsapp: true, telegram: false });
   const [gateways, setGateways] = useState<Record<string, boolean>>({ omniware: true, dodo: false, bank: true });
   const [orcid, setOrcid] = useState(true);
   const [stage, setStage] = useState(c.mode !== "in-person");
@@ -140,40 +166,53 @@ function ConnectionsFor({ c, toConnectors }: { c: Conference; toConnectors: () =
         <button type="button" onClick={toConnectors} className="tap relative font-medium text-ink-2 underline-offset-2 hover:underline">
           Connectors
         </button>
-        . Sample settings; nothing is saved yet.
+        .{real ? " Choices per conference aren't saved yet; the accounts themselves are." : " Sample settings; nothing is saved yet."}
       </p>
 
       <Group icon={<Mail />} title="Email" line="Decisions, receipts and certificates go out from here.">
         <Row id="resend" name="Sends from" toConnectors={toConnectors}>
-          <Select value={sender} onValueChange={(v) => setSender(String(v))} items={[{ value: "resend", label: `Resend · conference@${slug}.example.org` }, { value: "brevo", label: "Brevo" }]}>
+          <Select value={sender} onValueChange={(v) => setSender(String(v))} items={[{ value: "resend", label: real ? "Resend · the conference sender" : `Resend · conference@${slug}.example.org` }, { value: "brevo", label: "Brevo" }]}>
             <SelectTrigger size="sm" className="w-full min-w-0 sm:w-64">
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
-              <SelectItem value="resend">Resend · conference@{slug}.example.org</SelectItem>
-              <SelectItem value="brevo" disabled={!connected("brevo")}>
-                Brevo {connected("brevo") ? "" : "· not connected"}
+              <SelectItem value="resend">{real ? "Resend · the conference sender" : `Resend · conference@${slug}.example.org`}</SelectItem>
+              <SelectItem value="brevo" disabled={!isConnected("brevo")}>
+                Brevo {isConnected("brevo") ? "" : "· not connected"}
               </SelectItem>
             </SelectPopup>
           </Select>
         </Row>
       </Group>
 
+      <Group icon={<MessageCircle />} title="Messaging" line="WhatsApp reminders to delegates and private alerts to your committee.">
+        {(["whatsapp", "telegram"] as const).map((id) => (
+          <Row key={id} id={id} toConnectors={toConnectors}>
+            <Switch
+              checked={isConnected(id) && Boolean(messaging[id])}
+              disabled={!isConnected(id)}
+              onCheckedChange={(v) => setMessaging((m) => ({ ...m, [id]: v }))}
+              aria-label={`Use ${SOURCES[id].name} for ${c.short}`}
+            />
+          </Row>
+        ))}
+      </Group>
+
       <Group icon={<Wallet />} title="Payments" line="Which gateways take this conference's registration fees.">
         {(["omniware", "dodo", "bank"] as const).map((id) => (
           <Row key={id} id={id} toConnectors={toConnectors}>
-            <Switch checked={connected(id) && gateways[id]} disabled={!connected(id)} onCheckedChange={(v) => setGateways((g) => ({ ...g, [id]: v }))} aria-label={`Use ${SOURCES[id].name} for ${c.short}`} />
+            <Switch checked={isConnected(id) && gateways[id]} disabled={!isConnected(id)} onCheckedChange={(v) => setGateways((g) => ({ ...g, [id]: v }))} aria-label={`Use ${SOURCES[id].name} for ${c.short}`} />
           </Row>
         ))}
       </Group>
 
       <Group icon={<Globe />} title="Your site" line="Every conference has its own site, so its forms and analytics are its own.">
-        <Embed slug={slug} />
+        <Embed slug={slug} real={real} />
         <Row id="ga4" name="Analytics property" toConnectors={toConnectors}>
-          <span className="truncate text-xs text-ink-2">{slug}.example.org</span>
+          <span className="truncate text-xs text-ink-2">{site}</span>
         </Row>
         <Row id="gsc" name="Search Console site" toConnectors={toConnectors}>
-          <span className="truncate text-xs text-ink-2">{slug}.example.org</span>
+          <span className="truncate text-xs text-ink-2">{site}</span>
         </Row>
       </Group>
 
@@ -206,9 +245,9 @@ function Group({ icon, title, line, children }: { icon: ReactNode; title: string
 
 /** One account as this conference uses it: the account's own state on the left, this conference's choice on the right. */
 function Row({ id, name, toConnectors, children }: { id: SourceId; name?: string; toConnectors: () => void; children: ReactNode }) {
-  const a = account(id);
-  const on = connected(id);
-  const st = STATUS[a?.status ?? "off"];
+  const { statusOf, isConnected } = useAccountStatus();
+  const on = isConnected(id);
+  const st = STATUS[statusOf(id)];
   return (
     <div className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -235,16 +274,17 @@ function Row({ id, name, toConnectors, children }: { id: SourceId; name?: string
 }
 
 /** The forms on the organizer's own HTML site: one script tag per form. */
-function Embed({ slug }: { slug: string }) {
+function Embed({ slug, real }: { slug: string; real?: boolean }) {
   const [copied, setCopied] = useState(false);
-  const code = `<script src="https://scholarvault.in/embed.js" data-sv-conference="${slug}" data-sv-form="submit" defer></script>`;
+  // With real records, the line that is built: public/site-connect.js (announcement, deadlines, closed buttons).
+  const code = real ? `<script src="${window.location.origin}/site-connect.js" data-conference="${slug}" defer></script>` : `<script src="https://scholarvault.in/embed.js" data-sv-conference="${slug}" data-sv-form="submit" defer></script>`;
   return (
     <div className="flex flex-col gap-2 px-3 py-3">
       <div className="flex items-center gap-2.5">
         <span className="grid size-6 place-items-center rounded-md bg-brand-wash text-brand-ink">
           <Stamp className="size-3.5" />
         </span>
-        <p className="flex-1 text-[13px] font-medium text-ink">Forms on your site</p>
+        <p className="flex-1 text-[13px] font-medium text-ink">{real ? "Connect your site" : "Forms on your site"}</p>
         <Button
           size="xs"
           variant="ghost"
@@ -258,7 +298,7 @@ function Embed({ slug }: { slug: string }) {
         </Button>
       </div>
       <pre className="overflow-x-auto rounded-lg bg-sunken px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-2">{code}</pre>
-      <p className="text-[11px] text-ink-3">Change data-sv-form to register or contact for the other forms. Planned; the embed script is not built yet.</p>
+      <p className="text-[11px] text-ink-3">{real ? "Before </head> on every page: it shows the live announcement, fills deadlines marked data-sv and closes the buttons when the call closes." : "Change data-sv-form to register or contact for the other forms. Planned; the embed script is not built yet."}</p>
     </div>
   );
 }

@@ -16,12 +16,20 @@
  *   4. A preview of exactly what the authors and the chair receive, built from
  *      the notes, before you hold to send.
  *
- * Real data is off: the paper is a sample, the draft is kept in this browser,
- * and sending saves nothing anywhere else.
+ * Demo data on: the paper is a sample, the draft is kept in this browser, and
+ * sending saves nothing anywhere else.
+ *
+ * Demo data off (12 Dec 2026): the same desk on a real assignment
+ * (src/app/real/reviewer.ts useLiveDesk). The gate answers production's
+ * conflict PATCH; the paper opens only through the tracked document route,
+ * and sending is refused (here and by the server) until it was opened; a
+ * verdict autosaves a draft; Hold to send submits to the chair. Notes become
+ * the comments to the authors and the confidential comments production keeps.
+ * Author names never reach this page.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Check, ChevronDown, CircleHelp, ClipboardCheck, EyeOff, Lock, MessageSquarePlus, PenLine, Scale, ShieldCheck, ShieldQuestion, Sparkles, ThumbsUp, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, CircleHelp, ClipboardCheck, EyeOff, FileText, Loader2, Lock, MessageSquarePlus, PenLine, Scale, ShieldCheck, ShieldQuestion, Sparkles, ThumbsUp, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
 import { HoldToConfirm } from "@/components/hairline/hold-to-confirm";
 import { SidebarTrigger } from "@/components/hairline/sidebar";
 import { Button } from "@/components/ui/button";
@@ -29,7 +37,10 @@ import { Sheet, SheetClose, SheetPopup } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { toast } from "@/components/hairline/toast-stack";
 import { Tag } from "@/widgets/kit";
+import { useDemo } from "@/app/demo";
+import { notesToText, paragraphs, reviewOf, shortDate, textToNotes, useAutosave, useLiveDesk, useReviewerLive } from "@/app/real/reviewer";
 import { PAPERS, type Paper } from "./papers";
 
 /* ── the review's shape ──────────────────────────────────── */
@@ -92,10 +103,11 @@ function suggest(scores: Draft["scores"]): Verdict | null {
 const step = (v: Verdict) => VERDICTS.findIndex((x) => x.id === v);
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 
-/** The draft for one paper, kept in this browser. */
-function useDraft(id: string) {
+/** The draft for one paper, kept in this browser. A real review already on the server starts from `initial`. */
+function useDraft(id: string, initial?: Draft | null) {
   const key = `sv:review:${id}`;
   const [draft, setDraft] = useState<Draft>(() => {
+    if (initial) return initial;
     try {
       return { ...BLANK, ...(JSON.parse(localStorage.getItem(key) ?? "null") as Draft | null) };
     } catch {
@@ -115,16 +127,150 @@ function useDraft(id: string) {
 /* ── the desk ────────────────────────────────────────────── */
 
 export function ReviewDesk({ id, onBack }: { id: string; onBack: () => void }) {
+  const [demo] = useDemo();
+  const live = useReviewerLive();
+  if (!demo) return live ? <LiveDesk key={id} id={id} onBack={onBack} /> : <NoPaper onBack={onBack} />;
   const paper = PAPERS[id];
   if (!paper) return <NoPaper onBack={onBack} />;
   return <Desk key={id} paper={paper} onBack={onBack} />;
 }
 
-function Desk({ paper, onBack }: { paper: Paper; onBack: () => void }) {
-  const [draft, setDraft] = useDraft(paper.id);
+/** What the desk needs from a real assignment. Absent with Demo data on. */
+type LiveApi = {
+  /** The gate's answer, from the assignment: null until they answer. */
+  fair: Draft["fair"];
+  sentAt: string | null;
+  opened: string | null;
+  initial: Draft | null;
+  declare: (conflict: boolean) => Promise<void>;
+  save: (d: Draft, submit: boolean) => Promise<void>;
+};
+
+const CRIT_IDS = CRITERIA.map((c) => c.id);
+
+/** A real assignment in the designed desk (production's routes; see src/app/real/reviewer.ts). */
+function LiveDesk({ id, onBack }: { id: string; onBack: () => void }) {
+  const { asg, checks, conference, declare, openPaper, save } = useLiveDesk(id, true);
+  const [opening, setOpening] = useState(false);
+  const a = asg.data?.assignment;
+  const r = reviewOf(a);
+  const sectionTitle = (s: string) => (s === "abstract" ? "Abstract" : "The full paper");
+  const sectionOf = (t: string) => (t.toLowerCase().startsWith("abstract") ? "abstract" : "paper");
+
+  if (asg.isLoading) return <DeskLoading onBack={onBack} />;
+  if (asg.error || !a) return <NoPaper onBack={onBack} reason={(asg.error as Error | null)?.message} />;
+
+  const open = async () => {
+    setOpening(true);
+    try {
+      await openPaper();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "The paper couldn't be opened");
+    } finally {
+      setOpening(false);
+    }
+  };
+  const days = a.due_at ? Math.ceil((Date.parse(a.due_at) - Date.now()) / 86_400_000) : null;
+  const type = String(a.submission.submission_type ?? "paper").replace(/_/g, " ");
+  const paper: Paper = {
+    id: a.submission.submission_number,
+    title: a.submission.title,
+    conference,
+    track: a.submission.track?.name ?? "No track",
+    type: type[0].toUpperCase() + type.slice(1),
+    dueDays: days,
+    keywords: a.submission.keywords ?? [],
+    checks: checks.data?.checks ?? [{ label: checks.error ? "The automatic check didn't answer. Judge from what you know." : "Checking authors and affiliations…", ok: !checks.error }],
+    overlap: checks.data?.overlap ?? null,
+    sections: [
+      { id: "abstract", title: "Abstract", body: paragraphs(a.submission.abstract) },
+      { id: "paper", title: "The full paper", body: [], node: <PaperFile opened={a.manuscript_downloaded_at} busy={opening} onOpen={() => void open()} /> },
+    ],
+  };
+  const initial: Draft | null = r
+    ? {
+        fair: "yes",
+        notes: [...textToNotes(r.comments_to_author, false, sectionOf, "paper"), ...textToNotes(r.confidential_comments, true, sectionOf, "paper")],
+        scores: Object.fromEntries(Object.entries(r.scores ?? {}).filter(([k, v]) => CRIT_IDS.includes(k as Crit) && typeof v === "number")) as Draft["scores"],
+        verdict: (VERDICTS.some((v) => v.id === r.recommendation) ? r.recommendation : null) as Verdict | null,
+        sentAt: null,
+      }
+    : null;
+  const sentAt = r?.status === "submitted" ? (r.submitted_at ?? r.updated_at ?? new Date().toISOString()) : null;
+  const fair: Draft["fair"] = a.conflict_status === "declared" || a.status === "declined" ? "conflict" : a.status === "assigned" && !r ? null : "yes";
+  const live: LiveApi = {
+    fair,
+    sentAt,
+    opened: a.manuscript_downloaded_at,
+    initial,
+    declare,
+    save: (d, submit) =>
+      save({
+        scores: d.scores as Record<string, number>,
+        recommendation: d.verdict ?? "",
+        comments_to_author: notesToText(d.notes.filter((n) => !n.chairOnly), sectionTitle),
+        confidential_comments: notesToText(d.notes.filter((n) => n.chairOnly), sectionTitle),
+        submit,
+      }),
+  };
+  return <Desk key={a.id} paper={paper} onBack={onBack} live={live} storeKey={a.id} />;
+}
+
+/** The real paper's panel under "The full paper": open it through the tracked route. */
+function PaperFile({ opened, busy, onOpen }: { opened: string | null; busy: boolean; onOpen: () => void }) {
+  return (
+    <div className={cn("mt-2 flex flex-wrap items-center gap-3 rounded-xl border p-3.5", opened ? "border-line bg-surface" : "border-warn/40 bg-warn-wash/50")}>
+      <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", opened ? "bg-ok-wash text-ok" : "bg-warn-wash text-warn")}>{opened ? <Check className="size-4" /> : <FileText className="size-4" />}</span>
+      <div className="min-w-0 flex-1 text-[13px]">
+        <p className="font-medium text-ink">{opened ? `You opened the paper ${new Date(opened).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "Open the paper before you score it"}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{opened ? "It downloads again from here. The chair sees when it was opened." : "Your review can't be sent until you have opened the paper. The chair sees when it was opened."}</p>
+      </div>
+      <Button size="sm" variant={opened ? "outline" : "default"} disabled={busy} onClick={onOpen}>
+        {busy ? <Loader2 className="animate-spin" /> : <FileText />} {opened ? "Open again" : "Open the paper"}
+      </Button>
+    </div>
+  );
+}
+
+function DeskLoading({ onBack }: { onBack: () => void }) {
+  return (
+    <div className="flex h-full min-h-0 flex-col" aria-busy="true">
+      <header className="flex shrink-0 items-center gap-2 border-b border-line bg-paper/90 px-3 py-2.5 sm:gap-3 sm:px-5">
+        <SidebarTrigger className="-ml-1 shrink-0 md:hidden" />
+        <Button size="icon-sm" variant="ghost" onClick={onBack} aria-label="Back to assignments">
+          <ArrowLeft />
+        </Button>
+        <div className="flex flex-1 flex-col gap-1.5">
+          <div className="h-2.5 w-40 animate-pulse rounded bg-sunken" />
+          <div className="h-3.5 w-72 max-w-full animate-pulse rounded bg-sunken" />
+        </div>
+      </header>
+      <div className="mx-auto w-full max-w-5xl px-4 pt-6 sm:px-6">
+        <div className="h-6 w-2/3 animate-pulse rounded bg-sunken" />
+        <div className="mt-6 h-40 max-w-[640px] animate-pulse rounded-xl bg-sunken" />
+      </div>
+    </div>
+  );
+}
+
+function Desk({ paper, onBack, live, storeKey }: { paper: Paper; onBack: () => void; live?: LiveApi; storeKey?: string }) {
+  const [draft, setDraft] = useDraft(storeKey ?? paper.id, live?.initial);
   const [sendOpen, setSendOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
-  const locked = draft.sentAt !== null;
+  const fair = live ? live.fair : draft.fair;
+  const sentAt = live ? live.sentAt : draft.sentAt;
+  const locked = sentAt !== null;
+  const answer = (conflict: boolean) => {
+    if (!live) return set({ fair: conflict ? "conflict" : "yes" });
+    setBusy(true);
+    live
+      .declare(conflict)
+      .catch((e: unknown) => toast.error(e instanceof Error ? e.message : "That didn't go through"))
+      .finally(() => setBusy(false));
+  };
+  // A real draft saves itself once there is a verdict; nothing is written until the reviewer changes something.
+  const saved = useAutosave(JSON.stringify({ n: draft.notes.map((n) => [n.section, n.kind, n.text, n.chairOnly]), s: draft.scores, v: draft.verdict }), Boolean(live) && fair === "yes" && !locked && draft.verdict !== null, () => live!.save(draft, false));
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -143,32 +289,48 @@ function Desk({ paper, onBack }: { paper: Paper; onBack: () => void }) {
           <Tag className="gap-1">
             <EyeOff className="size-3" /> Authors hidden
           </Tag>
-          <Tag className="bg-warn-wash text-warn">Sample paper</Tag>
+          {!live && <Tag className="bg-warn-wash text-warn">Sample paper</Tag>}
+          {live && fair === "yes" && (live.opened ? <Tag className="bg-ok-wash text-ok">Paper opened</Tag> : <Tag className="bg-warn-wash text-warn">Paper not opened</Tag>)}
         </div>
-        <span className={cn("num shrink-0 text-xs font-medium", paper.dueDays <= 3 ? "text-bad" : "text-ink-2")}>Due in {paper.dueDays} days</span>
+        {paper.dueDays !== null && !locked && (
+          <span className={cn("num shrink-0 text-xs font-medium", paper.dueDays <= 3 ? "text-bad" : "text-ink-2")}>{paper.dueDays < 0 ? `${-paper.dueDays} ${paper.dueDays === -1 ? "day" : "days"} late` : `Due in ${paper.dueDays} ${paper.dueDays === 1 ? "day" : "days"}`}</span>
+        )}
       </header>
 
-      {draft.fair === null ? (
-        <FairnessGate paper={paper} onFair={() => set({ fair: "yes" })} onConflict={() => set({ fair: "conflict" })} />
-      ) : draft.fair === "conflict" ? (
-        <Returned onUndo={() => set({ fair: null })} onBack={onBack} />
+      {fair === null ? (
+        <FairnessGate paper={paper} busy={busy} onFair={() => answer(false)} onConflict={() => answer(true)} />
+      ) : fair === "conflict" ? (
+        <Returned live={Boolean(live)} onUndo={() => set({ fair: null })} onBack={onBack} />
       ) : (
         <>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {locked && <SentBanner at={draft.sentAt!} onReopen={() => set({ sentAt: null })} />}
+            {locked && <SentBanner live={Boolean(live)} at={sentAt!} onReopen={() => set({ sentAt: null })} />}
             <PaperView paper={paper} notes={draft.notes} locked={locked} onNotes={(notes) => set({ notes })} />
           </div>
-          <Dock draft={draft} locked={locked} onScore={(c, n) => setDraft((d) => ({ ...d, scores: { ...d.scores, [c]: n } }))} onVerdict={(verdict) => set({ verdict })} onSend={() => setSendOpen(true)} />
-          <SendSheet open={sendOpen} onOpenChange={setSendOpen} paper={paper} draft={draft} onSent={() => set({ sentAt: new Date().toISOString() })} />
+          <Dock
+            draft={draft}
+            locked={locked}
+            status={live && !locked ? <SaveState state={saved} verdict={draft.verdict !== null} /> : null}
+            onScore={(c, n) => setDraft((d) => ({ ...d, scores: { ...d.scores, [c]: n } }))}
+            onVerdict={(verdict) => set({ verdict })}
+            onSend={() => setSendOpen(true)}
+          />
+          <SendSheet open={sendOpen} onOpenChange={setSendOpen} paper={paper} draft={draft} opened={live ? live.opened : undefined} onSend={live ? () => live.save(draft, true) : undefined} onSent={() => set({ sentAt: new Date().toISOString() })} />
         </>
       )}
     </div>
   );
 }
 
+/** The dock's quiet line about the real draft. */
+function SaveState({ state, verdict }: { state: ReturnType<typeof useAutosave>; verdict: boolean }) {
+  const text = state.kind === "saving" ? "Saving draft…" : state.kind === "saved" ? `Draft saved ${new Date(state.at!).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : state.kind === "error" ? state.error : verdict ? "Draft saves as you go" : "Pick a verdict to save a draft";
+  return <span className={cn("hidden shrink-0 text-[11px] lg:inline", state.kind === "error" ? "text-bad" : "text-ink-3")}>{text}</span>;
+}
+
 /* ── 1. fairness gate ────────────────────────────────────── */
 
-function FairnessGate({ paper, onFair, onConflict }: { paper: Paper; onFair: () => void; onConflict: () => void }) {
+function FairnessGate({ paper, busy = false, onFair, onConflict }: { paper: Paper; busy?: boolean; onFair: () => void; onConflict: () => void }) {
   const clear = paper.overlap === null;
   return (
     <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-5 py-10">
@@ -191,11 +353,11 @@ function FairnessGate({ paper, onFair, onConflict }: { paper: Paper; onFair: () 
         </div>
 
         <div className="mt-5 grid gap-2 sm:grid-cols-2">
-          <button type="button" onClick={onFair} className="group rounded-xl border border-ink bg-ink p-3.5 text-left text-primary-foreground transition-transform active:scale-[.98]">
+          <button type="button" disabled={busy} onClick={onFair} className="group rounded-xl border border-ink bg-ink p-3.5 text-left text-primary-foreground transition-transform active:scale-[.98] disabled:opacity-60">
             <span className="text-sm font-semibold">Yes, open the paper</span>
             <span className="mt-0.5 block text-xs opacity-75">I have no tie to the authors or this work.</span>
           </button>
-          <button type="button" onClick={onConflict} className="rounded-xl border border-line bg-surface p-3.5 text-left transition-colors hover:border-line-strong active:scale-[.98]">
+          <button type="button" disabled={busy} onClick={onConflict} className="rounded-xl border border-line bg-surface p-3.5 text-left transition-colors hover:border-line-strong active:scale-[.98] disabled:opacity-60">
             <span className="text-sm font-semibold text-ink">No, I have a conflict</span>
             <span className="mt-0.5 block text-xs text-ink-3">Send it back to the chair.</span>
           </button>
@@ -205,7 +367,7 @@ function FairnessGate({ paper, onFair, onConflict }: { paper: Paper; onFair: () 
   );
 }
 
-function Returned({ onUndo, onBack }: { onUndo: () => void; onBack: () => void }) {
+function Returned({ live = false, onUndo, onBack }: { live?: boolean; onUndo: () => void; onBack: () => void }) {
   return (
     <div className="grid flex-1 place-items-center px-5 py-10 text-center">
       <div className="max-w-sm">
@@ -213,11 +375,13 @@ function Returned({ onUndo, onBack }: { onUndo: () => void; onBack: () => void }
           <ShieldCheck className="size-5" />
         </span>
         <h2 className="mt-4 text-lg font-semibold text-ink">Returned to the chair</h2>
-        <p className="mt-1 text-sm text-ink-2">You did not open the paper. The chair will assign someone else. (Demo: kept in this browser only.)</p>
+        <p className="mt-1 text-sm text-ink-2">{live ? "You declared a conflict. The chair will assign someone else; nothing counts against you. If you answered by mistake, write to the chair." : "You did not open the paper. The chair will assign someone else. (Demo: kept in this browser only.)"}</p>
         <div className="mt-5 flex justify-center gap-2">
-          <Button variant="outline" onClick={onUndo}>
-            I answered by mistake
-          </Button>
+          {!live && (
+            <Button variant="outline" onClick={onUndo}>
+              I answered by mistake
+            </Button>
+          )}
           <Button onClick={onBack}>Back to assignments</Button>
         </div>
       </div>
@@ -233,7 +397,9 @@ function PaperView({ paper, notes, locked, onNotes }: { paper: Paper; notes: Not
     <article className="mx-auto w-full max-w-5xl px-4 pb-10 pt-6 sm:px-6">
       <div className="max-w-[640px]">
         <p className="text-xs text-ink-3">
-          {paper.type} · {paper.pages} pages · keywords: {paper.keywords.join(", ")}
+          {paper.type}
+          {paper.pages ? ` · ${paper.pages} pages` : ""}
+          {paper.keywords.length ? ` · keywords: ${paper.keywords.join(", ")}` : ""}
         </p>
         <h2 className="mt-1.5 text-xl font-semibold leading-snug tracking-tight text-ink sm:text-2xl">{paper.title}</h2>
         <p className="mt-2 text-xs text-ink-3">Author names and affiliations are hidden from you, and yours from them.</p>
@@ -258,6 +424,7 @@ function PaperView({ paper, notes, locked, onNotes }: { paper: Paper; notes: Not
                     <p key={i}>{p}</p>
                   ))}
                 </div>
+                {s.node}
               </div>
               <div className="flex min-w-0 flex-col gap-2 xl:pt-7">
                 {mine.map((n) => (
@@ -344,23 +511,31 @@ function NoteCard({ note, locked, onChange, onDelete }: { note: Note; locked: bo
   );
 }
 
-function SentBanner({ at, onReopen }: { at: string; onReopen: () => void }) {
+function SentBanner({ live = false, at, onReopen }: { live?: boolean; at: string; onReopen: () => void }) {
   return (
     <div className="mx-auto mt-4 flex w-full max-w-5xl items-center gap-2 px-4 sm:px-6">
       <div className="flex flex-1 items-center gap-2 rounded-lg bg-ok-wash px-3 py-2 text-xs text-ok">
         <Check className="size-3.5" />
-        <span className="flex-1">Review sent {new Date(at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}. Demo: kept in this browser, nothing left it.</span>
-        <button type="button" onClick={onReopen} className="tap relative font-medium hover:underline">
-          Reopen
-        </button>
+        <span className="flex-1">
+          Review sent {new Date(at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}. {live ? "The chair has it." : "Demo: kept in this browser, nothing left it."}
+        </span>
+        {!live && (
+          <button type="button" onClick={onReopen} className="tap relative font-medium hover:underline">
+            Reopen
+          </button>
+        )}
       </div>
+      {/* After a review, the reviewer can tell researchers how this conference treats its reviewers (anonymous). */}
+      <a href="/review/recognition" className="tap relative inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink hover:bg-sunken">
+        Rate this conference
+      </a>
     </div>
   );
 }
 
 /* ── 3. the dock: scores by meaning, and the verdict ─────── */
 
-function Dock({ draft, locked, onScore, onVerdict, onSend }: { draft: Draft; locked: boolean; onScore: (c: Crit, n: number) => void; onVerdict: (v: Verdict) => void; onSend: () => void }) {
+function Dock({ draft, locked, status, onScore, onVerdict, onSend }: { draft: Draft; locked: boolean; status?: ReactNode; onScore: (c: Crit, n: number) => void; onVerdict: (v: Verdict) => void; onSend: () => void }) {
   // Open on wide screens; on phones it starts folded so the paper has room.
   const [open, setOpen] = useState(() => window.matchMedia("(min-width: 768px)").matches);
   const scored = CRITERIA.filter((c) => draft.scores[c.id]).length;
@@ -384,6 +559,7 @@ function Dock({ draft, locked, onScore, onVerdict, onSend }: { draft: Draft; loc
           </span>
           <ChevronDown className={cn("ml-auto size-4 shrink-0 text-ink-3 transition-transform", open && "rotate-180")} />
         </button>
+        {status}
         <Button size="sm" onClick={onSend} disabled={locked} variant={ready ? "default" : "outline"}>
           {locked ? "Sent" : <><span className="sm:hidden">Send</span><span className="hidden sm:inline">Preview and send</span></>}
         </Button>
@@ -481,7 +657,11 @@ function VerdictTrack({ value, hint, locked, onPick }: { value: Verdict | null; 
 
 /* ── 4. preview what each side receives, then send ───────── */
 
-function SendSheet({ open, onOpenChange, paper, draft, onSent }: { open: boolean; onOpenChange: (o: boolean) => void; paper: Paper; draft: Draft; onSent: () => void }) {
+/**
+ * `onSend` and `opened` come with a real assignment: Hold to send submits it, and stays off until the paper was
+ * opened (the server refuses it too).
+ */
+function SendSheet({ open, onOpenChange, paper, draft, opened, onSend, onSent }: { open: boolean; onOpenChange: (o: boolean) => void; paper: Paper; draft: Draft; opened?: string | null; onSend?: () => Promise<void>; onSent: () => void }) {
   const [side, setSide] = useState<"authors" | "chair">("authors");
   const toAuthors = draft.notes.filter((n) => !n.chairOnly);
   const toChair = draft.notes.filter((n) => n.chairOnly);
@@ -496,8 +676,9 @@ function SendSheet({ open, onOpenChange, paper, draft, onSent }: { open: boolean
       { ok: draft.verdict !== null, label: draft.verdict ? "Verdict chosen" : "No verdict yet" },
       { ok: toAuthors.length > 0, label: toAuthors.length ? `${toAuthors.length} ${toAuthors.length === 1 ? "note" : "notes"} for the authors` : "Nothing for the authors yet: add at least one note" },
       { ok: !far || toChair.length > 0, label: far && !toChair.length ? "Verdict is far from your scores: tell the chair why" : "Verdict and scores agree, or you explained why" },
+      ...(opened === undefined ? [] : [{ ok: Boolean(opened), label: opened ? `You opened the paper ${shortDate(opened)}` : "Open the paper first: a review can't be sent before" }]),
     ],
-    [scored, draft.verdict, toAuthors.length, toChair.length, far],
+    [scored, draft.verdict, toAuthors.length, toChair.length, far, opened],
   );
   const ready = checks.every((c) => c.ok);
 
@@ -584,17 +765,28 @@ function SendSheet({ open, onOpenChange, paper, draft, onSent }: { open: boolean
           </div>
 
           <div className="flex items-center gap-3 border-t border-line px-5 py-3">
-            <p className="flex-1 text-[11px] text-ink-3">Demo: sending keeps it in this browser. You can reopen it until the chair decides.</p>
+            <p className="flex-1 text-[11px] text-ink-3">{onSend ? "The chair gets it at once, with your scores and verdict. After sending, it can't be changed here." : "Demo: sending keeps it in this browser. You can reopen it until the chair decides."}</p>
             <HoldToConfirm
               disabled={!ready}
               onConfirm={() =>
-                new Promise<void>((r) =>
-                  setTimeout(() => {
-                    onSent();
-                    r();
-                    setTimeout(() => onOpenChange(false), 900);
-                  }, 600),
-                )
+                onSend
+                  ? onSend().then(
+                      () => {
+                        onSent();
+                        setTimeout(() => onOpenChange(false), 900);
+                      },
+                      (e: unknown) => {
+                        toast.error(e instanceof Error ? e.message : "The review wasn't sent");
+                        throw e;
+                      },
+                    )
+                  : new Promise<void>((r) =>
+                      setTimeout(() => {
+                        onSent();
+                        r();
+                        setTimeout(() => onOpenChange(false), 900);
+                      }, 600),
+                    )
               }
               labels={{ idle: "Hold to send", success: "Sent to the chair" }}
             />
@@ -607,7 +799,7 @@ function SendSheet({ open, onOpenChange, paper, draft, onSent }: { open: boolean
 
 /* ── empty ───────────────────────────────────────────────── */
 
-export function NoPaper({ onBack }: { onBack: () => void }) {
+export function NoPaper({ onBack, reason }: { onBack: () => void; reason?: string }) {
   return (
     <div className="grid h-full place-items-center px-5 text-center">
       <div className="max-w-sm">
@@ -615,7 +807,7 @@ export function NoPaper({ onBack }: { onBack: () => void }) {
           <ClipboardCheck className="size-5" />
         </span>
         <h2 className="mt-4 text-base font-semibold text-ink">No paper open</h2>
-        <p className="mt-1 text-sm text-ink-2">Papers a chair assigns to you appear in Assigned to you. Turn on Demo data to try the review desk with a sample paper.</p>
+        <p className="mt-1 text-sm text-ink-2">{reason ? `${reason}. ` : ""}Papers a chair assigns to you appear in Assigned to you.</p>
         <Button className="mt-5" variant="outline" onClick={onBack}>
           Back to assignments
         </Button>

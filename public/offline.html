@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f7f5f0" />
+    <title>You're offline · ScholarVault</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: #f7f5f0; color: #1b1a17; font: 15px/1.5 Inter, ui-sans-serif, system-ui, sans-serif; }
+      @media (prefers-color-scheme: dark) { body { background: #121110; color: #f1ede5; } .card { background: #1c1b18 !important; border-color: rgba(255,255,255,.1) !important; } p { color: #b8b2a6 !important; } }
+      .card { width: min(360px, calc(100vw - 40px)); padding: 28px 24px; border: 1px solid #e9e5dd; border-radius: 22px; background: #fff; text-align: center; box-shadow: 0 24px 60px -24px rgba(27,26,23,.35); }
+      img { width: 64px; height: 64px; border-radius: 16px; }
+      h1 { margin: 16px 0 6px; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+      p { margin: 0 0 18px; color: #6b6a66; font-size: 13.5px; }
+      button { height: 40px; padding: 0 18px; border: 0; border-radius: 12px; background: #1b1a17; color: #f7f5f0; font: inherit; font-weight: 600; cursor: pointer; }
+      @media (prefers-color-scheme: dark) { button { background: #f1ede5; color: #121110; } }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img src="/icons/icon-192.png" alt="" />
+      <h1>You're offline</h1>
+      <p>ScholarVault needs the internet for your papers, checks and answers. It opens again as soon as you're back online.</p>
+      <button onclick="location.reload()">Try again</button>
+    </div>
+    <script>
+      addEventListener("online", () => location.reload());
+    </script>
+  </body>
+</html>

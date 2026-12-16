@@ -32,11 +32,12 @@ export interface UsageMeterProps extends React.HTMLAttributes<HTMLDivElement> {
   lowAt?: number;
   onUpgrade?: () => void;
   upgradeLabel?: string;
+  /** Locale for numbers and the reset date (ScholarVault: "en-IN"). */
+  locales?: string;
 }
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
 const MORPH = "cubic-bezier(0.16,1,0.3,1)";
-const number = new Intl.NumberFormat("en-US");
 const GROUPED = { useGrouping: true };
 
 const reducedQuery = "(prefers-reduced-motion: reduce)";
@@ -76,10 +77,12 @@ export function UsageMeter({
   lowAt = 0.2,
   onUpgrade,
   upgradeLabel = "Upgrade",
+  locales = "en-US",
   className = "",
   ...props
 }: UsageMeterProps) {
   const reduced = useReducedMotion();
+  const number = new Intl.NumberFormat(locales);
   const left = Math.max(0, limit - used);
   const share = limit > 0 ? Math.min(1, used / limit) : 1;
   const out = left <= 0;
@@ -87,7 +90,7 @@ export function UsageMeter({
   const tone = out ? "bg-red-500" : low ? "bg-amber-500" : "bg-foreground";
   const stroke = out ? "stroke-red-500" : low ? "stroke-amber-500" : "stroke-foreground";
   const resets =
-    resetAt !== undefined ? new Date(resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : undefined;
+    resetAt !== undefined ? new Date(resetAt).toLocaleDateString(locales, { month: "short", day: "numeric" }) : undefined;
   const summary = out ? `No ${unit} left` : `${number.format(left)} of ${number.format(limit)} ${unit} left`;
 
   if (variant === "ring") {
@@ -133,9 +136,9 @@ export function UsageMeter({
         <span aria-hidden="true" className={`flex items-baseline font-mono text-[12px] tabular-nums transition-colors duration-300 ${out ? "text-red-500" : "text-muted-foreground"}`}>
           <Reveal show={!out} reduced={reduced}>
             <span className="inline-flex items-baseline">
-              <NumberRoll value={left} format={GROUPED} locales="en-US" duration={700} />
+              <NumberRoll value={left} format={GROUPED} locales={locales} duration={700} />
               &nbsp;of&nbsp;
-              <NumberRoll value={limit} format={GROUPED} locales="en-US" duration={700} />
+              <NumberRoll value={limit} format={GROUPED} locales={locales} duration={700} />
               &nbsp;
             </span>
           </Reveal>

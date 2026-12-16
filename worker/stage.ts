@@ -95,6 +95,11 @@ type Reply = { status: 200 | 400 | 403 | 404 | 502 | 503; body: Record<string, u
 
 export type Who = { userId: string; name: string; picture?: string };
 
+/**
+ * `organizer` here means "runs this platform's stage": the platform admin (or STAGE_HOSTS). Only they open new
+ * rooms on the platform's Cloudflare account and host; anyone else can join a room that is already open, as
+ * audience. Before 11 Dec 2026 any signed-in person could create a meeting by visiting /meet/<anything>.
+ */
 export async function stageToken(env: StageEnv, body: { room?: string; role?: string }, who: Who, organizer: boolean): Promise<Reply> {
   const { CLOUDFLARE_ACCOUNT_ID: account, REALTIMEKIT_APP_ID: app, CLOUDFLARE_API_TOKEN: token } = env;
   if (!account || !app || !token) return { status: 503, body: { error: "The server is missing its RealtimeKit settings (CLOUDFLARE_ACCOUNT_ID, REALTIMEKIT_APP_ID, CLOUDFLARE_API_TOKEN)." } };
@@ -107,7 +112,8 @@ export async function stageToken(env: StageEnv, body: { room?: string; role?: st
 
   const cfg = cfgOf(account, app, token);
   try {
-    const meetingId = await meetingFor(cfg, `next:${room}`);
+    const meetingId = organizer ? await meetingFor(cfg, `next:${room}`) : await findMeeting(cfg, `next:${room}`);
+    if (!meetingId) return { status: 404, body: { error: "This room is not open yet. The host opens it; try again once they have." } };
     // Each role is its own participant record (<user>:<role>), so a promotion kept here only ever
     // lifts the record a host promoted; a host demotes it again with stageRole.
     const made = await tokenFor(cfg, meetingId, { id: `${who.userId}:${role}`, name, picture: who.picture, preset: PRESET[role], keepPromotion: true });

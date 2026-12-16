@@ -1,0 +1,47 @@
+// Ported from the production app (ScholarVault Web App v2) on 12 Dec 2026. Keep in step with it.
+// @ts-nocheck
+import { NextRequest, NextResponse } from "../../../../../../shim/next-server";
+import { auth } from "../../../../../../shim/clerk";
+import { supabaseAdmin } from "../../../../../../shim/supabase-admin";
+import { getEditionBySlug } from "../../../../../features/conferences/server";
+
+export async function GET(
+  _request: NextRequest,
+  { params }: { params: Promise<{ slug: string }> },
+) {
+  const { userId } = await auth();
+  if (!userId)
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const { slug } = await params;
+  const { data: edition } = await getEditionBySlug(slug);
+  if (!edition)
+    return NextResponse.json(
+      { error: "Conference not found" },
+      { status: 404 },
+    );
+  const { data, error } = await supabaseAdmin
+    .from("conference_submissions")
+    .select(
+      "*, versions:conference_submission_versions(*), authors:conference_submission_authors(*)",
+    )
+    .eq("conference_edition_id", edition.id)
+    .eq("owner_user_id", userId)
+    .order("updated_at", { ascending: false });
+  if (error)
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json(
+    { submissions: data || [] },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
+}
+
+export async function POST() {
+  return NextResponse.json(
+    {
+      error:
+        "This write endpoint has been retired. Submit through the authenticated abstract journey.",
+      canonicalEndpoint: "/api/conferences/[slug]/abstracts",
+    },
+    { status: 410 },
+  );
+}

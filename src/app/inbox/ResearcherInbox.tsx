@@ -21,7 +21,7 @@
  * Data: the sample store (src/app/flow/store.ts), whose notices map to
  * production's conference_notifications rows; see Notice there.
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { AlarmClock, ArrowLeft, ArrowRight, Award, BellRing, CalendarClock, Check, CheckCheck, CircleCheck, ClipboardList, FileText, Mail, MailOpen, Megaphone, ScanSearch, Search, Undo2, Wrench, X } from "lucide-react";
@@ -40,7 +40,14 @@ import { useViewer } from "@/app/conference/viewer";
 import { credentialsFor } from "@/app/public/records";
 import { MiniCertificate } from "@/app/flow/MyCertificates";
 import { cue } from "@/app/flow/sound";
-import { markDone, restore, setRead, snooze, useFlow, type Notice, type NoticeKind } from "@/app/flow/store";
+import { markDone as sampleDone, restore as sampleRestore, setRead as sampleRead, snooze as sampleSnooze, useFlow, type Notice, type NoticeKind } from "@/app/flow/store";
+import { useRealInbox } from "@/app/real/researcher-inbox";
+import { useMyCertificates } from "@/app/api";
+
+type Ops = { markDone: (ids: string[]) => void; restore: (ids: string[]) => void; setRead: (ids: string[], read: boolean) => void; snooze: (ids: string[], until: string) => void };
+const SAMPLE_OPS: Ops = { markDone: sampleDone, restore: sampleRestore, setRead: sampleRead, snooze: sampleSnooze };
+/** The four actions: the sample store with Demo data on, the real inbox with it off. */
+const OpsContext = createContext<Ops>(SAMPLE_OPS);
 
 type View = "action" | "all" | "conferences" | "scholarvault" | "done";
 const VIEWS: { id: View; label: string }[] = [
@@ -95,8 +102,12 @@ export function ResearcherInbox() {
   const [openId, setOpenId] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
+  // Demo off: conference_notifications in the same Notice shape; Done and Snooze kept on this device.
+  const real = useRealInbox();
+  const ops: Ops = demo ? SAMPLE_OPS : real;
+  const { markDone, restore, setRead, snooze } = ops;
   const now = Date.now();
-  const mine = useMemo(() => (demo ? flow.inbox.filter((n) => n.side === "author") : []), [flow.inbox, demo]);
+  const mine = useMemo(() => (demo ? flow.inbox.filter((n) => n.side === "author") : real.notices), [flow.inbox, demo, real.notices]);
   const live = mine.filter((n) => !n.archived && !(n.snoozed && new Date(n.snoozed).getTime() > now));
   const inView = (v: View) =>
     v === "done"
@@ -146,20 +157,24 @@ export function ResearcherInbox() {
       } else if (open && e.key === "e" && !open.archived) done(open);
       else if (open && e.key === "u") setRead([open.id], !open.read);
       else if (open && e.key === "s") later(open, tomorrowNine(), "tomorrow, 9 am");
-      else if (open && e.key === "Enter" && open.href) navigate({ to: open.href });
+      else if (open && e.key === "Enter" && open.href) {
+        if (/^https?:/.test(open.href)) window.open(open.href, "_blank", "noopener");
+        else void navigate({ to: open.href });
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  if (!demo)
+  if (!demo && (!real.live || (!real.loading && mine.length === 0)))
     return (
       <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="Your inbox is empty" description="Decisions on your papers, changes organizers ask for, certificates, review invitations and notes from the ScholarVault team arrive here. Demo data is off." />
+        <EmptyState scene="inbox" title="Your inbox is empty" description="Decisions on your papers, changes organizers ask for, certificates, review invitations and notes from the ScholarVault team arrive here." />
       </div>
     );
 
   return (
+    <OpsContext.Provider value={ops}>
     <div className="@container flex h-[calc(100dvh-7.5rem)] min-h-[520px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card max-md:h-[calc(100dvh-10rem)]">
       <div className="grid min-h-0 flex-1 grid-cols-1 @4xl:grid-cols-[minmax(320px,400px)_1fr]">
         {/* the list */}
@@ -247,6 +262,7 @@ export function ResearcherInbox() {
         </section>
       </div>
     </div>
+    </OpsContext.Provider>
   );
 }
 
@@ -284,6 +300,7 @@ function DueChip({ due }: { due: string }) {
 }
 
 function Row({ n, active, onOpen, onDone }: { n: Notice; active: boolean; onOpen: () => void; onDone: () => void }) {
+  const { setRead } = useContext(OpsContext);
   return (
     <div className={cn("group relative flex gap-3 border-b border-line px-3 py-3 transition-colors", active ? "bg-sunken" : "hover:bg-paper")}>
       {active && <motion.span layoutId="inbox-active" className="absolute inset-y-0 left-0 w-0.5 bg-ink" />}
@@ -332,6 +349,8 @@ function Row({ n, active, onOpen, onDone }: { n: Notice; active: boolean; onOpen
 
 function Reader({ n, onBack, onDone, onLater }: { n: Notice; onBack: () => void; onDone: () => void; onLater: (until: string, label: string) => void }) {
   const navigate = useNavigate();
+  const { setRead, restore } = useContext(OpsContext);
+  const [demo] = useDemo();
   const sender = n.source === "scholarvault" ? "The ScholarVault team" : n.source === "system" ? "ScholarVault, on your behalf" : `${n.from ?? "Conference"} organizers`;
   const laterAt = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
   return (
@@ -397,7 +416,7 @@ function Reader({ n, onBack, onDone, onLater }: { n: Notice; onBack: () => void;
           </div>
           {n.href && (
             <div className="mt-5 flex flex-wrap items-center gap-2">
-              <Button onClick={() => navigate({ to: n.href! })}>
+              <Button onClick={() => (/^https?:/.test(n.href!) ? void window.open(n.href!, "_blank", "noopener") : navigate({ to: n.href! }))}>
                 {openLabel(n.kind)} <ArrowRight />
               </Button>
               <span className="text-[11px] text-ink-3 max-md:hidden">
@@ -405,7 +424,7 @@ function Reader({ n, onBack, onDone, onLater }: { n: Notice; onBack: () => void;
               </span>
             </div>
           )}
-          {n.source === "scholarvault" && <p className="mt-6 border-t border-line pt-3 text-[11.5px] text-ink-3">Sent to everyone using ScholarVault. Sample notice.</p>}
+          {n.source === "scholarvault" && <p className="mt-6 border-t border-line pt-3 text-[11.5px] text-ink-3">Sent to everyone using ScholarVault.{demo ? " Sample notice." : ""}</p>}
         </div>
       </div>
     </div>
@@ -436,6 +455,7 @@ function Context({ n, onDone }: { n: Notice; onDone: () => void }) {
   const flow = useFlow();
   const [demo] = useDemo();
   const v = useViewer();
+  const realCerts = useMyCertificates();
   if (n.kind === "paper" && n.ref) {
     const p = flow.papers[n.ref];
     const notes = p?.status === "changes" ? p.ask?.notes ?? [] : [];
@@ -465,7 +485,7 @@ function Context({ n, onDone }: { n: Notice; onDone: () => void }) {
     );
   }
   if (n.kind === "certificate" && n.ref) {
-    const c = credentialsFor(v.email, demo).find((x) => x.number === n.ref);
+    const c = (demo ? credentialsFor(v.email, demo) : realCerts.data?.items ?? []).find((x) => x.number === n.ref);
     if (!c) return null;
     return (
       <div className="flex items-center gap-4 rounded-xl border border-line bg-[radial-gradient(120%_90%_at_50%_0%,var(--color-paper),var(--color-sunken))] p-4">
@@ -478,7 +498,8 @@ function Context({ n, onDone }: { n: Notice; onDone: () => void }) {
       </div>
     );
   }
-  if (n.kind === "review" && n.action && !n.archived) return <ReviewAnswer onDone={onDone} />;
+  // The sample's Accept / Decline; a real assignment is answered on its page in Review.
+  if (n.kind === "review" && n.action && !n.archived && demo) return <ReviewAnswer onDone={onDone} />;
   if (n.kind === "deadline")
     return (
       <p className="flex items-center gap-2 rounded-xl border border-line bg-surface p-3 text-xs text-ink-2">

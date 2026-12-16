@@ -17,17 +17,18 @@
  * is called retracted. With real data on, the Worker resolves each reference
  * against Crossref and OpenAlex and checks Retraction Watch.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { takeHandoff } from "@/chat/handoff";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, Check, CircleDashed, Download, FileWarning, Flag, Loader2, Wand2, X } from "lucide-react";
 import { CopyButton } from "@/components/hairline/copy-button";
-import { EmptyState } from "@/components/hairline/empty-state";
 import { NumberRoll } from "@/components/hairline/number-roll";
 import { toast } from "@/components/hairline/toast-stack";
 import { Hint, HintGroup, InfoTip } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { usePost } from "@/app/api";
 import { useDemo } from "@/app/demo";
 import { askTeam } from "@/app/flow/store";
 
@@ -82,25 +83,48 @@ function format(refs: Ref[], style: Style) {
 
 export function CitationAudit() {
   const [demo] = useDemo();
+  const post = usePost();
   const [text, setText] = useState("");
+  // References carried over from Ask AI land in the box, ready to check.
+  useEffect(() => {
+    const h = takeHandoff("cite");
+    if (h?.text) setText(h.text);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [refs, setRefs] = useState<Ref[] | null>(null);
   const [only, setOnly] = useState<Status | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [unknown, setUnknown] = useState(false);
 
-  const run = (t: string) => {
+  /** The sample list is a design reference: it never leaves this page. */
+  const runSample = (t: string) => {
     setText(t);
     setBusy(true);
     setRefs(null);
     setUnknown(false);
     setTimeout(() => {
       setBusy(false);
-      if (t.trim() === SAMPLE_TEXT) {
-        setRefs(SAMPLE.map((r) => ({ ...r })));
-        setOpen(SAMPLE.find((r) => r.status === "retracted")?.n ?? null);
-      } else setUnknown(true);
-    }, 1400);
+      setRefs(SAMPLE.map((r) => ({ ...r })));
+      setOpen(SAMPLE.find((r) => r.status === "retracted")?.n ?? null);
+    }, 900);
+  };
+
+  /** A real list: each line is looked up in Crossref by the Worker. */
+  const run = async (t: string) => {
+    if (demo) return runSample(t);
+    setText(t);
+    setBusy(true);
+    setRefs(null);
+    setUnknown(false);
+    try {
+      const answer = await post<{ refs: Ref[] }>("/tools/citations", { text: t });
+      setRefs(answer.refs);
+      setOpen(answer.refs.find((r) => r.status === "retracted")?.n ?? null);
+    } catch {
+      setUnknown(true);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const fix = (n: number) => {
@@ -113,13 +137,6 @@ export function CitationAudit() {
     toast(`Reference ${n} removed from the list`);
   };
 
-  if (!demo)
-    return (
-      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="Check your references" description="Paste a reference list and each one is looked up: retracted papers caught, wrong years and titles fixed, the clean list out in your style. Demo data is off." />
-      </div>
-    );
-
   const shown = refs?.filter((r) => !only || r.status === only) ?? [];
   const current = refs?.find((r) => r.n === open) ?? null;
 
@@ -128,16 +145,18 @@ export function CitationAudit() {
       <section className="rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[15px] font-semibold tracking-tight text-ink">Check your reference list</h2>
-          <InfoTip>Each reference is looked up in Crossref and OpenAlex and checked against Retraction Watch. Your text isn't stored or shared.</InfoTip>
+          <InfoTip>Each reference is looked up in Crossref, the registry every DOI resolves through, and checked for a retraction notice. Your text isn't stored or shared.</InfoTip>
         </div>
         <Textarea rows={refs ? 3 : 6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste your references, one per line, in any style" aria-label="Your reference list" className={cn("mt-3 font-mono text-[12px]", refs && "max-h-24 overflow-y-auto")} />
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => run(text)} disabled={busy || !text.trim()}>
             {busy ? <Loader2 className="animate-spin" /> : <Check />} Check {text.trim() ? text.trim().split("\n").filter(Boolean).length : ""} references
           </Button>
-          <Button size="sm" variant="outline" onClick={() => run(SAMPLE_TEXT)} disabled={busy}>
-            Use the sample list
-          </Button>
+          {demo && (
+            <Button size="sm" variant="outline" onClick={() => runSample(SAMPLE_TEXT)} disabled={busy}>
+              Use the sample list
+            </Button>
+          )}
           {refs && (
             <Button
               size="sm"
@@ -157,15 +176,15 @@ export function CitationAudit() {
       <AnimatePresence mode="wait">
         {busy && (
           <motion.div key="busy" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2.5 rounded-2xl border border-line bg-surface p-4 text-[13px] text-ink-2 shadow-card" aria-live="polite">
-            <Loader2 className="size-4 animate-spin" /> Looking up each reference in Crossref, OpenAlex and Retraction Watch
+            <Loader2 className="size-4 animate-spin" /> Looking up each reference in Crossref
           </motion.div>
         )}
         {unknown && !busy && (
           <motion.div key="unknown" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-line bg-surface p-4 shadow-card">
-            <p className="text-[13px] font-semibold text-ink">The demo checks the sample list only</p>
-            <p className="mt-1 text-[12.5px] text-ink-2">With real data on, your own list is looked up reference by reference. Try the sample to see what you'd get.</p>
-            <Button size="sm" variant="outline" className="mt-2.5" onClick={() => run(SAMPLE_TEXT)}>
-              Use the sample list
+            <p className="text-[13px] font-semibold text-ink">The lookup didn't answer</p>
+            <p className="mt-1 text-[12.5px] text-ink-2">Crossref, the registry every DOI resolves through, is not reachable from here right now. Your list is still in the box; try again in a moment.</p>
+            <Button size="sm" variant="outline" className="mt-2.5" onClick={() => run(text)}>
+              Try again
             </Button>
           </motion.div>
         )}

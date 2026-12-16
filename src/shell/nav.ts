@@ -3,6 +3,7 @@
  * app.scholarvault.in: every live page has a home here (see `from`), and
  * pages that did the same job are merged.
  */
+import { AiMark } from "@/components/brand/ai-mark";
 import {
   Award,
   Presentation,
@@ -37,6 +38,7 @@ import {
   Trophy,
   UserRound,
   UsersRound,
+  Wallet,
   Wrench,
   CalendarPlus,
 } from "lucide-react";
@@ -70,7 +72,7 @@ export const ORGANIZER_ALIAS: Record<string, { label: string; under: string }> =
   audience: { label: "Audience and comments", under: "overview" },
 };
 
-export function navFor(role: Role, { liveDay = false, conference }: { liveDay?: boolean; stageScheduled?: boolean; conference?: Conference | null } = {}): SidebarSection[] {
+export function navFor(role: Role, { liveDay = false, conference, admin = true }: { liveDay?: boolean; stageScheduled?: boolean; conference?: Conference | null; admin?: boolean } = {}): SidebarSection[] {
   const stage: SidebarItem = { id: "stage", label: liveDay ? "Virtual Stage · live" : "Virtual Stage", icon: liveDay ? Radio : Mic, dot: liveDay };
   if (role === "researcher")
     return [
@@ -78,7 +80,7 @@ export function navFor(role: Role, { liveDay = false, conference }: { liveDay?: 
         id: "main",
         items: [
           { id: "home", label: "Home", icon: Home },
-          { id: "ask", label: "Ask AI", icon: Sparkles },
+          { id: "ask", label: "Ask AI", icon: AiMark },
           { id: "inbox", label: "Inbox", icon: Inbox, badge: 3 },
           ...(liveDay ? [stage] : []),
         ],
@@ -138,6 +140,8 @@ export function navFor(role: Role, { liveDay = false, conference }: { liveDay?: 
           { id: "inbox", label: "Inbox", icon: Inbox, badge: 5 },
           // Not tied to one conference: messages reach people across all of them, a stage can serve any, accounts are connected once.
           { id: "messages", label: "Messages", icon: Send },
+          // The platform admin's desk (QuickPay, invoices, ledger). Other organizers never see it; the Worker refuses them too.
+          ...(admin ? [{ id: "money", label: "Money", icon: Wallet }] : []),
           { id: "stage", label: liveDay ? "Virtual Stage · live" : "Virtual Stage", icon: liveDay ? Radio : Mic, dot: liveDay },
           { id: "connectors", label: "Connectors", icon: Plug },
         ],

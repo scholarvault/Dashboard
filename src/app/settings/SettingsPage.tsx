@@ -48,12 +48,17 @@ import {
   VibrateOff,
   Volume2,
   WalletCards,
+  Smartphone,
 } from "lucide-react";
 import { ShortcutSheet } from "@/components/hairline/shortcut-sheet";
 import { openWelcome, resetOnboarding, startTour } from "@/app/onboarding/onboarding";
 import { setDemo } from "@/app/demo";
 import { DeleteAccount } from "./DeleteAccount";
 import { setPrivacy, usePrivacy } from "./privacy";
+import { FestivalCalendar } from "@/app/admin/FestivalCalendar";
+import { AppSettings } from "@/app/install/AppSettings";
+import { useIsAdmin } from "@/app/api";
+import { AI_TRAINING_ICON, AiTrainingSwitch, aiTrainingHint, useAiTraining } from "@/chat/privacy-setting";
 import { toast } from "@/components/hairline/toast-stack";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -69,12 +74,14 @@ import { resetProfile, useProfile, useProfilePhoto } from "@/app/profile/profile
 import { useViewer } from "@/app/conference/viewer";
 import { resetDisplay, setDisplay, SIZES, useDisplay, type Display } from "@/app/display";
 import { setTheme, useTheme, type ThemePref } from "@/app/theme";
+import { seasonOn, setFestive, useFestiveSwitch } from "@/components/fx/festive";
 import { accountsOn, openAccount, signOut } from "@/app/account";
-import { SHORTCUTS } from "@/app/shortcuts";
+import { shortcutsFor } from "@/app/shortcuts";
 
-type SectionId = "account" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
+type SectionId = "account" | "app" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
 const SECTIONS: { id: SectionId; label: string; icon: typeof Bell; line: string }[] = [
   { id: "account", label: "Account", icon: UserRound, line: "Sign-in, security and devices" },
+  { id: "app", label: "App", icon: Smartphone, line: "Install, permissions, sound and haptics" },
   { id: "appearance", label: "Appearance", icon: Palette, line: "Theme, size and reading aids" },
   { id: "sounds", label: "Sounds", icon: Volume2, line: "Short sounds for a few moments" },
   { id: "notifications", label: "Notifications", icon: Bell, line: "Where updates reach you" },
@@ -183,6 +190,8 @@ function Body({ id }: { id: SectionId }) {
   switch (id) {
     case "account":
       return <Account />;
+    case "app":
+      return <AppSettings />;
     case "appearance":
       return <Appearance />;
     case "sounds":
@@ -321,8 +330,26 @@ const AIDS: { k: keyof Omit<Display, "size">; icon: typeof Contrast; title: stri
 function Appearance() {
   const d = useDisplay();
   const theme = useTheme();
+  const festive = useFestiveSwitch();
+  const admin = useIsAdmin();
   return (
     <>
+      <Group foot={seasonOn() ? "In season now. Turns the decorations and greetings off on this device." : "Shows on festivals where you are: Christmas, New Year, Pongal, Diwali, Eid and more."}>
+        <label className="flex items-center justify-between gap-3 px-4 py-3">
+          <span>
+            <span className="block text-[13px] font-medium text-ink">Season's decorations</span>
+            <span className="block text-[12px] text-ink-3">Festival decorations and greetings for your region, and confetti when something good happens</span>
+          </span>
+          <input type="checkbox" checked={festive} onChange={(e) => setFestive(e.target.checked)} aria-label="Season's decorations" />
+        </label>
+      </Group>
+      {/* The festival calendar, for the platform admin only (13 Dec 2026): src/app/admin/FestivalCalendar.tsx. */}
+      {admin && (
+        <div className="flex flex-col gap-2">
+          <p className="px-1 text-[12px] font-semibold text-ink-2">Festival calendar · ScholarVault team only</p>
+          <FestivalCalendar />
+        </div>
+      )}
       <Group foot="Saved on this device, for Research, Review and Organizer alike.">
         <div className="px-4 py-3">
           <p className="mb-1 flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -524,6 +551,7 @@ function Privacy() {
   const v = useViewer();
   const priv = usePrivacy();
   const [deleting, setDeleting] = useState(false);
+  const ai = useAiTraining();
   return (
     <>
       <Group title="Who can see you" foot="Saved on this device for now. With real data on, these follow your account.">
@@ -536,6 +564,9 @@ function Privacy() {
         <Row icon={UsersRound} label="Organizers you submit to" hint="See your name, affiliation, country and account email, so they can reach you about your paper. Needed to take part, so it can't be turned off." />
       </Group>
       <Group title="Your data">
+        <Row icon={AI_TRAINING_ICON} label="Save my chats to improve answers" hint={aiTrainingHint(ai.on)}>
+          <AiTrainingSwitch on={ai.on} set={(v) => void ai.set(v)} />
+        </Row>
         <Row icon={Download} label="Download my data" hint="Everything this device keeps for ScholarVault (profile, papers, CV, settings) as one JSON file you can open anywhere.">
           <Button size="sm" variant="outline" onClick={downloadData}>
             <Download /> Download
@@ -577,7 +608,7 @@ function Help() {
   return (
     <>
       <Group title="Getting started">
-        <Row icon={Compass} label="Take the tour" hint="A one-minute look round the workspace, from Home to your account menu.">
+        <Row icon={Compass} label="Take the tour" hint="A one-minute look round this workspace, from the first menu row to your account.">
           <Button size="sm" variant="outline" onClick={startTour}>
             Start
           </Button>
@@ -601,7 +632,7 @@ function Help() {
           <PageButton page="new">Open</PageButton>
         </Row>
       </Group>
-      <ShortcutSheet groups={SHORTCUTS} className="!max-w-none" />
+      <ShortcutSheet groups={shortcutsFor()} className="!max-w-none" />
     </>
   );
 }

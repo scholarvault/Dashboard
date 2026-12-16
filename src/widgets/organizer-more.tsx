@@ -9,11 +9,20 @@ import { BookUser, CalendarDays, FileCheck2, HandCoins, Mail, Mic, Radio, Send, 
 import { HoldToConfirm } from "@/components/hairline/hold-to-confirm";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Meter, Ring, Row, SampleNote, Seg, SplitBar, Tag, Widget } from "./kit";
+import { Meter, Ring, Row, SampleNote, Seg, Source, SplitBar, Tag, Widget } from "./kit";
+import { useDemo } from "@/app/demo";
+import { daysUntil, useConferences, useCurrentConference, type Conference } from "@/app/organizer/conferences";
+import { LiveGrants, LiveInvites, LiveLetters, LiveMessages, LiveSpeakers, LiveWires, useLiveEdition } from "./organizer-live";
 
 const hold = () => new Promise<void>((r) => setTimeout(r, 600));
 
 export function WiresWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveWires {...live} />;
+  return <SampleWiresWidget />;
+}
+
+function SampleWiresWidget() {
   return (
     <Widget
       title="Payments to approve"
@@ -21,7 +30,7 @@ export function WiresWidget() {
       meta="bank wires matched by UTR"
       source="Your bank statement upload"
       footer={<SampleNote />}
-      empty={{ icon: <HandCoins />, title: "No wires waiting", body: "Delegates who pay by NEFT, RTGS or UPI appear here with their UTR. Approve once it matches your statement." }}
+      empty={{ icon: <HandCoins />, title: "Bank transfers land here", body: "Delegates who pay by NEFT, RTGS or UPI appear here with their UTR. Approve once it matches your statement." }}
     >
       <ul className="flex flex-col gap-2">
         {[
@@ -52,6 +61,12 @@ export function WiresWidget() {
 }
 
 export function GrantsWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveGrants {...live} />;
+  return <SampleGrantsWidget />;
+}
+
+function SampleGrantsWidget() {
   return (
     <Widget title="Travel grants and waivers" icon={<Ticket />} meta="codes issued with decisions" footer={<SampleNote />} empty={{ icon: <Ticket />, title: "No grants yet", body: "Grant a full or partial waiver with an acceptance; the author gets a one-time code for checkout.", action: "Set grant rules" }}>
       <div className="flex items-center gap-3">
@@ -78,6 +93,12 @@ export function GrantsWidget() {
 }
 
 export function LettersWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveLetters {...live} />;
+  return <SampleLettersWidget />;
+}
+
+function SampleLettersWidget() {
   return (
     <Widget title="Acceptance letters" icon={<FileCheck2 />} meta="121 accepted" footer={<SampleNote />} empty={{ icon: <FileCheck2 />, title: "No letters yet", body: "Letters go out with each acceptance. Set up the letterhead first.", action: "Open letterhead" }}>
       <dl className="grid grid-cols-3 gap-2">
@@ -99,6 +120,8 @@ export function LettersWidget() {
 }
 
 export function SpeakersWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveSpeakers {...live} />;
   return (
     <Widget title="Speakers and committee" icon={<Mic />} meta="on the conference site" footer={<SampleNote />} empty={{ icon: <Mic />, title: "No speakers yet", body: "Add keynote speakers and the committee; they publish to your conference site in the order you set.", action: "Add speaker" }}>
       <ul className="flex flex-col">
@@ -113,6 +136,8 @@ export function SpeakersWidget() {
 }
 
 export function ReviewerInvitesWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveInvites {...live} />;
   return (
     <Widget title="Reviewer invitations" icon={<UserPlus />} meta="24 active reviewers" footer={<SampleNote />} empty={{ icon: <UserPlus />, title: "Invite reviewers", body: "Invite by email or pick from people who applied on your site. They see only papers you assign.", action: "Invite reviewers" }}>
       <SplitBar
@@ -131,6 +156,12 @@ export function ReviewerInvitesWidget() {
 }
 
 export function MessagesWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveMessages {...live} />;
+  return <SampleMessagesWidget />;
+}
+
+function SampleMessagesWidget() {
   const [seg, setSeg] = useState<"suggested" | "sent">("suggested");
   return (
     <Widget title="Messages" icon={<Send />} meta="email and in-app" footer={<SampleNote />} empty={{ icon: <Mail />, title: "Nothing sent yet", body: "Write once to registrants, authors, speakers or reviewers. You see who receives it before it goes.", action: "New message" }}>
@@ -159,6 +190,9 @@ export function MessagesWidget() {
 }
 
 export function SeriesWidget() {
+  const [demo] = useDemo();
+  const confs = useConferences();
+  if (!demo) return <LiveSeries confs={confs} />;
   return (
     <Widget title="Conference series" icon={<CalendarDays />} meta="3 series · 5 editions" span={2} footer={<SampleNote />} empty={{ icon: <CalendarDays />, title: "Start a series", body: "A series carries its name, site and committee from year to year. Each year is an edition.", action: "New series" }}>
       <div className="grid gap-2 @lg:grid-cols-3">
@@ -183,6 +217,15 @@ export function SeriesWidget() {
 
 /** Shows only on conference day; the rest of the year it is Empty, saying when. */
 export function StageDayWidget() {
+  const c = useCurrentConference();
+  if (c?.live) {
+    const d = c.starts ? daysUntil(c.starts) : NaN;
+    return (
+      <Widget title="Virtual Stage" icon={<Radio />} meta={c.short} state="empty" empty={{ icon: <Mic />, title: Number.isNaN(d) ? "Set the conference day" : d > 0 ? `Stage opens in ${d} days` : d === 0 ? "Conference day is today" : "This edition has ended", body: d >= 0 ? "Sessions you schedule appear here on the day, with who's watching and questions waiting." : "Recordings and attendance stay in Virtual Stage.", action: "Open Virtual Stage" }}>
+        {null}
+      </Widget>
+    );
+  }
   return (
     <Widget
       title="Virtual Stage"
@@ -214,6 +257,45 @@ export function StageDayWidget() {
         <Button size="sm" variant="outline">
           Room console
         </Button>
+      </div>
+    </Widget>
+  );
+}
+
+/** Series from the conferences this account runs: name, editions, papers. Nothing invented. */
+function LiveSeries({ confs }: { confs: Conference[] }) {
+  const groups = Object.values(
+    confs.reduce<Record<string, Conference[]>>((m, c) => ((m[c.series] = [...(m[c.series] ?? []), c]), m), {}),
+  );
+  return (
+    <Widget
+      title="Conference series"
+      icon={<CalendarDays />}
+      meta={`${groups.length} series · ${confs.length} editions`}
+      span={2}
+      state={groups.length ? "active" : "empty"}
+      footer={<Source>conference_series and conference_editions · live</Source>}
+      empty={{ icon: <CalendarDays />, title: "Start a series", body: "A series carries its name, site and committee from year to year. Each year is an edition. Your first conference starts one.", action: "New conference" }}
+    >
+      <div className="grid gap-2 @lg:grid-cols-3">
+        {groups.map((g) => {
+          const latest = [...g].sort((a, b) => b.starts.localeCompare(a.starts))[0];
+          const papers = g.reduce((n, c) => n + c.numbers.papers, 0);
+          return (
+            <div key={latest.series} className="rounded-xl border border-line p-3">
+              <div className="flex items-center gap-2">
+                <span className="grid h-8 min-w-8 place-items-center rounded-lg bg-brand-wash px-1 text-[10px] font-bold text-brand-ink">{latest.series.slice(0, 6)}</span>
+                <span className="truncate text-xs text-ink-2">
+                  {latest.short} · {latest.phase === "completed" ? "completed" : "upcoming"}
+                </span>
+              </div>
+              <p className="mt-2 truncate text-[12px] text-ink-3">{latest.seriesName}</p>
+              <p className="num mt-1 text-[13px] font-medium text-ink">
+                {papers} {papers === 1 ? "paper" : "papers"} · {g.length} {g.length === 1 ? "edition" : "editions"}
+              </p>
+            </div>
+          );
+        })}
       </div>
     </Widget>
   );

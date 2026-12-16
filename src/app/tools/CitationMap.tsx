@@ -27,6 +27,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
 import { systemNote } from "@/app/flow/store";
+import { Link } from "@tanstack/react-router";
+import { useRealMap } from "@/app/real/researcher";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
@@ -48,14 +50,13 @@ const PAPERS: P[] = [
   { id: "c6", title: "What breaks when portals go to the edge", authors: "Haddad, Lin", year: 2025, venue: "Systems Letters", cites: 31, refs: ["seed", "a5", "c3"] },
   { id: "c7", title: "Federated mirrors for open theses", authors: "Sato", year: 2026, venue: "Digital Libraries Today", cites: 2, refs: ["c1", "c2"] },
 ];
-const BY = new Map(PAPERS.map((p) => [p.id, p]));
 
 const W = 760;
 const H = 360;
 const PAD = { l: 44, r: 20, t: 28, b: 34 };
 const Y0 = 2013;
 const Y1 = 2027;
-const x = (year: number) => PAD.l + ((year - Y0) / (Y1 - Y0)) * (W - PAD.l - PAD.r);
+const x = (year: number) => PAD.l + ((Math.min(Y1, Math.max(Y0, year)) - Y0) / (Y1 - Y0)) * (W - PAD.l - PAD.r);
 const y = (cites: number) => H - PAD.b - (Math.log10(cites + 1) / Math.log10(1001)) * (H - PAD.t - PAD.b);
 const r = (cites: number) => 4 + Math.sqrt(cites) * 0.45;
 
@@ -75,26 +76,56 @@ function positions(list: P[]) {
 
 export function CitationMap() {
   const [demo] = useDemo();
-  const [center, setCenter] = useState("seed");
-  const [pick, setPick] = useState<string | null>("seed");
+  // Demo off: the map is built from OpenAlex around one of your works (by the ORCID on your profile).
+  const [realWork, setRealWork] = useState<string | null>(null);
+  const real = useRealMap(realWork);
+  const live = !demo && real.data?.status === "ok" ? real.data : null;
+  const papers: P[] = live ? live.papers : PAPERS;
+  const by = useMemo(() => new Map(papers.map((p) => [p.id, p])), [papers]);
+  const seed = live ? live.seed : "seed";
+  const [ownCenter, setOwnCenter] = useState("seed");
+  const [ownPick, setPick] = useState<string | null>("seed");
+  const center = live ? live.center : ownCenter;
+  const pick = live && !(ownPick && by.has(ownPick)) ? live.center : ownPick;
+  const setCenter = (id: string) => (live ? (setRealWork(id), setPick(id)) : setOwnCenter(id));
   const [show, setShow] = useState<"both" | "builds" | "built">("both");
   const [min, setMin] = useState(0);
   const [watched, setWatched] = useState<string[]>([]);
 
-  const c = BY.get(center)!;
-  const cites = (a: string, b: string) => BY.get(a)!.refs.includes(b);
-  const related = useMemo(() => PAPERS.filter((p) => p.id !== center && (cites(center, p.id) || cites(p.id, center))), [center]);
-  const visible = PAPERS.filter((p) => p.cites >= min || p.id === center);
-  const pos = useMemo(() => positions(PAPERS), []);
+  const c = by.get(center);
+  const cites = (a: string, b: string) => Boolean(by.get(a)?.refs.includes(b));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const related = useMemo(() => papers.filter((p) => p.id !== center && (cites(center, p.id) || cites(p.id, center))), [center, papers]);
+  const visible = papers.filter((p) => p.cites >= min || p.id === center);
+  const pos = useMemo(() => positions(papers), [papers]);
   const role = (id: string) => (id === center ? "center" : cites(center, id) ? "builds" : cites(id, center) ? "built" : "other");
-  const picked = pick ? BY.get(pick) : null;
+  const picked = pick ? by.get(pick) : null;
 
-  if (!demo)
+  if (!demo && (real.isLoading || !real.live)) return <div className="h-72 animate-pulse rounded-2xl bg-sunken" aria-busy="true" />;
+  if (!demo && !live)
     return (
       <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="Map a paper's neighbourhood" description="Pick one of your papers: what it builds on sits to its left, what builds on it to its right, the most-cited highest. Demo data is off." />
+        <EmptyState
+          scene="inbox"
+          title="Map a paper's neighbourhood"
+          description={
+            real.data?.status === "no-orcid"
+              ? "Add your ORCID iD to your profile: the map starts from your most-cited paper on OpenAlex, with what it builds on to its left and what builds on it to its right."
+              : real.data?.status === "no-works"
+                ? "OpenAlex has no works for your ORCID iD yet. Once it lists one, the map draws its neighbourhood."
+                : "OpenAlex didn't answer. Nothing was lost; try again in a minute."
+          }
+        />
+        {real.data?.status === "no-orcid" && (
+          <div className="mt-3 flex justify-center">
+            <Button size="sm" render={<Link to="/$space/$page" params={{ space: "research", page: "profile" }} />}>
+              Add your ORCID iD
+            </Button>
+          </div>
+        )}
       </div>
     );
+  if (!c) return null;
 
   const watch = (p: P) => {
     if (watched.includes(p.id)) return;
@@ -114,7 +145,7 @@ export function CitationMap() {
               {c.authors} · {c.year} · {related.filter((p) => role(p.id) === "builds").length} it builds on, {related.filter((p) => role(p.id) === "built").length} build on it
             </p>
           </div>
-          <span className="rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample field</span>
+          {demo ? <span className="rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample field</span> : <span className="rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">OpenAlex</span>}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <div className="flex gap-1 rounded-lg bg-sunken p-0.5" role="radiogroup" aria-label="Which links to draw">
@@ -262,14 +293,20 @@ export function CitationMap() {
                     <Crosshair /> Put it in the centre
                   </Button>
                 )}
-                {picked.mine && (
+                {picked.mine && demo && (
                   <Button size="sm" variant={watched.includes(picked.id) ? "secondary" : "outline"} onClick={() => watch(picked)} disabled={watched.includes(picked.id)}>
                     {watched.includes(picked.id) ? <BellRing /> : <Bell />} {watched.includes(picked.id) ? "Watching for new citations" : "Tell me when someone new cites this"}
                   </Button>
                 )}
-                <Button size="sm" variant="ghost" disabled title="Sample papers have no page to open">
-                  <ExternalLink /> Open the paper
-                </Button>
+                {demo ? (
+                  <Button size="sm" variant="ghost" disabled title="Sample papers have no page to open">
+                    <ExternalLink /> Open the paper
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="ghost" render={<a href={`https://openalex.org/works/${picked.id}`} target="_blank" rel="noreferrer" />}>
+                    <ExternalLink /> Open the paper
+                  </Button>
+                )}
               </div>
             </motion.section>
           )}
@@ -277,7 +314,7 @@ export function CitationMap() {
         <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
           <h3 className="text-[13px] font-semibold text-ink">Most cited around it</h3>
           <ol className="mt-2 flex flex-col">
-            {[...PAPERS]
+            {[...papers]
               .filter((p) => p.id !== center)
               .sort((a, b) => b.cites - a.cites)
               .slice(0, 4)
@@ -291,8 +328,8 @@ export function CitationMap() {
                 </li>
               ))}
           </ol>
-          {center !== "seed" && (
-            <Button size="sm" variant="ghost" className="mt-2" onClick={() => (setCenter("seed"), setPick("seed"))}>
+          {center !== seed && (
+            <Button size="sm" variant="ghost" className="mt-2" onClick={() => (setCenter(seed), setPick(seed))}>
               Back to your paper
             </Button>
           )}

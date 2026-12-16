@@ -25,7 +25,6 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { ArrowDown, ArrowUp, Award, BookOpenCheck, Eye, EyeOff, FileCheck2, HandCoins, Lightbulb, Link2, Mic, Paperclip, Pin, Plus, ShieldCheck, Trophy, UsersRound, X } from "lucide-react";
 import { CopyButton } from "@/components/hairline/copy-button";
-import { EmptyState } from "@/components/hairline/empty-state";
 import { toast } from "@/components/hairline/toast-stack";
 import { Hint, InfoTip } from "@/components/hint";
 import { Button } from "@/components/ui/button";
@@ -36,6 +35,9 @@ import { useViewer } from "@/app/conference/viewer";
 import { askTeam, teamRequests, useFlow } from "@/app/flow/store";
 import { credentialsFor, credentialUrl } from "@/app/public/records";
 import { useProfile } from "@/app/profile/profile";
+import { useMyCertificates, useReviewHome, type ReviewHome } from "@/app/api";
+import { useResearcherOverview, type ResearcherOverview } from "@/app/real/researcher";
+import type { Credential } from "@/app/public/records";
 
 export type Kind = "award" | "talk" | "review" | "paper" | "grant" | "patent" | "attended";
 export type Proof = "issued" | "checked" | "evidence" | "self";
@@ -57,15 +59,45 @@ const OWN: Item[] = [
   { id: "own-3", kind: "patent", title: "Patent filed: offline-first repository mirror", by: "Indian Patent Office (sample)", year: "2025", proof: "self" },
 ];
 
-export type Saved = { shelf: string[]; hidden: string[]; added: Item[]; auto: boolean };
+export type Saved = { shelf: string[]; hidden: string[]; added: Item[]; auto: boolean; seeded?: boolean };
 const KEY = "sv:showcase:v1";
+/** Demo off: your own shelf and additions, kept apart from the sample's. */
+const REAL_KEY = "sv:showcase:real:v1";
 const START: Saved = { shelf: ["SVC-ICDS25-000502", "own-1", "SVC-NCRA26-000008"], hidden: [], added: [], auto: true };
-export function loadSaved(): Saved {
+const REAL_START: Saved = { shelf: [], hidden: [], added: [], auto: true };
+export function loadSaved(real = false): Saved {
   try {
-    return { ...START, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    return { ...(real ? REAL_START : START), ...JSON.parse(localStorage.getItem(real ? REAL_KEY : KEY) ?? "{}") };
   } catch {
-    return START;
+    return real ? REAL_START : START;
   }
+}
+
+/** A certificate as a showcase item: issued here, with its check link. */
+const certItem = (c: Credential): Item => {
+  const k = c.kind.toLowerCase();
+  const kind: Kind = k.includes("award") ? "award" : k.includes("chair") || k.includes("talk") || k.includes("speaker") ? "talk" : k.includes("review") ? "review" : k.includes("participation") || k.includes("attend") ? "attended" : "paper";
+  return { id: c.number, kind, title: c.for, by: c.edition.name, year: (c.issuedAt ?? "").slice(0, 4), proof: "issued", check: c.number };
+};
+
+/**
+ * Demo off: what ScholarVault's own records show about you, beside your certificates: conferences you chair or
+ * organise, papers accepted, and reviews completed (per conference). Each is a record here, so it reads as checked.
+ */
+function recordItems(ov: ResearcherOverview | undefined, rv: ReviewHome | undefined): Item[] {
+  const out: Item[] = [];
+  const year = (iso: string | null | undefined) => (iso ?? "").slice(0, 4);
+  for (const r of ov?.roles ?? []) {
+    // Staff roles (certificate or finance managers) are permissions, not something to show.
+    if (/manager|staff|admin|finance|support/i.test(r.role)) continue;
+    const role = r.role.replace(/[_-]/g, " ");
+    out.push({ id: `role-${r.role}-${r.edition.id}`, kind: /review/i.test(r.role) ? "review" : "talk", title: `${role.charAt(0).toUpperCase()}${role.slice(1)}, ${r.edition.fullName || r.edition.name}`, by: r.edition.name, year: year(r.edition.startsAt), proof: "checked", link: r.edition.website ?? `/c/${r.edition.slug}` });
+  }
+  for (const p of ov?.submissions ?? []) if (p.decision === "accepted") out.push({ id: `paper-${p.id}`, kind: "paper", title: `Accepted: “${p.title}”`, by: p.edition?.name ?? "", year: year(p.edition?.startsAt ?? p.updatedAt), proof: "checked", link: p.number ? `/p/${p.number}` : undefined });
+  const done = new Map<string, { n: number; at: string }>();
+  for (const a of rv?.items ?? []) if (a.status === "done") done.set(a.conference, { n: (done.get(a.conference)?.n ?? 0) + 1, at: a.completedAt ?? "" });
+  for (const [conf, d] of done) out.push({ id: `review-${conf}`, kind: "review", title: `Reviewed ${d.n} ${d.n === 1 ? "paper" : "papers"} for the programme committee`, by: conf, year: year(d.at), proof: "checked" });
+  return out;
 }
 
 /** Every item for an account: its issued certificates, then the rest. */
@@ -73,11 +105,7 @@ export function showcaseItems(email: string, demo: boolean, added: Item[]): Item
   if (!demo) return [];
   const certs: Item[] = credentialsFor(email, demo)
     .filter((c) => c.status === "issued")
-    .map((c) => {
-      const k = c.kind.toLowerCase();
-      const kind: Kind = k.includes("award") ? "award" : k.includes("chair") || k.includes("talk") ? "talk" : k.includes("review") ? "review" : k.includes("participation") ? "attended" : "paper";
-      return { id: c.number, kind, title: c.for, by: c.edition.name, year: c.issuedAt.slice(0, 4), proof: "issued" as Proof, check: c.number };
-    });
+    .map(certItem);
   return [...certs, ...OWN, ...added];
 }
 
@@ -94,26 +122,33 @@ export function ShowcasePage() {
   const [demo] = useDemo();
   const v = useViewer();
   const flow = useFlow();
-  const [saved, setSaved] = useState<Saved>(loadSaved);
+  const [saved, setSaved] = useState<Saved>(() => loadSaved(!demo));
+  const realCerts = useMyCertificates();
+  const ov = useResearcherOverview();
+  const reviews = useReviewHome();
   const [filter, setFilter] = useState<"all" | Proof>("all");
   const [adding, setAdding] = useState(false);
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(saved));
+      localStorage.setItem(demo ? KEY : REAL_KEY, JSON.stringify(saved));
     } catch {
       /* private mode */
     }
-  }, [saved]);
+  }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- flow: a certificate issued elsewhere shows at once
-  const items = useMemo<Item[]>(() => showcaseItems(v.email, demo, saved.added), [demo, v.email, flow, saved.added]);
+  const items = useMemo<Item[]>(
+    () => (demo ? showcaseItems(v.email, demo, saved.added) : [...(realCerts.data?.items ?? []).filter((c) => c.status === "issued").map(certItem), ...recordItems(ov.data, reviews.data), ...saved.added]),
+    [demo, v.email, flow, saved.added, realCerts.data, ov.data, reviews.data],
+  );
+  // Demo off, first visit: the shelf starts with your first three records, as the designed page does; after that it is yours.
+  const ready = !demo && !realCerts.isLoading && !ov.isLoading && !reviews.isLoading;
+  useEffect(() => {
+    if (!ready || saved.seeded || saved.shelf.length || !items.length) return;
+    setSaved({ ...saved, seeded: true, shelf: items.filter((i) => i.kind !== "attended").slice(0, 3).map((i) => i.id) });
+  }, [ready, items]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!demo)
-    return (
-      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="Your showcase" description="Certificates you earn on ScholarVault land here by themselves, each with a link anyone can check. Add awards, grants and talks from elsewhere with a link as evidence. Demo data is off." />
-      </div>
-    );
+  if (!demo && (realCerts.isLoading || ov.isLoading)) return <div className="h-48 animate-pulse rounded-2xl bg-sunken" aria-busy="true" />;
 
   // Participation is weak evidence of anything: hidden unless you show it.
   const hidden = new Set([...saved.hidden, ...items.filter((i) => i.kind === "attended" && !saved.hidden.includes(`show:${i.id}`)).map((i) => i.id)]);
@@ -254,6 +289,7 @@ export function ShowcasePage() {
                         </a>
                       )}
                       {it.proof === "evidence" &&
+                        demo &&
                         (req ? (
                           <span className="text-[10.5px] font-medium text-ink-3">{req.status === "open" ? "With the team" : "Answered: see your inbox"}</span>
                         ) : (
@@ -365,6 +401,7 @@ export const SHOWCASE_SLUG = "shyam-r";
 
 function Preview({ name: account, shelf, shown }: { name: string; shelf: Item[]; shown: Item[] }) {
   const profile = useProfile();
+  const [demo] = useDemo();
   const name = profile.printName || account;
   const checkable = shown.filter((i) => i.check);
   const links = checkable.map((i) => `${i.title} (${i.by}): ${location.origin}${credentialUrl(i.check!)}`).join("\n");
@@ -380,7 +417,7 @@ function Preview({ name: account, shelf, shown }: { name: string; shelf: Item[];
     <aside className="flex min-w-0 flex-col gap-3 xl:sticky xl:top-4 xl:self-start">
       <div className="flex items-center justify-between gap-2">
         <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">How it reads to someone else</p>
-        <span className="rounded-md bg-sunken px-1.5 py-0.5 text-[10.5px] font-medium uppercase tracking-wide text-ink-3">Sample</span>
+        {demo && <span className="rounded-md bg-sunken px-1.5 py-0.5 text-[10.5px] font-medium uppercase tracking-wide text-ink-3">Sample</span>}
       </div>
       {/* Paper-white in both themes: it's what a committee sees. */}
       <article className="rounded-2xl border border-[#e6e1d6] bg-white p-5 text-[#1f1d19] shadow-card">
@@ -432,12 +469,14 @@ function Preview({ name: account, shelf, shown }: { name: string; shelf: Item[];
         <p className="text-[13px] font-semibold text-ink">Share it</p>
         <p className="mt-0.5 text-[11.5px] text-ink-3">Your public page, or just the check links: each link opens the certificate's own record.</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button size="sm" render={<a href={`/s/${SHOWCASE_SLUG}`} target="_blank" rel="noreferrer" />}>
-            <Eye /> Open your public page
-          </Button>
+          {demo && (
+            <Button size="sm" render={<a href={`/s/${SHOWCASE_SLUG}`} target="_blank" rel="noreferrer" />}>
+              <Eye /> Open your public page
+            </Button>
+          )}
           <CopyButton text={links} label={`Copy ${checkable.length} check links`} variant="outline" showLabel />
         </div>
-        <p className="mt-1.5 font-mono text-[10.5px] text-ink-3">{location.host}/s/{SHOWCASE_SLUG} · Sample page</p>
+        {demo ? <p className="mt-1.5 font-mono text-[10.5px] text-ink-3">{location.host}/s/{SHOWCASE_SLUG} · Sample page</p> : <p className="mt-1.5 text-[10.5px] text-ink-3">A public Showcase page comes later; each check link works now.</p>}
         <ul className="mt-3 flex flex-col gap-1.5">
           {(Object.keys(PROOF) as Proof[]).map((p) => (
             <li key={p} className="flex items-start gap-2 text-[11.5px] text-ink-3">

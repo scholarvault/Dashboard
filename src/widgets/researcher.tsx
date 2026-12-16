@@ -4,7 +4,7 @@
  * references sound, is my paper ready, what should I read next.
  * All figures here are sample data for layout review.
  */
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -30,6 +30,10 @@ import { cn } from "@/lib/utils";
 import { Meter, Ring, SampleNote, Source, SplitBar, Tag, VerdictPill, Widget, type Verdict } from "./kit";
 import { Link } from "@tanstack/react-router";
 import { reportFor } from "@/app/research/venues";
+import { useAccount } from "@/app/account-state";
+import { useDemo } from "@/app/demo";
+import { liveState } from "@/app/api";
+import { useMyChecks, useResearcherOverview, type ResearcherOverview } from "@/app/real/researcher";
 
 /* ── Deadlines ─────────────────────────────────────────────── */
 
@@ -40,11 +44,28 @@ const DEADLINES = [
   { name: "Abstract", venue: "Asian Congress of Bioinformatics", days: 27, verdict: "pending" as Verdict },
 ];
 
+/** Your own dates: saved calls closing, revisions due, registrations to finish, conference days (Demo data off). */
+function realDeadlines(ov: ResearcherOverview) {
+  const now = Date.now();
+  const days = (iso: string) => Math.ceil((new Date(iso).getTime() - now) / 86_400_000);
+  const out: { name: string; venue: string; days: number; verdict: Verdict }[] = [];
+  for (const s of ov.saved) if (s.edition.closesAt) out.push({ name: "Abstract deadline", venue: s.edition.name, days: days(s.edition.closesAt), verdict: "verified" });
+  for (const s of ov.submissions) if (s.revisionDue) out.push({ name: "Revision due", venue: `${s.number ?? s.title} · ${s.edition?.name ?? ""}`, days: days(s.revisionDue), verdict: "verified" });
+  for (const r of ov.registrations) if (r.payment !== "paid" && r.edition?.registrationClosesAt) out.push({ name: "Registration closes", venue: r.edition.name, days: days(r.edition.registrationClosesAt), verdict: "verified" });
+  const mine = new Map([...ov.submissions, ...ov.registrations].flatMap((x) => (x.edition ? [[x.edition.slug, x.edition] as const] : [])));
+  for (const e of mine.values()) if (e.startsAt) out.push({ name: "Conference begins", venue: e.name, days: days(e.startsAt), verdict: "verified" });
+  return out.filter((d) => d.days >= 0 && d.days <= 90).sort((a, b) => a.days - b.days).slice(0, 5);
+}
+
 export function DeadlinesWidget() {
+  const [demo] = useDemo();
+  const ov = useResearcherOverview();
+  const list = demo || !ov.data ? DEADLINES : realDeadlines(ov.data);
+  const month = list.filter((d) => d.days <= 31).length;
   return (
-    <Widget title="Coming up" icon={<CalendarClock />} meta="4 this month" footer={<SampleNote />} source="Your calendar" empty={{ icon: <CalendarClock />, title: "Nothing due yet", body: "Deadlines appear when you save a call for papers, submit, or register.", action: "Find a conference", secondary: "Import a calendar" }}>
+    <Widget title="Coming up" icon={<CalendarClock />} meta={`${month} this month`} footer={demo ? <SampleNote /> : <Source>Your saved calls, papers and registrations</Source>} source="Your calendar" state={liveState(ov, (d) => realDeadlines(d).length === 0)} empty={{ icon: <CalendarClock />, title: "Nothing due yet", body: "Deadlines appear when you save a call for papers, submit, or register.", action: "Find a conference", go: "conferences" }}>
       <ol className="-mx-1 flex flex-col">
-        {DEADLINES.map((d) => (
+        {list.map((d) => (
           <li key={d.name + d.venue} className="flex items-center gap-3 rounded-lg px-1 py-2 hover:bg-sunken/60">
             <div
               className={cn(
@@ -75,12 +96,15 @@ const VENUE = "Global Summit on Engineering";
 
 export function VenueCheckWidget() {
   const [hover, setHover] = useState<number | null>(null);
-  const r = reportFor(VENUE)!;
+  const [demo] = useDemo();
+  // Demo off: your last check, from verification_history.
+  const mine = useMyChecks(1);
+  const r = (demo ? undefined : mine.data?.items[0]) ?? reportFor(VENUE)!;
   const shown = hover === null ? null : r.checks[hover];
   const look = r.checks.filter((c) => c.state === "warn" || c.state === "fail").length;
   const age = r.checks.find((c) => c.id === "D1")?.found.replace(/\.$/, "").toLowerCase();
   return (
-    <Widget title="Conference check" icon={<ShieldCheck />} meta="your last check" footer={<SampleNote />} skeleton="ring" working={`Running ${r.checks.length} checks`} empty={{ title: "Check a conference", body: "", custom: <VenueEmpty /> }}>
+    <Widget title="Conference check" icon={<ShieldCheck />} meta={demo || !mine.data ? "your last check" : `your last of ${mine.data.total}`} footer={demo ? <SampleNote /> : <Source>Your checks · verification_history</Source>} state={liveState(mine, (d) => d.items.length === 0)} skeleton="ring" working={`Running ${r.checks.length} checks`} empty={{ title: "Check a conference", body: "", custom: <VenueEmpty /> }}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-[15px] font-semibold text-ink">{r.name}</p>
@@ -280,10 +304,12 @@ const PBAS = [
 ];
 
 export function PbasWidget() {
+  const [demo] = useDemo();
+  const acct = useAccount();
   const have = PBAS.reduce((s, p) => s + Math.min(p.have, p.need), 0);
   const need = PBAS.reduce((s, p) => s + p.need, 0);
   return (
-    <Widget title="UGC CAS portfolio" icon={<GraduationCap />} meta="Assistant → Associate Professor" footer={<Source>UGC Regulations 2018, API · sample</Source>} skeleton="metric" locked={{ reason: "PBAS portfolio is part of Gold", action: "See plans" }} empty={{ icon: <GraduationCap />, title: "No portfolio evidence yet", body: "An empty score means nothing has been assessed, not zero. Import publications to start.", action: "Import publications", secondary: "How the estimate works" }}>
+    <Widget title="UGC CAS portfolio" icon={<GraduationCap />} meta="Assistant → Associate Professor" footer={<Source>UGC Regulations 2018, API{demo ? " · sample" : ""}</Source>} skeleton="metric" state={demo || acct.kind === "preview" ? undefined : acct.features.pbas ? "empty" : "locked"} locked={{ reason: "The UGC CAS portfolio is part of Gold", action: "See plans", go: "plan" }} empty={{ icon: <GraduationCap />, title: "No portfolio evidence yet", body: "An empty score means nothing has been assessed, not zero. Import publications to start.", action: "Import publications", secondary: "How the estimate works" }}>
       <div className="flex items-baseline gap-2">
         <span className="num text-3xl font-semibold tracking-tight text-ink">{have}</span>
         <span className="text-sm text-ink-2">of {need} points</span>
@@ -388,8 +414,42 @@ function sampleDays(): HeatmapDay[] {
   return days;
 }
 
+/** Real data: one square per dated thing you did (checks, papers, drafts, registrations, saves), last 26 weeks. */
+function realDays(ov: ResearcherOverview | undefined, checks: { at: string }[]): { days: HeatmapDay[]; total: number } {
+  const count = new Map<string, number>();
+  const add = (iso: string | null | undefined) => {
+    if (!iso) return;
+    const k = iso.slice(0, 10);
+    count.set(k, (count.get(k) ?? 0) + 1);
+  };
+  checks.forEach((c) => add(c.at));
+  ov?.submissions.forEach((x) => add(x.updatedAt));
+  ov?.drafts.forEach((x) => add(x.updatedAt));
+  ov?.registrations.forEach((x) => add(x.at));
+  ov?.saved.forEach((x) => add(x.at));
+  ov?.savedItems.forEach((x) => add(x.at));
+  const end = new Date();
+  const days: HeatmapDay[] = [];
+  let total = 0;
+  for (let i = 181; i >= 0; i--) {
+    const d = new Date(end);
+    d.setDate(end.getDate() - i);
+    const k = d.toISOString().slice(0, 10);
+    const v = count.get(k) ?? 0;
+    total += v;
+    days.push({ date: k, value: v });
+  }
+  return { days, total };
+}
+
 export function ActivityWidget() {
-  const [days] = useState(sampleDays);
+  const [demo] = useDemo();
+  const ov = useResearcherOverview();
+  const mine = useMyChecks(50);
+  const real = useMemo(() => (demo ? null : realDays(ov.data, mine.data?.items ?? [])), [demo, ov.data, mine.data]);
+  const [sample] = useState(sampleDays);
+  const days = real ? real.days : sample;
+  const today = real ? new Date().toISOString().slice(0, 10) : "2026-12-05";
   // As many recent weeks as fit: 26 on a wide board, about 14 on a phone.
   const box = useRef<HTMLDivElement>(null);
   const [weeks, setWeeks] = useState(26);
@@ -403,14 +463,14 @@ export function ActivityWidget() {
     return () => ro.disconnect();
   }, []);
   return (
-    <Widget title="Research activity" icon={<Flame />} meta="reads, notes and drafts" span={2} skeleton="chart" footer={<SampleNote />} empty={{ title: "No activity yet", body: "Each read, note, check and draft adds a square. Nothing here is counted until you do something.", action: "Open the library" }}>
+    <Widget title="Research activity" icon={<Flame />} meta={real ? "checks, papers, drafts and saves" : "reads, notes and drafts"} span={2} skeleton="chart" footer={real ? <Source>Your checks, papers, drafts and saves</Source> : <SampleNote />} state={real ? liveState(ov, () => real.total === 0) : undefined} empty={{ title: "No activity yet", body: "Each read, note, check and draft adds a square. Nothing here is counted until you do something.", action: "Open the library" }}>
       <div ref={box} className="min-w-0 overflow-hidden">
       <ActivityHeatmap
         key={weeks}
         className="!rounded-none !bg-transparent !p-0 !shadow-none [&>div]:!p-0"
         title=""
         data={days}
-        end="2026-12-05"
+        end={today}
         weeks={weeks}
         weekStart={1}
         color="var(--brand)"

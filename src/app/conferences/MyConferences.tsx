@@ -37,7 +37,14 @@ import { useViewer } from "@/app/conference/viewer";
 import { saveCall, savedCalls, unsaveCall, useFlow } from "@/app/flow/store";
 import { credentialsFor, papersFor, type Credential, type Paper } from "@/app/public/records";
 import { VerdictPill } from "@/widgets/kit";
-import { CALLS, type Call } from "@/app/research/venues";
+import { CALLS, type Call as SampleCall } from "@/app/research/venues";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "@/components/hairline/toast-stack";
+import { useMyCertificates, useTokenGetter } from "@/app/api";
+import { callEvidence, callVerdict, dateRange, modeLabel, saveRealCall, unsaveRealCall, useResearcherOverview, type RealEdition, type ResearcherOverview } from "@/app/real/researcher";
+
+/** A call as the cards draw it; a real one also says how to save or unsave it. */
+type Call = SampleCall & { real?: { editionId?: string; url?: string | null; savedId?: string; slug?: string } };
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 const DAY = 86_400_000;
@@ -90,11 +97,117 @@ function downloadIcs(j: Journey) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+/* ── real data (Demo data off) ─────────────────────────────── */
+
+/** Roles that make it your conference as a researcher; running it (chair, organizer, managers) lives in Organize. */
+const ROLE: Record<string, Role> = { reviewer: "Reviewer", speaker: "Speaker", session_chair: "Session chair", author: "Author", attendee: "Attendee" };
+const isoDay = (iso: string | null) => (iso ?? "").slice(0, 10);
+
+function editionCall(e: RealEdition): Call {
+  return { id: `ed:${e.id}`, name: e.name, series: e.fullName, closes: isoDay(e.closesAt), dates: dateRange(e.startsAt, e.endsAt), mode: e.place ? `${modeLabel(e.mode)}, ${e.place}` : modeLabel(e.mode), verdict: "verified", fit: "Run on ScholarVault: its page and organizers are verified", real: { editionId: e.id, slug: e.slug } };
+}
+
+/** Your conferences from conference_submissions, conference_registrations, roles, saved calls and certificates. */
+function realJourneys(ov: ResearcherOverview, papers: Paper[], certs: Credential[]) {
+  const now = Date.now();
+  const editions = new Map<string, RealEdition>();
+  const roles = new Map<string, Set<Role>>();
+  const add = (e: RealEdition | null, r?: Role) => {
+    if (!e) return;
+    editions.set(e.slug, e);
+    if (!roles.has(e.slug)) roles.set(e.slug, new Set());
+    if (r) roles.get(e.slug)!.add(r);
+  };
+  ov.submissions.forEach((s) => add(s.edition, "Author"));
+  ov.registrations.forEach((r) => add(r.edition, "Attendee"));
+  ov.roles.filter((m) => ROLE[m.role]).forEach((m) => add(m.edition, ROLE[m.role]));
+
+  const coming: Journey[] = [];
+  for (const [slug, e] of editions) {
+    const end = e.endsAt ?? e.startsAt;
+    if (end && new Date(end).getTime() < now - 86_400_000) continue;
+    const subs = ov.submissions.filter((s) => s.edition?.slug === slug);
+    const mine = papers.filter((p) => p.edition.slug === slug);
+    const reg = ov.registrations.find((r) => r.edition?.slug === slug);
+    const changes = subs.find((s) => s.screening === "revision_required" || /revision/.test(s.decision ?? ""));
+    const accepted = subs.find((s) => s.decision === "accepted");
+    const waiting = subs.find((s) => !s.decision || s.decision === "pending");
+    const ref = (id: string) => mine.find((p) => p.reference === subs.find((s) => s.id === id)?.number)?.reference ?? subs.find((s) => s.id === id)?.number ?? "";
+    const paid = reg?.payment === "paid" || reg?.payment === "completed";
+    const next: Step | undefined = changes
+      ? { label: "Send the revised file", detail: `${ref(changes.id)} · changes asked`, href: `/p/${ref(changes.id)}`, due: changes.revisionDue ?? undefined, urgent: true }
+      : reg && !paid
+        ? { label: "Complete your registration payment", detail: reg.number ?? "Registration started", href: "/research/papers", urgent: true }
+        : accepted && !reg
+          ? { label: "Register to present", detail: ref(accepted.id), href: `/p/${ref(accepted.id)}/register` }
+          : waiting
+            ? { label: "Waiting for screening", detail: `${ref(waiting.id)} · nothing to do yet`, href: `/p/${ref(waiting.id)}` }
+            : undefined;
+    coming.push({
+      id: slug,
+      name: e.name,
+      series: e.fullName,
+      mark: e.mark,
+      dates: dateRange(e.startsAt, e.endsAt),
+      start: isoDay(e.startsAt) || isoDay(e.closesAt),
+      end: isoDay(e.endsAt ?? e.startsAt) || isoDay(e.closesAt),
+      mode: e.place ? `${modeLabel(e.mode)}, ${e.place}` : modeLabel(e.mode),
+      roles: [...(roles.get(slug) ?? [])],
+      // Reviewing only: no author steps to mark (-1), and the next step is the review itself.
+      stage: paid ? 3 : accepted ? 2 : subs.length ? 1 : reg ? 3 : ov.saved.some((x) => x.edition.slug === slug) ? 0 : -1,
+      next: next ?? (roles.get(slug)?.has("Reviewer") ? { label: "Your reviews for this conference", detail: "Open them in the Review workspace", href: "/review/assignments" } : undefined),
+      papers: mine,
+      certs: [],
+      page: `/c/${slug}`,
+    });
+  }
+  coming.sort((a, b) => a.start.localeCompare(b.start));
+
+  const byEdition = new Map<string, Credential[]>();
+  for (const c of certs.filter((x) => x.status === "issued")) byEdition.set(c.edition.name, [...(byEdition.get(c.edition.name) ?? []), c]);
+  const finished: Journey[] = [...byEdition.entries()]
+    .map(([name, cs]) => {
+      const r = new Set<Role>();
+      for (const c of cs) {
+        const k = c.kind.toLowerCase();
+        r.add(k.includes("award") ? "Award" : k.includes("chair") ? "Session chair" : k.includes("review") ? "Reviewer" : k.includes("talk") || k.includes("speaker") ? "Speaker" : k.includes("presentation") ? "Author" : "Attendee");
+      }
+      return { id: name, name, series: cs[0].edition.series, mark: name.split(" ")[0], dates: cs[0].edition.dates, start: cs[0].issuedAt, end: cs[0].issuedAt, mode: cs[0].edition.mode, roles: [...r], stage: 5, papers: [], certs: cs } satisfies Journey;
+    })
+    .sort((a, b) => b.start.localeCompare(a.start));
+
+  const savedIds = new Set(ov.saved.map((s) => s.edition.id));
+  const calls: Call[] = [
+    ...ov.saved.filter((s) => s.edition.closesAt && new Date(s.edition.closesAt).getTime() > now).map((s) => editionCall(s.edition)),
+    ...ov.savedItems.map((x) => {
+      const hit = ov.calls.find((c) => c.url && x.url && c.url.replace(/\/$/, "") === x.url.replace(/\/$/, ""));
+      return hit
+        ? ({ id: `ix:${hit.id}`, name: hit.name, series: hit.field ?? (x.domain ?? ""), closes: hit.closes, dates: dateRange(hit.starts, hit.ends), mode: hit.place ? `${modeLabel(hit.mode)}, ${hit.place}` : modeLabel(hit.mode), verdict: callVerdict(hit.evidence), fit: callEvidence(hit.evidence), real: { url: x.url, savedId: x.id } } satisfies Call)
+        : null;
+    }).filter((c): c is NonNullable<typeof c> => Boolean(c)),
+  ].sort((a, b) => a.closes.localeCompare(b.closes));
+  const savedUrls = new Set(ov.savedItems.map((x) => x.url));
+  const suggested: Call[] = [
+    ...ov.open.filter((e) => !savedIds.has(e.id)).map((e) => editionCall(e)),
+    ...ov.calls.filter((c) => !savedUrls.has(c.url)).map((c) => ({ id: `ix:${c.id}`, name: c.name, series: c.field ?? "", closes: c.closes, dates: dateRange(c.starts, c.ends), mode: c.place ? `${modeLabel(c.mode)}, ${c.place}` : modeLabel(c.mode), verdict: callVerdict(c.evidence), fit: callEvidence(c.evidence), real: { url: c.url } }) satisfies Call),
+  ].slice(0, 6);
+
+  const pins: Pin[] = [
+    ...calls.map((c) => ({ at: c.closes, label: `${c.name} closes`, tone: "call" as const, href: c.real?.slug ? `/c/${c.real.slug}` : undefined })),
+    ...coming.flatMap((j) => (j.next?.due ? [{ at: isoDay(j.next.due), label: `${j.next.label} · ${j.name}`, tone: "due" as const, href: j.next.href }] : [])),
+    ...coming.filter((j) => j.start).map((j) => ({ at: j.start, label: `${j.name} begins`, tone: "event" as const, href: j.page })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  return { coming, finished, calls, suggested, pins };
+}
+
 function useJourneys() {
   const [demo] = useDemo();
   const v = useViewer();
   const flow = useFlow();
-  return useMemo(() => {
+  const ov = useResearcherOverview();
+  const certs = useMyCertificates();
+  const real = useMemo(() => (demo || !ov.data ? null : realJourneys(ov.data, papersFor(v.email, false), certs.data?.items ?? [])), [demo, ov.data, certs.data, v.email]);
+  const sample = useMemo(() => {
     if (!demo) return null;
     const papers = papersFor(v.email, demo);
     const certs = credentialsFor(v.email, demo).filter((c) => c.status === "issued");
@@ -168,14 +281,30 @@ function useJourneys() {
 
     return { coming, finished, calls, suggested, pins };
   }, [demo, v.email, flow]);
+  return { data: demo ? sample : real, loading: !demo && ov.isLoading };
 }
 
 export function MyConferences() {
-  const data = useJourneys();
+  const { data, loading } = useJourneys();
+  const [demo] = useDemo();
+  if (loading) return <div className="h-40 animate-pulse rounded-2xl bg-sunken" aria-busy="true" />;
+  // Demo off with nothing of yours: the empty state, and the calls that match you below it.
+  if (!demo && data && !data.coming.length && !data.finished.length && !data.calls.length)
+    return (
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
+          <EmptyState scene="inbox" title="No conferences yet" description="Conferences you save, submit to, review for or attend gather here, each with the one step that's next." secondaryAction={{ label: "Check a conference first", href: "/research/venue" }} />
+        </div>
+        <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:self-start">
+          <CheckBox />
+          <Suggested calls={data.suggested} sample={false} />
+        </aside>
+      </div>
+    );
   if (!data || (!data.coming.length && !data.finished.length && !data.calls.length))
     return (
       <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="No conferences yet" description="Conferences you save, submit to, review for or attend gather here, each with the one step that's next. Demo data is off." secondaryAction={{ label: "Check a conference first", href: "/research/venue" }} />
+        <EmptyState scene="inbox" title="No conferences yet" description="Conferences you save, submit to, review for or attend gather here, each with the one step that's next." secondaryAction={{ label: "Check a conference first", href: "/research/venue" }} />
       </div>
     );
   return (
@@ -218,7 +347,7 @@ export function MyConferences() {
       </div>
       <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:self-start">
         <CheckBox />
-        <Suggested calls={data.suggested} />
+        <Suggested calls={data.suggested} sample={demo} />
       </aside>
     </div>
   );
@@ -431,7 +560,7 @@ function Stepper({ stage }: { stage: number }) {
   return (
     <ol className="relative grid grid-cols-6 gap-1">
       <span aria-hidden className="absolute left-[8.33%] right-[8.33%] top-[7px] h-0.5 rounded-full bg-sunken" />
-      <motion.span aria-hidden className="absolute left-[8.33%] top-[7px] h-0.5 rounded-full bg-ink" initial={{ width: 0 }} animate={{ width: `${(stage / 5) * 83.33}%` }} transition={{ duration: 0.9, ease: EASE }} />
+      <motion.span aria-hidden className="absolute left-[8.33%] top-[7px] h-0.5 rounded-full bg-ink" initial={{ width: 0 }} animate={{ width: `${(Math.max(0, stage) / 5) * 83.33}%` }} transition={{ duration: 0.9, ease: EASE }} />
       {STAGES.map((s, i) => (
         <li key={s} className="relative flex flex-col items-center gap-1.5 text-center" aria-current={i === stage ? "step" : undefined}>
           <span className={cn("relative grid size-4 place-items-center rounded-full border-2 transition-colors", i < stage ? "border-ink bg-ink text-paper" : i === stage ? "border-ink bg-surface" : "border-line-strong bg-surface")}>
@@ -482,6 +611,17 @@ function Finished({ j }: { j: Journey }) {
 /* ── calls ──────────────────────────────────────────────── */
 
 function SavedCall({ c }: { c: Call }) {
+  const token = useTokenGetter();
+  const qc = useQueryClient();
+  const remove = async () => {
+    if (!c.real) return unsaveCall(c.id);
+    try {
+      await unsaveRealCall(c.real.editionId ? { editionId: c.real.editionId } : { id: c.real.savedId }, await token());
+      await qc.invalidateQueries({ queryKey: ["real-researcher", "overview"] });
+    } catch (e) {
+      toast.error("Not removed", { description: e instanceof Error ? e.message : "Try again in a minute." });
+    }
+  };
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4 shadow-card sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -499,12 +639,18 @@ function SavedCall({ c }: { c: Call }) {
       </div>
       <div className="flex items-center gap-2">
         <Countdown at={c.closes} label="to close" />
-        <Button size="sm" variant="outline" className="max-sm:flex-1" render={<Link to="/$space/$page" params={{ space: "research", page: "venue" }} />}>
-          <ShieldCheck /> See the check
-        </Button>
+        {c.real?.slug ? (
+          <Button size="sm" variant="outline" className="max-sm:flex-1" render={<Link to="/c/$slug" params={{ slug: c.real.slug }} />}>
+            <ArrowRight /> Open the call
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" className="max-sm:flex-1" render={<Link to="/$space/$page" params={{ space: "research", page: "venue" }} search={c.real?.url ? ({ q: c.real.url } as never) : undefined} />}>
+            <ShieldCheck /> See the check
+          </Button>
+        )}
         <HintGroup>
           <Hint label="Remove it from your saved calls. The reminder goes too.">
-            <Button size="icon-sm" variant="ghost" aria-label={`Remove ${c.name}`} onClick={() => unsaveCall(c.id)}>
+            <Button size="icon-sm" variant="ghost" aria-label={`Remove ${c.name}`} onClick={() => void remove()}>
               <X />
             </Button>
           </Hint>
@@ -515,13 +661,13 @@ function SavedCall({ c }: { c: Call }) {
 }
 
 /** Calls that match you: each one has passed (or failed) the conference check before you see it. */
-function Suggested({ calls }: { calls: Call[] }) {
+function Suggested({ calls, sample = true }: { calls: Call[]; sample?: boolean }) {
   return (
     <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
       <div className="flex items-center gap-1.5">
         <h2 className="text-[13px] font-semibold text-ink">Calls that match you</h2>
         <InfoTip>Picked from your keywords and papers. Every call is run through the conference check first; a risky one stays in the list so you know to avoid it, marked red.</InfoTip>
-        <span className="ml-auto rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample</span>
+        {sample && <span className="ml-auto rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample</span>}
       </div>
       {calls.length ? (
         <ul className="mt-3 flex flex-col divide-y divide-line">
@@ -555,6 +701,18 @@ function Suggested({ calls }: { calls: Call[] }) {
 
 function SaveButton({ c }: { c: Call }) {
   const [done, setDone] = useState(false);
+  const token = useTokenGetter();
+  const qc = useQueryClient();
+  const save = async () => {
+    if (!c.real) return saveCall(c.id, c.name, c.closes);
+    try {
+      await saveRealCall(c.real.editionId ? { editionId: c.real.editionId } : { url: c.real.url ?? "", name: c.name, closes: c.closes }, await token());
+      await qc.invalidateQueries({ queryKey: ["real-researcher", "overview"] });
+    } catch (e) {
+      setDone(false);
+      toast.error("Not saved", { description: e instanceof Error ? e.message : "Try again in a minute." });
+    }
+  };
   const risky = c.verdict === "risk";
   return (
     <HintGroup>
@@ -565,7 +723,7 @@ function SaveButton({ c }: { c: Call }) {
           aria-label={`Save ${c.name}`}
           onClick={() => {
             setDone(true);
-            setTimeout(() => saveCall(c.id, c.name, c.closes), 350);
+            setTimeout(() => void save(), 350);
           }}
         >
           {done ? <BookmarkCheck className="text-ok" /> : <Bookmark />}

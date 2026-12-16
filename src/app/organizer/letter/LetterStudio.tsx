@@ -5,8 +5,19 @@
  * "Preview as" switches the author's mode, so you see the routing work:
  * an online talk gets one page; in person and hybrid add the visa page.
  * On a phone, Edit and Preview are two tabs of one screen.
+ *
+ * With Demo data off the studio opens the conference's saved letter
+ * (edition settings.acceptance_letter; production's GET/POST
+ * acceptance-letter), previews it with a real accepted paper when there is
+ * one, renders production's own PDF from the unsaved settings
+ * (acceptance-letter/sample) and saves through production's route.
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useOrgApi, useRealMode, useRealSlug } from "@/app/real/organizer";
+import { authorOf, useRealAbstracts } from "@/app/real/abstracts";
+import { useTokenGetter } from "@/app/api";
+import { fromProd, toProd } from "./prod";
 import { Accordion } from "@base-ui/react/accordion";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, FileText, ImageUp, Languages, PenLine, Plane, QrCode, RotateCcw, Stamp, Type, Upload, X } from "lucide-react";
@@ -22,36 +33,117 @@ import { cn } from "@/lib/utils";
 import { Seg } from "@/widgets/kit";
 import { useCurrentConference } from "../conferences";
 import { AsyncButton, wait } from "../kit";
-import { LetterPages, sampleFor, Seal } from "./LetterPdf";
-import { FIELDS, pagesFor, readImage, REGIMES, resetLetter, saveLetter, useLetter, type Accent, type Chair, type Delivery, type Letter, type SealPreset } from "./model";
+import { LetterPages, sampleFor } from "./LetterPdf";
+import { ColorPicker } from "@/components/hairline/color-picker";
+import { conferenceTileColor, useLogoColor } from "./accent-suggest";
+import { accentHex, DEFAULT_ACCENT, FIELDS, pagesFor, readImage, REGIMES, resetLetter, saveLetter, useLetter, type Chair, type Delivery, type Letter } from "./model";
+
+
+/** Letter-friendly accents: the PDF's gold, amber, ink, navy, green, maroon, olive. Any other colour is one tap away. */
+const ACCENT_SWATCHES = ["#B48C32", "#B5741F", "#24211C", "#23406E", "#2F7A4F", "#7A2E2E", "#4F6800"] as const;
 
 export function LetterStudio() {
   const c = useCurrentConference();
-  const conf = c?.id ?? "none";
+  const real = useRealMode();
+  const slug = useRealSlug();
+  const api = useOrgApi();
+  const token = useTokenGetter();
+  // Real letters live in their own slot, so a browser draft of the sample never mixes with the saved one.
+  const conf = real ? `real:${slug ?? "none"}` : (c?.id ?? "none");
   const [l, set] = useLetter(conf);
   const [as, setAs] = useState<Delivery>(c?.mode === "online" ? "virtual" : c?.mode === "hybrid" ? "hybrid" : "in-person");
   const [pane, setPane] = useState<"edit" | "preview">("edit");
   const pages = pagesFor(l, as);
+  const stored = useQuery({
+    queryKey: ["org-letter", slug],
+    enabled: Boolean(real && slug),
+    queryFn: () => api<{ edition: { settings?: { acceptance_letter?: Record<string, unknown> } | null } }>(`/real/organizer/${slug}/settings`),
+  });
+  const saved = stored.data?.edition.settings?.acceptance_letter ?? null;
+  // True once the saved letter is in the editor (real), so the accent preset reads its logo, not the default's.
+  const [loaded, setLoaded] = useState(!real);
+  useEffect(() => {
+    if (real && stored.data) {
+      set(fromProd(saved, c));
+      setLoaded(true);
+    }
+  }, [real, stored.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The conference's own colours, offered first (16 Dec 2026): the logo's main colour and its switcher colour.
+  const logo = useLogoColor(l.logo);
+  const logoColor = logo.color;
+  const tileColor = conferenceTileColor(c?.tone);
+  // The brand colour the organizer set in Conference settings → Basics comes first.
+  const brandRaw = (stored.data?.edition as { settings?: { brand_color?: unknown } } | undefined)?.settings?.brand_color;
+  const brandColor = typeof brandRaw === "string" && /^#[0-9a-f]{6}$/i.test(brandRaw) ? brandRaw.toUpperCase() : null;
+  const suggested = brandColor ?? logoColor ?? tileColor;
+  // No accent saved yet: start from the conference's colour. It shows as an unsaved change, so Save keeps it and
+  // the PDF matches; the organizer can pick anything else.
+  const presetDone = useRef(false);
+  useEffect(() => {
+    if (presetDone.current || !loaded || !logo.done || !suggested) return;
+    presetDone.current = true;
+    const hasSaved = real ? Boolean(saved && typeof saved.accent_color === "string" && saved.accent_color) : l.accent !== DEFAULT_ACCENT;
+    if (!hasSaved) set({ accent: suggested });
+  }, [suggested, logo.done, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The preview reads a real accepted paper when there is one.
+  const R = useRealAbstracts();
+  const first = R.subs.find((x) => x.decision_status === "accepted") ?? R.subs[0];
+  const base = sampleFor(c, as);
+  const who = real
+    ? first
+      ? { ...base, author: authorOf(first)?.name ?? "Author", authors: [...(first.authors ?? [])].sort((a, b) => (a.author_order ?? 0) - (b.author_order ?? 0)).map((a, i) => (i === 0 ? `${a.name} (presenting)` : a.name)), title: first.title, track: first.track?.name ?? "", number: first.submission_number }
+      : { ...base, author: "Author's name", authors: ["Author's name (presenting)"], title: "The accepted paper's title", track: "Its track", number: `${c?.short ?? "CONF"} reference` }
+    : base;
+  const realPdf = async () => {
+    const w = window.open("", "_blank");
+    try {
+      const t = await token();
+      const res = await fetch(`/api/conferences/organizer/${slug}/acceptance-letter/sample`, { method: "POST", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify({ settings: toProd(l) }) });
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `The server answered ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      if (w) w.location.href = url;
+    } catch (e) {
+      w?.close();
+      toast.error("No PDF", { description: e instanceof Error ? e.message : undefined });
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0">
           <p className="text-[13px] font-semibold text-ink">Acceptance letter for {c?.short ?? "this conference"}</p>
-          <p className="text-xs text-ink-3">Every accepted author downloads their own, filled in. Sample author shown.</p>
+          <p className="text-xs text-ink-3">{real ? (first ? `Every accepted author downloads their own, filled in. Shown with ${first.submission_number}.` : "Every accepted author downloads their own, filled in. No paper is accepted yet, so the fields show their names.") : "Every accepted author downloads their own, filled in. Sample author shown."}</p>
         </div>
         <Button
           size="sm"
           variant="ghost"
           onClick={() => {
+            if (real) {
+              set(fromProd(saved, c));
+              toast.success("Back to the saved letter");
+              return;
+            }
             resetLetter(conf);
             toast.success("Letter reset to the defaults");
           }}
         >
-          <RotateCcw /> Reset
+          <RotateCcw /> {real ? "Undo changes" : "Reset"}
         </Button>
+        {real && slug && (
+          <Button size="sm" variant="outline" onClick={() => void realPdf()}>
+            <FileText /> Author's PDF
+          </Button>
+        )}
         <AsyncButton
+          disabled={real && !slug}
           run={async () => {
+            if (real) {
+              await api(`/conferences/organizer/${slug}/acceptance-letter`, { method: "POST", body: JSON.stringify({ settings: toProd(l) }) });
+              void stored.refetch();
+              toast.success("Letter saved", { description: "Every accepted author's download uses it from now on." });
+              return;
+            }
             await wait(600);
             if (!saveLetter(conf)) throw new Error("too large");
             toast.success("Letter saved", { description: "Kept in this browser for this conference. Sample." });
@@ -73,7 +165,7 @@ export function LetterStudio() {
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] xl:grid-cols-[minmax(0,1fr)_minmax(0,520px)]">
         <div className={cn(pane === "preview" && "hidden lg:block")}>
-          <Editor l={l} set={set} as={as} />
+          <Editor l={l} set={set} as={as} suggest={{ brand: brandColor, logo: logoColor, tile: tileColor }} />
         </div>
         <aside className={cn("flex flex-col gap-3 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-7.5rem)] lg:overflow-y-auto lg:pb-4", pane === "edit" && "hidden lg:flex")}>
           <div className="flex flex-wrap items-center gap-2">
@@ -91,7 +183,7 @@ export function LetterStudio() {
               {pages} {pages === 1 ? "page" : "pages"}
             </motion.span>
           </div>
-          <LetterPages l={l} c={c} s={sampleFor(c, as)} />
+          <LetterPages l={l} c={c} s={who} />
         </aside>
       </div>
     </div>
@@ -100,8 +192,7 @@ export function LetterStudio() {
 
 type SetFn = (patch: Partial<Letter> | ((l: Letter) => Partial<Letter>)) => void;
 
-function Editor({ l, set, as }: { l: Letter; set: SetFn; as: Delivery }) {
-  const short = useCurrentConference()?.short ?? "SV";
+function Editor({ l, set, as, suggest }: { l: Letter; set: SetFn; as: Delivery; suggest?: { brand?: string | null; logo: string | null; tile: string | null } }) {
   const FORMAT = { auto: "Choose by mode", single: "Single page", dossier: "Two-page dossier" };
   const signed = l.chairs.filter((ch) => ch.sign.image || ch.sign.typed).length;
   return (
@@ -130,16 +221,38 @@ function Editor({ l, set, as }: { l: Letter; set: SetFn; as: Delivery }) {
             { value: "compact", label: "Compact", description: "For 5+ authors or long titles" },
           ]}
         />
-        <div>
-          <p className="mb-1.5 text-xs font-medium text-ink-2">Accent</p>
-          <div className="flex gap-2">
-            {(["amber", "ink", "navy"] as Accent[]).map((a) => (
-              <button key={a} type="button" onClick={() => set({ accent: a })} aria-pressed={l.accent === a} className={cn("tap relative flex h-8 items-center gap-2 rounded-lg border px-2.5 text-xs capitalize transition-colors", l.accent === a ? "border-ink bg-sunken text-ink" : "border-line text-ink-2 hover:bg-sunken/60")}>
-                <span className="size-3.5 rounded-full" style={{ background: a === "amber" ? "#b5741f" : a === "ink" ? "#24211c" : "#23406e" }} /> {a}
-              </button>
-            ))}
+        {/* The letter's accent (16 Dec 2026): any colour, saved with the letter and used by the PDF authors download
+            (headings, rules, the title box and notes). The uploaded seal and signatures are images and keep their own colours. */}
+        <ColorPicker
+          label="Accent colour"
+          hint="Headings, rules and boxes on the letter. Your seal and signatures keep their own colours."
+          value={accentHex(l.accent)}
+          onValueChange={(v) => v && set({ accent: accentHex(v) })}
+          format="hex"
+          swatches={[...new Set([suggest?.brand, suggest?.logo, suggest?.tile, ...ACCENT_SWATCHES].filter((x): x is string => Boolean(x)))]}
+        />
+        {(suggest?.brand || suggest?.logo || suggest?.tile) && (
+          <div className="-mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-ink-3">Suggested:</span>
+            {[
+              suggest?.brand && { color: suggest.brand, label: "Conference brand" },
+              suggest?.logo && suggest.logo !== suggest?.brand && { color: suggest.logo, label: "From your logo" },
+              suggest?.tile && suggest.tile !== suggest?.logo && suggest.tile !== suggest?.brand && { color: suggest.tile, label: "Switcher colour" },
+            ]
+              .filter((x): x is { color: string; label: string } => Boolean(x))
+              .map((x) => (
+                <button
+                  key={x.label}
+                  type="button"
+                  onClick={() => set({ accent: x.color })}
+                  aria-pressed={accentHex(l.accent) === x.color}
+                  className={cn("tap relative inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] transition-colors", accentHex(l.accent) === x.color ? "border-ink bg-sunken text-ink" : "border-line text-ink-2 hover:bg-sunken/60")}
+                >
+                  <span className="size-3 rounded-full ring-1 ring-black/10" style={{ background: x.color }} /> {x.label}
+                </button>
+              ))}
           </div>
-        </div>
+        )}
       </Section>
 
       <Section value="head" icon={<ImageUp />} title="Letterhead and venue" summary={l.logo ? "Your logo" : "Default crest"}>
@@ -200,29 +313,13 @@ function Editor({ l, set, as }: { l: Letter; set: SetFn; as: Delivery }) {
       ))}
 
       <Section value="seal" icon={<Stamp />} title="Seal and verification" summary={`${l.seal.on ? "Seal" : "No seal"} · ${l.qr ? "QR" : "no QR"} · ${signed}/2 signed`}>
-        <label className="flex items-center justify-between gap-3 text-[13px] text-ink">
-          Official seal
-          <Switch checked={l.seal.on} onCheckedChange={(on) => set((x) => ({ seal: { ...x.seal, on } }))} />
-        </label>
-        <AnimatePresence initial={false}>
-          {l.seal.on && (
-            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="flex flex-col gap-3 overflow-hidden">
-              <div className="flex flex-wrap gap-2">
-                {(["gold", "ink", "maroon"] as SealPreset[]).map((p) => (
-                  <button key={p} type="button" aria-pressed={!l.seal.image && l.seal.preset === p} onClick={() => set((x) => ({ seal: { ...x.seal, preset: p, image: undefined } }))} className={cn("rounded-xl border p-2 transition-colors", !l.seal.image && l.seal.preset === p ? "border-ink bg-sunken" : "border-line hover:bg-sunken/60")}>
-                    <Seal preset={p} top={l.seal.top} bottom={l.seal.bottom} centre={short} size={64} />
-                    <span className="mt-1 block text-center text-[11px] capitalize text-ink-2">{p}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Input label="Top text" value={l.seal.top} onValueChange={(top) => set((x) => ({ seal: { ...x.seal, top } }))} />
-                <Input label="Bottom text" value={l.seal.bottom} onValueChange={(bottom) => set((x) => ({ seal: { ...x.seal, bottom } }))} />
-              </div>
-              <ImagePick label="Or upload your own seal" hint="Round PNG with a transparent background" value={l.seal.image} onChange={(image) => set((x) => ({ seal: { ...x.seal, image } }))} />
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {/* Only a seal the organizer uploads is printed (16 Dec 2026): no built-in seal. */}
+        <ImagePick
+          label="Official seal"
+          hint="Your organization's seal: a round PNG with a transparent background. Leave empty for no seal."
+          value={l.seal.image}
+          onChange={(image) => set((x) => ({ seal: { ...x.seal, image, on: Boolean(image) } }))}
+        />
         <label className="flex items-center justify-between gap-3 border-t border-line pt-3 text-[13px] text-ink">
           <span>
             <span className="flex items-center gap-1.5">
@@ -335,18 +432,13 @@ function ChairEditor({ ch, onChange }: { ch: Chair; onChange: (c: Chair) => void
           options={[
             { value: "draw", label: <span className="flex items-center gap-1.5"><PenLine className="size-3.5" /> Draw</span> },
             { value: "upload", label: <span className="flex items-center gap-1.5"><Upload className="size-3.5" /> Upload</span> },
-            { value: "type", label: <span className="flex items-center gap-1.5"><Type className="size-3.5" /> Type</span> },
+            { value: "type", label: <span className="flex items-center gap-1.5"><Type className="size-3.5" /> None</span> },
           ]}
         />
         {ch.sign.mode === "draw" && <SignaturePad name={ch.name} label="Sign here" onSign={(r) => sign({ image: r.dataUrl, typed: r.typed })} onClear={() => sign({ image: undefined })} />}
         {ch.sign.mode === "upload" && <ImagePick label="Signature image" hint="PNG on a transparent or white background" value={ch.sign.image} onChange={(image) => sign({ image, typed: undefined })} />}
         {ch.sign.mode === "type" && (
-          <div className="flex flex-col gap-2">
-            <Input label="Signature as typed" value={ch.sign.typed ?? ""} onValueChange={(typed) => sign({ typed, image: undefined })} />
-            <p className="rounded-lg bg-paper px-3 py-2 text-2xl text-[#1b2a4a]" style={{ fontFamily: '"Segoe Script", "Brush Script MT", "Snell Roundhand", cursive' }}>
-              {ch.sign.typed || " "}
-            </p>
-          </div>
+          <p className="rounded-lg bg-paper px-3 py-2 text-xs text-ink-2">No signature yet: the letter prints a line above the name. Draw or upload a signature to sign it.</p>
         )}
       </div>
     </>

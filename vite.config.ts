@@ -8,6 +8,7 @@ import { defineConfig } from "vite";
 // Worker in worker/index.ts (the /api routes). `vite dev` runs both in workerd.
 export default defineConfig({
   plugins: [react(), tailwindcss(), cloudflare()],
+  server: { port: 5000, strictPort: true },
   // .env.local is shared with the beta, which names its public values
   // NEXT_PUBLIC_*. Only these two prefixes reach the browser; secrets
   // (CLERK_SECRET_KEY, SUPABASE_SERVICE_ROLE_KEY, …) stay in the Worker.

@@ -11,8 +11,11 @@
  *    DatePicker. Fees use CurrencyInput, with the early bird price worked out
  *    live. Tracks are a TagInput. The team is Hairline TeamMembers. The danger
  *    zone uses HoldToConfirm.
- * Everything starts from the open conference's sample data and is saved
- * nowhere: no email, no write to the database.
+ * Demo data on: the open conference's sample data, saved nowhere. Demo data
+ * off: the edition's own fields, tracks, fees and team
+ * (GET /real/organizer/:slug/settings); Save, and the close / offline /
+ * archive holds, PATCH the same route (tracks are switched off, never
+ * deleted).
  */
 import { useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
@@ -30,10 +33,37 @@ import { toast } from "@/components/hairline/toast-stack";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { ColorPicker } from "@/components/hairline/color-picker";
 import { Health } from "@/preview/organizer/DelegatePath";
 import { Seg } from "@/widgets/kit";
 import { MODE_LABEL, PHASE_LABEL, daysUntil, longDate, shortDate, useCurrentConference, type Conference, type KeyDate, type Mode } from "../conferences";
 import { AsyncButton, wait } from "../kit";
+import { useOrgApi, useOrgQuery, useRealMode, useRefreshOrg } from "@/app/real/organizer";
+
+type RealSettings = {
+  edition: Record<string, unknown>;
+  tracks: { id: string; name: string; is_active: boolean }[];
+  fees: { id: string; name: string; amount: number; currency: string; is_active: boolean }[];
+  team: { id: string; role: string; name: string | null; email: string | null }[];
+};
+type Ops = { real: boolean; data?: RealSettings; save: (d: Draft) => Promise<void>; act: (a: "close" | "offline" | "archive") => Promise<void> };
+
+/** The edition as a settings draft, from its own records. */
+function fromReal(c: Conference, r: RealSettings): Draft {
+  return {
+    name: c.name,
+    short: c.short,
+    mode: c.mode,
+    city: c.city ?? "",
+    starts: c.starts,
+    ends: c.ends,
+    dates: c.dates,
+    tracks: r.tracks.filter((t) => t.is_active).map((t) => ({ id: t.id, value: t.name })),
+    fees: r.fees.filter((f) => f.is_active).map((f) => ({ id: f.id, label: f.name, currency: f.currency === "USD" ? "USD" : "INR", amount: f.amount })),
+    early: { on: false, off: 20 },
+    brand: brandOf(r.edition.settings),
+  };
+}
 
 type Currency = "INR" | "USD";
 type Fee = { id: string; label: string; currency: Currency; amount: number | null };
@@ -48,7 +78,16 @@ type Draft = {
   tracks: TagInputTag[];
   fees: Fee[];
   early: { on: boolean; off: number };
+  /** The conference's brand colour, "#RRGGBB" or "" (16 Dec 2026): suggested for letter and certificate accents. */
+  brand: string;
 };
+
+/** The saved brand colour from edition settings, or "". */
+function brandOf(settings: unknown): string {
+  const v = (settings as { brand_color?: unknown } | null)?.brand_color;
+  return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : "";
+}
+const BRAND_SWATCHES = ["#4A7A00", "#2F7A4F", "#23406E", "#3B6FD1", "#7A2E2E", "#B5741F", "#B48C32", "#24211C"] as const;
 
 const TRACKS = ["Applied ML", "Security and trustworthy AI", "Networks", "Health informatics", "General"];
 const FEES: Fee[] = [
@@ -72,6 +111,7 @@ function fromConference(c: Conference): Draft {
     tracks: TRACKS.map((t) => ({ id: t, value: t })),
     fees: FEES,
     early: { on: true, off: 20 },
+    brand: "",
   };
 }
 
@@ -97,19 +137,37 @@ const GROUPS: Group[] = [
   { id: "dates", label: "Key dates", icon: <CalendarDays />, line: "Deadlines authors and delegates plan around.", summary: (d) => `${d.dates.length} dates`, warn: (d) => Object.keys(dateIssues(d)).length > 0 },
   { id: "tracks", label: "Tracks", icon: <Tags />, line: "What authors pick when they submit.", summary: (d) => `${d.tracks.length} tracks`, warn: (d) => d.tracks.length === 0 },
   { id: "fees", label: "Fees", icon: <IndianRupee />, line: "Registration prices, and the early bird.", summary: (d) => `${d.fees.length} prices${d.early.on ? ` · early bird ${d.early.off}% off` : ""}`, warn: (d) => d.fees.some((f) => f.amount == null || !f.label.trim()) },
-  { id: "team", label: "Team", icon: <UsersRound />, line: "Who can run this conference with you.", summary: () => "3 people" },
+  { id: "team", label: "Team", icon: <UsersRound />, line: "Who can run this conference with you.", summary: () => "Roles and invites" },
   { id: "check", label: "Delegate check", icon: <Footprints />, line: "Walk the site the way a delegate would.", summary: () => "Run any time" },
   { id: "danger", label: "Close or archive", icon: <Lock />, line: "Stop submissions, hide the page, archive the year.", summary: () => "Hold to confirm" },
 ];
 
 export function ConferenceSettings() {
   const c = useCurrentConference();
+  const real = useRealMode();
+  const q = useOrgQuery<RealSettings>("org-settings", (slug) => `/real/organizer/${slug}/settings`);
+  const api = useOrgApi();
+  const refresh = useRefreshOrg();
   if (!c) return <p className="text-sm text-ink-3">Open a conference to see its settings.</p>;
-  return <Panel key={c.id} c={c} />;
+  if (real && q.slug && q.isLoading) return <div className="h-64 animate-pulse rounded-2xl border border-line bg-surface" aria-busy="true" />;
+  if (real && q.error) return <p className="rounded-xl bg-bad-wash p-4 text-[13px] text-bad">{(q.error as Error).message}</p>;
+  const ops: Ops = {
+    real: real && Boolean(q.slug),
+    data: q.data,
+    save: async (d) => {
+      await api(`/real/organizer/${q.slug}/settings`, { method: "PATCH", body: JSON.stringify({ name: d.name, short: d.short, mode: d.mode, city: d.city, starts: d.starts, ends: d.ends, dates: d.dates.map((k) => ({ id: k.id, at: k.at })), tracks: d.tracks.map((t) => t.value), fees: d.fees, brand: d.brand }) });
+      refresh("org-settings");
+    },
+    act: async (action) => {
+      await api(`/real/organizer/${q.slug}/settings`, { method: "PATCH", body: JSON.stringify({ action }) });
+      refresh("org-settings");
+    },
+  };
+  return <Panel key={`${c.id}:${q.dataUpdatedAt}`} c={c} ops={ops} />;
 }
 
-function Panel({ c }: { c: Conference }) {
-  const [saved, setSaved] = useState(() => fromConference(c));
+function Panel({ c, ops }: { c: Conference; ops: Ops }) {
+  const [saved, setSaved] = useState(() => (ops.real && ops.data ? fromReal(c, ops.data) : fromConference(c)));
   const [draft, setDraft] = useState(saved);
   const [group, setGroup] = useState<GroupId>("basics");
   const [opened, setOpened] = useState(false); // phones: a group's panel is showing
@@ -168,9 +226,9 @@ function Panel({ c }: { c: Conference }) {
               {group === "dates" && <Dates d={draft} set={set} />}
               {group === "tracks" && <Tracks d={draft} set={set} />}
               {group === "fees" && <Fees d={draft} set={set} goDates={() => setGroup("dates")} />}
-              {group === "team" && <Team c={c} />}
+              {group === "team" && <Team c={c} ops={ops} />}
               {group === "check" && <Health />}
-              {group === "danger" && <Danger c={c} />}
+              {group === "danger" && <Danger c={c} ops={ops} />}
             </motion.div>
           </AnimatePresence>
         </section>
@@ -181,6 +239,17 @@ function Panel({ c }: { c: Conference }) {
         blocked={Object.keys(dateIssues(draft)).length > 0}
         onDiscard={() => setDraft(saved)}
         onSave={async () => {
+          if (ops.real) {
+            try {
+              await ops.save(draft);
+            } catch (e) {
+              toast.error("Not saved", { description: e instanceof Error ? e.message : undefined });
+              throw e;
+            }
+            setSaved(draft);
+            toast.success("Settings saved", { description: "The conference page and your site read the change." });
+            return;
+          }
           await wait(800);
           setSaved(draft);
           toast.success("Settings saved", { description: "Sample: kept in this tab only. Nothing was published or emailed." });
@@ -244,6 +313,16 @@ function Basics({ d, set }: { d: Draft; set: (p: Partial<Draft>) => void }) {
             </motion.div>
           )}
         </AnimatePresence>
+        {/* The conference's own colour (16 Dec 2026): the letter studio suggests it first for the accent. */}
+        <ColorPicker
+          className="mt-3"
+          label="Brand colour"
+          hint="Your conference's main colour, as on its website. Suggested first for the acceptance letter's accent."
+          value={d.brand || null}
+          onValueChange={(v) => set({ brand: v ? v.toUpperCase() : "" })}
+          format="hex"
+          swatches={BRAND_SWATCHES}
+        />
       </Card>
       <Card className="grid gap-3 sm:grid-cols-2">
         <DatePicker label="First day" value={d.starts} onValueChange={(v) => v && set({ starts: v })} />
@@ -289,7 +368,7 @@ function Dates({ d, set }: { d: Draft; set: (p: Partial<Draft>) => void }) {
                     <DatePicker label={<span className="sr-only">{k.label}</span>} value={k.at} onValueChange={(v) => v && change(k.id, { at: v })} />
                     <div className="flex gap-1">
                       {k.id === "abstracts" && (
-                        <Button size="xs" variant="outline" onClick={() => (change(k.id, { at: shift(k.at, 7) }), toast.success("Abstracts close a week later", { description: "Saving would tell authors on the site. Sample." }))}>
+                        <Button size="xs" variant="outline" onClick={() => (change(k.id, { at: shift(k.at, 7) }), toast.success("Abstracts close a week later", { description: "Save to change it on the site." }))}>
                           +7 days
                         </Button>
                       )}
@@ -480,7 +559,21 @@ const ROLES = [
   { value: "viewer", label: "Viewer", description: "Sees everything, changes nothing." },
 ];
 
-function Team({ c }: { c: Conference }) {
+function Team({ c, ops }: { c: Conference; ops: Ops }) {
+  if (ops.real) return <RealTeam c={c} rows={ops.data?.team ?? []} />;
+  return <SampleTeam c={c} />;
+}
+
+/** The real team (conference_members). Team changes have no route in this app yet, so they say so. */
+function RealTeam({ c, rows }: { c: Conference; rows: RealSettings["team"] }) {
+  const [members, setMembers] = useState<TeamMember[]>(rows.map((m) => ({ id: m.id, name: m.name ?? m.email ?? "Member", email: m.email ?? "", role: m.role === "chair" ? "Chair" : m.role, status: "active" as const, locked: m.role === "chair" })));
+  const notHere = async () => {
+    throw new Error("Team changes aren't connected in this app yet.");
+  };
+  return <TeamMembers title={`People on ${c.short}`} description="Everyone with an active role on this conference." roles={ROLES} inviteRole="organizer" value={members} onValueChange={setMembers} onInvite={notHere} onRoleChange={notHere} onRemove={notHere} onResend={notHere} resendAfter={30} />;
+}
+
+function SampleTeam({ c }: { c: Conference }) {
   const [members, setMembers] = useState<TeamMember[]>([
     { id: "me", name: "Shyam R", email: "shyam@example.edu", role: "Chair", status: "active", lastActiveAt: Date.now(), you: true, locked: true },
     { id: "t1", name: "Sample organizer", email: "organizer@example.edu", role: "organizer", status: "active", lastActiveAt: Date.now() - 3 * 3600_000 },
@@ -508,7 +601,7 @@ function Team({ c }: { c: Conference }) {
 
 /* ── danger zone ────────────────────────────────────────── */
 
-function Danger({ c }: { c: Conference }) {
+function Danger({ c, ops }: { c: Conference; ops?: Ops }) {
   const [done, setDone] = useState<Record<string, boolean>>({});
   const rows = [
     { id: "close", icon: <Lock />, title: "Close submissions now", line: "The Submit button on your site turns into “Submissions closed”. Papers already in stay in.", hold: "Hold to close" },
@@ -525,14 +618,29 @@ function Danger({ c }: { c: Conference }) {
             <p className="text-xs text-ink-3">{r.line}</p>
           </div>
           {done[r.id] ? (
-            <Button size="sm" variant="outline" onClick={() => setDone((x) => ({ ...x, [r.id]: false }))}>
-              <Undo2 /> Undo
-            </Button>
+            ops?.real ? (
+              <span className="text-xs font-medium text-ink-2">Done</span>
+            ) : (
+              <Button size="sm" variant="outline" onClick={() => setDone((x) => ({ ...x, [r.id]: false }))}>
+                <Undo2 /> Undo
+              </Button>
+            )
           ) : (
             <HoldToConfirm
               duration={1200}
               labels={{ idle: r.hold, holding: "Keep holding", pending: "Working", success: "Done" }}
               onConfirm={async () => {
+                if (ops?.real) {
+                  try {
+                    await ops.act(r.id as "close" | "offline" | "archive");
+                  } catch (e) {
+                    toast.error("Not done", { description: e instanceof Error ? e.message : undefined });
+                    throw e;
+                  }
+                  setDone((x) => ({ ...x, [r.id]: true }));
+                  toast.success(`${r.title}: done`);
+                  return;
+                }
                 await wait(600);
                 setDone((x) => ({ ...x, [r.id]: true }));
                 toast.success(`${r.title}: done`, { description: "Sample: nothing changed on the live site." });
@@ -541,7 +649,7 @@ function Danger({ c }: { c: Conference }) {
           )}
         </div>
       ))}
-      <p className="text-[11px] text-ink-3">Each one needs a long press so it can't happen by a stray tap. Sample: nothing here touches a real conference.</p>
+      <p className="text-[11px] text-ink-3">Each one needs a long press so it can't happen by a stray tap.{ops?.real ? "" : " Sample: nothing here touches a real conference."}</p>
     </div>
   );
 }

@@ -15,9 +15,19 @@
  * Every desk opens with the paper's own toolbar (PaperBar.tsx): Copy tracker,
  * Abstract PDF, Fee waiver, Resend confirmation or decision, Email log.
  * DataTable turns each row into a card on a phone, so one build fits both.
- * Sample papers and people; nothing is sent or saved.
+ * Sample papers and people with Demo data on; nothing is sent or saved.
+ * With it off, the same board on the open conference's own submissions
+ * (src/app/real/abstracts.ts): screening, assign and invite reviewers, the
+ * AI committee review (Sarvam), decisions, waivers and every resend go
+ * through production's routes; letter downloads and registrations are read
+ * from the submission's events and registrations.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { toPaper, toScreenItem, deskOf as realDesk, waiverOf as realWaiver, useRealAbstracts, type ProdSub } from "@/app/real/abstracts";
+import { useOpenAuthed, useOrgApi, useRealMode, useRefreshOrg } from "@/app/real/organizer";
+import type { ScreeningFeed } from "@/app/conference/ScreeningQueue";
+import type { AiReport, PaperOps, Verdict } from "./ReviewDesk";
+import type { BarOps } from "./PaperBar";
 import { ArrowRight, CircleCheck, FileSignature, Gavel, ScanSearch, UsersRound } from "lucide-react";
 import { DataTable, type DataTableColumn } from "@/components/hairline/data-table";
 import { NumberRoll } from "@/components/hairline/number-roll";
@@ -53,7 +63,14 @@ type Paper = {
   /** When the author downloaded the acceptance letter, if they have. */
   downloaded?: string | false;
   registered?: boolean;
+  /** Real records: conference_submissions.id, the author's email, the decision, whether a file was sent. */
+  subId?: string;
+  email?: string;
+  student?: boolean;
+  decision?: string;
+  hasFile?: boolean;
 };
+export type AbstractPaper = Paper;
 
 const REVIEW: Paper[] = [
   { id: "SV-ICDS-0398", title: "Federated learning for crop yield prediction in semi-arid districts", author: "R. Nair", inst: "Sample agricultural university", country: "India", ror: "Sample Agricultural University", applied: true, track: "Applied ML", done: 1, of: 2, due: "9 Dec", overdue: true },
@@ -87,12 +104,94 @@ const FROM_TAB: Record<string, Stage> = { screening: "screen", review: "review",
 
 export function AbstractsBoard({ tab }: { tab?: string }) {
   const c = useCurrentConference();
+  const real = useRealMode();
+  const R = useRealAbstracts();
+  const api = useOrgApi();
+  const openAuthed = useOpenAuthed();
+  const refreshOrg = useRefreshOrg();
   const [stage, setStage] = useState<Stage>(FROM_TAB[tab ?? ""] ?? "screen");
-  const [review, setReview] = useState(REVIEW);
-  const [decide, setDecide] = useState(DECIDE);
-  const [accepted, setAccepted] = useState(ACCEPTED);
-  const [desks, setDesks] = useState(firstDesks);
-  const [waivers, setWaivers] = useState<Record<string, Waiver>>({ "SV-ICDS-0361": { status: "full_waiver", code: "TGFULL-0361", redeemedBy: "REG-0412" } });
+  const [review, setReview] = useState(real ? [] : REVIEW);
+  const [decide, setDecide] = useState(real ? [] : DECIDE);
+  const [accepted, setAccepted] = useState(real ? [] : ACCEPTED);
+  const [desks, setDesks] = useState<Record<string, Desk>>(() => (real ? {} : firstDesks()));
+  const [waivers, setWaivers] = useState<Record<string, Waiver>>(real ? {} : { "SV-ICDS-0361": { status: "full_waiver", code: "TGFULL-0361", redeemedBy: "REG-0412" } });
+
+  /* Real records: the same lists, desks and waivers, rebuilt whenever the submissions change. */
+  useEffect(() => {
+    if (!real) return;
+    const live = R.subs.filter((x) => x.screening_status === "passed" && x.decision_status === "pending");
+    const papers = (xs: ProdSub[]) => xs.map((x) => toPaper(x, R.extras[x.id]));
+    const ready = (x: ProdSub) => {
+      const d = realDesk(x);
+      return d.reviewers.length > 0 && d.reviewers.every((r) => r.state === "reviewed");
+    };
+    setReview(papers(live.filter((x) => !ready(x))));
+    setDecide(papers(live.filter(ready)));
+    setAccepted(papers(R.subs.filter((x) => x.decision_status === "accepted")));
+    setDesks((prev) => Object.fromEntries(R.subs.map((x) => [x.submission_number, { ...realDesk(x), ai: prev[x.submission_number]?.ai ?? R.extras[x.id]?.ai, draft: prev[x.submission_number]?.draft }])));
+    setWaivers(Object.fromEntries(R.subs.map((x) => [x.submission_number, realWaiver(x)])));
+  }, [real, R.subs, R.extras]);
+
+  const slug = R.slug;
+  const subOf = (p: Paper) => R.subs.find((x) => x.id === p.subId);
+  const patch = (p: Paper, body: Record<string, unknown>) => api(`/conferences/organizer/${slug}/submissions`, { method: "PATCH", body: JSON.stringify({ submission_id: p.subId, ...body }) });
+  const changed = () => (R.refetch(), refreshOrg("org-submissions", "org-abstracts-extra", "org-reviewers"));
+  const toDecision = (v: Verdict, p: Paper) => (v === "accepted" ? "accepted" : v === "rejected" ? "rejected" : (deskOf(p).reviewers.some((r) => r.rec === "major" || r.rec === "reject") ? "major_revision" : "minor_revision"));
+
+  /** Production's actions for one paper's desk. */
+  const paperOps = (p: Paper): PaperOps | undefined =>
+    real && slug
+      ? {
+          // The paper's own author is never offered as its reviewer (production enforces it too).
+          pool: R.pool.filter((r) => r.value !== subOf(p)?.owner_user_id),
+          assign: async (pick, isNew, due) => {
+            const due_at = new Date(`${due}T23:59:00`).toISOString();
+            if (isNew) await api(`/conferences/organizer/${slug}/reviewers/invite`, { method: "POST", body: JSON.stringify({ email: pick.value, submission_id: p.subId, due_at }) });
+            else await patch(p, { action: "assign_reviewer", reviewer_user_id: pick.value, due_at });
+            changed();
+          },
+          runAi: async (): Promise<AiReport> => {
+            const r = await api<{ review: { consensus: { verdict: string; score: number; summary: string; chair_comment: string }; agents: { name: string; score: number; feedback: string }[] } }>(`/conferences/organizer/${slug}/ai-review`, { method: "POST", body: JSON.stringify({ submission_id: p.subId }) });
+            return { agents: r.review.agents.map((g) => ({ name: g.name, score: Number(g.score), feedback: g.feedback })), score: Number(r.review.consensus.score), verdict: r.review.consensus.verdict, comment: r.review.consensus.chair_comment || r.review.consensus.summary };
+          },
+        }
+      : undefined;
+  const barOps = (p: Paper): BarOps | undefined =>
+    real && slug
+      ? {
+          pdf: p.hasFile ? () => void openAuthed(`/conferences/organizer/${slug}/submissions/${p.subId}/document`) : undefined,
+          resendConfirmation: () => patch(p, { action: "resend_confirmation_email" }).then(changed),
+          resendDecision: () => patch(p, { action: "resend_email" }).then(changed),
+          whatsapp: () => api(`/conferences/organizer/${slug}/submissions/${p.subId}/whatsapp`, { method: "POST", body: "{}" }).then(changed),
+          waiver: async (status) => {
+            const out = await patch(p, { action: "waiver", waiver_decision: status });
+            changed();
+            return (out as { waiver?: { concession_code?: string } }).waiver?.concession_code;
+          },
+          resendWaiver: () => patch(p, { action: "resend_waiver_email" }).then(changed),
+          letter: () => void openAuthed(`/conferences/${slug}/submissions/${encodeURIComponent(p.id)}/acceptance-letter`),
+        }
+      : undefined;
+  const screening = useMemo<ScreeningFeed | undefined>(
+    () =>
+      real
+        ? {
+            loading: R.loading,
+            waiting: R.subs.filter((x) => x.screening_status === "pending").map((x) => toScreenItem(x, R.extras[x.id])),
+            done: R.subs
+              .filter((x) => x.screening_status !== "pending")
+              .map((x) => toScreenItem(x, R.extras[x.id]))
+              .sort((a, b) => b.received - a.received)
+              .slice(0, 40),
+            decide: async (item, verdict, reason) => {
+              await api(`/conferences/organizer/${R.slug}/submissions`, { method: "PATCH", body: JSON.stringify({ submission_id: item.subId, action: "screening", status: verdict, reason }) });
+              changed();
+            },
+            openFile: (item) => void openAuthed(`/conferences/organizer/${R.slug}/submissions/${item.subId}/document`),
+          }
+        : undefined,
+    [real, R.subs, R.extras, R.loading, R.slug], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const waiverOf = (p: Paper): Waiver => waivers[p.id] ?? { status: "none" };
   const setWaiver = (id: string, w: Waiver) => setWaivers((all) => ({ ...all, [id]: w }));
   // The paper just sent on from Peer review opens first in Decision.
@@ -104,13 +203,22 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
 
   const n = c?.numbers;
   const stages: { id: Stage; label: string; count: number; hint: string; icon: ReactNode }[] = [
-    { id: "screen", label: "1 Screening", count: c?.needs.toScreen ?? 0, hint: "your first check", icon: <ScanSearch /> },
-    { id: "review", label: "2 Peer review", count: n?.inReview ?? review.length, hint: `${review.filter((p) => p.overdue).length} overdue · AI or people`, icon: <UsersRound /> },
+    { id: "screen", label: "1 Screening", count: real ? (screening?.waiting.length ?? 0) : (c?.needs.toScreen ?? 0), hint: "your first check", icon: <ScanSearch /> },
+    { id: "review", label: "2 Peer review", count: real ? review.length : (n?.inReview ?? review.length), hint: `${review.filter((p) => p.overdue).length} overdue · AI or people`, icon: <UsersRound /> },
     { id: "decide", label: "3 Decision", count: decide.length, hint: "reviews in", icon: <Gavel /> },
-    { id: "accepted", label: "Accepted", count: (n?.accepted ?? 0) + accepted.length - ACCEPTED.length, hint: ((k) => `${k} ${k === 1 ? "letter" : "letters"} not downloaded`)(accepted.filter((p) => !p.downloaded).length), icon: <CircleCheck /> },
+    { id: "accepted", label: "Accepted", count: real ? accepted.length : (n?.accepted ?? 0) + accepted.length - ACCEPTED.length, hint: ((k) => `${k} ${k === 1 ? "letter" : "letters"} not downloaded`)(accepted.filter((p) => !p.downloaded).length), icon: <CircleCheck /> },
   ];
 
-  const decideOn = (rows: Paper[], verdict: "accept" | "reject") => {
+  const decideOn = async (rows: Paper[], verdict: "accept" | "reject", note?: string) => {
+    if (real) {
+      // Each author gets production's decision email; the note goes with it.
+      const res = await Promise.allSettled(rows.map((p) => patch(p, { action: "decision", decision: verdict === "accept" ? "accepted" : "rejected", comments: note ?? "" })));
+      const bad = res.filter((x) => x.status === "rejected").length;
+      changed();
+      if (bad) toast.error(`${bad} not sent`, { description: (res.find((x) => x.status === "rejected") as PromiseRejectedResult | undefined)?.reason?.message });
+      else toast.success(verdict === "accept" ? `${rows.length} accepted` : `${rows.length} rejected`, { description: verdict === "accept" ? "Each author gets the acceptance email with the letter attached." : "Each author is told." });
+      return;
+    }
     const ids = new Set(rows.map((r) => r.id));
     setDecide((d) => d.filter((p) => !ids.has(p.id)));
     if (verdict === "accept") setAccepted((a) => [...rows.map((r) => ({ ...r, downloaded: false as const, registered: false })), ...a]);
@@ -153,11 +261,14 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
         </Button>
       </div>
 
-      {stage === "screen" && <ScreeningQueue />}
+      {real && R.error && <p className="rounded-xl bg-bad-wash p-4 text-[13px] text-bad">{R.error.message}</p>}
+      {real && !slug && <p className="rounded-xl border border-dashed border-line-strong p-6 text-center text-[13px] text-ink-3">Open a saved conference to see its abstracts.</p>}
+
+      {stage === "screen" && <ScreeningQueue real={screening} />}
 
       {stage === "review" && (
         <DataTable<Paper>
-          key="review"
+          key={`review-${review.length > 0}`}
           label="Papers in review"
           noun={["paper", "papers"]}
           rows={review.map((p) => ({ ...p, desk: deskOf(p), waiver: waiverOf(p) }))}
@@ -168,13 +279,38 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
           defaultSort={{ key: "reviews", dir: "asc" }}
           defaultOpen={firstBy(review, (p) => reviewedOf(deskOf(p)) / Math.max(1, deskOf(p).reviewers.length))}
           actions={[
-            { id: "remind", label: "Remind reviewers", progress: ["Reminding", "Reminded"], run: async () => void (await wait(700), toast.success("Reminders ready", { description: "Sample: nothing was sent." })) },
-            { id: "ai", label: "Run AI review", progress: ["Reading", "Reviewed"], run: async (rows) => void (await wait(1400), toast.success(`AI review queued for ${rows.length}`, { description: "Open a paper to see its three-agent report. Sample." })) },
+            ...(real ? [] : [{ id: "remind", label: "Remind reviewers", progress: ["Reminding", "Reminded"] as [string, string], run: async () => void (await wait(700), toast.success("Reminders ready", { description: "Sample: nothing was sent." })) }]),
+            {
+              id: "ai",
+              label: "Run AI review",
+              progress: ["Reading", "Reviewed"],
+              run: async (rows) => {
+                if (real) {
+                  let ok = 0;
+                  for (const p of rows) {
+                    const ops = paperOps(p);
+                    if (!ops) continue;
+                    try {
+                      const ai = await ops.runAi();
+                      setDesks((all) => ({ ...all, [p.id]: { ...(all[p.id] ?? { reviewers: [] }), ai } }));
+                      ok++;
+                    } catch {
+                      /* counted below */
+                    }
+                  }
+                  toast.success(`AI review done for ${ok} of ${rows.length}`, { description: "Open a paper to see its three-agent report." });
+                  return;
+                }
+                await wait(1400);
+                toast.success(`AI review queued for ${rows.length}`, { description: "Open a paper to see its three-agent report. Sample." });
+              },
+            },
           ]}
           renderDetail={(p) => (
             <div className="flex min-w-0 flex-col gap-3">
-            <PaperBar paper={p} stage="review" reviews={`${reviewedOf(p.desk ?? deskOf(p))} of ${(p.desk ?? deskOf(p)).reviewers.length} in`} waiver={p.waiver ?? waiverOf(p)} onWaiver={(w) => setWaiver(p.id, w)} />
+            <PaperBar ops={barOps(p)} paper={p} stage="review" reviews={`${reviewedOf(p.desk ?? deskOf(p))} of ${(p.desk ?? deskOf(p)).reviewers.length} in`} waiver={p.waiver ?? waiverOf(p)} onWaiver={(w) => setWaiver(p.id, w)} />
             <PeerReview
+              ops={paperOps(p)}
               title={p.title}
               track={p.track}
               desk={p.desk ?? deskOf(p)}
@@ -196,7 +332,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
 
       {stage === "decide" && (
         <DataTable<Paper>
-          key="decide"
+          key={`decide-${decide.length > 0}`}
           label="Papers waiting for a decision"
           noun={["paper", "papers"]}
           rows={decide.map((p) => ({ ...p, desk: deskOf(p), waiver: waiverOf(p) }))}
@@ -216,17 +352,24 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
           ]}
           renderDetail={(p) => (
             <div className="flex min-w-0 flex-col gap-3">
-            <PaperBar paper={p} stage="decide" reviews={`${reviewedOf(p.desk ?? deskOf(p))} of ${(p.desk ?? deskOf(p)).reviewers.length} in`} waiver={p.waiver ?? waiverOf(p)} onWaiver={(w) => setWaiver(p.id, w)} />
+            <PaperBar ops={barOps(p)} paper={p} stage="decide" reviews={`${reviewedOf(p.desk ?? deskOf(p))} of ${(p.desk ?? deskOf(p)).reviewers.length} in`} waiver={p.waiver ?? waiverOf(p)} onWaiver={(w) => setWaiver(p.id, w)} />
             <Decision
+              live={real}
               desk={p.desk ?? deskOf(p)}
               flag={p.flag}
               onChange={(d) => setDesk(p.id, d)}
-              onSend={(v) => {
+              onSend={async (v, text) => {
+                if (real) {
+                  await patch(p, { action: "decision", decision: toDecision(v, p), comments: text });
+                  toast.success(v === "accepted" ? `${p.id} accepted` : v === "rejected" ? `${p.id} rejected` : `Revision asked on ${p.id}`, { description: v === "accepted" ? "The author gets the acceptance email with the letter attached." : `${p.author} is emailed now.` });
+                  changed();
+                  return;
+                }
                 if (v === "revision") {
                   setDecide((d) => d.filter((x) => x.id !== p.id));
                   setReview((r) => [{ ...p, done: 0, overdue: false, due: "in 3 weeks" }, ...r]);
                   toast.success(`Revision asked on ${p.id}`, { description: "It goes back to Peer review when the author sends a new file. Sample: nothing was sent." });
-                } else decideOn([p], v === "accepted" ? "accept" : "reject");
+                } else void decideOn([p], v === "accepted" ? "accept" : "reject");
               }}
             />
             </div>
@@ -236,7 +379,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
 
       {stage === "accepted" && (
         <DataTable<Paper>
-          key="accepted"
+          key={`accepted-${accepted.length > 0}`}
           label="Accepted papers"
           noun={["paper", "papers"]}
           rows={accepted.map((p) => ({ ...p, waiver: waiverOf(p) }))}
@@ -254,6 +397,13 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
               label: "Resend acceptance",
               progress: ["Resending", "Resent"],
               run: async (rows) => {
+                if (real) {
+                  const res = await Promise.allSettled(rows.map((p) => patch(p, { action: "resend_email" })));
+                  const bad = res.filter((x) => x.status === "rejected").length;
+                  toast.success(`Acceptance sent again to ${rows.length - bad}`, { description: bad ? `${bad} didn't go.` : "The same email, with the letter and the registration link." });
+                  changed();
+                  return;
+                }
                 await wait(800);
                 toast.success(`Acceptance ready to resend to ${rows.length}`, { description: "The same email, with the letter and the registration link. Sample: nothing was sent." });
               },
@@ -261,7 +411,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
           ]}
           renderDetail={(p) => (
             <div className="flex min-w-0 flex-col gap-3">
-              <PaperBar paper={p} stage="accepted" reviews={`${p.done} of ${p.of} in`} decided="accepted" downloaded={p.downloaded} waiver={p.waiver ?? waiverOf(p)} onWaiver={(w) => setWaiver(p.id, w)} />
+              <PaperBar ops={barOps(p)} paper={p} stage="accepted" reviews={`${p.done} of ${p.of} in`} decided="accepted" downloaded={p.downloaded} waiver={p.waiver ?? waiverOf(p)} onWaiver={(w) => setWaiver(p.id, w)} />
               {/* The letter and the acceptance email live in the bar's letter capsule; only registration is new here. */}
               <ul className="grid gap-2">
                 <Fact label="Registration" value={p.registered ? "Registered" : "Not registered yet"} tone={p.registered ? "ok" : "warn"} />
@@ -271,7 +421,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
         />
       )}
 
-      <p className="text-[11px] text-ink-3">Sample papers and people. Counts above come from the sample conference; the lists show a few of them.</p>
+      {!real && <p className="text-[11px] text-ink-3">Sample papers and people. Counts above come from the sample conference; the lists show a few of them.</p>}
 
     </div>
   );

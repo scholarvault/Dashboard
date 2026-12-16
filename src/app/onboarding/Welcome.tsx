@@ -10,6 +10,7 @@
  * Every step but the name can be left empty. Skip for now (or ×, or Esc) keeps whatever is
  * typed out of the profile and lets the nudge on Home ask again later.
  */
+import { usePhoto } from "@/app/clerk";
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { BadgeCheck } from "lucide-react";
@@ -20,16 +21,19 @@ import { toast } from "@/components/hairline/toast-stack";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { blobToDataUrl, isSampleProfile, orcidOk, saveProfile, setProfilePhoto, useProfile, useProfilePhoto } from "@/app/profile/profile";
+import { blobToDataUrl, isSampleProfile, orcidOk, saveProfile, useProfile } from "@/app/profile/profile";
 import { setOnboarding, startTour } from "./onboarding";
+import { useDemo } from "@/app/demo";
 
 const FIELD = "flex flex-col gap-1 text-[12.5px] font-medium text-ink-2";
 const INPUT = "pointer-coarse:text-base";
 
 export function Welcome({ open, onOpenChange, accountName }: { open: boolean; onOpenChange: (o: boolean) => void; accountName: string }) {
   const navigate = useNavigate();
+  const [demo] = useDemo();
   const saved = useProfile();
-  const photo = useProfilePhoto();
+  const accountPhoto = usePhoto();
+  const photo = accountPhoto.url;
   // A brand-new account has no profile yet; the sample's would put someone else's details in the fields.
   const start = isSampleProfile(saved) ? null : saved;
   const [d, setD] = useState({
@@ -74,13 +78,13 @@ export function Welcome({ open, onOpenChange, accountName }: { open: boolean; on
             outputSize={256}
             outputType="image/jpeg"
             title="Photo"
-            hint="Optional. Kept on this device for the sample."
+            hint={demo ? "Optional. Kept on this device for the sample." : "Optional. Shown on your profile and Showcase."}
             onSave={async (blob) => {
               const url = await blobToDataUrl(blob);
-              setProfilePhoto(url);
+              await accountPhoto.save(blob, url);
               return url;
             }}
-            onRemove={() => setProfilePhoto(null)}
+            onRemove={() => void accountPhoto.save(null, null)}
           />
         </div>
       ),

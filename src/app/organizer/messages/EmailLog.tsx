@@ -7,14 +7,15 @@
  *    attempts, last_error, sent_at).
  *  - `conference_email_provider_events`: Resend's webhook events for that
  *    message (delivered, opened, clicked, bounced, complained).
- * The rows below are samples shaped like those two tables. With real data the
- * Worker reads them for the open conference (or all of the organizer's).
+ * With Demo data on the rows are samples shaped like those two tables. Off, the
+ * Worker reads them for the chosen conference (or all of the organizer's):
+ * GET /api/real/platform/messages/outbox (worker/prod/real/platform.ts).
  *
  * A paper can open the log filtered to itself: /organize/messages?log=SV-ICDS-0361
  */
 import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, ArrowUpRight, Award, BadgeCheck, CircleDollarSign, FileCheck2, FileText, GraduationCap, Mail, MailCheck, MailOpen, MailX, RotateCw, Send, UserPlus } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Award, BadgeCheck, CircleDollarSign, ClipboardCheck, FileCheck2, FileText, GraduationCap, Mail, MailCheck, MailOpen, MailX, Megaphone, RotateCw, Send, UserPlus } from "lucide-react";
 import { ConfirmAction } from "@/components/hairline/confirm-action";
 import { CopyButton } from "@/components/hairline/copy-button";
 import { DataTable } from "@/components/hairline/data-table";
@@ -23,18 +24,22 @@ import { PillSelect } from "@/components/hairline/pill-select";
 import { toast } from "@/components/hairline/toast-stack";
 import { cn } from "@/lib/utils";
 import { useConferences, useCurrentConference } from "../conferences";
+import { useDemo } from "@/app/demo";
+import { useOutbox, usePlatformPost, type OutboxItem } from "@/app/real/platform";
 
 /* ── what production sends (template_key) ────────────────── */
 
-type Kind = "submission" | "decision" | "registration" | "payment" | "waiver" | "certificate" | "people";
+type Kind = "submission" | "decision" | "review" | "registration" | "payment" | "waiver" | "certificate" | "people" | "broadcast";
 const KIND: Record<Kind, { label: string; icon: typeof Mail }> = {
   submission: { label: "Submission", icon: FileText },
   decision: { label: "Decision", icon: FileCheck2 },
+  review: { label: "Review", icon: ClipboardCheck },
   registration: { label: "Registration", icon: BadgeCheck },
   payment: { label: "Payment", icon: CircleDollarSign },
   waiver: { label: "Fee waiver", icon: GraduationCap },
   certificate: { label: "Certificate", icon: Award },
   people: { label: "Roles and requests", icon: UserPlus },
+  broadcast: { label: "Broadcast", icon: Megaphone },
 };
 const TEMPLATE: Record<string, { kind: Kind; subject: string }> = {
   submission_received: { kind: "submission", subject: "Submission received" },
@@ -48,7 +53,44 @@ const TEMPLATE: Record<string, { kind: Kind; subject: string }> = {
   travel_grant_approved: { kind: "waiver", subject: "Your fee waiver is approved" },
   credential_issued: { kind: "certificate", subject: "Your certificate is ready" },
   role_application_received: { kind: "people", subject: "Application received" },
+  // The rest of what production's outbox holds, and the dashboard's own broadcasts.
+  guest_access_token: { kind: "submission", subject: "Your access link" },
+  submission_screening: { kind: "decision", subject: "Screening result" },
+  submission_rejected: { kind: "decision", subject: "Decision on your paper" },
+  reviewer_invitation: { kind: "review", subject: "Invitation to review" },
+  review_assigned: { kind: "review", subject: "A paper to review" },
+  review_submitted: { kind: "review", subject: "Review received" },
+  review_correction: { kind: "review", subject: "A note on your review" },
+  credential_reissued: { kind: "certificate", subject: "Your corrected certificate" },
+  credential_revoked: { kind: "certificate", subject: "Certificate withdrawn" },
+  recipient_claim_created: { kind: "certificate", subject: "Claim your certificate" },
+  credential_correction_received: { kind: "certificate", subject: "Correction request received" },
+  credential_correction_requested: { kind: "certificate", subject: "A correction was requested" },
+  role_application_approved: { kind: "people", subject: "Application approved" },
+  role_application_declined: { kind: "people", subject: "Application declined" },
+  inbound_lead_received: { kind: "people", subject: "Enquiry received" },
+  organizer_broadcast: { kind: "broadcast", subject: "Message from the organizers" },
 };
+
+/** A real outbox row in the log's own shape. */
+function fromOutbox(x: OutboxItem): Row {
+  const t = TEMPLATE[x.template] ?? { kind: "people" as Kind, subject: x.template.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) };
+  return {
+    id: x.id,
+    conf: x.conf,
+    template: x.template,
+    kind: t.kind,
+    subject: x.subject || t.subject,
+    to: x.to,
+    name: x.name,
+    paper: x.paper ?? undefined,
+    at: Date.parse(x.at),
+    status: x.status,
+    message: x.message,
+    events: x.events.map((e) => ({ what: e.what, at: Date.parse(e.at), tone: e.tone })),
+    error: x.error ?? undefined,
+  };
+}
 
 /* ── the log ─────────────────────────────────────────────── */
 
@@ -91,7 +133,7 @@ const SEED: [string, string, string, string, string | undefined, number, Status,
   ["ncra-2027", "guest_submission_confirmation", "H. Ali", "h.ali@sample.org", "SV-NCRA-0047", 30 * 60, "Bounced", "No such mailbox (550). Check the spelling of the address."],
 ];
 
-const ROWS: Row[] = SEED.map(([conf, template, name, to, paper, ago, status, error], i) => {
+const SAMPLE_ROWS: Row[] = SEED.map(([conf, template, name, to, paper, ago, status, error], i) => {
   const t = TEMPLATE[template];
   const at = NOW - ago * MIN;
   const events: Event[] = [{ what: "Queued in the outbox", at }];
@@ -106,7 +148,7 @@ const ROWS: Row[] = SEED.map(([conf, template, name, to, paper, ago, status, err
 /* ── helpers ─────────────────────────────────────────────── */
 
 const fmt = (t: number) => {
-  const mins = Math.round((NOW - t) / MIN);
+  const mins = Math.round((Date.now() - t) / MIN);
   if (mins < 1) return "Just now";
   if (mins < 60) return `${mins} min ago`;
   if (mins < 24 * 60) return `${Math.round(mins / 60)} h ago`;
@@ -149,17 +191,22 @@ export function EmailLog() {
   const fromPaper = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("log");
   const [conf, setConf] = useState<string>(fromPaper ? current?.id ?? "all" : "all");
   const [filters, setFilters] = useState<Filter[]>(() => (fromPaper ? [{ id: "f-paper", field: "paper", op: "contains", text: fromPaper }] : []));
+  const [demo] = useDemo();
+  const outbox = useOutbox(conf);
+  const post = usePlatformPost();
+  const ROWS = useMemo(() => (demo ? SAMPLE_ROWS : (outbox.data?.items ?? []).map(fromOutbox)), [demo, outbox.data]);
 
-  const scoped = useMemo(() => ROWS.filter((r) => conf === "all" || r.conf === conf), [conf]);
+  const scoped = useMemo(() => ROWS.filter((r) => conf === "all" || r.conf === conf), [ROWS, conf]);
   const rows = useMemo(() => matchFilters(scoped, filters, FIELDS).sort((a, b) => b.at - a.at), [scoped, filters]);
-  const shortOf = (id: string) => all.find((c) => c.id === id)?.short ?? id;
+  const shortOf = (id: string) => (id === "all" ? "All app users" : all.find((c) => c.id === id)?.short ?? id);
 
   const sent = scoped.filter((r) => r.status !== "Queued" && r.status !== "Failed");
   const reached = scoped.filter((r) => r.status === "Delivered" || r.status === "Opened");
   const opened = scoped.filter((r) => r.status === "Opened");
   const trouble = scoped.filter((r) => r.status === "Bounced" || r.status === "Failed");
 
-  const conferences = [{ value: "all", label: "All conferences" }, ...all.filter((c) => ROWS.some((r) => r.conf === c.id)).map((c) => ({ value: c.id, label: c.short, description: c.name }))];
+  // Demo: the conferences that have sample rows. Real: every conference you run, so an empty one can be chosen too.
+  const conferences = [{ value: "all", label: "All conferences" }, ...all.filter((c) => (demo ? ROWS.some((r) => r.conf === c.id) : c.live)).map((c) => ({ value: c.id, label: c.short, description: c.name }))];
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -172,7 +219,12 @@ export function EmailLog() {
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <Stat icon={Send} label="Sent" value={String(sent.length)} sub={`${scoped.length - sent.length} queued or failed`} />
         <Stat icon={MailCheck} label="Delivered" value={`${pct(reached.length, sent.length)}%`} sub={`${reached.length} of ${sent.length}`} />
-        <Stat icon={MailOpen} label="Opened" value={`${pct(opened.length, reached.length)}%`} sub={`${opened.length} of ${reached.length} delivered`} />
+        {/* Real mail with no open ever recorded: Resend's open tracking is off, so 0% would be a false number. */}
+        {!demo && reached.length > 0 && opened.length === 0 ? (
+          <Stat icon={MailOpen} label="Opened" value="Not tracked" sub="Open tracking is off in Resend" />
+        ) : (
+          <Stat icon={MailOpen} label="Opened" value={`${pct(opened.length, reached.length)}%`} sub={`${opened.length} of ${reached.length} delivered`} />
+        )}
         <button
           type="button"
           onClick={() => setFilters([{ id: "f-trouble", field: "status", op: "is", values: ["Bounced", "Failed"] }])}
@@ -263,15 +315,27 @@ export function EmailLog() {
                 <CopyButton text={r.message} size="sm" label="Copy Resend ID" />
               </span>
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
-                <ConfirmAction
-                  icon={<RotateCw className="size-4" />}
-                  label={r.status === "Bounced" ? "Resend to a new address" : "Resend"}
-                  labels={{ pending: "Queuing", success: "Queued" }}
-                  onConfirm={async () => {
-                    await new Promise((res) => setTimeout(res, 600));
-                    toast.success("Ready to resend", { description: "Sample: nothing was sent." });
-                  }}
-                />
+                {(demo || r.status !== "Bounced") && (
+                  <ConfirmAction
+                    icon={<RotateCw className="size-4" />}
+                    label={r.status === "Bounced" ? "Resend to a new address" : "Resend"}
+                    labels={{ pending: demo ? "Queuing" : "Sending", success: demo ? "Queued" : "Sent" }}
+                    onConfirm={async () => {
+                      if (demo) {
+                        await new Promise((res) => setTimeout(res, 600));
+                        toast.success("Ready to resend", { description: "Sample: nothing was sent." });
+                        return;
+                      }
+                      try {
+                        await post(`/messages/outbox/${r.id}/resend`, {});
+                        toast.success("Sent again", { description: r.to });
+                      } catch (e) {
+                        toast.error("Not sent", { description: e instanceof Error ? e.message : String(e) });
+                        throw e;
+                      }
+                    }}
+                  />
+                )}
                 {r.paper && (
                   <button
                     type="button"
@@ -288,7 +352,13 @@ export function EmailLog() {
       />
 
       <p className="text-[11px] text-ink-3">
-        Sample emails and addresses. With real data this reads production's email outbox and Resend's delivery events for the chosen conference; letter downloads and bounces also reach the Inbox.
+        {demo
+          ? "Sample emails and addresses. With real data this reads production's email outbox and Resend's delivery events for the chosen conference; letter downloads and bounces also reach the Inbox."
+          : outbox.isLoading
+            ? "Reading the email outbox…"
+            : outbox.error
+              ? `The email outbox couldn't be read: ${outbox.error.message}`
+              : "From the email outbox and Resend's delivery events (conference_email_outbox, conference_email_provider_events)."}
       </p>
     </div>
   );

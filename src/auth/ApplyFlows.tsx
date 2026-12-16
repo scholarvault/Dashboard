@@ -14,6 +14,8 @@
  * Preview only: nothing is read from ORCID and nothing is sent.
  */
 import { useEffect, useMemo, useState } from "react";
+import { useDemo } from "@/app/demo";
+import { keepApplication } from "./apply-store";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, ArrowRight, Check, CornerDownLeft, FileText, Globe, Loader2, Plus, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -35,18 +37,31 @@ function Back({ onClick, label = "Back", dark }: { onClick: () => void; label?: 
 /* Reviewer                                                            */
 /* ------------------------------------------------------------------ */
 
-const TOPICS = [
-  { name: "Edge caching", works: 9 },
-  { name: "Distributed systems", works: 6 },
-  { name: "IoT security", works: 4 },
-  { name: "Federated learning", works: 3 },
-  { name: "Network simulation", works: 2 },
-];
-const FETCH = ["Found your ORCID record", "Reading 24 public works", "Grouping them into topics", "Matching your affiliation on ROR"];
+/** What OpenAlex knows about a public ORCID record: read live, nothing invented. */
+type OrcidProfile = { name: string; institution: string | null; works: number; topics: { name: string; works: number }[] };
+
+const FETCH = ["Looking up your ORCID iD", "Reading your public works", "Grouping them into topics", "Reading your affiliation"];
+
+async function readOrcid(orcid: string): Promise<OrcidProfile | null> {
+  const id = orcid.trim().replace(/^https?:\/\/orcid\.org\//, "").toUpperCase();
+  const url = `https://api.openalex.org/authors/orcid:${encodeURIComponent(id)}?select=display_name,works_count,last_known_institutions,topics&mailto=support@scholarvault.org`;
+  const res = await fetch(url).catch(() => null);
+  if (!res || !res.ok) return null;
+  const j = (await res.json().catch(() => null)) as { display_name?: string; works_count?: number; last_known_institutions?: { display_name?: string }[]; topics?: { display_name?: string; count?: number }[] } | null;
+  if (!j?.display_name) return null;
+  return {
+    name: j.display_name,
+    institution: j.last_known_institutions?.[0]?.display_name ?? null,
+    works: j.works_count ?? 0,
+    topics: (j.topics ?? []).slice(0, 6).map((t) => ({ name: String(t.display_name ?? ""), works: t.count ?? 0 })).filter((t) => t.name),
+  };
+}
 
 export function ReviewerApply({ onBack }: { onBack: () => void }) {
   const [stage, setStage] = useState<"start" | "fetch" | "found" | "sent">("start");
   const [orcid, setOrcid] = useState("");
+  const [profile, setProfile] = useState<OrcidProfile | null>(null);
+  const [demo] = useDemo();
   const ok = /^\d{4}-?\d{4}-?\d{4}-?\d{3}[\dX]$/i.test(orcid.trim());
   return (
     <AnimatePresence mode="wait" initial={false}>
@@ -55,24 +70,27 @@ export function ReviewerApply({ onBack }: { onBack: () => void }) {
           <Back onClick={onBack} label="Sign in instead" />
           <h2 className="text-[19px] font-semibold leading-snug tracking-tight">Let your record apply for you</h2>
           <p className="mt-1 text-[13px] text-ink-2">We read your public ORCID works and suggest what you could review. You only confirm.</p>
-          <button type="button" onClick={() => setStage("fetch")} className="mt-5 flex h-12 w-full items-center gap-3 rounded-2xl bg-[#a6ce39]/15 px-3 text-left text-sm font-semibold text-ink ring-1 ring-[#a6ce39]/50 transition hover:bg-[#a6ce39]/25">
-            <SourceTile id="orcid" size="md" className="border-0 bg-transparent" />
-            <span className="flex-1">Use my ORCID sign-in</span>
-            <ArrowRight className="size-4" />
-          </button>
+          {/* Reading the ORCID of whoever signs in needs ORCID sign-in wired to this step; until then, the iD itself. */}
+          {demo && (
+            <button type="button" onClick={() => setStage("fetch")} className="mt-5 flex h-12 w-full items-center gap-3 rounded-2xl bg-[#a6ce39]/15 px-3 text-left text-sm font-semibold text-ink ring-1 ring-[#a6ce39]/50 transition hover:bg-[#a6ce39]/25">
+              <SourceTile id="orcid" size="md" className="border-0 bg-transparent" />
+              <span className="flex-1">Use my ORCID sign-in</span>
+              <ArrowRight className="size-4" />
+            </button>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               if (ok) setStage("fetch");
             }}
-            className="mt-2 flex h-11 items-center gap-2 rounded-2xl border border-line-strong px-3 focus-within:ring-2 focus-within:ring-brand/20"
+            className={cn("flex h-11 items-center gap-2 rounded-2xl border border-line-strong px-3 focus-within:ring-2 focus-within:ring-brand/20", demo ? "mt-2" : "mt-5")}
           >
-            <input value={orcid} onChange={(e) => setOrcid(e.target.value)} placeholder="Or paste an ORCID iD" className="num h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-3" />
+            <input value={orcid} onChange={(e) => setOrcid(e.target.value)} placeholder={demo ? "Or paste an ORCID iD" : "Your ORCID iD, e.g. 0000-0002-1825-0097"} className="num h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-3" />
             <button type="submit" disabled={!ok} className="grid size-7 place-items-center rounded-full bg-ink text-primary-foreground transition disabled:opacity-25">
               <CornerDownLeft className="size-3.5" />
             </button>
           </form>
-          <button type="button" onClick={() => setStage("found")} className="mt-4 inline-flex items-center gap-1.5 text-[11px] text-ink-3 hover:text-ink">
+          <button type="button" onClick={() => (setProfile(null), setStage("found"))} className="mt-4 inline-flex items-center gap-1.5 text-[11px] text-ink-3 hover:text-ink">
             <FileText className="size-3.5" /> No ORCID? Start from a CV instead
           </button>
         </motion.div>
@@ -80,23 +98,31 @@ export function ReviewerApply({ onBack }: { onBack: () => void }) {
 
       {stage === "fetch" && (
         <motion.div key="fetch" {...slide}>
-          <Fetching onDone={() => setStage("found")} />
+          <Fetching orcid={orcid} onDone={(p) => (setProfile(p), setStage("found"))} />
         </motion.div>
       )}
 
       {stage === "found" && (
         <motion.div key="found" {...slide}>
-          <Found onBack={() => setStage("start")} onSend={() => setStage("sent")} />
+          <Found
+            profile={profile}
+            onBack={() => setStage("start")}
+            onSend={(details) => {
+              keepApplication({ role: "reviewer", fullName: profile?.name, affiliation: profile?.institution ?? undefined, details: { orcid: orcid.trim() || null, ...details } });
+              setStage("sent");
+            }}
+          />
         </motion.div>
       )}
 
       {stage === "sent" && (
         <motion.div key="sent" {...slide}>
           <Sent
-            title="Application with the editors"
-            steps={["Received, with your ORCID topics", "An editor reads your record", "You get an email either way"]}
-            note="You can sign in meanwhile. Your researcher workspace works as usual."
+            title="Sign in to send it"
+            steps={["Your answers are kept on this device", "Sign in, or create your account", "We file it with the editors, and email you either way"]}
+            note="Same sign-in as your researcher account. Your researcher workspace works as usual meanwhile."
             onBack={onBack}
+            backLabel="Sign in to send"
           />
         </motion.div>
       )}
@@ -104,16 +130,26 @@ export function ReviewerApply({ onBack }: { onBack: () => void }) {
   );
 }
 
-function Fetching({ onDone }: { onDone: () => void }) {
+function Fetching({ orcid, onDone }: { orcid: string; onDone: (p: OrcidProfile | null) => void }) {
   const [at, setAt] = useState(0);
+  const [result, setResult] = useState<OrcidProfile | null | undefined>(undefined);
   useEffect(() => {
+    let live = true;
+    void readOrcid(orcid).then((p) => live && setResult(p));
+    return () => {
+      live = false;
+    };
+  }, [orcid]);
+  useEffect(() => {
+    // The steps move with the real lookup: the last one waits for OpenAlex's answer.
+    if (at >= FETCH.length - 1 && result === undefined) return;
     if (at >= FETCH.length) {
-      const id = setTimeout(onDone, 450);
+      const id = setTimeout(() => onDone(result ?? null), 350);
       return () => clearTimeout(id);
     }
-    const id = setTimeout(() => setAt(at + 1), 520);
+    const id = setTimeout(() => setAt(at + 1), 380);
     return () => clearTimeout(id);
-  }, [at, onDone]);
+  }, [at, onDone, result]);
   return (
     <div className="py-2">
       <div className="flex items-center gap-3">
@@ -123,7 +159,7 @@ function Fetching({ onDone }: { onDone: () => void }) {
         </span>
         <div>
           <p className="text-[15px] font-semibold">Reading your record</p>
-          <p className="text-[11px] text-ink-3">Public data only · Sample</p>
+          <p className="text-[11px] text-ink-3">Public data only, from OpenAlex</p>
         </div>
       </div>
       <ol className="mt-5 flex flex-col gap-2.5">
@@ -138,7 +174,8 @@ function Fetching({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Found({ onBack, onSend }: { onBack: () => void; onSend: () => void }) {
+function Found({ profile, onBack, onSend }: { profile: OrcidProfile | null; onBack: () => void; onSend: (details: { topics: string[]; monthlyCap: number }) => void }) {
+  const TOPICS = profile?.topics ?? [];
   const [on, setOn] = useState<string[]>(TOPICS.slice(0, 4).map((t) => t.name));
   const [extra, setExtra] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
@@ -147,16 +184,24 @@ function Found({ onBack, onSend }: { onBack: () => void; onSend: () => void }) {
   return (
     <div>
       <Back onClick={onBack} />
-      <div className="flex items-start gap-3 rounded-2xl border border-line bg-paper p-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-wash text-sm font-semibold text-brand-ink">AR</span>
-        <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-[13px] font-semibold">
-            A. Raman <span className="rounded-full bg-sunken px-1.5 py-px text-[9px] font-semibold uppercase tracking-wider text-ink-3">Sample</span>
-          </p>
-          <p className="truncate text-[11px] text-ink-3">Assistant Professor · a university matched on ROR</p>
-          <p className="num mt-0.5 text-[11px] text-ink-3">24 works · first in 2016</p>
+      {profile ? (
+        <div className="flex items-start gap-3 rounded-2xl border border-line bg-paper p-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-wash text-sm font-semibold text-brand-ink">
+            {profile.name
+              .split(" ")
+              .map((p) => p[0])
+              .slice(0, 2)
+              .join("")}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[13px] font-semibold">{profile.name}</p>
+            {profile.institution && <p className="truncate text-[11px] text-ink-3">{profile.institution}</p>}
+            <p className="num mt-0.5 text-[11px] text-ink-3">{profile.works.toLocaleString("en-IN")} works on OpenAlex</p>
+          </div>
         </div>
-      </div>
+      ) : (
+        <p className="rounded-2xl border border-dashed border-line-strong p-3 text-[12px] leading-relaxed text-ink-2">We couldn't read a public record for that, so add the topics you can review below. Editors check your record either way.</p>
+      )}
 
       <p className="mt-4 text-[13px] font-semibold">What you could review</p>
       <p className="text-[11px] text-ink-3">From your works. Untick anything you've moved on from.</p>
@@ -203,7 +248,7 @@ function Found({ onBack, onSend }: { onBack: () => void; onSend: () => void }) {
       <p className="mt-4 flex items-start gap-2 rounded-xl bg-ok-wash/60 px-3 py-2 text-[11px] text-ink-2">
         <ShieldCheck className="mt-px size-3.5 shrink-0 text-ok" /> Papers by your co-authors from the last three years are kept away from you automatically.
       </p>
-      <Button onClick={onSend} disabled={on.length + extra.length === 0} className="mt-4 h-11 w-full rounded-2xl">
+      <Button onClick={() => onSend({ topics: [...on, ...extra], monthlyCap: cap })} disabled={on.length + extra.length === 0} className="mt-4 h-11 w-full rounded-2xl">
         Send to the editors <ArrowRight />
       </Button>
     </div>
@@ -360,7 +405,13 @@ export function OrganizerApply({ onBack, dark }: { onBack: () => void; dark?: bo
             <Globe className="size-4 opacity-50" />
             <input value={site} onChange={(e) => setSite(e.target.value)} placeholder="https://" className={cn("h-full min-w-0 flex-1 bg-transparent text-sm outline-none", dark ? "placeholder:text-white/35" : "placeholder:text-ink-3")} />
           </label>
-          <Button className={cn(primary, "mt-3")} onClick={() => setQ(3)}>
+          <Button
+            className={cn(primary, "mt-3")}
+            onClick={() => {
+              keepApplication({ role: "organizer", details: { sentence: text.trim(), plan, site: site.trim() || null } });
+              setQ(3);
+            }}
+          >
             {site.trim() ? "Send to the editors" : "Send without a link"} <ArrowRight />
           </Button>
         </motion.div>
@@ -370,11 +421,12 @@ export function OrganizerApply({ onBack, dark }: { onBack: () => void; dark?: bo
         <motion.div key="q3" {...slide}>
           <Sent
             dark={dark}
-            title={`${plan.kind ?? "Event"} request sent`}
+            title="Sign in to send it"
             summary={[plan.kind, plan.format, plan.size, plan.when].filter(Boolean).join(" · ")}
-            steps={["Received with your sentence and link", "An editor checks the event and you", "Organizer access appears in your sign-in"]}
+            steps={["Your answers are kept on this device", "Sign in, or create your account", "We file it, an editor checks the event and you, and organizer access appears in your sign-in"]}
             note="Same sign-in as your researcher account. Nothing new to remember."
             onBack={onBack}
+            backLabel="Sign in to send"
           />
         </motion.div>
       )}
@@ -412,7 +464,7 @@ function Static({ label, value, dark }: { label: string; value: string; dark?: b
   );
 }
 
-function Sent({ title, summary, steps, note, onBack, dark }: { title: string; summary?: string; steps: string[]; note: string; onBack: () => void; dark?: boolean }) {
+function Sent({ title, summary, steps, note, onBack, dark, backLabel = "Back to sign in" }: { title: string; summary?: string; steps: string[]; note: string; onBack: () => void; dark?: boolean; backLabel?: string }) {
   return (
     <div className="py-1">
       <motion.span initial={{ scale: 0.5, rotate: -20 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 320, damping: 16 }} className={cn("grid size-12 place-items-center rounded-2xl", dark ? "bg-[#7bd88f]/15 text-[#7bd88f]" : "bg-ok-wash text-ok")}>
@@ -432,9 +484,9 @@ function Sent({ title, summary, steps, note, onBack, dark }: { title: string; su
         ))}
       </ol>
       <p className={cn("mt-5 text-[11px]", dark ? "text-white/45" : "text-ink-3")}>{note}</p>
-      <button type="button" onClick={onBack} className={cn("mt-3 text-[11px] underline", dark ? "text-white/45" : "text-ink-3")}>
-        Back to sign in
-      </button>
+      <Button onClick={onBack} className="mt-4 h-11 w-full rounded-2xl">
+        {backLabel} <ArrowRight />
+      </Button>
     </div>
   );
 }

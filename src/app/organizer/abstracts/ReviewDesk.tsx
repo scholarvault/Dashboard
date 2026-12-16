@@ -18,7 +18,10 @@
  * the verdict and the note to the author. Add any source to the note (the
  * note says where it came from), edit it, then confirm and send.
  *
- * Sample reviewers, scores and text; no model is called and nothing is sent.
+ * Sample reviewers, scores and text with Demo data on. With it off the board
+ * passes `ops` (real records): the committee's reviewers, Assign and Invite
+ * through production's routes, the AI committee review from Sarvam (the
+ * ai-review route), and Confirm and send posts the decision.
  */
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
@@ -32,9 +35,16 @@ import { toast } from "@/components/hairline/toast-stack";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AsyncButton, wait } from "../kit";
+import { unavailable, type Availability } from "@/app/real/abstracts";
 
 export type Rec = "accept" | "minor" | "major" | "reject";
-export type Assignment = { id: string; name: string; email: string; due: string; state: "invited" | "reviewing" | "reviewed"; rec?: Rec; score?: number; comments?: string };
+export type Assignment = { id: string; name: string; email: string; due: string; state: "invited" | "reviewing" | "reviewed"; rec?: Rec; score?: number; comments?: string; note?: string; opened?: string | null; submittedAt?: string | null };
+/** A paper's desk on real records: who can review, and production's actions. */
+export type PaperOps = {
+  pool: (ComboboxOption & { load: number; tracks: string[]; conflict?: string; availability?: Availability })[];
+  assign: (pick: ComboboxOption, isNew: boolean, due: string) => Promise<void>;
+  runAi: () => Promise<AiReport>;
+};
 export type AiAgent = { name: string; score: number; feedback: string };
 export type AiReport = { agents: AiAgent[]; score: number; verdict: string; comment: string };
 export type Verdict = "accepted" | "revision" | "rejected";
@@ -49,7 +59,7 @@ export const REC: Record<Rec, { label: string; tone: string }> = {
 };
 
 /** The committee's reviewers, with how many papers each has open. */
-const POOL: (ComboboxOption & { load: number; tracks: string[]; conflict?: string })[] = [
+const SAMPLE_POOL: (ComboboxOption & { load: number; tracks: string[]; conflict?: string })[] = [
   { value: "rv1", label: "Dr. S. Pillai", description: "Machine learning · 3 open", initials: "SP", load: 3, tracks: ["Applied ML", "Health informatics"] },
   { value: "rv2", label: "Dr. N. Shah", description: "Applied statistics · 1 open", initials: "NS", load: 1, tracks: ["Applied ML", "Data engineering"] },
   { value: "rv3", label: "Dr. P. George", description: "Network security · 4 open", initials: "PG", load: 4, tracks: ["Security and trustworthy AI", "Networks"] },
@@ -92,7 +102,7 @@ const nice = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en
 
 /* ── step 2: peer review ─────────────────────────────────── */
 
-export function PeerReview({ title, track, desk, onChange, onToDecision }: { title: string; track: string; desk: Desk; onChange: (d: Desk) => void; onToDecision: () => void }) {
+export function PeerReview({ title, track, desk, onChange, onToDecision, ops }: { title: string; track: string; desk: Desk; onChange: (d: Desk) => void; onToDecision: () => void; ops?: PaperOps }) {
   const reviewed = desk.reviewers.filter((r) => r.state === "reviewed").length;
   // Production lets the chair decide on any evidence; we say plainly when it is thin.
   const strong = reviewed >= 2 || (reviewed >= 1 && !!desk.ai);
@@ -105,8 +115,8 @@ export function PeerReview({ title, track, desk, onChange, onToDecision }: { tit
   return (
     <div className="flex min-w-0 flex-col gap-3 py-1">
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <Reviewers track={track} list={desk.reviewers} onChange={(reviewers) => onChange({ ...desk, reviewers })} />
-        <AiLane title={title} report={desk.ai} onReport={(ai) => onChange({ ...desk, ai })} onUse={() => (onChange({ ...desk, draft: { verdict: verdictFrom(desk.ai!.verdict), text: desk.ai!.comment, source: "ai" } }), toast.success("AI feedback copied to the decision", { description: "Edit it there before it goes to the author." }))} />
+        <Reviewers track={track} list={desk.reviewers} onChange={(reviewers) => onChange({ ...desk, reviewers })} ops={ops} />
+        <AiLane ops={ops} title={title} report={desk.ai} onReport={(ai) => onChange({ ...desk, ai })} onUse={() => (onChange({ ...desk, draft: { verdict: verdictFrom(desk.ai!.verdict), text: desk.ai!.comment, source: "ai" } }), toast.success("AI feedback copied to the decision", { description: "Edit it there before it goes to the author." }))} />
       </div>
       <div className="flex flex-wrap items-center gap-2 rounded-xl bg-paper px-3 py-2">
         <p className="mr-auto text-xs text-ink-2">
@@ -120,10 +130,17 @@ export function PeerReview({ title, track, desk, onChange, onToDecision }: { tit
   );
 }
 
-function Reviewers({ track, list, onChange }: { track: string; list: Assignment[]; onChange: (l: Assignment[]) => void }) {
+function Reviewers({ track, list, onChange, ops }: { track: string; list: Assignment[]; onChange: (l: Assignment[]) => void; ops?: PaperOps }) {
   const [pick, setPick] = useState<ComboboxOption | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [due, setDue] = useState<string | null>(plusDays(14));
-  const options = POOL.filter((r) => !list.some((a) => a.id === r.value)).map((r) => ({ ...r, group: r.tracks.includes(track) ? `Reviews ${track}` : "Other reviewers" }));
+  const POOL = ops ? ops.pool : SAMPLE_POOL;
+  // Their own availability (Reviewer → Availability): someone paused, away on the due date or at their monthly
+  // cap goes to the bottom with the reason, and picking them anyway shows a warning.
+  const options = POOL.filter((r) => !list.some((a) => a.id === r.value)).map((r) => {
+    const off = unavailable((r as { availability?: Availability }).availability, due);
+    return { ...r, description: off ? `${off} · ${r.description ?? ""}` : r.description, group: off ? "Not available" : r.tracks.includes(track) ? `Reviews ${track}` : "Other reviewers" };
+  }).sort((a, b) => Number(a.group === "Not available") - Number(b.group === "Not available"));
   const chosen = POOL.find((r) => r.value === pick?.value);
   const isNew = !!pick && !chosen;
 
@@ -157,16 +174,20 @@ function Reviewers({ track, list, onChange }: { track: string; list: Assignment[
                 ) : (
                   <span className={cn("rounded px-1.5 py-px text-[10px] font-medium", a.state === "invited" ? "bg-sunken text-ink-3" : "bg-info-wash text-info")}>{a.state === "invited" ? "Invited" : "Reviewing"}</span>
                 )}
-                {a.state !== "reviewed" && (
+                {!ops && a.state !== "reviewed" && (
                   <Button size="icon-xs" variant="ghost" aria-label={`Remind ${a.name}`} onClick={() => toast.success(`Reminder for ${a.name} ready`, { description: "Sample: nothing was sent." })}>
                     <BellRing />
                   </Button>
                 )}
-                <Button size="icon-xs" variant="ghost" aria-label={`Remove ${a.name}`} onClick={() => onChange(list.filter((x) => x.id !== a.id))}>
-                  <Trash2 />
-                </Button>
+                {!ops && (
+                  <Button size="icon-xs" variant="ghost" aria-label={`Remove ${a.name}`} onClick={() => onChange(list.filter((x) => x.id !== a.id))}>
+                    <Trash2 />
+                  </Button>
+                )}
               </div>
+              {ops && !a.id.startsWith("inv:") && <ReadingCheck opened={a.opened ?? null} submitted={a.submittedAt ?? null} />}
               {a.comments && <p className="mt-1.5 line-clamp-2 border-l-2 border-line-strong pl-2 text-[11px] text-ink-2">{a.comments}</p>}
+              {a.note && <p className="mt-1 line-clamp-2 border-l-2 border-brand/40 pl-2 text-[11px] text-ink-3"><span className="font-medium text-ink-2">For the chair only:</span> {a.note}</p>}
             </motion.li>
           ))}
         </AnimatePresence>
@@ -180,20 +201,44 @@ function Reviewers({ track, list, onChange }: { track: string; list: Assignment[
           searchPlaceholder="Name, topic or email"
           options={options}
           value={pick}
-          onValueChange={setPick}
+          onValueChange={(v) => (setPick(v), setRefusal(null))}
           onCreate={(q) => (/.+@.+\..+/.test(q) ? { value: q, label: q, description: "New: gets an invitation" } : undefined)}
           createLabel={(q) => `Invite ${q}`}
           clearable
         />
         <DatePicker label="Review due" value={due} min={plusDays(1)} onValueChange={setDue} />
       </div>
+      {chosen && unavailable((chosen as { availability?: Availability }).availability, due) && (
+        <p className="-mt-1 text-[11px] text-warn">{unavailable((chosen as { availability?: Availability }).availability, due)}. They can still be asked; they may say no.</p>
+      )}
       {chosen?.conflict && <p className="-mt-1 text-[11px] text-warn">{chosen.conflict}. Pick someone else unless the chair allows it.</p>}
+      {refusal && (
+        <p role="alert" className="-mt-1 text-[11px] text-bad">
+          {refusal}
+        </p>
+      )}
       <AsyncButton
         className="self-end"
         disabled={!pick || !due}
         icon={isNew ? <Send /> : <UserPlus />}
         labels={{ idle: isNew ? "Send invitation" : "Assign reviewer", pending: isNew ? "Inviting" : "Assigning", success: "Done" }}
         run={async () => {
+          if (ops) {
+            try {
+              await ops.assign(pick!, isNew, due!);
+            } catch (e) {
+              // The server's reason (e.g. "An author or co-author cannot review this submission") stays under the
+              // button after the toast fades, until the pick changes.
+              const why = e instanceof Error ? e.message : undefined;
+              setRefusal(`${isNew ? "The invitation wasn't sent" : "Not assigned"}${why ? `: ${why}` : "."}`);
+              toast.error(isNew ? "The invitation wasn't sent" : "Not assigned", { description: why });
+              throw e;
+            }
+            setRefusal(null);
+            toast.success(isNew ? `Invitation sent to ${pick!.label}` : `${pick!.label} assigned`, { description: `Due ${nice(due!)}. They're emailed now.` });
+            setPick(null);
+            return;
+          }
           await wait(700);
           onChange([...list, { id: pick!.value, name: pick!.label, email: isNew ? pick!.value : `${pick!.value}@example.edu`, due: due!, state: isNew ? "invited" : "reviewing" }]);
           toast.success(isNew ? `Invitation for ${pick!.label} ready` : `${pick!.label} assigned`, { description: `Due ${nice(due!)}. Sample: nothing was sent.` });
@@ -204,11 +249,26 @@ function Reviewers({ track, list, onChange }: { track: string; list: Assignment[
   );
 }
 
-function AiLane({ title, report, onReport, onUse }: { title: string; report?: AiReport; onReport: (r: AiReport) => void; onUse: () => void }) {
+function AiLane({ title, report, onReport, onUse, ops }: { title: string; report?: AiReport; onReport: (r: AiReport) => void; onUse: () => void; ops?: PaperOps }) {
   const [phase, setPhase] = useState<number | null>(null);
   const [startedAt, setStartedAt] = useState(0);
   const run = async () => {
     setStartedAt(Date.now());
+    if (ops) {
+      // The phases move while Sarvam reads; the report lands when the route answers.
+      setPhase(0);
+      let i = 0;
+      const tick = setInterval(() => setPhase(Math.min(AGENTS.length, ++i)), 2500);
+      try {
+        onReport(await ops.runAi());
+      } catch (e) {
+        toast.error("The AI review didn't come back", { description: e instanceof Error ? e.message : "Try again in a moment." });
+      } finally {
+        clearInterval(tick);
+        setPhase(null);
+      }
+      return;
+    }
     for (let i = 0; i < AGENTS.length + 1; i++) {
       setPhase(i);
       await wait(900);
@@ -224,7 +284,7 @@ function AiLane({ title, report, onReport, onUse }: { title: string; report?: Ai
           <Sparkles />
         </span>
         <p className="text-[13px] font-semibold text-ink">AI committee review</p>
-        <span className="ml-auto rounded-full border border-dashed border-line-strong px-1.5 text-[10px] text-ink-3">Sample</span>
+        {!ops && <span className="ml-auto rounded-full border border-dashed border-line-strong px-1.5 text-[10px] text-ink-3">Sample</span>}
       </header>
 
       {phase !== null ? (
@@ -293,7 +353,7 @@ type Source = { id: string; kind: "peer" | "ai"; who: string; label: string; ton
  * first). The suggestion names where it comes from, and adding feedback
  * never changes the verdict behind the chair's back.
  */
-export function Decision({ desk, onChange, onSend, flag }: { desk: Desk; onChange: (d: Desk) => void; onSend: (v: Verdict) => void; flag?: string }) {
+export function Decision({ desk, onChange, onSend, flag, live }: { desk: Desk; onChange: (d: Desk) => void; onSend: (v: Verdict, text: string) => void | Promise<void>; flag?: string; live?: boolean }) {
   const sources: Source[] = [
     ...desk.reviewers
       .filter((r) => r.state === "reviewed" && r.rec)
@@ -442,8 +502,13 @@ export function Decision({ desk, onChange, onSend, flag }: { desk: Desk; onChang
               disabled={!draft.text.trim()}
               labels={{ idle: VERDICTS[draft.verdict].send, pending: "Sending", success: "Sent" }}
               run={async () => {
-                await wait(800);
-                onSend(draft.verdict);
+                if (!live) await wait(800);
+                try {
+                  await onSend(draft.verdict, draft.text.trim());
+                } catch (e) {
+                  toast.error("The decision wasn't sent", { description: e instanceof Error ? e.message : undefined });
+                  throw e;
+                }
               }}
             />
           </div>
@@ -490,6 +555,22 @@ function ScoreLine({ sources }: { sources: Source[] }) {
   );
 }
 
+/**
+ * Did the reviewer read the paper? When they opened it, and how long before they submitted: a review sent without
+ * opening the paper, or minutes after, is flagged for the chairs (assignment manuscript_downloaded_at).
+ */
+function ReadingCheck({ opened, submitted }: { opened: string | null; submitted: string | null }) {
+  const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  if (!opened) return <p className={cn("mt-1 text-[11px]", submitted ? "font-medium text-bad" : "text-ink-3")}>{submitted ? "Scored without opening the paper" : "Hasn't opened the paper yet"}</p>;
+  const mins = submitted ? Math.round((Date.parse(submitted) - Date.parse(opened)) / 60_000) : null;
+  return (
+    <p className={cn("mt-1 text-[11px]", mins !== null && mins < 10 ? "font-medium text-warn" : "text-ink-3")}>
+      Opened the paper {when(opened)}
+      {mins !== null && ` · review sent ${mins < 1 ? "less than a minute" : `${mins} min`} after${mins < 10 ? ". Quick for a full read." : ""}`}
+    </p>
+  );
+}
+
 /** Three lines of a comment, with the rest a tap away. */
 function Clamp({ text }: { text: string }) {
   const [all, setAll] = useState(false);
@@ -522,7 +603,7 @@ const NOTE: Record<Rec, [string, string]> = {
 
 /** A starting desk for a sample paper: reviewers who have and haven't reviewed. */
 export function sampleDesk(done: number, of: number, due: string, recs: Rec[] = []): Desk {
-  const people = POOL.slice(0, of);
+  const people = SAMPLE_POOL.slice(0, of);
   const recOf = (i: number): Rec => recs[i] ?? (["minor", "accept", "major"] as Rec[])[i % 3];
   // Sample scores follow the recommendation, so a reject never reads as a 4.
   const SCORE: Record<Rec, number> = { accept: 4.5, minor: 3.9, major: 3.0, reject: 2.1 };

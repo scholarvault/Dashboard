@@ -34,6 +34,8 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
+import { liveState, useMyCertificates, useOpenAlex } from "@/app/api";
+import { useRealWorks } from "@/app/real/researcher";
 import { useViewer } from "@/app/conference/viewer";
 import { askTeam, systemNote, teamRequests, useFlow } from "@/app/flow/store";
 import { credentialsFor } from "@/app/public/records";
@@ -118,16 +120,7 @@ export function ResearchNumbers() {
   const [picked, setPicked] = useState<string | null>(null);
   const [watch, setWatch] = useState(false);
 
-  if (!demo)
-    return (
-      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState
-          scene="inbox"
-          title="Your research in numbers"
-          description="Connect ORCID and your papers, citations and h-index come in from OpenAlex, each checked against the other sources. Until then we show nothing rather than zero. Demo data is off."
-        />
-      </div>
-    );
+  if (!demo) return <RealNumbers />;
 
   const counted = WORKS.filter((w) => mine[w.id]);
   const n = compute(counted);
@@ -155,6 +148,187 @@ export function ResearchNumbers() {
 }
 
 /* ── Figures with their source strips ─────────────────────── */
+
+/* ── Real numbers: OpenAlex by the ORCID iD on the profile ───────────── */
+
+const REAL_FIGURES = [
+  { key: "papers", label: "Papers", how: "Distinct works OpenAlex has for your ORCID iD." },
+  { key: "citations", label: "Citations", how: "Citing works OpenAlex has linked to those papers." },
+  { key: "h", label: "h-index", how: "The largest rank where the paper at that rank has at least that many citations." },
+  { key: "i10", label: "i10-index", how: "Papers with 10 or more citations." },
+] as const;
+
+const NEXT_ROWS = [
+  { title: "The paper list, with each paper's own count", when: "After your ORCID works sync into the Vault. Import them once and they stay.", page: "vault", cta: "Import papers" },
+  { title: "The h-index staircase", when: "Drawn from that paper list, so it appears with it.", page: "vault", cta: "Import papers" },
+  { title: "UGC CARE / PBAS score", when: "Needs a venue and your authorship role on each paper. It fills in as papers arrive.", page: "vault", cta: "Import papers" },
+] as const;
+
+/** Demo off: the sources as they are for this account. Only ORCID and OpenAlex are read today. */
+const REAL_SOURCES = [
+  { name: "ORCID", state: "Connected", note: "Your works list, and the iD every other source is matched by." },
+  { name: "OpenAlex", state: "Read by your ORCID iD", note: "Works and citations. Free and open." },
+  { name: "Crossref", state: "Not connected", note: "Titles, venues and dates for each DOI." },
+  { name: "Semantic Scholar", state: "Not connected", note: "Citing papers it has parsed." },
+  { name: "Scopus", state: "Not connected", note: "Needs your institution's key." },
+  { name: "Google Scholar", state: "Not connected", note: "It has no API, so its numbers would be the ones you enter." },
+];
+
+export function RealNumbers() {
+  const q = useOpenAlex();
+  const state = liveState(q, (d) => d.status !== "ok");
+  const d = q.data;
+  const wq = useRealWorks();
+  // Your 50 most-cited works: enough for the staircase and the list (the totals above count every work).
+  const works = wq.data?.status === "ok" ? wq.data.works.slice(0, 50) : null;
+  const [mine, setMine] = useState<Record<string, boolean>>({});
+  const [picked, setPicked] = useState<string | null>(null);
+  const [watch, setWatch] = useState(false);
+  const certs = useMyCertificates();
+
+  if (state === "loading")
+    return (
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {REAL_FIGURES.map((f) => (
+          <div key={f.key} className="h-[104px] animate-pulse rounded-xl border border-line bg-sunken" />
+        ))}
+      </div>
+    );
+
+  if (state === "error")
+    return (
+      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
+        <EmptyState
+          scene="offline"
+          title="OpenAlex did not answer"
+          description="Nothing was lost. Your numbers come back when the source does."
+          action={<Button variant="outline" onClick={() => window.location.reload()}>Try again</Button>}
+        />
+      </div>
+    );
+
+  if (!d || d.status === "no-orcid")
+    return (
+      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
+        <EmptyState
+          scene="chart"
+          title="Your research in numbers"
+          description={
+            d && "example" in d && d.example
+              ? "The ORCID iD on your profile is ORCID's own example (a made-up researcher), so there's nothing to show. Add your real iD and your numbers come in from OpenAlex."
+              : "Add your ORCID iD and your papers, citations, h-index and i10 come in from OpenAlex. It takes a minute and needs no password."
+          }
+          action={<Button variant="outline" render={<Link to="/$space/$page" params={{ space: "research", page: "profile" }} />}>Add ORCID iD</Button>}
+        />
+      </div>
+    );
+
+  // OpenAlex found a record, but under someone else's name: say whose, and never call those numbers yours.
+  if (d.status === "ok" && d.matches === false)
+    return (
+      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
+        <EmptyState
+          scene="search"
+          title={`These numbers belong to ${d.name ?? "someone else"}`}
+          description={`OpenAlex links the ORCID iD on your profile (${d.orcid}) to ${d.name ?? "another researcher"}, not to you, so they aren't shown as yours. Check the iD on your profile.`}
+          action={<Button variant="outline" render={<Link to="/$space/$page" params={{ space: "research", page: "profile" }} />}>Check my ORCID</Button>}
+        />
+      </div>
+    );
+
+  if (d.status === "not-found")
+    return (
+      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
+        <EmptyState
+          scene="search"
+          title={`ORCID ${d.orcid} was not found`}
+          description="OpenAlex has no author for that iD. Check the last digit, or add a different iD on your profile."
+          action={<Button variant="outline" render={<Link to="/$space/$page" params={{ space: "research", page: "profile" }} />}>Check the iD</Button>}
+        />
+      </div>
+    );
+
+  if (d.status === "unavailable")
+    return (
+      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
+        <EmptyState
+          scene="offline"
+          title="OpenAlex is not reachable right now"
+          description="Your ORCID iD is saved. The numbers fill in as soon as the source answers."
+          action={<Button variant="outline" onClick={() => window.location.reload()}>Try again</Button>}
+        />
+      </div>
+    );
+
+  if (d.status !== "ok") return null;
+
+  const values = { papers: d.works, citations: d.citations, h: d.h ?? 0, i10: d.i10 ?? 0 };
+
+  return (
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+    <div className="flex min-w-0 flex-col gap-4">
+      <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-[15px] font-semibold text-ink">Numbers you can stand behind</h2>
+            <InfoTip>Read live from OpenAlex by the ORCID iD on your profile. No number here is typed in.</InfoTip>
+          </div>
+          <span className="rounded-md bg-sunken px-1.5 py-0.5 text-[10.5px] font-medium uppercase tracking-wide text-ink-3">OpenAlex</span>
+        </div>
+        <p className="mt-1 text-[12px] text-ink-3">
+          {d.author} · ORCID {d.orcid}
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {REAL_FIGURES.map((f) => (
+            <div key={f.key} className="min-w-0 rounded-xl border border-line p-3">
+              <p className="text-[11.5px] text-ink-3">{f.label}</p>
+              <NumberRoll value={values[f.key]} className="num mt-0.5 text-2xl font-semibold tracking-tight text-ink" />
+              <p className="mt-1 text-[10.5px] leading-snug text-ink-3">{f.how}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {works && works.length > 0 && <RealWorksSections works={works} mine={mine} setMine={setMine} picked={picked} pick={setPicked} talks={(certs.data?.items ?? []).filter((c) => c.status === "issued" && /presentation/i.test(c.kind))} />}
+      {!works && (
+      <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
+        <h2 className="text-[15px] font-semibold text-ink">What fills in next</h2>
+        <ul className="mt-2 divide-y divide-line">
+          {NEXT_ROWS.map((row) => (
+            <li key={row.title} className="flex flex-wrap items-start justify-between gap-3 py-3">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-ink">{row.title}</p>
+                <p className="mt-0.5 text-[12px] text-ink-2">{row.when}</p>
+              </div>
+              <Link to="/$space/$page" params={{ space: "research", page: row.page }} className="shrink-0 text-[12px] font-medium text-ink underline underline-offset-2">
+                {row.cta}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+      )}
+    </div>
+    <Rail watch={watch} setWatch={setWatch} sources={REAL_SOURCES} />
+    </div>
+  );
+}
+
+/** Demo off: the staircase, the works list and the CAS estimate on your OpenAlex works (the designed sections). */
+function RealWorksSections({ works, mine, setMine, picked, pick, talks }: { works: Work[]; mine: Record<string, boolean>; setMine: (m: Record<string, boolean>) => void; picked: string | null; pick: (id: string | null) => void; talks: { number: string; for: string; edition: { name: string; mode: string } }[] }) {
+  const on = (w: Work) => mine[w.id] ?? true;
+  const shown = Object.fromEntries(works.map((w) => [w.id, on(w)]));
+  const counted = works.filter(on);
+  const n = compute(counted);
+  const changed = works.filter((w) => !on(w)).length;
+  return (
+    <>
+      <Staircase works={counted.slice(0, 40)} h={n.h} picked={picked} pick={pick} />
+      <Works all={works} mine={shown} setMine={setMine} picked={picked} pick={pick} changed={changed} reported={false} report={() => toast.success("Noted. Your numbers here leave those works out.")} reset={() => setMine({})} />
+      <Cas works={counted.filter((w) => w.kind === "journal")} talks={talks} />
+    </>
+  );
+}
 
 function Figures({ n, base, open, setOpen }: { n: ReturnType<typeof compute>; base: ReturnType<typeof compute>; open: Metric | null; setOpen: (m: Metric | null) => void }) {
   const metrics: Metric[] = ["papers", "citations", "h", "i10"];
@@ -322,6 +496,7 @@ function Staircase({ works, h, picked, pick }: { works: Work[]; h: number; picke
 /* ── Works ────────────────────────────────────────────────── */
 
 function Works({
+  all = WORKS,
   mine,
   setMine,
   picked,
@@ -331,6 +506,7 @@ function Works({
   report,
   reset,
 }: {
+  all?: Work[];
   mine: Record<string, boolean>;
   setMine: (m: Record<string, boolean>) => void;
   picked: string | null;
@@ -340,7 +516,7 @@ function Works({
   report: () => void;
   reset: () => void;
 }) {
-  const list = [...WORKS].sort((a, b) => Number(!!b.flag) - Number(!!a.flag) || b.cites - a.cites);
+  const list = [...all].sort((a, b) => Number(!!b.flag) - Number(!!a.flag) || b.cites - a.cites);
   return (
     <section className="rounded-2xl border border-line bg-surface shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-4">
@@ -349,7 +525,7 @@ function Works({
           <InfoTip>Everything the sources matched to you. Switch off what isn't yours and every number above recomputes. Sources keep their own matches; the team can report a wrong one for you.</InfoTip>
         </div>
         <p className="text-[12px] text-ink-3">
-          {WORKS.filter((w) => mine[w.id]).length} of {WORKS.length} counted
+          {all.filter((w) => mine[w.id]).length} of {all.length} counted
         </p>
       </div>
       <AnimatePresence initial={false}>
@@ -576,7 +752,7 @@ const SOURCES = [
   { name: "Google Scholar", state: "Typed by you", note: "It has no API, so its numbers are the ones you entered." },
 ];
 
-function Rail({ watch, setWatch }: { watch: boolean; setWatch: (b: boolean) => void }) {
+function Rail({ watch, setWatch, sources = SOURCES }: { watch: boolean; setWatch: (b: boolean) => void; sources?: { name: string; state: string; note: string }[] }) {
   return (
     <aside className="flex min-w-0 flex-col gap-4">
       <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
@@ -604,11 +780,11 @@ function Rail({ watch, setWatch }: { watch: boolean; setWatch: (b: boolean) => v
       <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
         <h3 className="text-[13px] font-semibold text-ink">Where they come from</h3>
         <ul className="mt-2 flex flex-col gap-2.5">
-          {SOURCES.map((s) => (
+          {sources.map((s) => (
             <li key={s.name} className="text-[12px]">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-ink">{s.name}</span>
-                <span className={cn("rounded px-1.5 py-px text-[10.5px]", s.state === "Syncing" ? "bg-info-wash text-info" : s.state === "Typed by you" ? "bg-warn-wash text-warn" : "bg-ok-wash text-ok")}>{s.state}</span>
+                <span className={cn("rounded px-1.5 py-px text-[10.5px]", s.state === "Syncing" ? "bg-info-wash text-info" : s.state === "Typed by you" ? "bg-warn-wash text-warn" : s.state === "Not connected" ? "bg-sunken text-ink-3" : "bg-ok-wash text-ok")}>{s.state}</span>
               </div>
               <p className="mt-0.5 text-[11.5px] text-ink-3">{s.note}</p>
             </li>

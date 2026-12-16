@@ -9,6 +9,16 @@ import { applyDisplay } from "./app/display";
 import { applyTheme } from "./app/theme";
 import { installDragScroll } from "./lib/drag-scroll";
 import { installHaptics } from "./lib/haptics";
+import { startPwa } from "./app/install/pwa";
+
+// Shared into the installed app (manifest share_target, GET /share?title&text&url): a link goes to Conference
+// check, anything else to Ask AI. Done before the router starts, so the address bar never shows /share.
+if (location.pathname === "/share") {
+  const q = new URLSearchParams(location.search);
+  const url = q.get("url") || (q.get("text") ?? "").match(/https?:\/\/\S+/)?.[0] || "";
+  const text = [q.get("title"), q.get("text")].filter(Boolean).join(" — ");
+  history.replaceState(null, "", url ? `/research/venue?url=${encodeURIComponent(url)}` : `/research/ask?q=${encodeURIComponent(text || "")}`);
+}
 
 // Size, contrast and motion preferences hold before the first paint.
 applyDisplay();
@@ -18,6 +28,7 @@ const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000
 
 installDragScroll();
 installHaptics(); // a tap under the finger on phones; see src/lib/haptics.ts
+startPwa(); // install prompt, installed state, the service worker (production), the app badge; src/app/install/pwa.ts
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

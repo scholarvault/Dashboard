@@ -9,17 +9,18 @@
  *          author fills in when downloading, the clauses, and the technical
  *          annexure as a checklist.
  */
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Maximize2, X } from "lucide-react";
 import { encodeQr } from "@/components/hairline/live-qr-encode";
 import { cn } from "@/lib/utils";
 import type { Conference } from "../conferences";
 import { dateRange } from "../conferences";
-import { fill, pagesFor, REGIMES, type Chair, type Delivery, type Letter, type SealPreset } from "./model";
+import { accentHex, fill, pagesFor, REGIMES, type Chair, type Delivery, type Letter, type SealPreset } from "./model";
 
 const W = 794;
 const H = 1123;
 const FONT: Record<Letter["scale"], number> = { large: 15.5, standard: 13.5, compact: 11.5 };
-const ACCENT: Record<Letter["accent"], string> = { ink: "#24211c", amber: "#b5741f", navy: "#23406e" };
 const SEAL: Record<SealPreset, string> = { gold: "#a8792a", ink: "#2a2620", maroon: "#7a2e2e" };
 const DELIVERY: Record<Delivery, string> = { virtual: "Online presentation", "in-person": "In-person presentation", hybrid: "Hybrid: in person or online" };
 
@@ -37,30 +38,102 @@ export function sampleFor(c: Conference | null, delivery: Delivery): Sample {
   };
 }
 
-/** Scales a fixed-size A4 page to its container's width. */
+/**
+ * Scales an A4 page to its container's width (16 Dec 2026: grows instead of cropping, and opens full size).
+ * The page is never cut off: if the text runs past one A4 sheet, the page grows and a dashed line marks where A4
+ * ends, so the organizer knows to shorten it. Tap (or Full size) opens the page full screen, readable on a phone,
+ * scrollable and pinch-zoomable.
+ */
 export function A4({ children, label }: { children: ReactNode; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
   const [k, setK] = useState(0.5);
+  const [h, setH] = useState(H);
+  const [full, setFull] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
-    const fit = () => setK(el.getBoundingClientRect().width / W);
+    const page = inner.current;
+    if (!el || !page) return;
+    const fit = () => {
+      setK(el.getBoundingClientRect().width / W);
+      setH(Math.max(H, page.offsetHeight));
+    };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
+    ro.observe(page);
     return () => ro.disconnect();
   }, []);
+  useEffect(() => {
+    if (!full) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
+    window.addEventListener("keydown", esc);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", esc);
+      document.body.style.overflow = prev;
+    };
+  }, [full]);
+  const over = h > H + 2;
   return (
-    <div ref={ref} role="img" aria-label={label} className="relative w-full overflow-hidden rounded-md bg-white shadow-[0_1px_2px_rgba(0,0,0,.06),0_12px_32px_-12px_rgba(0,0,0,.25)] ring-1 ring-black/5" style={{ height: H * k }}>
-      <div className="absolute left-0 top-0 origin-top-left" style={{ width: W, height: H, transform: `scale(${k})` }}>
-        {children}
+    <div className="relative">
+      <div
+        ref={ref}
+        role="button"
+        tabIndex={0}
+        aria-label={`${label}. Open full size`}
+        onClick={() => setFull(true)}
+        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setFull(true))}
+        className="group relative w-full cursor-zoom-in overflow-hidden rounded-md bg-white shadow-[0_1px_2px_rgba(0,0,0,.06),0_12px_32px_-12px_rgba(0,0,0,.25)] ring-1 ring-black/5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        style={{ height: h * k }}
+      >
+        <div ref={inner} className="absolute left-0 top-0 origin-top-left" style={{ width: W, minHeight: H, transform: `scale(${k})` }}>
+          {children}
+        </div>
+        {over && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 border-t-2 border-dashed border-bad/60" style={{ top: H * k }}>
+            <span className="absolute right-1 top-0 -translate-y-[calc(100%+2px)] rounded bg-bad px-1 py-px text-[9px] font-semibold text-white">A4 ends here: shorten the text</span>
+          </div>
+        )}
+        <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-ink/80 px-2 py-1 text-[11px] font-medium text-paper opacity-90 transition-opacity lg:opacity-0 lg:group-hover:opacity-100">
+          <Maximize2 className="size-3" /> Full size
+        </span>
       </div>
+      {full &&
+        createPortal(
+          <div role="dialog" aria-modal="true" aria-label={label} className="fixed inset-0 z-[80] flex flex-col bg-ink/85 backdrop-blur-sm">
+            <div className="flex items-center gap-2 px-3 py-2 text-paper">
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{label}</span>
+              <button type="button" onClick={() => setFull(false)} className="tap relative grid size-9 place-items-center rounded-full bg-paper/15 hover:bg-paper/25" aria-label="Close full size">
+                <X className="size-4" />
+              </button>
+            </div>
+            {/* Real width on a phone (scroll sideways, pinch to zoom); fits the screen on a desktop. */}
+            <div className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 pb-6" style={{ touchAction: "pan-x pan-y pinch-zoom" }}>
+              <div className="mx-auto overflow-hidden rounded-md bg-white shadow-2xl" style={{ width: W * fullK(), height: h * fullK() }}>
+                <div className="origin-top-left" style={{ width: W, minHeight: H, transform: `scale(${fullK()})` }}>
+                  {children}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
 
+/** Full-size scale: readable text on a phone (wider than the screen, so it scrolls), the whole width on a desktop. */
+function fullK() {
+  if (typeof window === "undefined") return 1;
+  const vw = window.innerWidth;
+  return vw < 640 ? 0.82 : Math.min(1.15, (vw - 48) / W);
+}
+
 export function LetterPages({ l, c, s }: { l: Letter; c: Conference | null; s: Sample }) {
   const pages = pagesFor(l, s.delivery);
+  const kind = c?.mode === "online" ? "Virtual Conference" : c?.mode === "hybrid" ? "Hybrid Conference" : "In-person Conference";
   const vars = {
     author_name: s.author,
     paper_title: s.title,
@@ -70,6 +143,10 @@ export function LetterPages({ l, c, s }: { l: Letter; c: Conference | null; s: S
     submission_number: s.number,
     venue: s.delivery === "virtual" ? "online" : l.venue,
     session: l.session,
+    // As the letter engine fills them (worker/prod acceptanceLetterEngine): the kind of event and how papers were reviewed.
+    event_kind: kind,
+    event_kind_article: /^[aeiou]/i.test(kind) ? "an" : "a",
+    review_process: "peer review",
   };
   return (
     <div className="flex flex-col gap-4">
@@ -86,9 +163,9 @@ export function LetterPages({ l, c, s }: { l: Letter; c: Conference | null; s: S
 }
 
 function Page({ l, children }: { l: Letter; children: ReactNode }) {
-  const style: CSSProperties = { fontSize: FONT[l.scale], fontFamily: "Inter, system-ui, sans-serif", color: "#1f1c17", ["--acc" as string]: ACCENT[l.accent] };
+  const style: CSSProperties = { fontSize: FONT[l.scale], fontFamily: "Inter, system-ui, sans-serif", color: "#1f1c17", ["--acc" as string]: accentHex(l.accent) };
   return (
-    <div className="relative flex h-full flex-col" style={style}>
+    <div className="relative flex flex-col" style={{ ...style, minHeight: H }}>
       <div className="h-[6px] w-full" style={{ background: "var(--acc)" }} />
       {children}
     </div>
@@ -256,10 +333,6 @@ function Signatures({ chairs }: { chairs: Chair[] }) {
           <div className="flex h-14 items-end">
             {ch.sign.image ? (
               <img src={ch.sign.image} alt="" className="max-h-14 max-w-full object-contain" />
-            ) : ch.sign.typed ? (
-              <span className="text-[1.9em] leading-none text-[#1b2a4a]" style={{ fontFamily: '"Segoe Script", "Brush Script MT", "Snell Roundhand", cursive' }}>
-                {ch.sign.typed}
-              </span>
             ) : null}
           </div>
           <div className="mt-1 border-t border-[#2a2620] pt-1.5 text-[0.78em] leading-snug">
@@ -273,11 +346,12 @@ function Signatures({ chairs }: { chairs: Chair[] }) {
   );
 }
 
-function Foot({ l, c, s }: { l: Letter; c: Conference | null; s: Sample }) {
+function Foot({ l, s }: { l: Letter; c?: Conference | null; s: Sample }) {
   const url = `scholarvault.in/v/${s.number}`;
   return (
     <footer className="mx-14 mb-9 mt-6 flex items-end gap-5 border-t border-[#e8e2d6] pt-5">
-      {l.seal.on && (l.seal.image ? <img src={l.seal.image} alt="" className="size-[92px] object-contain" /> : <Seal preset={l.seal.preset} top={l.seal.top} bottom={l.seal.bottom} centre={c?.short ?? "SV"} size={92} />)}
+      {/* Only the organizer's uploaded seal is printed (16 Dec 2026). */}
+      {l.seal.on && l.seal.image && <img src={l.seal.image} alt="" className="size-[92px] object-contain" />}
       <p className="flex-1 text-[0.68em] leading-relaxed text-[#6b655c]">
         Issued electronically by the organising committee through ScholarVault. Valid without a handwritten signature when the code verifies. Questions: {l.contact}
       </p>

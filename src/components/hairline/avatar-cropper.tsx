@@ -542,7 +542,8 @@ export function AvatarCropper({
         }}
       />
 
-      <div className="flex items-center gap-4">
+      {/* Top-aligned (13 Dec 2026): on a phone the hint wraps to several lines; the circle stays level with the title. */}
+      <div className="flex items-start gap-3.5 sm:gap-4">
         <button
           ref={slotRef}
           type="button"
@@ -608,11 +609,11 @@ export function AvatarCropper({
             <Line text={line.text} reduced={reduced} />
           </p>
           <div
-            className="-ml-2.5 mt-1.5 flex items-center gap-0.5 transition-[opacity,filter] duration-300"
+            className="mt-2 flex flex-wrap items-center gap-1.5 transition-[opacity,filter] duration-300"
             style={{ opacity: editing ? 0 : 1, filter: editing ? "blur(3px)" : "none" }}
             inert={editing}
           >
-            <StatusButton variant="ghost" size="sm" status="idle" labels={{ idle: current ? "Replace" : "Upload" }} onClick={browse} />
+            <StatusButton variant="outline" size="sm" status="idle" labels={{ idle: current ? "Replace photo" : "Upload photo" }} onClick={browse} />
             {onRemove && (
               <span
                 className="grid transition-[grid-template-columns,opacity] duration-300"

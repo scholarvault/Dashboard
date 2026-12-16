@@ -15,6 +15,7 @@
  * a team_requests table and the team's console (not built yet), with an
  * email when they answer.
  */
+import { useParams } from "@tanstack/react-router";
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Bug, CircleHelp, Lightbulb, MessageSquareText, Radar, Send, ShieldCheck, Wrench } from "lucide-react";
@@ -34,17 +35,43 @@ const ASKABLE: { id: TeamTopic; label: string; hint: string; placeholder: string
   { id: "idea", label: "An idea", hint: "Something you'd like ScholarVault to do.", placeholder: "It would help if…" },
 ];
 
-const ANSWERS = [
-  { question: "What does “Sample” mean on a page?", answer: "Real data is off in this version. Everything you see is invented for the layout, marked Sample, and kept in this browser. Settings → Reset the sample puts it back to the start." },
-  { question: "Who can see my Research Vault?", answer: "Only you. Saving a file never sends it anywhere; sending a paper to a conference is always a separate step you take, and the vault keeps the exact copy you sent." },
-  { question: "How does someone check one of my certificates?", answer: "Every certificate has a number and a check page. The QR code and the link on the certificate open it; it shows who issued it, to whom, and whether it was reissued or withdrawn." },
-  { question: "Is Conference check a guarantee?", answer: "No. It reads public evidence and says what it found and where. It can be wrong when a site changes or a claim needs offline confirmation. Ask for an expert review when it matters." },
-  { question: "Is Integrity check a similarity score?", answer: "No. It checks that your references resolve, flags retracted or risky sources, and points out repeated phrases inside your own draft. It does not compare your text against other papers." },
-  { question: "How fast does the team answer?", answer: "Within two working days. The answer comes to your inbox here and by email." },
-];
+const SAMPLE_ANSWER = { question: "What does “Sample” mean on a page?", answer: "With Demo data switched on (on this computer only), pages show invented examples, each marked Sample, so you can see how a busy account looks. Switch it off and every page shows your real account. Nothing marked Sample is ever saved." };
+const TEAM_ANSWER = { question: "How fast does the team answer?", answer: "Within two working days. The answer comes to your inbox here and by email." };
+
+/** Quick answers for each workspace: what people in that role actually ask. */
+const ANSWERS: Record<"research" | "review" | "organize", { question: string; answer: string }[]> = {
+  research: [
+    SAMPLE_ANSWER,
+    { question: "What does an Ask AI answer cost?", answer: "One credit an answer, two when you attach files. Each answer shows what it used and how many you have left. 250 credits come free every month; packs top you up and never expire." },
+    { question: "Is Conference check a guarantee?", answer: "No. It reads public evidence and ScholarVault's own audit records, and says what it found and where. It can be wrong when a site changes or a claim needs offline confirmation. Ask for an expert review when it matters." },
+    { question: "Is Integrity check a similarity score?", answer: "Not yet. Today it checks that your references resolve, flags retracted or risky sources, and points out repeated phrases inside your own draft. A pre-submission similarity check is being built; it will never be an 'AI percentage'." },
+    { question: "Who can see my Research Vault and my attachments?", answer: "Only you. Files you attach in Ask AI are read on your device and only their text is sent for that answer; nothing is kept. Sending a paper to a conference is always a separate step you take." },
+    { question: "How does someone check one of my certificates?", answer: "Every certificate has a number and a check page. The QR code and the link on the certificate open it; it shows who issued it, to whom, and whether it was reissued or withdrawn." },
+    TEAM_ANSWER,
+  ],
+  review: [
+    SAMPLE_ANSWER,
+    { question: "Do authors ever see who I am?", answer: "No. Authors receive your comments to them, never your name. Notes you mark for the chair only go to the chair." },
+    { question: "Who sees my rating of a conference?", answer: "Nobody sees yours. Researchers see only an average, and only once five or more reviewers have rated that conference. Your note goes to the ScholarVault team alone." },
+    { question: "How do my reviews reach ORCID?", answer: "Turn on 'Send each review to my ORCID peer-review section' in Recognition. Each completed review is added with the conference, never the paper or its authors." },
+    { question: "What if I have a conflict with a paper?", answer: "Say so at the fairness gate before the paper opens. The chair reassigns it; declaring a conflict never counts against you." },
+    TEAM_ANSWER,
+  ],
+  organize: [
+    SAMPLE_ANSWER,
+    { question: "How do I run sessions on my own video account?", answer: "Virtual Stage → Your own stage. Connect Cloudflare RealtimeKit, LiveKit or a meeting link you already use. Keys are tested first and kept encrypted; only their last four characters are shown." },
+    { question: "How do researchers see whether my conference is genuine?", answer: "Conference check and Ask AI read your public site, ScholarVault's audit records and, once five reviewers have rated it, how your reviewers rate your review process. Verified organizers read as genuine." },
+    { question: "Where are my conference's payments?", answer: "Inside the conference: Registrations and payments. Fees, waivers, bank wires matched to each delegate, and receipts." },
+    { question: "Can reviewers rate my conference?", answer: "Yes, once they finish a review for it. Ratings are anonymous and shown only as an average of five or more, so one unhappy reviewer can't sink you, and a pattern can't hide." },
+    TEAM_ANSWER,
+  ],
+};
 
 export function HelpPage() {
   const [demo] = useDemo();
+  const params = useParams({ strict: false }) as { space?: string };
+  // The "Sample" answer only makes sense where samples can show: Demo data on, on the creator's dev server.
+  const answers = ANSWERS[(params.space === "review" || params.space === "organize" ? params.space : "research") as keyof typeof ANSWERS].filter((x) => demo || x !== SAMPLE_ANSWER);
   const flow = useFlow();
   const [topic, setTopic] = useState<TeamTopic>("help");
   const [subject, setSubject] = useState("");
@@ -58,7 +85,7 @@ export function HelpPage() {
   const send = () => {
     if (!ok) return;
     if (!demo) {
-      toast.info("Turn on demo data to try this", { description: "Requests go to the team once real data is on." });
+      toast.info("Sending opens with your account", { description: "Your request reaches the ScholarVault team once you are signed in." });
       return;
     }
     askTeam({ topic, subject: subject.trim(), body: body.trim() });
@@ -105,7 +132,7 @@ export function HelpPage() {
             <span className="text-[12px] text-ink-3">{requests.filter((r) => r.status === "open").length} open</span>
           </div>
           {requests.length === 0 ? (
-            <p className="px-4 py-6 text-center text-[12.5px] text-ink-3">{demo ? "Nothing yet. Questions you send, and requests from Conference check, Showcase or Research in numbers, show here." : "Nothing yet. Demo data is off."}</p>
+            <p className="px-4 py-6 text-center text-[12.5px] text-ink-3">Nothing yet. Questions you send, and requests from Conference check, Showcase or Research in numbers, show here.</p>
           ) : (
             <ul className="divide-y divide-line">
               {requests.map((r) => {
@@ -177,7 +204,7 @@ export function HelpPage() {
         )}
         <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
           <h3 className="text-[13px] font-semibold text-ink">Quick answers</h3>
-          <FaqAccordion items={ANSWERS} className="mt-2" />
+          <FaqAccordion items={answers} className="mt-2" />
         </section>
       </aside>
     </div>

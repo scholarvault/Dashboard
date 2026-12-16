@@ -23,6 +23,7 @@ import { useSyncExternalStore } from "react";
 import { WORKS } from "@/app/research/works";
 import { credentialsFor, papersFor, type Credential } from "@/app/public/records";
 import { years, type Profile } from "@/app/profile/profile";
+import { DEMO_ALLOWED } from "@/app/demo";
 
 export type Template = "classic" | "modern" | "compact" | "cas";
 export type Purpose = "faculty" | "industry" | "grant" | "cas";
@@ -221,22 +222,46 @@ export type CvState = ReturnType<typeof START>;
 
 /* ── Store ────────────────────────────────────────────────── */
 
-const KEY = "sv:cv:v1";
+/**
+ * Two stores: the sample (Demo data on, sv:cv:v1) and your own (Demo data off, sv:cv:real:v1), which starts empty,
+ * so the sample's teaching, grants and skills never land on a real CV.
+ */
+const SAMPLE_KEY = "sv:cv:v1";
+const REAL_KEY = "sv:cv:real:v1";
+const EMPTY_MASTER: Master = { summaries: [], teaching: [], grants: [], patents: [], skills: [], languages: [] };
+const REAL_START = (): CvState => ({ master: EMPTY_MASTER, versions: [], active: "" });
+const currentMode = (): "sample" | "real" => {
+  try {
+    return DEMO_ALLOWED && localStorage.getItem("sv:demo") === "on" ? "sample" : "real";
+  } catch {
+    return "real";
+  }
+};
+let mode = currentMode();
+const keyNow = () => (mode === "sample" ? SAMPLE_KEY : REAL_KEY);
+const startNow = () => (mode === "sample" ? START() : REAL_START());
 const listeners = new Set<() => void>();
 let state: CvState = load();
 function load(): CvState {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return { ...START(), ...JSON.parse(raw) };
+    const raw = localStorage.getItem(keyNow());
+    if (raw) return { ...startNow(), ...JSON.parse(raw) };
   } catch {
     /* fall through */
   }
-  return START();
+  return startNow();
+}
+/** The Demo data switch moved: read the other store. */
+function sync() {
+  const m = currentMode();
+  if (m === mode) return;
+  mode = m;
+  state = load();
 }
 function commit(next: CvState) {
   state = next;
   try {
-    localStorage.setItem(KEY, JSON.stringify(next));
+    localStorage.setItem(keyNow(), JSON.stringify(next));
   } catch {
     /* private mode */
   }
@@ -244,7 +269,7 @@ function commit(next: CvState) {
 }
 if (typeof window !== "undefined")
   window.addEventListener("storage", (e) => {
-    if (e.key === KEY) {
+    if (e.key === keyNow()) {
       state = load();
       listeners.forEach((l) => l());
     }
@@ -253,10 +278,10 @@ if (typeof window !== "undefined")
 export const useCv = () =>
   useSyncExternalStore(
     (l) => (listeners.add(l), () => listeners.delete(l)),
-    () => state,
+    () => (sync(), state),
     () => state,
   );
-export const cvState = () => state;
+export const cvState = () => (sync(), state);
 
 export function setActive(id: string) {
   commit({ ...state, active: id });
@@ -291,14 +316,21 @@ export function restoreVersion(v: Version, at: number) {
 export function updateMaster(patch: Partial<Master>) {
   commit({ ...state, master: { ...state.master, ...patch } });
 }
+/** Settings → reset the sample: only the sample store; your own CV is never touched. */
 export function resetCv() {
   try {
-    localStorage.removeItem(KEY);
+    localStorage.removeItem(SAMPLE_KEY);
   } catch {
     /* private mode */
   }
+  if (mode !== "sample") return;
   state = START();
   listeners.forEach((l) => l());
+}
+/** Demo off: start your own CV again, empty (undo restores it from the snapshot). */
+export function clearMyCv() {
+  if (mode === "sample") return resetCv();
+  commit(REAL_START());
 }
 /** Replace everything from a backup file. Returns false when the file isn't one. */
 export function importBackup(json: string) {
@@ -355,12 +387,14 @@ export function buildItems(master: Master, profile: Profile, email: string, demo
   profile.education.filter((e) => e.role).forEach((e) => items.push({ id: e.id, section: "education", title: e.role, sub: e.place, year: years(e), from: "Profile" }));
 
   // Papers: your works. A paper presented at a ScholarVault conference carries its certificate.
-  WORKS.filter((w) => !w.flag)
-    .sort((a, b) => b.year - a.year)
-    .forEach((w) => {
-      const cert = certs.find((c) => isPresentation(c) && c.for.toLowerCase().includes(w.title.toLowerCase().slice(0, 24)));
-      items.push({ id: w.id, section: w.kind === "journal" ? "journals" : "conferences", title: w.title, sub: w.venue.replace(/ \(sample\)$/, ""), year: String(w.year), doi: w.doi, check: cert?.number, from: cert ? "ScholarVault" : "Works" });
-    });
+  // The sample works are a design reference only: with the sample switch off they are not yours.
+  if (demo)
+    WORKS.filter((w) => !w.flag)
+      .sort((a, b) => b.year - a.year)
+      .forEach((w) => {
+        const cert = certs.find((c) => isPresentation(c) && c.for.toLowerCase().includes(w.title.toLowerCase().slice(0, 24)));
+        items.push({ id: w.id, section: w.kind === "journal" ? "journals" : "conferences", title: w.title, sub: w.venue.replace(/ \(sample\)$/, ""), year: String(w.year), doi: w.doi, check: cert?.number, from: cert ? "ScholarVault" : "Works" });
+      });
   papersFor(email, demo)
     .filter((p) => p.decision === "accepted")
     .forEach((p) => items.push({ id: p.reference, section: "conferences", title: `${p.title} (accepted)`, sub: `${p.edition.name}, to be presented ${p.edition.dates}`, year: "2027", from: "ScholarVault" }));
@@ -371,7 +405,7 @@ export function buildItems(master: Master, profile: Profile, email: string, demo
     if (!section) return;
     items.push({ id: c.number, section, title: c.for.replace(/^Presented /, ""), sub: `${c.edition.name}, ${c.edition.series}`, year: c.issuedAt.slice(0, 4), check: c.number, from: "ScholarVault" });
   });
-  items.push({ id: "own-award-1", section: "awards", title: "Young Researcher Award", sub: "State science council (sample)", year: "2025", from: "You" });
+  if (demo) items.push({ id: "own-award-1", section: "awards", title: "Young Researcher Award", sub: "State science council (sample)", year: "2025", from: "You" });
 
   const entry = (section: SectionKey) => (e: Entry) => items.push({ id: e.id, section, title: e.title, sub: e.sub, year: e.to ? `${e.from}–${e.to}` : section === "teaching" ? `${e.from}–` : e.from, from: "You" });
   master.teaching.forEach(entry("teaching"));

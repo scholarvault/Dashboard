@@ -48,7 +48,13 @@ import { DatePicker } from "@/components/hairline/date-picker";
 export type CreatedMeeting = { name: string; path: string; start: Date | null; mins: number; guests: Person[] };
 type Person = { id: string; name: string; sub: string; email: string; tz?: { city: string; offset: number } };
 
-const NOW = new Date(2026, 11, 5, 15, 12); // the preview's "now": Sat 5 Dec 2026, 15:12 IST
+const SAMPLE_NOW = new Date(2026, 11, 5, 15, 12); // the preview's "now": Sat 5 Dec 2026, 15:12 IST
+/**
+ * Samples (Demo data on) or real: set by MeetingComposer each time it renders. Real means today's clock, no sample
+ * people, no sample Vault files and no sample calendar: only what was typed (guests by email) is used.
+ */
+let SAMPLES = true;
+let NOW = SAMPLE_NOW;
 const PEOPLE: Person[] = [
   { id: "rao", name: "Dr. A. Rao", sub: "Committee · ICDS 2027", email: "a.rao@example.ac.uk", tz: { city: "London", offset: -5.5 } },
   { id: "iyer", name: "P. Iyer", sub: "Reviewer · 3 papers", email: "p.iyer@example.edu.in" },
@@ -112,8 +118,10 @@ const dayName = (d: Date) => d.toLocaleDateString("en-IN", { weekday: "short", d
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 32) || "meeting";
 
-export function MeetingComposer({ onCreate, trigger }: { onCreate: (m: CreatedMeeting) => void; trigger: React.ReactElement }) {
+export function MeetingComposer({ onCreate, trigger, samples = true }: { onCreate: (m: CreatedMeeting) => void; trigger: React.ReactElement; samples?: boolean }) {
   const [open, setOpen] = useState(false);
+  SAMPLES = samples;
+  NOW = samples ? SAMPLE_NOW : new Date();
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={trigger} />
@@ -246,6 +254,7 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
         </div>
 
         {/* people */}
+        {SAMPLES ? (
         <section>
           <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-ink-3">
             <Users className="size-3.5" /> People you work with <span className="font-normal">· sample</span>
@@ -273,7 +282,12 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
           </div>
         </section>
 
+        ) : (
+          <p className="text-xs text-ink-3">Type a guest's email in the line to invite them.</p>
+        )}
+
         {/* material */}
+        {SAMPLES && (
         <section>
           <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-ink-3">
             <FileText className="size-3.5" /> Bring to the stage <span className="font-normal">· opens as a shared deck</span>
@@ -296,6 +310,7 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
             </button>
           </div>
         </section>
+        )}
 
         <div className="mt-auto flex items-center gap-3 border-t border-line pt-4">
           <span className="hidden items-center gap-1 text-[11px] text-ink-3 sm:flex">
@@ -426,7 +441,7 @@ function busyFor(day: Date) {
 }
 
 function DayPlan({ day, start, mins, onMove, title, guests }: { day: Date; start: number; mins: number; onMove: (m: number) => void; title: string; guests: Person[] }) {
-  const busy = busyFor(day);
+  const busy = SAMPLES ? busyFor(day) : [];
   const clash = busy.find((b) => start < b.e && start + mins > b.s);
   const drag = useRef<{ y: number; start: number } | null>(null);
   const week = Array.from({ length: 7 }, (_, i) => new Date(day.getFullYear(), day.getMonth(), day.getDate() - day.getDay() + i));
@@ -440,9 +455,11 @@ function DayPlan({ day, start, mins, onMove, title, guests }: { day: Date; start
     <div className="flex h-full flex-col p-5">
       <div className="flex items-center justify-between">
         <p className="text-xs font-medium text-ink-3">Your day</p>
-        <span className="inline-flex items-center gap-1 text-[11px] text-ink-3">
-          <SourceTile id="gcal" size="sm" className="border-0" /> Google Calendar · sample
-        </span>
+        {SAMPLES && (
+          <span className="inline-flex items-center gap-1 text-[11px] text-ink-3">
+            <SourceTile id="gcal" size="sm" className="border-0" /> Google Calendar · sample
+          </span>
+        )}
       </div>
       <div className="mt-2 grid grid-cols-7 gap-1">
         {week.map((d) => {
@@ -569,17 +586,21 @@ function Ticket({ m, onClose }: { m: CreatedMeeting; onClose: () => void }) {
         </div>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           {live ? (
-            <Button className="rounded-full bg-bad text-white hover:bg-bad/90" onClick={onClose}>
+            <Button className="rounded-full bg-bad text-white hover:bg-bad/90" onClick={() => (SAMPLES ? onClose() : window.open(m.path, "_blank", "noopener"))}>
               Enter the room <ArrowRight />
             </Button>
           ) : (
             <>
+              {SAMPLES && (
+              <>
               <Button size="sm" variant="outline" className="rounded-full">
                 <SourceTile id="gcal" size="sm" className="border-0" /> Google
               </Button>
               <Button size="sm" variant="outline" className="rounded-full">
                 <SourceTile id="outlook" size="sm" /> Outlook
               </Button>
+              </>
+              )}
               <Button size="sm" className="rounded-full" onClick={onClose}>
                 Done
               </Button>

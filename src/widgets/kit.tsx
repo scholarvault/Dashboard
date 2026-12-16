@@ -6,7 +6,9 @@
  * Every widget has the same seven states. The frame draws all of them except
  * Active, so a widget only supplies its content and what its Empty state says.
  */
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { AiMark } from "@/components/brand/ai-mark";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { askAbout } from "@/chat/ask-about";
 import {
   ArrowDown,
   ArrowUp,
@@ -18,10 +20,10 @@ import {
   Pin,
   RefreshCw,
   Settings2,
-  Sparkles,
   WifiOff,
 } from "lucide-react";
 import { Skeleton } from "@/components/hairline/skeleton";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
@@ -79,6 +81,8 @@ export type EmptySpec = {
   body: string;
   action?: string;
   secondary?: string;
+  /** Page the action opens, in this workspace (e.g. "plan"). Without it, a known label still finds its page. */
+  go?: string;
   /** Replaces the default empty body, for widgets whose empty state is a form (paste a URL, etc). */
   custom?: ReactNode;
 };
@@ -119,7 +123,7 @@ export function Widget({
   skeleton?: SkeletonShape;
   /** Named in the error state: "OpenAlex did not answer". */
   source?: string;
-  locked?: { reason: string; action: string };
+  locked?: { reason: string; action: string; go?: string };
   /** What the working capsule says. */
   working?: string;
   staleAt?: string;
@@ -158,12 +162,19 @@ export function Widget({
   }
 
   const showFooter = footer && (state === "active" || state === "working" || state === "stale");
+  // "Ask AI about this": the widget's title and what it shows right now go to the assistant (src/chat/ask-about.ts).
+  const self = useRef<HTMLElement>(null);
+  const ask = () => {
+    const body = self.current?.querySelector<HTMLElement>("[data-widget-body]") ?? self.current;
+    askAbout(title, body?.innerText ?? "");
+  };
 
   return (
     <section
+      ref={self}
       data-state={state}
       aria-busy={state === "loading" || state === "working"}
-      className={cn("group/widget @container relative flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card", !layout && spanClass(size), className)}
+      className={cn("sv-widget group/widget @container relative flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card", !layout && spanClass(size), className)}
     >
       {state === "working" && <span className="absolute inset-x-0 top-0 h-px animate-pulse bg-brand" />}
       {/* Narrow widgets stack the title over its meta line, so neither is cut short. */}
@@ -183,12 +194,8 @@ export function Widget({
         </div>
         <div className="flex shrink-0 items-center gap-0.5 self-start opacity-70 transition-opacity group-hover/widget:opacity-100 pointer-coarse:gap-2 pointer-coarse:opacity-100 @sm:self-center">
           {state === "active" && actions}
-          {ai && (
-            <button type="button" aria-label={`Ask AI about ${title}`} className="tap relative grid size-7 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-brand pointer-coarse:size-9">
-              <Sparkles className="size-3.5" />
-            </button>
-          )}
-          <WidgetMenu ai={ai} title={title} size={size} onSize={setSize} onRefresh={() => setRefreshing(true)} onHide={() => (layout ? layout.hide() : setHidden(true))} move={layout?.move} first={layout?.first} last={layout?.last} />
+          {/* Ask AI about this lives in the menu (13 Dec 2026): a bot on every header was too much. */}
+          <WidgetMenu ai={ai} onAsk={ask} title={title} size={size} onSize={setSize} onRefresh={() => setRefreshing(true)} onHide={() => (layout ? layout.hide() : setHidden(true))} move={layout?.move} first={layout?.first} last={layout?.last} />
         </div>
       </header>
 
@@ -202,7 +209,7 @@ export function Widget({
         </div>
       )}
 
-      <div className={cn("min-h-0 flex-1 px-4 pb-4", state === "active" || state === "working" || state === "stale" ? bodyClassName : "", state === "stale" && "opacity-75")}>
+      <div data-widget-body className={cn("min-h-0 flex-1 px-4 pb-4", state === "active" || state === "working" || state === "stale" ? bodyClassName : "", state === "stale" && "opacity-75")}>
         {state === "loading" && <WidgetSkeleton shape={skeleton} />}
         {state === "empty" && emptySpec && <EmptyBody spec={emptySpec} />}
         {state === "error" && <ErrorBody title={title} source={source} />}
@@ -230,7 +237,7 @@ const SIZES: { value: Span; label: string; short: string }[] = [
 ];
 
 /** Compact: size and order as one row of small controls, then three actions. */
-function WidgetMenu({ ai = true, title, size, onSize, onRefresh, onHide, move, first, last }: { ai?: boolean; title: string; size: Span; onSize: (s: Span) => void; onRefresh: () => void; onHide: () => void; move?: (to: "top" | -1 | 1) => void; first?: boolean; last?: boolean }) {
+function WidgetMenu({ ai = true, onAsk, title, size, onSize, onRefresh, onHide, move, first, last }: { ai?: boolean; onAsk?: () => void; title: string; size: Span; onSize: (s: Span) => void; onRefresh: () => void; onHide: () => void; move?: (to: "top" | -1 | 1) => void; first?: boolean; last?: boolean }) {
   const tool = "grid size-8 min-h-0 place-items-center rounded-md p-0 text-ink-2 [&_svg]:!size-4";
   const row = "!min-h-8 gap-2 py-1 !text-[13px]";
   return (
@@ -272,8 +279,8 @@ function WidgetMenu({ ai = true, title, size, onSize, onRefresh, onHide, move, f
         </div>
         <MenuSeparator />
         {ai && (
-          <MenuItem className={row}>
-            <Sparkles /> Ask AI about this
+          <MenuItem className={row} onClick={onAsk}>
+            <AiMark className="size-4" /> Ask AI about this
           </MenuItem>
         )}
         <MenuItem className={row}>
@@ -288,6 +295,8 @@ function WidgetMenu({ ai = true, title, size, onSize, onRefresh, onHide, move, f
 }
 
 function EmptyBody({ spec }: { spec: EmptySpec }) {
+  const onAction = useActionGo(spec.action, spec.go);
+  const onSecondary = useActionGo(spec.secondary, undefined);
   if (spec.custom) return <>{spec.custom}</>;
   return (
     <div className="flex h-full min-h-36 flex-col items-start justify-center gap-3 py-2">
@@ -298,9 +307,13 @@ function EmptyBody({ spec }: { spec: EmptySpec }) {
       </div>
       {(spec.action || spec.secondary) && (
         <div className="flex gap-2">
-          {spec.action && <Button size="sm">{spec.action}</Button>}
+          {spec.action && (
+            <Button size="sm" onClick={onAction}>
+              {spec.action}
+            </Button>
+          )}
           {spec.secondary && (
-            <Button size="sm" variant="ghost">
+            <Button size="sm" variant="ghost" onClick={onSecondary}>
               {spec.secondary}
             </Button>
           )}
@@ -332,7 +345,33 @@ function ErrorBody({ title, source }: { title: string; source: string }) {
   );
 }
 
-function LockedBody({ reason, action }: { reason: string; action: string }) {
+/**
+ * Where a widget's button goes when it names no page (12 Dec 2026): every action opens the page that does it, per
+ * workspace, instead of a button that does nothing.
+ */
+const ACTION_PAGES: Record<string, Record<string, string>> = {
+  research: {
+    "see plans": "plan", "add credits": "plan", upgrade: "plan", "connect orcid": "connectors", "sign in with orcid": "connectors", "import publications": "vault",
+    "upload one paper": "vault", "track a submission": "papers", verify: "venue", "check a conference first": "venue", "run a check": "venue", "add draft": "polish", "open vault": "vault",
+  },
+  organize: {
+    "see plans": "plan", "connect email": "connectors", "connect ga4": "connectors", "run checks": "connectors", "invite reviewers": "reviewers", "open the call": "edition-settings",
+    "set dates": "edition-settings", "set up registration": "registrations", "new message": "messages", rehearse: "stage", "open virtual stage": "stage", "add speaker": "people", "go to decisions": "abstracts", "see the schedule": "edition-settings", "new series": "series",
+  },
+  review: { "see plans": "plan", "sign in with orcid": "connectors", "connect orcid": "connectors", "see invitations": "invitations", declare: "conflicts" },
+};
+
+function useActionGo(label: string | undefined, go: string | undefined): (() => void) | undefined {
+  const navigate = useNavigate();
+  const params = useParams({ strict: false }) as { space?: string };
+  const space = params.space ?? "research";
+  const page = go ?? (label ? ACTION_PAGES[space]?.[label.toLowerCase()] : undefined);
+  if (!page) return undefined;
+  return () => void navigate({ to: "/$space/$page", params: { space, page } });
+}
+
+function LockedBody({ reason, action, go }: { reason: string; action: string; go?: string }) {
+  const onGo = useActionGo(action, go ?? (action === "See plans" ? "plan" : undefined));
   return (
     <div className="flex h-full min-h-36 flex-col items-start justify-center gap-3 py-2">
       <span className="grid size-9 place-items-center rounded-lg bg-brand-wash text-brand">
@@ -342,7 +381,7 @@ function LockedBody({ reason, action }: { reason: string; action: string }) {
         <p className="text-[13px] font-medium text-ink">{reason}</p>
         <p className="mt-0.5 max-w-sm text-xs leading-relaxed text-ink-3">Nothing is hidden behind a blur: this widget fills in once you have access.</p>
       </div>
-      <Button size="sm" variant="outline">
+      <Button size="sm" variant="outline" onClick={onGo}>
         {action}
       </Button>
     </div>
@@ -408,14 +447,17 @@ export function WidgetSkeleton({ shape }: { shape: SkeletonShape }) {
     );
   if (shape === "hero")
     return (
-      <div className="flex flex-col gap-4 pt-2">
-        <Skeleton shape="block" width="55%" height={28} />
-        <Skeleton shape="block" width="100%" height={88} />
-        <div className="flex gap-2">
-          <Skeleton shape="block" width={120} height={28} />
-          <Skeleton shape="block" width={120} height={28} />
-          <Skeleton shape="block" width={120} height={28} />
+      // The briefing card (13 Dec 2026): the bot and greeting, today's line, the ask box.
+      <div className="flex flex-col gap-3 pt-1">
+        <div className="flex items-center gap-3">
+          <Skeleton shape="block" width={40} height={40} />
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Skeleton shape="block" width="60%" height={14} />
+            <Skeleton shape="block" width="40%" height={10} />
+          </div>
         </div>
+        <Skeleton shape="block" width="100%" height={40} />
+        <Skeleton shape="block" width="100%" height={40} />
       </div>
     );
   if (shape === "tiles")

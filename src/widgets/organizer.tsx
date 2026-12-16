@@ -24,6 +24,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { useState } from "react";
+import { useDemo } from "@/app/demo";
 import { HoldToConfirm } from "@/components/hairline/hold-to-confirm";
 import { KanbanBoard, type KanbanColumn } from "@/components/hairline/kanban-board";
 import { Sparkline } from "@/components/hairline/sparkline";
@@ -33,7 +34,8 @@ import { Steps } from "@/components/hairline/steps";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Meter, Ring, Row, SampleNote, Seg, Source, Tag, Widget } from "./kit";
-import { countdown, dateRange, daysUntil, MODE_LABEL, useCurrentConference } from "@/app/organizer/conferences";
+import { LiveCredentials, LiveDropoffs, LiveFunnel, LiveOutbox, LiveQueue, LiveRegistrations, LiveRequests, LiveReviewerLoad, LiveDuplicates, LiveProgramme, LiveTrust, useLiveEdition } from "./organizer-live";
+import { countdown, dateRange, daysUntil, MODE_LABEL, useConferences, useCurrentConference } from "@/app/organizer/conferences";
 
 /* ── Edition overview ─────────────────────────────────────── */
 
@@ -68,7 +70,11 @@ export function EditionOverviewWidget() {
             ...(c?.phase === "completed" ? [] : [{ value: n.toScreen, label: "To screen" }, { value: n.inReview, label: "In review" }]),
             { value: n.accepted, label: "Accepted" },
             { value: n.registered, label: "Registered" },
-            { value: Math.round(n.revenue / 1000) / 100, label: "Collected", prefix: "₹", suffix: " L", format: { maximumFractionDigits: 2 } },
+            n.revenue >= 100000
+              ? { value: Math.round(n.revenue / 1000) / 100, label: "Collected", prefix: "₹", suffix: " L", format: { maximumFractionDigits: 2 } }
+              : { value: n.revenue, label: n.revenueUsd ? "Collected in ₹" : "Collected", prefix: "₹", format: { maximumFractionDigits: 0 } },
+            // Dollars are their own figure, never added to rupees (16 Dec 2026).
+            ...(n.revenueUsd ? [{ value: n.revenueUsd, label: "Collected in $", prefix: "$", format: { maximumFractionDigits: 2 } }] : []),
           ]}
         />
       )}
@@ -79,6 +85,8 @@ export function EditionOverviewWidget() {
 /* ── Submissions funnel ───────────────────────────────────── */
 
 export function SubmissionFunnelWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveFunnel {...live} />;
   return (
     <Widget
       title="Submissions"
@@ -118,7 +126,9 @@ const QUEUE = [
 ];
 
 export function ScreeningQueueWidget() {
+  const live = useLiveEdition();
   const [open, setOpen] = useState(0);
+  if (live) return <LiveQueue {...live} />;
   const q = QUEUE[open];
   return (
     <Widget
@@ -186,13 +196,15 @@ function Check2() {
 /* ── Duplicates ───────────────────────────────────────────── */
 
 export function DuplicatesWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveDuplicates {...live} />;
   return (
     <Widget
       title="Possible duplicates"
       icon={<Copy />}
       meta="same title or same text"
       footer={<Source>title match + winnowing · sample</Source>}
-      empty={{ icon: <Copy />, title: "No duplicates", body: "When one author submits the same work twice, or two authors submit the same text, it shows here before screening." }}
+      empty={{ icon: <Copy />, title: "Duplicate check isn't on yet", body: "Once it runs on new submissions, the same work sent twice, or the same text from two authors, shows here before screening." }}
     >
       <div className="rounded-lg border border-line p-3">
         <p className="text-[13px] font-medium text-ink">Gateway for detecting fake research calls</p>
@@ -218,6 +230,8 @@ export function DuplicatesWidget() {
 /* ── Registrations and revenue ────────────────────────────── */
 
 export function RegistrationsWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveRegistrations {...live} />;
   const series = [4, 6, 5, 9, 12, 11, 14, 18, 16, 21, 24, 23, 27, 31];
   return (
     <Widget
@@ -257,6 +271,8 @@ export function RegistrationsWidget() {
 /* ── Checkout drop-offs ───────────────────────────────────── */
 
 export function DropoffsWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveDropoffs {...live} />;
   return (
     <Widget
       title="Checkout drop-offs"
@@ -285,6 +301,8 @@ export function DropoffsWidget() {
 /* ── Requests: waivers, grants, invoices ──────────────────── */
 
 export function RequestsWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveRequests {...live} />;
   return (
     <Widget
       title="Requests"
@@ -312,6 +330,8 @@ export function RequestsWidget() {
 /* ── Credentials ──────────────────────────────────────────── */
 
 export function CredentialsWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveCredentials {...live} />;
   return (
     <Widget
       title="Credentials"
@@ -380,6 +400,9 @@ export function AudienceWidget() {
 /* ── Trust score ──────────────────────────────────────────── */
 
 export function TrustScoreWidget() {
+  const [demo] = useDemo();
+  const confs = useConferences();
+  if (!demo && confs.some((c) => c.live)) return <LiveTrust confs={confs} />;
   return (
     <Widget
       title="Trust score"
@@ -412,7 +435,9 @@ export function TrustScoreWidget() {
 /* ── Outbox ───────────────────────────────────────────────── */
 
 export function OutboxWidget() {
+  const live = useLiveEdition();
   const [tab, setTab] = useState<"sent" | "failed">("sent");
+  if (live) return <LiveOutbox {...live} />;
   return (
     <Widget
       title="Email outbox"
@@ -456,6 +481,8 @@ const REVIEWERS = [
 ];
 
 export function ReviewerLoadWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveReviewerLoad {...live} />;
   return (
     <Widget
       title="Reviewer load"
@@ -499,7 +526,7 @@ export function IntegrityFlagsWidget() {
       icon={<ScanSearch />}
       meta="3 need a decision"
       footer={<Source>Checked on submission · sample</Source>}
-      empty={{ icon: <ScanSearch />, title: "No flags", body: "Every submission is checked for similarity, retracted references and duplicate text as it arrives." }}
+      empty={{ icon: <ScanSearch />, title: "Integrity check isn't on yet", body: "Once it is on, each new submission is checked for similarity, retracted references and duplicate text as it arrives." }}
     >
       <ul className="-mx-1 flex flex-col">
         {flags.map((f) => (
@@ -530,6 +557,8 @@ const MILESTONES = [
 ];
 
 export function EditionTimelineWidget() {
+  const c = useCurrentConference();
+  if (c?.live) return <LiveTimeline c={c} />;
   return (
     <Widget
       title="Edition timeline"
@@ -562,6 +591,40 @@ export function EditionTimelineWidget() {
   );
 }
 
+/** A real edition's dates, from conference_editions. */
+function LiveTimeline({ c }: { c: NonNullable<ReturnType<typeof useCurrentConference>> }) {
+  const dates = [...c.dates].sort((a, b) => a.at.localeCompare(b.at));
+  const next = dates.find((d) => daysUntil(d.at) >= 0);
+  return (
+    <Widget
+      title="Edition timeline"
+      icon={<CalendarRange />}
+      meta={next ? `${daysUntil(next.at)} days to ${next.label.toLowerCase()}` : "all dates passed"}
+      span={2}
+      state={dates.length ? "active" : "empty"}
+      footer={<Source>conference_editions dates · live from ScholarVault</Source>}
+      empty={{ icon: <CalendarRange />, title: "Set your key dates", body: "Submission close, registration close and the conference day drive every reminder authors and reviewers get.", action: "Set dates" }}
+    >
+      <ol className="relative mt-2 grid gap-1" style={{ gridTemplateColumns: `repeat(${Math.max(1, dates.length)}, minmax(0, 1fr))` }}>
+        <span className="absolute left-0 right-0 top-[7px] h-px bg-line-strong" />
+        {dates.map((m) => {
+          const done = daysUntil(m.at) < 0;
+          const now = m === next;
+          return (
+            <li key={m.id} className="relative flex flex-col items-start gap-2">
+              <span className={cn("relative z-10 size-[15px] rounded-full border-2", done && "border-ok bg-ok", now && "border-brand bg-surface ring-4 ring-brand-wash", !done && !now && "border-line-strong bg-surface")} />
+              <div>
+                <p className={cn("text-xs font-medium", now ? "text-brand-ink" : done ? "text-ink" : "text-ink-2")}>{m.label}</p>
+                <p className="num text-[11px] text-ink-3">{new Date(`${m.at}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </Widget>
+  );
+}
+
 /* ── Programme builder ────────────────────────────────────── */
 
 type SessionCard = { id: string; column: string; title: string; papers: number };
@@ -581,6 +644,8 @@ const SESSION_CARDS: SessionCard[] = [
 ];
 
 export function ProgrammeWidget() {
+  const live = useLiveEdition();
+  if (live) return <LiveProgramme {...live} />;
   return (
     <Widget
       title="Programme builder"
@@ -590,7 +655,7 @@ export function ProgrammeWidget() {
       bodyClassName="overflow-x-auto"
       footer={<SampleNote />}
       locked={{ reason: "Opens once decisions are sent", action: "Go to decisions" }}
-      empty={{ icon: <Workflow />, title: "No accepted papers to place", body: "Once papers are accepted they arrive here grouped by track, ready to drag into sessions." }}
+      empty={{ icon: <Workflow />, title: "Programme not built yet", body: "Once papers are accepted they arrive here grouped by track, ready to drag into sessions." }}
     >
       <KanbanBoard<SessionCard>
         columns={SESSION_COLUMNS}

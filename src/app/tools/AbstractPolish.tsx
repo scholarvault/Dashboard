@@ -16,12 +16,12 @@
  * anything). With real data on, suggestions come from the Worker's writing
  * model, as production's tone studio does.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { takeHandoff } from "@/chat/handoff";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, Check, RotateCcw, Undo2, Wand2 } from "lucide-react";
 import { CopyButton } from "@/components/hairline/copy-button";
-import { EmptyState } from "@/components/hairline/empty-state";
 import { InfoTip } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -68,20 +68,18 @@ function measure(text: string) {
 
 export function AbstractPolish() {
   const [demo] = useDemo();
-  const [text, setText] = useState(SAMPLE);
+  const [text, setText] = useState(demo ? SAMPLE : "");
+  // Ask AI's "Continue in Abstract polish" carries the abstract over. Once, on arrival.
+  useEffect(() => {
+    const h = takeHandoff("polish");
+    if (h?.text) setText(h.text);
+  }, []);
   const [venue, setVenue] = useState<Venue>("ACM");
   const [taken, setTaken] = useState<string[]>([]);
   const [left, setLeft] = useState<string[]>([]);
   const m = useMemo(() => measure(text), [text]);
   const isSample = EDITS.some((e) => text.includes(e.before) || taken.includes(e.id));
   const open = EDITS.filter((e) => !taken.includes(e.id) && !left.includes(e.id) && text.includes(e.before));
-
-  if (!demo)
-    return (
-      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="Polish an abstract" description="Paste an abstract: it's measured against the venue's limit and the order reviewers expect, with each suggested change explained. Demo data is off." />
-      </div>
-    );
 
   const take = (e: Edit) => {
     setText((t) => t.replace(e.before, e.after));
@@ -123,7 +121,7 @@ export function AbstractPolish() {
             <Button size="sm" variant="outline" render={<Link to="/$space/$page" params={{ space: "research", page: "studio" }} />}>
               Use it in Manuscript Studio <ArrowRight />
             </Button>
-            {(taken.length > 0 || text !== SAMPLE) && (
+            {demo && (taken.length > 0 || text !== SAMPLE) && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -175,10 +173,16 @@ export function AbstractPolish() {
         </div>
         {!isSample ? (
           <p className="rounded-2xl border border-dashed border-line-strong p-4 text-[12.5px] leading-relaxed text-ink-2">
-            The measures on the left work on any text. Suggested changes come with real data on; the demo has them for the sample abstract.{" "}
-            <button type="button" className="font-medium text-ink underline-offset-2 hover:underline" onClick={() => (setText(SAMPLE), setTaken([]), setLeft([]))}>
-              Load the sample
-            </button>
+            The measures on the left work on any text you paste. For a rewrite of your own abstract, change by change, ask the assistant: it polishes it and can send the result back here.{" "}
+            {demo ? (
+              <button type="button" className="font-medium text-ink underline-offset-2 hover:underline" onClick={() => (setText(SAMPLE), setTaken([]), setLeft([]))}>
+                Load the sample
+              </button>
+            ) : (
+              <Link to="/$space/$page" params={{ space: "research", page: "ask" }} search={{ q: text.trim() ? `Polish this abstract and let me continue in Abstract polish: ${text.trim().slice(0, 1500)}` : undefined } as never} className="font-medium text-ink underline-offset-2 hover:underline">
+                Polish it in Ask AI
+              </Link>
+            )}
           </p>
         ) : (
           <ul className="flex flex-col gap-2.5">

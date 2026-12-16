@@ -44,6 +44,9 @@ import { useDemo } from "@/app/demo";
 import { useViewer } from "@/app/conference/viewer";
 import { samplePdf } from "@/app/public/CredentialCheck";
 import { credentialsFor, credentialUrl, type Credential } from "@/app/public/records";
+import { useGetBytes, useMyCertificates, useTokenGetter, type MyCredential } from "@/app/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { pdfPreview } from "./pdf-preview";
 import { certificateBack, certificateFront, certificatePost } from "./certificate-art";
 import { openFile } from "./pdf";
 import { cue } from "./sound";
@@ -81,7 +84,9 @@ export function MyCertificates() {
   const [demo] = useDemo();
   const v = useViewer();
   const flow = useFlow();
-  const all = useMemo(() => credentialsFor(v.email, demo), [v.email, demo, flow]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Demo data: the samples. Otherwise every certificate issued to this account (GET /api/research/certificates).
+  const real = useMyCertificates();
+  const all = useMemo<MyCredential[]>(() => (demo ? credentialsFor(v.email, demo) : (real.data?.items ?? [])), [v.email, demo, flow, real.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const current = useMemo(() => all.filter((c) => c.status === "issued").sort((a, b) => b.issuedAt.localeCompare(a.issuedAt)), [all]);
   const fresh = current.find((c) => !flow.celebrated.includes(c.number));
   const [cat, setCat] = useState<Cat | "all">("all");
@@ -90,13 +95,17 @@ export function MyCertificates() {
   const [view, setView] = useState<"grid" | "list">("grid");
   const [openNo, setOpenNo] = useState<string | null>(null);
 
-  if (!demo || !current.length)
+  if (!demo && real.live && real.isLoading)
+    return <div className="h-48 animate-pulse rounded-2xl border border-line bg-surface shadow-card" aria-busy="true" />;
+  if (!demo && real.error)
+    return <div className="rounded-2xl border border-line bg-surface p-6 text-center text-[13px] text-ink-2 shadow-card">Your certificates couldn't be loaded: {(real.error as Error).message}</div>;
+  if (!current.length)
     return (
       <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
         <EmptyState
           scene="inbox"
           title="No certificates yet"
-          description={!demo ? "Demo data is off. Certificates issued to your email arrive here, ready to add to LinkedIn, share or check." : "When a conference issues one to your email, it arrives here, ready to add to LinkedIn, share or check."}
+          description="When a conference issues one to your email, it arrives here, ready to add to LinkedIn, share or check."
           secondaryAction={{ label: "Find a conference", href: "/research/conferences" }}
         />
       </div>
@@ -320,7 +329,7 @@ function Tile({ c, asking, isNew, onOpen }: { c: Credential; asking: boolean; is
       className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left shadow-card outline-none transition-[transform,border-color,box-shadow] duration-200 ease-[cubic-bezier(.16,1,.3,1)] hover:-translate-y-0.5 hover:border-line-strong hover:shadow-[0_14px_30px_-18px_rgba(40,30,10,0.45)] focus-visible:ring-2 focus-visible:ring-ring/50"
     >
       <div className="relative grid place-items-center bg-[radial-gradient(120%_90%_at_50%_0%,var(--color-paper),var(--color-sunken))] px-3 pb-3 pt-4">
-        <MiniCertificate c={c} className="transition-transform duration-300 ease-[cubic-bezier(.16,1,.3,1)] group-hover:-rotate-[1.5deg] group-hover:scale-[1.04]" />
+        <TilePicture c={c} className="transition-transform duration-300 ease-[cubic-bezier(.16,1,.3,1)] group-hover:-rotate-[1.5deg] group-hover:scale-[1.04]" />
         {award && (
           <span className="absolute right-2 top-2 grid size-6 place-items-center rounded-full bg-[#b7791f] text-white shadow-sm">
             <Trophy className="size-3" />
@@ -404,16 +413,16 @@ function CertDetail({ c, replaced, corrections }: { c: Credential; replaced: Cre
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="grid place-items-center bg-[radial-gradient(120%_90%_at_50%_0%,var(--color-paper),var(--color-sunken))] px-6 pb-5 pt-8">
-        <div className="w-[min(240px,62vw)]">
+        <div className={art?.landscape ? "w-[min(360px,82vw)]" : "w-[min(240px,62vw)]"}>
           {!art ? (
             <div className="aspect-[1240/1754] w-full animate-pulse rounded-xl bg-line" />
           ) : holo ? (
-            <HoloCard image={art.front} backImage={art.back} alt={`${c.kind} for ${c.recipient}, ${c.number}. Tap to see the back.`} preset="gold" intensity={0.32} edgeSparkle={0.35} glare={0.3} frame={2.5} foilColor="#d8c49a" radius={10} tiltMax={10} width={240} className="w-full" />
+            <HoloCard image={art.front} backImage={art.back} alt={`${c.kind} for ${c.recipient}, ${c.number}.${art.back ? " Tap to see the back." : ""}`} preset="gold" intensity={0.32} edgeSparkle={0.35} glare={0.3} frame={2.5} foilColor="#d8c49a" radius={10} tiltMax={10} width={art.landscape ? 360 : 240} className="w-full" />
           ) : (
             <img src={art.front} alt={`${c.kind} for ${c.recipient}`} className="w-full rounded-lg border border-line shadow-card" />
           )}
         </div>
-        {holo && art && <p className="mt-2 text-[11px] text-ink-3">Tilt it. Tap to see the back, with its QR.</p>}
+        {holo && art && <p className="mt-2 text-[11px] text-ink-3">{art.back ? "Tilt it. Tap to see the back, with its QR." : "Tilt it. The QR to check it is printed on the certificate."}</p>}
       </div>
       <div className="flex flex-col gap-4 p-4 sm:p-5">
         <div>
@@ -448,7 +457,7 @@ function CertDetail({ c, replaced, corrections }: { c: Credential; replaced: Cre
           <div className="flex flex-col gap-2 rounded-xl border border-warn/40 bg-warn-wash/40 p-3 sm:flex-row sm:items-center">
             <PencilLine className="size-4 shrink-0 text-warn" />
             <p className="min-w-0 flex-1 text-xs text-ink-2">
-              <span className="font-medium text-ink">Correction asked</span> <RelativeTime date={open.at} />: {open.items.map((i) => `${FIELD_LABEL[i.field].toLowerCase()} → “${i.should}”`).join("; ")}. {c.edition.organizer} usually answer within three working days.
+              <span className="font-medium text-ink">Correction asked</span> <RelativeTime date={open.at} />: {open.items.map((i) => `${(i.label ?? FIELD_LABEL[i.field]).toLowerCase()} → “${i.should}”`).join("; ")}. {c.edition.organizer} usually answer within three working days.
             </p>
             <Button size="xs" variant="ghost" onClick={() => (withdrawCorrection(open.id), toast("Correction withdrawn", { description: "Nothing changed on the certificate." }))}>
               <Undo2 /> Withdraw
@@ -488,19 +497,38 @@ const canHolo = () => {
   }
 };
 
-const ART = new Map<string, Promise<{ front: string; back: string }>>();
-function useArt(c: Credential) {
-  const [art, setArt] = useState<{ front: string; back: string } | null>(null);
+const ART = new Map<string, Promise<{ front: string; back?: string; landscape?: boolean }>>();
+/**
+ * What the certificate looks like. A real one is its own issued PDF, first page, at its own shape (portrait or
+ * landscape); the back with the QR is drawn only for portrait ones, where it matches. Samples are drawn.
+ */
+function useArt(c: MyCredential) {
+  const [art, setArt] = useState<{ front: string; back?: string; landscape?: boolean } | null>(null);
+  const bytes = useGetBytes();
   useEffect(() => {
     let live = true;
-    const key = `${c.number}|${c.recipient}|${c.kind}|${c.for}`;
-    if (!ART.has(key)) ART.set(key, Promise.all([certificateFront(c), certificateBack(c)]).then(([front, back]) => ({ front, back })));
-    void ART.get(key)!.then((a) => live && setArt(a));
+    const key = `${c.number}|${c.recipient}|${c.kind}|${c.for}|${c.hasPdf ? "pdf" : "drawn"}`;
+    if (!ART.has(key))
+      ART.set(
+        key,
+        c.hasPdf
+          ? pdfPreview(c.number, () => bytes(`/research/certificates/${encodeURIComponent(c.number)}/pdf`)).then(async (p) => ({ front: p.url, landscape: p.landscape, back: p.landscape ? undefined : await certificateBack(c) }))
+          : Promise.all([certificateFront(c), certificateBack(c)]).then(([front, back]) => ({ front, back })),
+      );
+    void ART.get(key)!.then((a) => live && setArt(a)).catch(() => live && setArt(null));
     return () => {
       live = false;
     };
-  }, [c]);
+  }, [c, bytes]);
   return art;
+}
+
+/** A tile's picture: the real certificate when there is one, at its own shape; otherwise the drawn miniature. */
+function TilePicture({ c, className }: { c: MyCredential; className?: string }) {
+  const art = useArt(c);
+  if (!c.hasPdf) return <MiniCertificate c={c} className={className} />;
+  if (!art) return <div className="aspect-[1.414/1] w-[150px] animate-pulse rounded-[4px] bg-line" />;
+  return <img src={art.front} alt="" className={cn("rounded-[4px] border border-line object-contain shadow-[0_10px_20px_-14px_rgba(40,30,10,0.45)]", art.landscape ? "w-[150px]" : "w-[104px]", className)} />;
 }
 
 /** The certificate itself, small: what's printed on it, as it's printed. */
@@ -540,7 +568,7 @@ function CertActions({ c, corrections }: { c: Credential; corrections: Correctio
       <AnimatePresence initial={false}>
         {panel && (
           <motion.div key={panel} initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.35, ease: EASE }} className="overflow-hidden">
-            <div className="pt-3">{panel === "share" ? <SharePanel c={c} /> : <CorrectionForm c={c} onDone={() => setPanel(null)} />}</div>
+            <div className="pt-3">{panel === "share" ? <SharePanel c={c} /> : (c as MyCredential).corrections ? <RealCorrection c={c as MyCredential} onDone={() => setPanel(null)} /> : <CorrectionForm c={c} onDone={() => setPanel(null)} />}</div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -550,6 +578,8 @@ function CertActions({ c, corrections }: { c: Credential; corrections: Correctio
 
 function Actions({ c, panel, onPanel, correcting }: { c: Credential; panel: Panel; onPanel: (p: Panel) => void; correcting: boolean }) {
   const [dl, setDl] = useState<ActionStatus>("idle");
+  const bytes = useGetBytes();
+  const [demo] = useDemo();
   const toggle = (p: "share" | "correct") => onPanel(panel === p ? null : p);
   return (
     <HintGroup>
@@ -564,9 +594,19 @@ function Actions({ c, panel, onPanel, correcting }: { c: Credential; panel: Pane
             onReset={() => setDl("idle")}
             onClick={async () => {
               setDl("pending");
-              await new Promise((r) => setTimeout(r, 600));
-              openFile(samplePdf(c), `${c.number}-sample.pdf`, "download");
-              setDl("success");
+              try {
+                if ((c as MyCredential).hasPdf) {
+                  // The issued PDF itself, exactly as the organizer issued it.
+                  const buf = await bytes(`/research/certificates/${encodeURIComponent(c.number)}/pdf`);
+                  openFile(new Uint8Array(buf), `${c.number}.pdf`, "download");
+                } else {
+                  await new Promise((r) => setTimeout(r, 600));
+                  openFile(samplePdf(c), `${c.number}-sample.pdf`, "download");
+                }
+                setDl("success");
+              } catch {
+                setDl("error");
+              }
             }}
           />
         </Hint>
@@ -580,11 +620,14 @@ function Actions({ c, panel, onPanel, correcting }: { c: Credential; panel: Pane
             <FileCheck2 /> Verify
           </Button>
         </Hint>
-        <Hint label={correcting ? "The organizers have your request. You'll get a notification when they answer." : "Something printed wrong? Ask the organizers to fix it and re-issue."}>
+{/* Samples keep requests on this device; real certificates send them to the organizers. */}
+        {(demo || (c as MyCredential).corrections) && (
+                  <Hint label={correcting ? "The organizers have your request. You'll get a notification when they answer." : "Something printed wrong? Ask the organizers to fix it and re-issue."}>
           <Button size="sm" variant={panel === "correct" ? "secondary" : "ghost"} onClick={() => toggle("correct")} aria-expanded={panel === "correct"} disabled={correcting}>
             <PencilLine /> {correcting ? "Correction asked" : "Request a correction"}
           </Button>
         </Hint>
+        )}
       </div>
     </HintGroup>
   );
@@ -823,6 +866,70 @@ function CorrectionForm({ c, onDone }: { c: Credential; onDone: () => void }) {
           <RotateCcw /> Cancel
         </Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Ask the organizers to fix a real certificate (POST /api/credentials/:number/correction-request, ported). The
+ * organizers answer from Certificates → Corrections; a fix is a reissued certificate that replaces this one.
+ */
+function RealCorrection({ c, onDone }: { c: MyCredential; onDone: () => void }) {
+  const token = useTokenGetter();
+  const qc = useQueryClient();
+  const [type, setType] = useState<"correction" | "download_problem" | "certificate_problem">("correction");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const open = (c.corrections ?? []).find((x) => x.status === "open" || x.status === "in_review");
+  const last = (c.corrections ?? [])[0];
+  if (open)
+    return (
+      <p className="rounded-xl bg-sunken p-3 text-[13px] text-ink-2">
+        Your request from {new Date(open.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })} is {open.status === "in_review" ? "being looked at" : "with the organizers"}. You'll get a notification when they answer.
+      </p>
+    );
+  const send = async () => {
+    if (message.trim().length < 10) return void toast.error("Say what should change, in a sentence");
+    setBusy(true);
+    try {
+      const t = await token();
+      const r = await fetch(`/api/credentials/${encodeURIComponent(c.number)}/correction-request`, { method: "POST", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify({ requestType: type, message: message.trim() }) });
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) throw new Error(j.error ?? String(r.status));
+      toast.success("Sent to the organizers", { description: "They'll fix it and reissue the certificate, or tell you why not." });
+      void qc.invalidateQueries({ queryKey: ["my-certificates"] });
+      onDone();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "The request wasn't sent");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      {last && last.status !== "open" && (
+        <p className="text-[12px] text-ink-3">
+          Last request: {last.status}
+          {last.resolution_note ? ` · "${last.resolution_note}"` : ""}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-1">
+        {(
+          [
+            ["correction", "Something is printed wrong"],
+            ["download_problem", "It won't download"],
+            ["certificate_problem", "Another problem"],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} type="button" onClick={() => setType(id)} className={cn("h-8 rounded-full px-3 text-xs", type === id ? "bg-ink text-paper" : "bg-sunken text-ink-2")}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <Textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What's wrong and what it should say, e.g. My name should read Dharini R. Kumar" />
+      <Button size="sm" className="self-start" disabled={busy} onClick={() => void send()}>
+        Send to the organizers
+      </Button>
     </div>
   );
 }

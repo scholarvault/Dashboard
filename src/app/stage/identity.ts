@@ -15,6 +15,8 @@
  */
 import { useAuth, useUser } from "@clerk/react";
 import { CLERK_ON } from "@/app/clerk";
+import { useMe } from "@/app/api";
+import { useDemo } from "@/app/demo";
 
 export type StageIdentity = {
   loaded: boolean;
@@ -43,10 +45,14 @@ function useDevIdentity(): StageIdentity {
   const as = new URLSearchParams(location.search).get("as");
   const audience = as === "audience";
   const guest = as?.startsWith("guest") ? as : undefined;
+  // Sign-in off on this machine: the account's real name with Demo data off, the sample one with it on.
+  const [demo] = useDemo();
+  const me = useMe();
+  const own = demo ? "Shyam R" : me.data?.name || me.data?.email?.split("@")[0] || "You";
   return {
     loaded: true,
     signedIn: as !== "signed-out",
-    name: audience ? "Sample Attendee" : guest ? `Sample Guest ${guest.replace(/\D/g, "") || 1}` : "Shyam R",
+    name: audience ? "Sample Attendee" : guest ? `Sample Guest ${guest.replace(/\D/g, "") || 1}` : own,
     devGuest: guest,
     devRole: audience ? "audience" : as === "speaker" ? "speaker" : undefined,
     post: (path, body) => send(path, body, null),

@@ -24,7 +24,7 @@ import { TimeBrush } from "./time-brush";
  *            at the end isn't news
  * ───────────────────────────────────────────────────────── */
 
-export type TrendInterval = "hour" | "day" | "week" | "month";
+export type TrendInterval = "hour" | "day" | "week" | "month" | "year";
 /** How the figures read: plain counts (or money, with `format`), percentages (0–100) or durations in seconds. */
 export type TrendKind = "count" | "percent" | "duration";
 
@@ -97,7 +97,8 @@ const lerpAll = (a: number[], b: number[], t: number) => b.map((v, i) => lerp(a[
 function nextBucket(t: number, interval: TrendInterval) {
   if (interval === "hour") return t + HOUR;
   const d = new Date(t);
-  if (interval === "month") d.setMonth(d.getMonth() + 1);
+  if (interval === "year") d.setFullYear(d.getFullYear() + 1);
+  else if (interval === "month") d.setMonth(d.getMonth() + 1);
   else d.setDate(d.getDate() + (interval === "week" ? 7 : 1));
   return d.getTime();
 }
@@ -170,13 +171,14 @@ function dateWords(locale: string | undefined) {
   const clock = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
   const month = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" });
   const monthShort = new Intl.DateTimeFormat(locale, { month: "short" });
+  const year = (t: number) => String(new Date(t).getFullYear());
   return {
     /** "Fri 18 Sep" · "Fri 18 Sep, 2 PM" · "Week of 14 Sep" · "September 2026". */
     title: (t: number, interval: TrendInterval) =>
-      interval === "hour" ? `${day.format(t)}, ${hour.format(t)}` : interval === "week" ? `Week of ${short.format(t)}` : interval === "month" ? month.format(t) : day.format(t),
+      interval === "year" ? year(t) : interval === "hour" ? `${day.format(t)}, ${hour.format(t)}` : interval === "week" ? `Week of ${short.format(t)}` : interval === "month" ? month.format(t) : day.format(t),
     /** "18 Sep", "2 PM", "Sep". */
-    tick: (t: number, interval: TrendInterval) => (interval === "hour" ? hour.format(t) : interval === "month" ? monthShort.format(t) : short.format(t)),
-    edge: (t: number, interval: TrendInterval) => (interval === "hour" ? clock.format(t) : interval === "month" ? monthShort.format(t) : short.format(t)),
+    tick: (t: number, interval: TrendInterval) => (interval === "year" ? year(t) : interval === "hour" ? hour.format(t) : interval === "month" ? monthShort.format(t) : short.format(t)),
+    edge: (t: number, interval: TrendInterval) => (interval === "year" ? year(t) : interval === "hour" ? clock.format(t) : interval === "month" ? monthShort.format(t) : short.format(t)),
   };
 }
 

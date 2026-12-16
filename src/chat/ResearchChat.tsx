@@ -5,27 +5,73 @@
  * In the preview a script plays the parts; in production `useChat` streams
  * them from the Worker. The renderer does not change.
  */
+import { AuditWorking } from "./audit-card";
 import { useEffect, useRef, useState } from "react";
-import { BookOpenCheck, FileSearch, Quote, ScanSearch, ShieldCheck, Sparkles } from "lucide-react";
-import { ModeSwitcher } from "@/components/hairline/mode-switcher";
+import { useAuth } from "@clerk/react";
+import { BookOpenCheck, CalendarSearch, Check, ChevronDown, ChevronRight, FileSearch, Quote, ScanSearch, ShieldCheck } from "lucide-react";
+import { DropdownMenu } from "@/components/hairline/dropdown-menu";
 import { PromptComposer, type ComposerStatus } from "@/components/hairline/prompt-composer";
+import { TopUpDialog, useCredits, type Pack, type Wallet } from "@/chat/credits";
 import { AnswerActions, FollowUps, StreamingText, type AnswerSegment } from "@/components/hairline/streaming-answer";
-import { ThinkingTrace } from "@/components/hairline/thinking-trace";
+import { AnswerFeedback, guessKind, saysNothingFound, TellUs, type MissingKind } from "./learn";
+import { TopUpInline } from "./topup-inline";
+import { AnswerWithDrafts, hasDraft, wordLimit } from "./draft-blocks";
+import { CreditRing } from "./credit-ring";
+import { ChatBar, fetchThread, HistorySheet, localThread, newThreadId, openThreadId, saveLocalThread, setOpenThread, type LocalThread } from "./history";
+import { useTokenGetter } from "@/app/api";
+import { toast } from "@/components/hairline/toast-stack";
+import { ThinkingTrace, type ThinkingStep } from "@/components/hairline/thinking-trace";
 import { ToolCall } from "@/components/hairline/tool-call";
 import { WebResearch } from "@/components/hairline/web-research";
+import { CLERK_ON } from "@/app/clerk";
 import { cn } from "@/lib/utils";
 import { renderToolOutput, TOOL_LABEL } from "./parts";
+import { LiveCardsView, type LiveCards } from "./live-cards";
+import { AiMark } from "@/components/brand/ai-mark";
+import { ATTACH_ACCEPT, readAttachment, sizeLabel, type Attached } from "./attachments";
+import { aboutQuestion, takeAskAbout, type AskAbout } from "./ask-about";
+import { VoiceButton } from "./voice";
+import { FileText, Loader2, X } from "lucide-react";
 import { RUNS, type Run, type ScriptStep } from "./script";
 
 export const MODES = [
-  { value: "ask", label: "Ask", icon: <Sparkles className="size-3.5" />, description: "Answers from papers, every claim cited" },
+  { value: "ask", label: "Ask", icon: <AiMark className="size-3.5" />, description: "Answers from papers, every claim cited" },
   { value: "review", label: "Literature review", icon: <BookOpenCheck className="size-3.5" />, description: "Search, screen and synthesise a topic" },
   { value: "cite", label: "Check citations", icon: <Quote className="size-3.5" />, description: "Resolve every reference, flag retractions" },
   { value: "venue", label: "Verify venue", icon: <ShieldCheck className="size-3.5" />, description: "11 checks on a conference or journal" },
   { value: "integrity", label: "Integrity", icon: <ScanSearch className="size-3.5" />, description: "References, retracted work and repeated phrasing before you submit" },
 ];
 
-type Turn = { id: number; prompt: string; run: Run; shown: number; streaming: boolean; text: AnswerSegment[]; started: number };
+/**
+ * The chat answers from the Worker in a deployed build, and on this computer
+ * when VITE_CHAT_LIVE=on. Otherwise the script plays.
+ */
+const LIVE = import.meta.env.VITE_CHAT_LIVE === "on" || (import.meta.env.PROD && import.meta.env.VITE_CHAT_LIVE !== "off");
+
+type Live = {
+  text: string;
+  reasoning: string;
+  tools: { name: string; status: "start" | "done"; detail?: string }[];
+  error?: string;
+  paise?: number;
+  model?: string;
+  /** Structured results the Worker sent with the answer, drawn as cards. */
+  cards?: LiveCards[];
+  /** Credits left after this turn (one turn costs one credit). */
+  left?: number;
+  /** What the turn cost: 1, or 2 with files attached. */
+  cost?: number;
+  /** The saved turn (ai_chat_turns), for feedback; null when the user turned saving off. */
+  turnId?: string | null;
+  /** A tool came back with nothing: what kind of thing was missing. */
+  empty?: MissingKind | null;
+  /** 402: no credits. The top-up card stands where the answer would be. */
+  out?: boolean;
+  /** The top-up landed and the question went again (below). */
+  resent?: boolean;
+};
+
+type Turn = { id: number; prompt: string; run?: Run; shown: number; streaming: boolean; text: AnswerSegment[]; started: number; live?: Live; files?: string[]; free?: boolean };
 
 function textLength(content: AnswerSegment[]) {
   return content.reduce<number>((n, s) => n + (typeof s === "string" ? s.length : 1), 0);
@@ -70,14 +116,222 @@ function StepView({ step, live, started }: { step: ScriptStep; live: boolean; st
   return null;
 }
 
-export function ResearchChat({ className, compact = false }: { className?: string; compact?: boolean }) {
+/** A turn answered by the Worker: reasoning, tool calls, then streamed text. */
+const LIVE_TOOL_LABEL: Record<string, string> = {
+  search_papers: "Search papers",
+  search_conferences: "Search conferences",
+  search_web_conferences: "Search the web",
+  lookup_venue: "Verify venue",
+  resolve_doi: "Resolve DOI",
+  audit_venue: "ScholarVault audit engine",
+  run_audit: "Conference audit",
+  audit_references: "Citation audit",
+  check_similarity: "Similarity check",
+  read_website: "Read the website",
+  prepare_handoff: "Prepare the hand-over",
+};
+
+type CreditsView = { wallet: Wallet | null; packs: Pack[]; paymentsReady: boolean; freePerMonth: number; refresh: () => Promise<Wallet | null> };
+
+function LiveTurn({ turn, credits, onResend, onAsk }: { turn: Turn; credits: CreditsView; onResend: (turn: Turn) => void; onAsk?: (text: string) => void }) {
+  const live = turn.live!;
+  const steps: ThinkingStep[] = [];
+  if (live.reasoning) steps.push({ label: "Reasoning", detail: `${live.reasoning.length} characters`, status: turn.streaming ? "running" : "done" });
+  for (const t of live.tools) steps.push({ label: LIVE_TOOL_LABEL[t.name] ?? t.name, detail: t.status === "done" ? t.detail : undefined, status: t.status === "done" ? "done" : "running" });
+  // "Can't find it?": a tool came back empty, or the answer says nothing was found. Not for widget explanations.
+  const missing: MissingKind | null = !turn.streaming && live.text && !live.cards?.some((c) => c.kind === "audit") && !turn.files?.some((f) => f.endsWith("(on your board)")) ? (live.empty ?? (saysNothingFound(live.text) ? guessKind(turn.prompt) : null)) : null;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col items-end gap-1.5">
+        {turn.files?.map((f) => (
+          <span key={f} className="inline-flex max-w-[80%] items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[11.5px] text-ink-2">
+            <FileText className="size-3.5 shrink-0" /> <span className="truncate">{f}</span>
+          </span>
+        ))}
+        <p className="max-w-[80%] rounded-2xl rounded-tr-md bg-ink px-4 py-2.5 text-sm text-primary-foreground">{turn.prompt}</p>
+      </div>
+      <div className="flex flex-col gap-3">
+        {live.out ? (
+          live.resent ? (
+            <p className="flex items-center gap-1.5 text-[12px] text-ink-3">
+              <Check className="size-3.5 text-ok" /> Credits added. Asked again below.
+            </p>
+          ) : (
+            <TopUpInline
+              wallet={credits.wallet}
+              packs={credits.packs}
+              paymentsReady={credits.paymentsReady}
+              freePerMonth={credits.freePerMonth}
+              cost={live.cost ?? (turn.files?.length ? 2 : 1)}
+              refresh={credits.refresh}
+              onCredits={() => onResend(turn)}
+            />
+          )
+        ) : (
+          <>
+            {steps.length > 0 && (
+              <ThinkingTrace steps={steps} status={turn.streaming ? "running" : "done"} startedAt={turn.started} defaultOpen={turn.streaming} variant="steps" icon={<AiMark className="size-4" active={turn.streaming} />} />
+            )}
+            {live.text &&
+              (hasDraft(live.text) ? (
+                <AnswerWithDrafts text={live.text} streaming={Boolean(turn.streaming)} limit={wordLimit(turn.prompt)} />
+              ) : (
+                <StreamingText content={[live.text]} status={turn.streaming ? "streaming" : "done"} className="text-[14px] leading-relaxed text-ink" />
+              ))}
+            {/* Nothing found: the way to tell us sits right under the words that said so, before any leads. */}
+            {missing && <TellUs query={turn.prompt} kind={missing} turnId={live.turnId ?? null} />}
+            {/* The audit's working state, until its card arrives (generative UI: the tool draws itself). */}
+            {turn.streaming && live.tools.some((t) => t.name === "run_audit" && t.status !== "done") && !live.cards?.some((c) => c.kind === "audit") && <AuditWorking />}
+            {live.cards && live.cards.length > 0 && <LiveCardsView cards={live.cards} answer={turn.streaming ? "" : live.text} onAsk={turn.streaming ? undefined : onAsk} />}
+            {live.error && <p className="text-[13px] text-destructive">{live.error}</p>}
+            {!turn.streaming && live.text && (
+              <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+                <AnswerFeedback
+                  turnId={live.turnId ?? null}
+                  copyText={live.text}
+                  sources={[...new Set(live.tools.map((t) => LIVE_TOOL_LABEL[t.name] ?? t.name))].map((name) => ({ name }))}
+                />
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The empty state's starting points: what each does, with a real example. */
+const STARTS: { icon: typeof ShieldCheck; label: string; ask: string; hint?: string; mode: string; send: boolean }[] = [
+  { icon: ShieldCheck, label: "Check a conference", ask: "Is msec.edu.in/internationalconference a genuine conference?", mode: "ask", send: true },
+  { icon: Quote, label: "Audit references", ask: "Audit these references:\n", hint: "Paste a list; retracted and wrong ones are flagged", mode: "cite", send: false },
+  { icon: BookOpenCheck, label: "Find papers", ask: "Recent papers on retrieval-augmented generation for clinical notes", mode: "ask", send: true },
+  { icon: CalendarSearch, label: "Find a conference", ask: "An AI conference in Chennai I can still submit to", mode: "ask", send: true },
+];
+
+/**
+ * One muted line under the composer. Normally where answers come from; when credits run low it becomes a gentle
+ * warning ("3 credits left this month · Add credits"), amber from ten left, before the wallet is empty.
+ */
+function ComposerNote({ live, wallet, out, onTopUp }: { live: boolean; wallet: Wallet | null; out: boolean; onTopUp: () => void }) {
+  if (!live) return <p className="mt-2 truncate text-center text-[11px] leading-4 text-ink-3">Preview: scripted answers, with sample figures.</p>;
+  // No credit text here (the owner's rule, 13 Dec 2026): the ring by the send button is the only credit indicator,
+  // amber when low, with Top up in its popover; running out shows the top-up card where the answer would be.
+  void wallet;
+  void out;
+  void onTopUp;
+  return <p className="mt-2 truncate text-center text-[11px] leading-4 text-ink-3">Checked against ScholarVault's index and open sources.</p>;
+}
+
+export function ResearchChat({ className, compact = false, about }: { className?: string; compact?: boolean; about?: AskAbout | null }) {
   const [mode, setMode] = useState("ask");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [value, setValue] = useState("");
+  const [topUp, setTopUp] = useState(false);
+  const [out, setOut] = useState(false);
+  const [files, setFiles] = useState<Attached[]>([]);
+  const [reading, setReading] = useState(false);
+  const credits = useCredits(LIVE);
+  // One id per conversation on this screen, so saved turns group into threads.
+  const threadId = useRef(openThreadId() ?? newThreadId());
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const getToken = useTokenGetter();
+
+  /** Draw a stored conversation (this device's copy, else the account's). */
+  async function loadThread(id: string): Promise<boolean> {
+    const t: LocalThread | null = localThread(id) ?? (await fetchThread(id, await getToken()));
+    if (!t || !t.turns.length) return false;
+    threadId.current = t.id;
+    setOpenThread(t.id);
+    setTurns(t.turns.map((x) => ({ id: x.id, prompt: x.prompt, started: x.started, files: x.files, free: x.free, shown: 0, streaming: false, text: [], live: x.live as unknown as Live })));
+    if (MODES.some((m) => m.value === t.mode)) setMode(t.mode);
+    return true;
+  }
+
+  function newChat() {
+    stop();
+    setTurns([]);
+    setOut(false);
+    setValue("");
+    threadId.current = newThreadId();
+    setOpenThread(threadId.current);
+  }
+
+  // Keep the conversation on this device once each answer settles, so leaving and coming back resumes it.
+  useEffect(() => {
+    if (!LIVE) return;
+    // A turn still waiting on a top-up is not part of the record.
+    const lives = turns.filter((t) => t.live && !(t.live.out && !t.live.resent));
+    if (!lives.length || turns.some((t) => t.streaming)) return;
+    setOpenThread(threadId.current);
+    saveLocalThread({
+      id: threadId.current,
+      title: lives[0].prompt.replace(/\s+/g, " ").slice(0, 120),
+      mode,
+      updatedAt: new Date().toISOString(),
+      turns: lives.map((t) => ({ id: t.id, prompt: t.prompt, started: t.started, files: t.files, free: t.free, live: { ...t.live } as Record<string, unknown> })),
+    });
+  }, [turns]); // eslint-disable-line react-hooks/exhaustive-deps
   const timers = useRef<number[]>([]);
+  const abort = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // CLERK_ON is fixed for the life of the app, so the hook order is stable.
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  const auth = CLERK_ON ? useAuth() : null;
 
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
+
+  // "Ask AI about this": the widget's text rides along as an attachment and the question is filled in, not sent.
+  const aboutRef = useRef<AskAbout | null>(null);
+  const attachAbout = (a: AskAbout | null) => {
+    if (!a) return;
+    aboutRef.current = a;
+    if (!a.context) return;
+    const file: Attached = { id: `about-${a.at}`, name: `${a.title} (on your board)`, size: a.context.length, kind: "txt", text: a.context };
+    setFiles((fs) => [file, ...fs.filter((f) => !f.id.startsWith("about-"))].slice(0, 3));
+  };
+  useEffect(() => {
+    if (!about) return;
+    attachAbout(about);
+    setValue(aboutQuestion(about.title));
+  }, [about?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A question handed over from elsewhere (the phone's Ask sheet, a widget): /research/ask?q=…&mode=…. Once.
+  const handed = useRef(false);
+  useEffect(() => {
+    if (handed.current) return;
+    handed.current = true;
+    const p = new URLSearchParams(window.location.search);
+    // The router may write a string search value as JSON ("…"); read either.
+    const unq = (v: string | null) => {
+      if (!v) return v;
+      try {
+        const j = JSON.parse(v);
+        return typeof j === "string" ? j : v;
+      } catch {
+        return v;
+      }
+    };
+    const q = unq(p.get("q"));
+    const m = unq(p.get("mode"));
+    // From the phone's Ask sheet about a widget: its text comes along as an attachment.
+    if (q) {
+      const a = takeAskAbout();
+      if (a?.target === "dock") attachAbout(a);
+    }
+    if (m && MODES.some((x) => x.value === m)) setMode(m);
+    if (q) {
+      // A question handed over starts its own conversation.
+      threadId.current = newThreadId();
+      setOpenThread(threadId.current);
+      window.history.replaceState(null, "", window.location.pathname);
+      window.setTimeout(() => submitRef.current?.(q), 50);
+    } else if (LIVE) {
+      // Back on Ask: the conversation that was open carries on.
+      const open = openThreadId();
+      if (open) void loadThread(open);
+    }
+  }, []);
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
@@ -108,45 +362,201 @@ export function ResearchChat({ className, compact = false }: { className?: strin
     timers.current.push(done);
   }
 
+  function patch(id: number, fn: (live: Live) => Live) {
+    setTurns((ts) => ts.map((t) => (t.id === id && t.live ? { ...t, live: fn(t.live) } : t)));
+  }
+
+  /** Stream one answer from the Worker. The thread so far travels with it. */
+  async function submitLive(prompt: string) {
+    const id = Date.now();
+    const history = turns.filter((t) => !t.live?.out).flatMap((t) => {
+      const answer = t.live ? t.live.text : t.text.map((s) => (typeof s === "string" ? s : `[${s.label}]`)).join("");
+      return [{ role: "user", content: t.prompt }, ...(answer ? [{ role: "assistant", content: answer }] : [])];
+    });
+    history.push({ role: "user", content: prompt });
+    const sending = files.filter((f) => !f.error && f.text);
+    setFiles([]);
+    setTurns((ts) => [...ts, { id, prompt, shown: 0, streaming: true, text: [], started: Date.now(), files: sending.map((f) => f.name), live: { text: "", reasoning: "", tools: [] } }]);
+
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    try {
+      const token = auth ? await auth.getToken() : null;
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ mode, threadId: threadId.current, messages: history, attachments: sending.map((f) => ({ name: f.name, text: f.text })) }),
+      });
+      if (!res.ok || !res.body) {
+        const body = (await res.json().catch(() => null)) as { error?: string; wallet?: Wallet } | null;
+        if (res.status === 402 || body?.error === "no_credits") {
+          setOut(true);
+          if (body?.wallet) credits.setWallet(body.wallet);
+          patch(id, (l) => ({ ...l, out: true, cost: sending.length ? 2 : 1 }));
+          return;
+        }
+        patch(id, (l) => ({ ...l, error: body?.error ?? `The answer failed (${res.status}).` }));
+        return;
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        buf += dec.decode(chunk, { stream: true }).replace(/\r\n/g, "\n");
+        let i: number;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          const line = frame.split("\n").find((l) => l.startsWith("data:"));
+          if (!line) continue;
+          let ev: { type?: string; delta?: string; name?: string; status?: string; detail?: string; message?: string; paise?: number; model?: string; wallet?: Wallet; kind?: string; data?: unknown; credits?: number; id?: string | null; empty?: MissingKind | null };
+          try {
+            ev = JSON.parse(line.slice(5).trim()) as typeof ev;
+          } catch {
+            continue;
+          }
+          if (ev.type === "text") patch(id, (l) => ({ ...l, text: l.text + (ev.delta ?? "") }));
+          else if (ev.type === "reset") patch(id, (l) => ({ ...l, text: "" }));
+          else if (ev.type === "reasoning") patch(id, (l) => ({ ...l, reasoning: l.reasoning + (ev.delta ?? "") }));
+          else if (ev.type === "tool")
+            patch(id, (l) => {
+              const tools = [...l.tools];
+              const at = tools.findIndex((x) => x.name === ev.name && x.status === "start");
+              if (ev.status === "start") tools.push({ name: ev.name ?? "tool", status: "start" });
+              else if (at >= 0) tools[at] = { ...tools[at], status: "done", detail: ev.detail };
+              else tools.push({ name: ev.name ?? "tool", status: "done", detail: ev.detail });
+              return { ...l, tools };
+            });
+          else if (ev.type === "usage") patch(id, (l) => ({ ...l, paise: ev.paise, model: ev.model }));
+          else if (ev.type === "cost") patch(id, (l) => ({ ...l, cost: ev.credits }));
+          else if (ev.type === "turn") patch(id, (l) => ({ ...l, turnId: ev.id ?? null, empty: ev.empty ?? null }));
+          else if (ev.type === "cards" && ev.kind) patch(id, (l) => ({ ...l, cards: [...(l.cards ?? []), { kind: ev.kind as LiveCards["kind"], data: ev.data }] }));
+          else if (ev.type === "wallet" && ev.wallet) {
+            const left = ev.wallet.remaining;
+            patch(id, (l) => ({ ...l, left }));
+            credits.setWallet(ev.wallet);
+            if (ev.wallet.remaining <= 0) setOut(true);
+          }
+          else if (ev.type === "error") patch(id, (l) => ({ ...l, error: ev.message }));
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError")) patch(id, (l) => ({ ...l, error: e instanceof Error ? e.message : "The answer stopped." }));
+    } finally {
+      abort.current = null;
+      setTurns((ts) => ts.map((t) => (t.id === id ? { ...t, streaming: false } : t)));
+    }
+  }
+
+  /** Read up to three files on this device; only their text goes with the question. */
+  async function attach(list: File[]) {
+    setReading(true);
+    const read = await Promise.all(list.slice(0, 3).map(readAttachment));
+    setFiles((fs) => [...fs, ...read].filter((f, i, all) => all.findIndex((x) => x.id === f.id) === i).slice(0, 3));
+    setReading(false);
+  }
+
+  const submitRef = useRef<((p: string) => void) | null>(null);
+  /** The widget's own starter question: a free, short explanation from what the widget shows (POST /api/chat/about). */
+  async function submitAbout(prompt: string, a: AskAbout) {
+    const id = Date.now();
+    setFiles((fs) => fs.filter((f) => !f.id.startsWith("about-")));
+    setTurns((ts) => [...ts, { id, prompt, shown: 0, streaming: true, text: [], started: Date.now(), files: [`${a.title} (on your board)`], free: true, live: { text: "", reasoning: "", tools: [], cost: 0 } }]);
+    try {
+      const t = auth ? await auth.getToken() : null;
+      const res = await fetch("/api/chat/about", { method: "POST", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify({ title: a.title, context: a.context, threadId: threadId.current }) });
+      const j = (await res.json().catch(() => ({}))) as { answer?: string; error?: string };
+      const text = j.answer ?? j.error ?? "The explanation didn't come back. Try again.";
+      patch(id, (l) => ({ ...l, text }));
+    } catch {
+      patch(id, (l) => ({ ...l, text: "The explanation didn't come back. Try again." }));
+    }
+    setTurns((ts) => ts.map((x) => (x.id === id ? { ...x, streaming: false } : x)));
+    aboutRef.current = null;
+  }
+
   function submit(prompt: string) {
     if (!prompt.trim() || busy) return;
-    const run = RUNS.find((r) => r.prompt === prompt) ?? RUNS.find((r) => r.mode === mode) ?? RUNS[0];
     setValue("");
+    const a = aboutRef.current;
+    if (LIVE && a && prompt.trim() === aboutQuestion(a.title)) {
+      void submitAbout(prompt, a);
+      return;
+    }
+    if (LIVE) {
+      void submitLive(prompt);
+      return;
+    }
+    const run = RUNS.find((r) => r.prompt === prompt) ?? RUNS.find((r) => r.mode === mode) ?? RUNS[0];
     play(prompt, run);
   }
 
+  submitRef.current = submit;
+
+  /** The top-up landed: mark the waiting turn and ask its question again, files and all are gone, so text only. */
+  function resend(t: Turn) {
+    setOut(false);
+    setTurns((ts) => ts.map((x) => (x.id === t.id && x.live ? { ...x, live: { ...x.live, resent: true } } : x)));
+    window.setTimeout(() => void submitLive(t.prompt), 50);
+  }
+
   function stop() {
+    abort.current?.abort();
     timers.current.forEach(clearTimeout);
     timers.current = [];
     setTurns((ts) => ts.map((t) => ({ ...t, streaming: false })));
   }
 
-  const suggestions = RUNS.filter((r) => mode === "ask" || r.mode === mode);
+  const current = MODES.find((m) => m.value === mode) ?? MODES[0];
 
   return (
     <div className={cn("flex min-h-0 flex-col", className)}>
+      {LIVE && <ChatBar hasTurns={turns.length > 0} onNew={newChat} onHistory={() => setHistoryOpen(true)} compact={compact} />}
       <div ref={scrollRef} className={cn("min-h-0 flex-1 overflow-y-auto", compact ? "px-4" : "px-1")}>
         {turns.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-5 py-10 text-center">
-            <span className="grid size-11 place-items-center rounded-2xl bg-brand-wash text-brand">
-              <Sparkles className="size-5" />
-            </span>
-            <div>
-              <p className="text-lg font-semibold tracking-tight text-ink">What are you working on?</p>
-              <p className="mt-1 text-sm text-ink-3">Answers come back as papers, checks and verdicts you can act on.</p>
+          // Calm and personal, like the briefing card on Home: the Scholar bot, one question, four ways in.
+          <div className="mx-auto flex h-full w-full max-w-md flex-col justify-end gap-5 pb-4 pt-8 sm:justify-center sm:py-10">
+            <div className="flex items-center gap-3 px-1">
+              <AiMark tile className="size-11 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[17px] font-semibold leading-tight tracking-tight text-ink">What are you working on?</p>
+                <p className="mt-0.5 text-[12.5px] leading-snug text-ink-3">Papers, checks and verdicts you can act on.</p>
+              </div>
             </div>
-            <div className="flex max-w-xl flex-wrap justify-center gap-2">
-              {(suggestions.length ? suggestions : RUNS).map((r) => (
-                <button key={r.id} type="button" onClick={() => submit(r.prompt)} className="tap relative rounded-full border border-line bg-surface px-3 py-1.5 text-left text-xs text-ink-2 shadow-card transition-colors hover:border-line-strong hover:text-ink pointer-coarse:min-h-9">
-                  {r.prompt}
-                </button>
+            <ul className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+              {STARTS.map((r) => (
+                <li key={r.label} className="border-t border-line first:border-t-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode(r.mode);
+                      if (r.send && LIVE) submitRef.current?.(r.ask);
+                      else if (r.send) submit(r.ask);
+                      else setValue(r.ask);
+                    }}
+                    className="group flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-sunken/50 pointer-coarse:min-h-14"
+                  >
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-ink-2 transition-colors group-hover:bg-brand-wash group-hover:text-brand-ink">
+                      <r.icon className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-medium text-ink">{r.label}</span>
+                      <span className="block truncate text-[12px] text-ink-3">{r.hint ?? r.ask}</span>
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 text-ink-3 transition-transform group-hover:translate-x-0.5" />
+                  </button>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-8 py-6">
             {turns.map((t) => {
-              const steps = t.run.steps.slice(0, t.shown);
+              if (t.live) return <LiveTurn key={t.id} turn={t} credits={credits} onResend={resend} onAsk={(q) => submitRef.current?.(q)} />;
+              const steps = (t.run as Run).steps.slice(0, t.shown);
               const textStep = steps.find((s) => s.kind === "text") as Extract<ScriptStep, { kind: "text" }> | undefined;
               const working = steps.filter((s) => s.kind !== "text");
               return (
@@ -178,21 +588,109 @@ export function ResearchChat({ className, compact = false }: { className?: strin
         )}
       </div>
       <div className={cn("shrink-0 pb-3 pt-2", compact ? "px-3" : "")}>
-        <div className="mx-auto max-w-3xl">
+        <div className="@container mx-auto max-w-3xl">
           <PromptComposer
             value={value}
             onValueChange={setValue}
             onSubmit={submit}
             onStop={stop}
             status={status}
-            placeholder={MODES.find((m) => m.value === mode)?.description ?? "Ask anything"}
-            onFilesSelected={() => {}}
-            accept=".pdf,.docx,.tex,.bib"
-            toolbar={<ModeSwitcher modes={MODES} value={mode} onValueChange={setMode} label="Mode" />}
+            placeholder="Ask, check or draft"
+            onFilesSelected={(fs) => void attach(fs)}
+            accept={ATTACH_ACCEPT}
+            attachments={
+              files.length > 0 || reading ? (
+                <div className="flex flex-wrap items-center gap-1.5 px-1 pb-1">
+                  {files.map((f) => (
+                    <span
+                      key={f.id}
+                      className={cn("inline-flex max-w-[260px] items-center gap-1.5 rounded-xl border px-2 py-1 text-[11.5px]", f.error ? "border-warn/40 bg-warn-wash/50 text-warn" : "border-line bg-surface text-ink-2")}
+                      title={f.error ?? undefined}
+                    >
+                      <FileText className="size-3.5 shrink-0" />
+                      <span className="truncate">{f.name}</span>
+                      <span className="shrink-0 text-ink-3">{f.error ? "can't read" : f.pages ? `${f.pages} pp` : sizeLabel(f.size)}</span>
+                      <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((fs) => fs.filter((x) => x.id !== f.id))} className="tap relative -mr-0.5 grid size-4 place-items-center rounded-full hover:bg-sunken">
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                  {reading && (
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-3">
+                      <Loader2 className="size-3.5 animate-spin" /> Reading on this device
+                    </span>
+                  )}
+                  {files.find((f) => f.error) && <span className="basis-full text-[10.5px] text-warn">{files.find((f) => f.error)?.error}</span>}
+                </div>
+              ) : undefined
+            }
+            // The only credit indicator in the chat (13 Dec 2026): a small ring right beside the send button.
+            beforeSend={LIVE ? <CreditRing wallet={credits.wallet} onTopUp={() => setTopUp(true)} /> : undefined}
+            toolbar={
+              <>
+                {LIVE && <VoiceButton onText={(t) => setValue((v) => (v ? `${v} ${t}` : t))} />}
+                {/* The mode (16 Dec 2026: one pill at every width; five labelled chips in a row crowded the composer
+                    and wrapped "Literature review" onto two lines). The pill shows the current mode and opens a
+                    menu above the composer, each mode with the line that says what it does. Portalled, so the
+                    composer's toolbar strip cannot clip it. */}
+                <div>
+                  <DropdownMenu
+                    label="Mode"
+                    side="top"
+                    minWidth={250}
+                    maxWidth={290}
+                    trigger={
+                      <button
+                        type="button"
+                        aria-label={`Mode: ${current.label}`}
+                        className="tap relative inline-flex h-8 max-w-full items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-accent [&_svg]:size-3.5 [&_svg]:shrink-0"
+                      >
+                        <span className="text-muted-foreground">{current.icon}</span>
+                        <span className="truncate">{current.label}</span>
+                        <ChevronDown className="text-muted-foreground" />
+                      </button>
+                    }
+                    items={[
+                      { type: "label", label: "What the answer does" },
+                      ...MODES.map((m) => ({
+                        id: m.value,
+                        label: m.label,
+                        description: m.description,
+                        icon: m.value === mode ? <Check /> : <span />,
+                        onSelect: () => setMode(m.value),
+                      })),
+                    ]}
+                  />
+                </div>
+              </>
+            }
           />
-          <p className="mt-2 text-center text-[11px] text-ink-3">Preview: scripted answers. Papers in the first answer are real; other figures are samples.</p>
+          <ComposerNote live={LIVE} wallet={credits.wallet} out={out} onTopUp={() => setTopUp(true)} />
         </div>
       </div>
+      {LIVE && (
+        <HistorySheet
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          current={turns.length ? threadId.current : null}
+          onPick={(id) => {
+            if (id === threadId.current && turns.length) return;
+            stop();
+            void loadThread(id).then((ok) => ok || toast.error("That conversation couldn't be opened"));
+          }}
+          onDeleted={(id) => id === threadId.current && newChat()}
+        />
+      )}
+      <TopUpDialog
+        open={topUp}
+        onOpenChange={setTopUp}
+        packs={credits.packs}
+        paymentsReady={credits.paymentsReady}
+        onPaid={() => {
+          setOut(false);
+          void credits.refresh();
+        }}
+      />
     </div>
   );
 }

@@ -18,31 +18,216 @@
  */
 import { useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, CreditCard, Gift, Library, type LucideIcon } from "lucide-react";
+import { ArrowRight, BadgeCheck, FileSearch, Gift, Landmark, PenLine, ShieldCheck, Smartphone, Star, Video, type LucideIcon } from "lucide-react";
+import { AiMark } from "@/components/brand/ai-mark";
 import type { ChangelogEntry } from "@/components/hairline/changelog-trace";
 
-const Try = ({ page, children }: { page: string; children: ReactNode }) => (
-  <Link to="/$space/$page" params={{ space: "research", page }} className="mt-2 inline-flex items-center gap-1 text-[12px] font-medium text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink">
+const Try = ({ page, space = "research", children }: { page: string; space?: Space; children: ReactNode }) => (
+  <Link to="/$space/$page" params={{ space, page }} className="mt-2 inline-flex items-center gap-1 text-[12px] font-medium text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink">
     {children} <ArrowRight className="size-3" />
   </Link>
 );
 
-export type Highlight = { id: string; page: string; icon: LucideIcon; title: string; line: string; cta: string; art: "sources" | "credits" | "foil" };
+export type Space = "research" | "review" | "organize";
+export type Highlight = {
+  id: string;
+  page: string;
+  icon: LucideIcon | typeof AiMark;
+  title: string;
+  line: string;
+  cta: string;
+  art: "sources" | "credits" | "foil" | "ask" | "voice" | "rate" | "stage" | "money";
+  /** Which workspace it belongs to. A highlight is only shown there. */
+  space: Space;
+  /** Only the platform admin has it (Money, the WhatsApp engine). */
+  admin?: boolean;
+};
 
 /** The latest update. `notify` puts it in the after-update notice. */
 export const RELEASE = {
-  id: "2026-12-07-update",
-  date: "2026-12-07",
-  name: "7 December update",
+  id: "2026-12-16-new-dashboard",
+  date: "2026-12-16",
+  name: "Welcome to the new dashboard",
   notify: true,
   highlights: [
-    { id: "vault-import", page: "vault", icon: Library, title: "Bring your papers into the Vault", line: "Paste a DOI, an arXiv ID or your ORCID iD, or drop a BibTeX, RIS or CSV export from Scholar, ResearchGate or Zotero.", cta: "Import papers", art: "sources" },
-    { id: "plan", page: "plan", icon: CreditCard, title: "Plan and credits, redrawn", line: "Where your credits went, day by day and by tool, your limits, and Free and Gold side by side in rupees or dollars.", cta: "See your plan", art: "credits" },
-    { id: "invite", page: "invite", icon: Gift, title: "Invite a colleague", line: "Scratch for your code, share it, and follow each invite until you both get 50 credits.", cta: "Get your code", art: "foil" },
+    { id: "audit", space: "research", page: "ask", icon: ShieldCheck, title: "Is this conference real? Ask by its name", line: "Type a conference's name or paste its link. We read its website now and show a verdict in plain words, five areas and who runs it. Ask a reviewer, download the report, or report a scam from the same card.", cta: "Check a conference", art: "ask" },
+    { id: "integrity", space: "research", page: "integrity", icon: FileSearch, title: "Integrity check on your own drafts", line: "Pick a draft from your Vault: every reference resolved, retracted work caught, repeated phrases and long sentences marked in place.", cta: "Check a draft", art: "sources" },
+    { id: "invite", space: "research", page: "invite", icon: Gift, title: "Invite colleagues with your own link", line: "Your link shows your name. They join with their email and the code is applied for them. 50 credits each once they send their first conference paper.", cta: "Invite a colleague", art: "foil" },
+    { id: "orcid", space: "research", page: "home", icon: BadgeCheck, title: "Your record, from your ORCID iD", line: "Add your ORCID iD, or let us find you in OpenAlex. Papers, citations and h-index fill in, each checked against the others.", cta: "Add your ORCID iD", art: "sources" },
+    { id: "app", space: "research", page: "settings", icon: Smartphone, title: "Install ScholarVault as an app", line: "On your phone or computer, with notifications when a decision, payment or certificate arrives.", cta: "Install the app", art: "credits" },
+    { id: "rate", space: "review", page: "recognition", icon: Star, title: "Rate the conferences you reviewed for", line: "Tell researchers how a conference treats its reviewers. Anonymous; only an average of five or more ratings is ever shown.", cta: "Rate a conference", art: "rate" },
+    { id: "letters", space: "organize", page: "letter", icon: PenLine, title: "Acceptance letters from your conference's own details", line: "Name, dates, place and review process come from your conference. Only you upload the seal and signatures, and pick the letter's colour from your brand.", cta: "Open the letter studio", art: "sources" },
+    { id: "stage-byo", space: "organize", page: "stage", icon: Video, title: "Run sessions on your own video account", line: "Connect Cloudflare RealtimeKit, LiveKit or your usual meeting link. Keys are tested first and kept encrypted.", cta: "Connect video", art: "stage" },
+    { id: "bank-sync", space: "organize", page: "money", icon: Landmark, admin: true, title: "QuickPay matches Federal Bank", line: "Money checks every QuickPay payment against Federal Bank's own records, so payments made on the bank's page are counted too.", cta: "Open Money", art: "money" },
   ] satisfies Highlight[],
 };
 
+/** This update's highlights for one workspace; admin-only ones only for the platform admin. */
+export function highlightsFor(space: Space, admin: boolean) {
+  return RELEASE.highlights.filter((h) => h.space === space && (!("admin" in h) || !h.admin || admin));
+}
+
 export const ENTRIES: ChangelogEntry[] = [
+  {
+    id: "2026-12-16-audit",
+    date: "2026-12-16",
+    title: "Conference audit: by name or link, as a card you can act on",
+    tags: ["new"],
+    body: (
+      <>
+        <p>Ask "Is ICCIT 2026 genuine?" in Ask AI, or use Conference check. We find the official website, read it, and answer with Looks genuine, Be careful or Don't pay or submit, a trust bar, five areas in plain words, the site's real age and who runs it. Sites on our watch list always say Don't pay. Free includes 3 audits a month; a site checked in the last week is shown again free. Gold: unlimited audits, a human reviewer, the evidence PDF and weekly watch alerts. Anyone can report a scam.</p>
+        <Try page="venue">Check a conference</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-16-integrity",
+    date: "2026-12-16",
+    title: "Integrity check reads your own drafts",
+    tags: ["new"],
+    body: (
+      <>
+        <p>Pick a PDF or Word file from your Research Vault. References are resolved against Crossref and OpenAlex and checked against Retraction Watch, cited sites against your conference checks, and repeated phrases and 40-word sentences are marked in the text. Free reads the first part of a paper; Gold reads all of it.</p>
+        <Try page="integrity">Check a draft</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-16-invite",
+    date: "2026-12-16",
+    title: "Invite links, and invites that can't be gamed",
+    tags: ["new"],
+    body: (
+      <>
+        <p>Share your invite link or QR code. It opens a page with your name, and "Continue with email" signs your colleague in or creates their account, then applies your code for them. Codes work within 14 days of joining, once, and never your own. You both get 50 credits when they've verified their email and sent their first conference paper.</p>
+        <Try page="invite">Invite a colleague</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-16-orcid",
+    date: "2026-12-16",
+    title: "Add your ORCID iD to fill in your numbers",
+    tags: ["new"],
+    body: (
+      <>
+        <p>On Home, add your ORCID iD (checked against ORCID's public record as you type), or find yourself in OpenAlex by name. A name that isn't yours is flagged before anything is saved.</p>
+        <Try page="home">Open Home</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-16-plans",
+    date: "2026-12-16",
+    title: "Plans: Free and Gold, clearly",
+    tags: ["improved"],
+    body: (
+      <>
+        <p>Free: 100 Ask AI credits and 3 conference audits a month, Integrity check on the first part of a paper, a 200 MB Vault. Gold: 1,000 credits, unlimited audits, the evidence PDF, watch alerts and a human reviewer, the full-paper Integrity check, a 500 MB Vault.</p>
+        <Try page="plan">See plans</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-16-account",
+    date: "2026-12-16",
+    title: "Delete your account, as a request you can withdraw",
+    tags: ["improved"],
+    body: <p>Settings → Delete account now files a real request. The team completes it within 30 days and emails you; until then everything works and you can withdraw it.</p>,
+  },
+  {
+    id: "2026-12-16-app",
+    date: "2026-12-16",
+    title: "Install as an app, with notifications",
+    tags: ["new"],
+    body: (
+      <>
+        <p>Install ScholarVault on your phone or computer from Settings → App. Turn on notifications to hear about decisions, payments and certificates as they happen.</p>
+        <Try page="settings">Open Settings</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-16-records",
+    date: "2026-12-16",
+    title: "Public records anyone can check",
+    tags: ["improved"],
+    body: <p>Acceptance and certificate check pages now show the conference's international facts (countries, proceedings, ISBN) and a clearer layout, so a university can confirm a record in seconds.</p>,
+  },
+  {
+    id: "2026-12-16-letters",
+    date: "2026-12-16",
+    title: "Acceptance letters from your conference's own details",
+    tags: ["improved"],
+    body: (
+      <>
+        <p>Letters take the conference's name, dates, place and review process from its settings. Seals and signatures print only when an organizer uploads them. The letter's colour can follow the conference's brand colour; the preview opens full size on phones.</p>
+        <Try page="letter" space="organize">Open the letter studio</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-16-money",
+    date: "2026-12-16",
+    title: "Money: QuickPay matched with Federal Bank",
+    tags: ["fixed"],
+    body: <p>QuickPay payments made on Federal Bank's own page were missing. Money now checks each payment with the bank when it opens, or with "Sync with Federal Bank", and counts USD and INR separately.</p>,
+  },
+  {
+    id: "2026-12-11-ask",
+    date: "2026-12-11",
+    title: "Ask AI shows its answers as cards",
+    tags: ["new"],
+    body: (
+      <>
+        <p>Conferences come with their deadline countdown, venues with a verdict from ScholarVault's audit engine (watch list, verified conferences, past audits), and papers and DOIs as cards. Ask it to check references, read a conference's website, or carry your text into Abstract polish, Manuscript Studio or your CV. Each answer shows the credit it used.</p>
+        <Try page="ask">Open Ask AI</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-11-voice",
+    date: "2026-12-11",
+    title: "Ask in Indian languages, by voice, with files",
+    tags: ["new"],
+    body: (
+      <>
+        <p>Speak or type in Hindi, Tamil, Telugu, Bengali, Marathi and more, and the answer comes back in that language. Attach up to three files (PDF, Word, BibTeX); they're read on your device and only their text is sent.</p>
+        <Try page="ask">Try voice</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-11-rate",
+    date: "2026-12-11",
+    title: "Rate the conferences you reviewed for",
+    tags: ["new"],
+    body: (
+      <>
+        <p>After a review, tell researchers how the conference treats its reviewers: whether reviews were taken seriously, deadlines were fair and the chair answered. Anonymous; only an average of five or more ratings is shown, in the conference's verdict.</p>
+        <Try page="recognition" space="review">Rate a conference</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-11-stage",
+    date: "2026-12-11",
+    title: "Your own video account for the Virtual Stage",
+    tags: ["new"],
+    body: (
+      <>
+        <p>Connect Cloudflare RealtimeKit, LiveKit or a meeting link you already use. Keys are tested against the provider before they're saved, and kept encrypted.</p>
+        <Try page="stage" space="organize">Connect video</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-11-signin",
+    date: "2026-12-11",
+    title: "New sign-in screens",
+    tags: ["improved"],
+    body: <p>Each sign-in now shows what that workspace gives you: live numbers for researchers, what a review becomes for reviewers, and why to run a conference here for organizers.</p>,
+  },
   {
     id: "2026-12-07-vault-import",
     date: "2026-12-07",
@@ -190,6 +375,21 @@ export const ENTRIES: ChangelogEntry[] = [
     ),
   },
 ];
+
+/** Which workspaces an entry is about. Not listed: the researcher workspace only. */
+const ENTRY_SPACES: Record<string, Space[]> = {
+  "2026-12-11-rate": ["review"],
+  "2026-12-11-stage": ["organize"],
+  "2026-12-11-signin": ["research", "review", "organize"],
+  "2026-12-07-drawer": ["research", "review", "organize"],
+  "2026-12-07-help": ["research", "review", "organize"],
+  "2026-12-07-theme": ["research", "review", "organize"],
+};
+
+/** The changelog for one workspace. */
+export function entriesFor(space: Space) {
+  return ENTRIES.filter((e) => (ENTRY_SPACES[e.id] ?? ["research"]).includes(space));
+}
 
 /* ── Seen ─────────────────────────────────────────────── */
 

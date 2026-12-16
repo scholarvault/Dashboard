@@ -5,6 +5,7 @@
  * Edition setup, Website connection kit). Redrawn, not copied.
  * Sample data.
  */
+import { useIsAdmin } from "@/app/api";
 import { Fragment, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { SignaturePad } from "@/components/hairline/signature-pad";
@@ -14,40 +15,33 @@ import {
   Bell,
   CalendarDays,
   Check,
-  CircleDot,
   ClipboardCheck,
   Code2,
   Copy,
   FileDown,
-  FileText,
   HandCoins,
   Mail,
   MailX,
-  Mic,
   Plus,
-  Radio,
-  Send,
   ShieldCheck,
-  Sparkles,
   Stamp,
   Upload,
   UserPlus,
   Webhook,
 } from "lucide-react";
-import { HoldToConfirm } from "@/components/hairline/hold-to-confirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { Seg, Tag } from "@/widgets/kit";
-import { SourceTile } from "@/widgets/sources";
+import { WhatsAppInbox, WhatsAppDeliveryLog } from "@/app/organizer/messages/whatsapp-inbox";
 import { Health } from "./DelegatePath";
-import { MeetingsPanel } from "./Meetings";
 import { SegmentedControl } from "@/components/hairline/segmented-control";
 import { EmailLog } from "@/app/organizer/messages/EmailLog";
-
-const hold = () => new Promise<void>((r) => setTimeout(r, 600));
+import { MessageComposer } from "@/app/organizer/messages/Composer";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ago } from "@/app/api";
+import { needsRows, openConference, useConferences, type Conference } from "@/app/organizer/conferences";
+import { useOrgApi, useRealMode } from "@/app/real/organizer";
 
 /* ── Inbox (the bell, as a page) ──────────────────────────── */
 
@@ -63,11 +57,46 @@ const INBOX = [
 ];
 const TONE: Record<string, string> = { warn: "bg-warn-wash text-warn", info: "bg-info-wash text-info", bad: "bg-bad-wash text-bad", ok: "bg-ok-wash text-ok", ink: "bg-sunken text-ink-2" };
 
+type InboxItem = { id: number | string; icon: typeof Bell; tone: string; title: string; body: string; when: string; act: string; needs: boolean; href?: string; go?: () => void; read?: boolean };
+type OrgNotice = { id: string; notification_type: string; title: string; body: string | null; action_url: string | null; action_label: string | null; severity: string | null; read_at: string | null; created_at: string; edition: { slug: string; short_name: string | null; name: string } | null };
+const NEED_ICON: Record<string, typeof Bell> = { toScreen: ClipboardCheck, overdueReviews: AlertTriangle, requests: UserPlus, failedPayments: HandCoins, corrections: Stamp };
+const NOTICE_ICON: Record<string, typeof Bell> = { organizer_abstract_received: ClipboardCheck, organizer_revision_received: Upload, organizer_payment_failed: HandCoins, organizer_registration_started: UserPlus };
+
+/** The inbox on real records: what every conference you run is waiting on, then what organizers were told. */
+function useRealInbox(on: boolean): { items: InboxItem[]; loading: boolean; markRead: (id: string) => void } {
+  const navigate = useNavigate();
+  const api = useOrgApi();
+  const qc = useQueryClient();
+  const confs = useConferences();
+  const q = useQuery({ queryKey: ["org-inbox"], enabled: on, queryFn: () => api<{ items: OrgNotice[] }>("/real/organizer/inbox") });
+  const open = (c: Conference, page: string) => () => (openConference(c.id), navigate({ to: "/$space/$page", params: { space: "organize", page } }));
+  const needs: InboxItem[] = confs
+    .filter((c) => c.live)
+    .flatMap((c) =>
+      needsRows(c).map((r) => ({ id: `${c.id}:${r.id}`, icon: NEED_ICON[r.id] ?? Bell, tone: r.id === "failedPayments" || r.id === "overdueReviews" ? "warn" : "info", title: `${r.count} ${r.label}`, body: c.short, when: "Now", act: "Open", needs: true, go: open(c, r.page) })),
+    );
+  const notices: InboxItem[] = (q.data?.items ?? []).map((n) => {
+    const c = confs.find((x) => x.id === n.edition?.slug);
+    const local = n.action_url?.startsWith("/organize") ? n.action_url : undefined;
+    return {
+      id: n.id, icon: NOTICE_ICON[n.notification_type] ?? Bell, tone: n.severity === "warning" || n.notification_type === "organizer_payment_failed" ? "warn" : n.read_at ? "ink" : "info",
+      title: n.title, body: [n.body, n.edition?.short_name ?? n.edition?.name].filter(Boolean).join(" · "), when: ago(n.created_at), act: n.action_label ?? "Open", needs: false, read: Boolean(n.read_at),
+      href: local, go: !local && c ? open(c, n.notification_type === "organizer_abstract_received" || n.notification_type === "organizer_revision_received" ? "screening" : "registrations") : undefined,
+    };
+  });
+  const markRead = (id: string) =>
+    void api("/me/notifications/read", { method: "POST", body: JSON.stringify({ ids: [id] }) }).then(() => qc.invalidateQueries({ queryKey: ["org-inbox"] }));
+  return { items: [...needs, ...notices], loading: on && q.isLoading, markRead };
+}
+
 export function OrganizerInbox() {
   const navigate = useNavigate();
+  const real = useRealMode();
+  const live = useRealInbox(real);
+  const all: InboxItem[] = real ? live.items : INBOX;
   const [f, setF] = useState<"needs" | "all">("needs");
-  const [done, setDone] = useState<Set<number>>(new Set());
-  const list = INBOX.filter((i) => (f === "all" || i.needs) && !done.has(i.id));
+  const [done, setDone] = useState<Set<number | string>>(new Set());
+  const list = all.filter((i) => (f === "all" || i.needs) && !done.has(i.id));
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -75,15 +104,19 @@ export function OrganizerInbox() {
           value={f}
           onChange={setF}
           options={[
-            { value: "needs", label: `Needs you ${INBOX.filter((i) => i.needs && !done.has(i.id)).length}` },
+            { value: "needs", label: `Needs you ${all.filter((i) => i.needs && !done.has(i.id)).length}` },
             { value: "all", label: "Everything" },
           ]}
         />
-        <Button size="sm" variant="ghost" className="ml-auto">
-          <Bell /> Email me a daily summary
-        </Button>
+        {!real && (
+          <Button size="sm" variant="ghost" className="ml-auto">
+            <Bell /> Email me a daily summary
+          </Button>
+        )}
       </div>
-      {list.length === 0 ? (
+      {live.loading ? (
+        <div className="h-48 animate-pulse rounded-xl border border-line bg-surface" aria-busy="true" />
+      ) : list.length === 0 ? (
         <div className="rounded-xl border border-line bg-surface p-8 text-center">
           <Check className="mx-auto size-6 text-ok" />
           <p className="mt-2 text-[14px] font-semibold text-ink">All clear</p>
@@ -102,202 +135,75 @@ export function OrganizerInbox() {
                   {i.body} · {i.when}
                 </p>
               </div>
-              <Button size="xs" variant={i.needs ? "default" : "outline"} onClick={() => "href" in i && i.href && navigate({ href: i.href })}>
+              <Button size="xs" variant={i.needs ? "default" : "outline"} onClick={() => ("go" in i && i.go ? i.go() : "href" in i && i.href && navigate({ href: i.href }))}>
                 {i.act}
               </Button>
-              <Button size="xs" variant="ghost" onClick={() => setDone((d) => new Set(d).add(i.id))}>
-                Done
-              </Button>
+              {!(real && i.needs) && (
+                <Button size="xs" variant="ghost" onClick={() => (setDone((d) => new Set(d).add(i.id)), real && typeof i.id === "string" && !("read" in i && i.read) && live.markRead(i.id))}>
+                  Done
+                </Button>
+              )}
             </li>
           ))}
         </ul>
       )}
-      <p className="text-[11px] text-ink-3">The live bell (5) and Portfolio's "Needs you" become this one list. Things that need you sort first; done items leave.</p>
+      <p className="text-[11px] text-ink-3">{real ? "What every conference you run is waiting on, then what you were told. A waiting item leaves when you deal with it; Done marks a notice read." : "The live bell (5) and Portfolio's \"Needs you\" become this one list. Things that need you sort first; done items leave."}</p>
     </div>
   );
 }
 
 /* ── Messages ─────────────────────────────────────────────── */
 
-const AUDIENCES = [
-  { id: "all", label: "All registrants", n: 87, d: "Everyone who registered" },
-  { id: "paid", label: "Paid registrants", n: 80, d: "Payment confirmed or waived" },
-  { id: "unpaid", label: "Unpaid registrants", n: 7, d: "Registered, payment not confirmed" },
-  { id: "authors", label: "All authors", n: 121, d: "Corresponding and co-authors" },
-  { id: "accepted", label: "Accepted authors", n: 121, d: "Authors of accepted abstracts" },
-  { id: "acc-unpaid", label: "Accepted, not yet paid", n: 34, d: "Accepted, no paid registration" },
-  { id: "speakers", label: "Speakers", n: 5, d: "Keynote and invited" },
-  { id: "committee", label: "Committee", n: 10, d: "Technical and organizing" },
-  { id: "reviewers", label: "Reviewers", n: 24, d: "Active for this edition" },
-];
-
 /** Messages: write to people, or look up every email already sent. */
 export function MessagesStudio() {
-  const [tab, setTab] = useState<"compose" | "log">(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("log") ? "log" : "compose"));
+  const [tab, setTab] = useState<"chat" | "compose" | "log">(() => {
+    if (typeof window === "undefined") return "chat";
+    const q = new URLSearchParams(window.location.search);
+    if (q.has("log")) return "log";
+    if (q.has("compose")) return "compose";
+    return "chat";
+  });
+  // The WhatsApp chat is the company number: the platform admin's only. Others get Broadcast and the log.
+  const admin = useIsAdmin();
+  const shown = admin === false && tab === "chat" ? "compose" : tab;
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <SegmentedControl
         label="Messages"
         radius="rounded"
         className="self-start"
-        value={tab}
-        onValueChange={(v) => setTab(v as "compose" | "log")}
+        value={shown}
+        onValueChange={(v) => setTab(v as "chat" | "compose" | "log")}
         options={[
-          { value: "compose", label: "New message" },
-          { value: "log", label: "Email log" },
+          ...(admin === false ? [] : [{ value: "chat", label: "WhatsApp chat" }]),
+          { value: "compose", label: "Broadcast" },
+          { value: "log", label: "Delivery log" },
         ]}
       />
-      {tab === "compose" ? <MessageComposer /> : <EmailLog />}
+      {shown === "chat" ? admin ? <WhatsAppInbox /> : <div className="h-40 animate-pulse rounded-2xl border border-line bg-surface" aria-busy /> : shown === "compose" ? <MessageComposer /> : <DeliveryLog />}
     </div>
   );
 }
 
-function MessageComposer() {
-  const [who, setWho] = useState<Set<string>>(new Set(["acc-unpaid"]));
-  const [email, setEmail] = useState(true);
-  const [inapp, setInapp] = useState(true);
-  const [subject, setSubject] = useState("Your registration for ICDS 2027");
-  const [body, setBody] = useState("Dear {{first_name}},\n\nCongratulations again on your accepted paper. Registration closes on 31 January; please complete it so your paper stays in the programme.\n\nThe ICDS 2027 organizing committee");
-  const [stage, setStage] = useState<"edit" | "preview">("edit");
-  const count = AUDIENCES.filter((a) => who.has(a.id)).reduce((n, a) => n + a.n, 0);
+/** Email and WhatsApp delivery in one place, one channel at a time. */
+function DeliveryLog() {
+  const [channel, setChannel] = useState<"email" | "whatsapp">("email");
   return (
-    <OutlineFrame title="New message" rail="none" pillUntil="xl" items={MSG_OUTLINE}>
-    <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
-      <div className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-4">
-        <StepHead id="msg-who" n={1} title="Who" note={`${count} people · duplicates sent once`} />
-        <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
-          {AUDIENCES.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              aria-pressed={who.has(a.id)}
-              onClick={() =>
-                setWho((o) => {
-                  const n = new Set(o);
-                  if (n.has(a.id)) n.delete(a.id);
-                  else n.add(a.id);
-                  return n;
-                })
-              }
-              className={cn("rounded-xl border p-2.5 text-left", who.has(a.id) ? "border-brand bg-brand-wash/40" : "border-line hover:bg-sunken/60")}
-            >
-              <span className="flex items-center justify-between text-[13px] font-medium text-ink">
-                {a.label} <span className="num">{a.n}</span>
-              </span>
-              <span className="block truncate text-[11px] text-ink-3">{a.d}</span>
-            </button>
-          ))}
-        </div>
-        <StepHead id="msg-how" n={2} title="How" />
-        <div className="grid gap-2 sm:grid-cols-2">
-          <label className="flex items-center gap-3 rounded-xl border border-line p-3">
-            <SourceTile id="resend" />
-            <span className="min-w-0 flex-1 text-[13px]">
-              <span className="block font-medium text-ink">Email</span>
-              <span className="block text-[11px] text-ink-3">Through Resend · domain verified</span>
-            </span>
-            <Switch checked={email} onCheckedChange={setEmail} />
-          </label>
-          <label className="flex items-center gap-3 rounded-xl border border-line p-3">
-            <span className="grid size-7 place-items-center rounded-md bg-sunken">
-              <Bell className="size-4 text-ink-2" />
-            </span>
-            <span className="min-w-0 flex-1 text-[13px]">
-              <span className="block font-medium text-ink">In-app notice</span>
-              <span className="block text-[11px] text-ink-3">{Math.round(count * 0.6)} of {count} have a ScholarVault account</span>
-            </span>
-            <Switch checked={inapp} onCheckedChange={setInapp} />
-          </label>
-        </div>
-        <StepHead id="msg-what" n={3} title="What" />
-        <div className="flex flex-wrap gap-1.5 pointer-coarse:gap-2">
-          {["Payment reminder", "Accepted, please register", "Programme update"].map((t) => (
-            <button key={t} type="button" className="tap relative h-7 rounded-full border border-line px-3 text-xs text-ink-2 hover:bg-sunken pointer-coarse:h-9">
-              {t}
-            </button>
-          ))}
-          <Button size="xs" variant="ghost" className="ml-auto">
-            <Sparkles /> Draft with AI
-          </Button>
-        </div>
-        <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" />
-        <Textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-3 pointer-coarse:gap-2">
-          Insert
-          {["{{name}}", "{{first_name}}", "{{edition}}", "{{registration_link}}"].map((t) => (
-            <button key={t} type="button" onClick={() => setBody((b) => b + " " + t)} className="tap relative rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[11px] text-ink-2 pointer-coarse:min-h-9">
-              {t}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
-          {stage === "edit" ? (
-            <Button onClick={() => setStage("preview")} disabled={!count || (!email && !inapp)}>
-              <UserPlus /> Preview recipients
-            </Button>
-          ) : (
-            <>
-              <Button variant="ghost" onClick={() => setStage("edit")}>
-                Back
-              </Button>
-              <HoldToConfirm onConfirm={hold} icon={<Send className="size-4" />} labels={{ idle: `Hold to send to ${count}`, success: "Sending" }} />
-            </>
-          )}
-        </div>
-      </div>
-      <div className="flex flex-col gap-3">
-        <div id="msg-preview" className="scroll-mt-4 overflow-hidden rounded-xl border border-line bg-surface">
-          <div className="flex items-center gap-1.5 border-b border-line bg-sunken/50 px-3 py-2 text-[11px] text-ink-3">
-            <span className="size-2 rounded-full bg-line-strong" />
-            <span className="size-2 rounded-full bg-line-strong" />
-            <span className="size-2 rounded-full bg-line-strong" />
-            <span className="ml-2">Preview · as P. Iyer sees it</span>
-          </div>
-          <div className="p-4">
-            <p className="text-[10px] font-semibold tracking-wide text-brand-ink">INTERNATIONAL CONFERENCE ON DATA SYSTEMS 2027</p>
-            <p className="mt-2 text-[15px] font-semibold text-ink">{subject || "Your subject"}</p>
-            <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-ink-2">{body.replaceAll("{{first_name}}", "Priya").replaceAll("{{name}}", "P. Iyer").replaceAll("{{edition}}", "ICDS 2027")}</p>
-            <p className="mt-3 border-t border-line pt-2 text-[10px] text-ink-3">Sent by the ICDS 2027 organizers through ScholarVault.</p>
-          </div>
-        </div>
-        {stage === "preview" && (
-          <div className="rounded-xl border border-line bg-surface p-3 text-xs">
-            <p className="font-medium text-ink">{count} recipients</p>
-            <p className="mt-1 text-ink-3">P. Iyer, R. Nair, S. Khan and {count - 3} more. 3 have bounced before and are skipped.</p>
-          </div>
-        )}
-        <div id="msg-sent" className="scroll-mt-4 rounded-xl border border-line bg-surface p-3">
-          <p className="text-[13px] font-semibold text-ink">Sent from this edition</p>
-          <ul className="mt-2 flex flex-col gap-2 text-xs">
-            <li className="flex items-center gap-2">
-              <Mail className="size-3.5 text-ink-3" /> <span className="flex-1 text-ink-2">Programme update · 112 people</span> <span className="text-ink-3">28 Nov</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <Mail className="size-3.5 text-ink-3" /> <span className="flex-1 text-ink-2">Payment reminder · 9 people</span> <span className="text-ink-3">20 Nov</span>
-            </li>
-          </ul>
-        </div>
-      </div>
+    <div className="flex min-w-0 flex-col gap-4">
+      <SegmentedControl
+        label="Channel"
+        size="sm"
+        radius="rounded"
+        className="self-start"
+        value={channel}
+        onValueChange={(v) => setChannel(v as "email" | "whatsapp")}
+        options={[
+          { value: "email", label: "Email" },
+          { value: "whatsapp", label: "WhatsApp" },
+        ]}
+      />
+      {channel === "email" ? <EmailLog /> : <WhatsAppDeliveryLog />}
     </div>
-    </OutlineFrame>
-  );
-}
-
-const MSG_OUTLINE = [
-  { id: "msg-who", title: "Who", level: 2 },
-  { id: "msg-how", title: "How", level: 2 },
-  { id: "msg-what", title: "What", level: 2 },
-  { id: "msg-preview", title: "Preview", level: 2 },
-  { id: "msg-sent", title: "Sent before", level: 2 },
-];
-
-function StepHead({ id, n, title, note }: { id?: string; n: number; title: string; note?: string }) {
-  return (
-    <p id={id} className="flex scroll-mt-4 items-center gap-2 text-[13px] font-semibold text-ink">
-      <span className="num grid size-5 place-items-center rounded-full bg-sunken text-[11px]">{n}</span>
-      {title}
-      {note && <span className="ml-auto text-xs font-normal text-ink-3">{note}</span>}
-    </p>
   );
 }
 
@@ -309,11 +215,43 @@ const SERIES = [
   { mark: "RAI", name: "Research Integrity and Responsible AI Summit", years: [["2026", "done"]], stats: [1, 72, 31, 12] },
 ];
 
+type SeriesRow = { mark: string; name: string; years: string[][]; stats: number[]; open?: Conference };
+
+/** Real series: the editions this account runs, grouped by series, counted from their own records. */
+function useRealSeries(): SeriesRow[] {
+  const confs = useConferences().filter((c) => c.live);
+  const by = new Map<string, Conference[]>();
+  for (const c of confs) by.set(c.series, [...(by.get(c.series) ?? []), c]);
+  return [...by.values()].map((eds) => {
+    const sorted = [...eds].sort((a, b) => a.starts.localeCompare(b.starts));
+    const sum = (k: keyof Conference["numbers"]) => eds.reduce((a, c) => a + (c.numbers[k] ?? 0), 0);
+    const latest = sorted[sorted.length - 1];
+    return {
+      mark: latest.series.slice(0, 6),
+      name: latest.seriesName,
+      years: sorted.map((c) => [c.starts.slice(0, 4) || c.short, c.phase === "completed" ? "done" : "upcoming"]),
+      stats: [eds.length, sum("papers"), sum("accepted"), sum("registered")],
+      open: latest,
+    };
+  });
+}
+
 export function SeriesPage() {
+  const real = useRealMode();
+  const navigate = useNavigate();
+  const live = useRealSeries();
+  const SERIES_ROWS: SeriesRow[] = real ? live : SERIES;
+  if (real && !SERIES_ROWS.length)
+    return (
+      <div className="mx-auto mt-10 max-w-sm rounded-xl border border-line bg-surface p-8 text-center">
+        <p className="text-[14px] font-semibold text-ink">No series yet</p>
+        <p className="mt-1 text-xs text-ink-3">A series is made from a conference's short name. Start one with New conference; each year joins it.</p>
+      </div>
+    );
   return (
-    <OutlineFrame title="Series" rail="none" pillUntil="lg" items={SERIES.map((s) => ({ id: `series-${s.mark}`, title: s.name, level: 2 }))}>
+    <OutlineFrame title="Series" rail="none" pillUntil="lg" items={SERIES_ROWS.map((s) => ({ id: `series-${s.mark}`, title: s.name, level: 2 }))}>
     <div className="grid gap-3 lg:grid-cols-3">
-      {SERIES.map((s) => (
+      {SERIES_ROWS.map((s) => (
         <div key={s.mark} id={`series-${s.mark}`} className="flex scroll-mt-4 flex-col gap-4 rounded-xl border border-line bg-surface p-4 shadow-card">
           <div className="flex items-center gap-3">
             <span className="grid size-11 place-items-center rounded-xl bg-brand-wash text-xs font-bold text-brand-ink">{s.mark}</span>
@@ -349,8 +287,8 @@ export function SeriesPage() {
               </div>
             ))}
           </dl>
-          <Button size="sm" variant="outline" className="self-start">
-            Open {s.mark} {s.years[s.years.length - 1][0]}
+          <Button size="sm" variant="outline" className="self-start" onClick={() => s.open && (openConference(s.open.id), navigate({ to: "/$space/$page", params: { space: "organize", page: "home" } }))}>
+            Open {s.open?.short ?? `${s.mark} ${s.years[s.years.length - 1][0]}`}
           </Button>
         </div>
       ))}
@@ -361,91 +299,8 @@ export function SeriesPage() {
 
 /* ── Virtual stages ───────────────────────────────────────── */
 
-export function StagesPage() {
-  const [f, setF] = useState<"all" | "live" | "upcoming" | "done">("all");
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        {[
-          ["Live now", "0", "off-air", Radio],
-          ["Upcoming", "1", "ICDS 2027 · 20 Feb", CalendarDays],
-          ["Concluded", "2", "replays kept", Check],
-          ["Connected", "0", "delegates", CircleDot],
-        ].map(([k, v, s, I]) => {
-          const Icon = I as typeof Radio;
-          return (
-            <div key={k as string} className="flex items-center gap-3 rounded-xl border border-line bg-surface p-3">
-              <span className="grid size-9 place-items-center rounded-lg bg-sunken text-ink-2">
-                <Icon className="size-4" />
-              </span>
-              <div>
-                <p className="text-[11px] text-ink-3">{k as string}</p>
-                <p className="num text-lg font-semibold text-ink">
-                  {v as string} <span className="text-xs font-normal text-ink-3">{s as string}</span>
-                </p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <MeetingsPanel />
-      <Seg
-        value={f}
-        onChange={setF}
-        options={[
-          { value: "all", label: "All 3" },
-          { value: "live", label: "Live 0" },
-          { value: "upcoming", label: "Upcoming 1" },
-          { value: "done", label: "Concluded 2" },
-        ]}
-      />
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
-        {(f === "all" || f === "upcoming") && (
-          <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
-            <div className="flex items-center justify-between">
-              <Tag className="bg-sunken text-ink-2">ICDS</Tag>
-              <Tag className="bg-info-wash text-info">Upcoming</Tag>
-            </div>
-            <p className="text-[15px] font-semibold text-ink">International Conference on Data Systems 2027</p>
-            <p className="text-xs text-ink-3">20 Feb 2027 · host: General chair · 3 rooms planned</p>
-            <p className="rounded-lg bg-sunken/60 px-3 py-2 text-xs text-ink-2">Stage opens for speakers one hour before the first session. Delegates see a Live row in their menu then.</p>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline">
-                <Mic /> Rehearse
-              </Button>
-              <Button size="sm" variant="ghost">
-                <Copy /> Copy join link
-              </Button>
-              <Button size="sm" className="ml-auto" disabled>
-                Start stage · on the day
-              </Button>
-            </div>
-          </div>
-        )}
-        {(f === "all" || f === "done") &&
-          ["Research Integrity and Responsible AI Summit 2026", "AI in Healthcare and Clinical Research 2026"].map((t, i) => (
-            <div key={t} className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
-              <div className="flex items-center justify-between">
-                <Tag className="bg-sunken text-ink-2">{i ? "AIH" : "RAI"}</Tag>
-                <Tag className="bg-brand-wash text-brand-ink">Concluded · archived</Tag>
-              </div>
-              <p className="text-[15px] font-semibold text-ink">{t}</p>
-              <p className="text-xs text-ink-3">{i ? "22 Aug 2026 · no recorded sessions" : "14 Nov 2026 · 69 sessions kept with replays"}</p>
-              <div className="flex gap-2">
-                <Button size="sm" variant="outline">
-                  <FileText /> Proceedings
-                </Button>
-                <Button size="sm" variant="outline">
-                  Credentials
-                </Button>
-              </div>
-            </div>
-          ))}
-      </div>
-      <p className="text-[11px] text-ink-3">Built on Cloudflare RealtimeKit. In the menu this lives inside the edition group once a stage is scheduled, with a live dot on the day.</p>
-    </div>
-  );
-}
+// The designed stage page, on samples or real data, lives with the stage (owned by the platform rework).
+export { StagesPage } from "@/app/organizer/stage/StagesBoard";
 
 /* ── Edition settings (was the gear menu) ─────────────────── */
 

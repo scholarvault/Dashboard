@@ -42,10 +42,11 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { CONNECTORS, STATUS, type Auth, type Connector } from "./connectors";
+import { CONNECTORS, realStatus, STATUS, type Auth, type Connector } from "./connectors";
 import { Seg, Tag } from "./kit";
 import { SOURCES, SourceTile, type SourceId } from "./sources";
 import { ConnectDialog } from "./connect-sheet";
+import { useConnectorOverrides, useLiveConnections } from "./connector-state";
 import type { Role } from "./catalog";
 
 const METHOD: Record<Auth, { label: string; icon: typeof Zap; tone: string }> = {
@@ -61,12 +62,20 @@ const METHOD: Record<Auth, { label: string; icon: typeof Zap; tone: string }> = 
 
 const CAT_TONE = ["bg-info-wash text-info", "bg-ok-wash text-ok", "bg-brand-wash text-brand-ink", "bg-bad-wash text-bad", "bg-warn-wash text-warn", "bg-[#efe8f8] text-[#6b46a8]"];
 
-const isOn = (c: Connector) => ["connected", "worker", "syncing", "failed", "rekey"].includes(c.status);
+const isOn = (c: Connector) => ["connected", "open", "worker", "syncing", "failed", "rekey", "unverified"].includes(c.status);
 
 type Field = { label: string; ph?: string; hint?: string; area?: boolean; optional?: boolean };
 
 export function ConnectorsDirectory({ role }: { role: Role }) {
-  const list = CONNECTORS[role];
+  const overrides = useConnectorOverrides();
+  const live = useLiveConnections();
+  // The database decides. A row means connected; a passed probe means green.
+  // No row is grey, so nothing can look connected because it was typed in.
+  const list = useMemo(
+    () =>
+      CONNECTORS[role].map((c) => ({ ...c, status: realStatus(c, live[c.id], overrides[c.id]?.status) })),
+    [role, overrides, live],
+  );
   const [tab, setTab] = useState<string>("explore");
   const connected = list.filter(isOn);
   return (
@@ -194,7 +203,23 @@ function ExploreCard({ c, catTone }: { c: Connector; catTone: string }) {
 
 /* --------------------------------- Connected --------------------------------- */
 
+/** The real last check: when it ran, in India time, and what the probe said. */
+function lastCheck(c: { last_checked_at: string | null; last_check_note: string | null } | undefined): string {
+  if (!c?.last_checked_at) return "Not checked yet";
+  const at = new Date(c.last_checked_at);
+  if (Number.isNaN(at.getTime())) return "Not checked yet";
+  const now = new Date();
+  const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const time = at.toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+  const when =
+    day(at) === day(now)
+      ? `Today, ${time}`
+      : at.toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" }) + `, ${time}`;
+  return c.last_check_note ? `${when} · ${c.last_check_note}` : when;
+}
+
 function Connected({ role, list }: { role: Role; list: Connector[] }) {
+  const live = useLiveConnections();
   if (!list.length)
     return (
       <div className="rounded-xl border border-dashed border-line-strong bg-paper p-8 text-center text-[13px] text-ink-2">Nothing connected yet. Start in Explore.</div>
@@ -229,7 +254,7 @@ function Connected({ role, list }: { role: Role; list: Connector[] }) {
                   {STATUS[c.status].label}
                 </Tag>
               </td>
-              <td className="hidden px-4 py-3 text-xs text-ink-3 lg:table-cell">{c.status === "failed" ? "4 Dec, 14:02 · failed" : c.status === "rekey" ? "Key expired" : "Today, 09:12 · working"}</td>
+              <td className="hidden px-4 py-3 text-xs text-ink-3 lg:table-cell">{lastCheck(live[c.id])}</td>
               <td className="hidden px-4 py-3 md:table-cell">
                 <span className="flex flex-wrap gap-1">
                   {(c.feeds ?? ["Ask AI"]).slice(0, 2).map((f) => (

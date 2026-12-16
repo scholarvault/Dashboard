@@ -5,6 +5,8 @@
  *   /me                   who is signed in and which workspaces they can open
  *   /research             their papers, certificates, registrations and Vault
  *   /research/openalex    public OpenAlex numbers for their ORCID iD
+ *   /chat                one answer, streamed (Sarvam; see ai.ts)
+ *   /chat/models         which model and thinking effort each mode uses
  *   /stage/token          a RealtimeKit token for the Virtual Stage (stage.ts)
  *   /stage/role           make someone co-host, speaker or audience (the room's hosts only)
  *   /stage/rename         rename someone in the room (the room's hosts only)
@@ -18,23 +20,89 @@
  */
 import { createClerkClient } from "@clerk/backend";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { mountConferenceWorkflow } from "./prod/mount";
+import { mountExtras } from "./prod/extras";
+import { mountResearcherReal } from "./prod/real/researcher";
+import { mountReviewerReal } from "./prod/real/reviewer";
+import { mountOrganizerReal } from "./prod/real/organizer";
+import { mountPlatformReal } from "./prod/real/platform";
 import { Hono, type Context } from "hono";
 import { stageAttendance, stagePresence, stageRename, stageRole, stageToken, type StageEnv, type Who } from "./stage";
+import { buildConferenceIcs, resolveWhatsAppConfig, testOrganizerConnector, type ConnectorEnv } from "./connectors";
+import { createWhatsAppAdapter, type WhatsAppProviderKind } from "./whatsapp";
+import { costPaise, runChat, ROUTES, type AiEnv, type ChatMode } from "./ai";
+import { profileOrcid, sameperson } from "./orcid";
+import { probeConnector } from "./connectors-live";
+import { checkVideo, openSecret, publicVideo, sealVideo, type VideoInput } from "./video";
+import { auditCitations } from "./tools";
+import { addCredits, getWallet, recordFree, recordTurn, spendCredits } from "./credits";
+import { mountAiLearn, saveTurn } from "./ai-learn";
+import { mountPush, withPush, type PushEnv } from "./push";
+import { mountAudit } from "./audit/routes";
+import { runWatches } from "./audit/watch";
+import { auditForUser } from "./audit/run";
+import { mountRecords, publicRecordOf, RECORD_COLS, type PublicRecord, type RecordSource } from "./records";
+import { emptyResult } from "./ai";
+import {
+  claimLink,
+  createInvoice,
+  createQuickPayLink,
+  getInvoiceSettings,
+  ledgerCsv,
+  listInvoices,
+  listQuickPayLinks,
+  matchTransaction,
+  publicLinkByCode,
+  quickPayLedger,
+  quickPaySummary,
+  syncQuickPayWithBank,
+  type OmniwareEnv,
+  saveInvoiceSettings,
+  unpaidRegistrations,
+  updateInvoiceStatus,
+  updateQuickPayLink,
+  type QuickPayEnv,
+} from "./quickpay";
 
-type Env = StageEnv & {
-  CLERK_SECRET_KEY?: string;
-  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
-  SUPABASE_URL?: string;
-  NEXT_PUBLIC_SUPABASE_URL?: string;
-  SUPABASE_SERVICE_ROLE_KEY?: string;
-  /** Optional, for testing a deployed copy: Clerk user ids (comma-separated) who join every room as host. */
-  STAGE_HOSTS?: string;
-};
+type Env = StageEnv &
+  PushEnv &
+  ConnectorEnv &
+  QuickPayEnv &
+  AiEnv & {
+    CLERK_SECRET_KEY?: string;
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
+    SUPABASE_URL?: string;
+    NEXT_PUBLIC_SUPABASE_URL?: string;
+    SUPABASE_SERVICE_ROLE_KEY?: string;
+    /** Dodo: money in, credits out. The key and the webhook secret are separate. */
+    DODO_API_KEY?: string;
+    DODO_MODE?: string;
+    DODO_WEBHOOK_KEY?: string;
+    DODO_PRODUCT_STARTER?: string;
+    DODO_PRODUCT_STANDARD?: string;
+    DODO_PRODUCT_THESIS?: string;
+    /** Optional, for testing a deployed copy: Clerk user ids (comma-separated) who join every room as host. */
+    STAGE_HOSTS?: string;
+    /** Local dev only: read this account's rows instead of "local-dev". */
+    LOCAL_USER_ID?: string;
+    /** The platform admin(s): verified emails, comma-separated. Unset = nobody is admin. */
+    PLATFORM_ADMIN_EMAILS?: string;
+    /** The platform admin(s) by Clerk user id, comma-separated. */
+    PLATFORM_ADMIN_IDS?: string;
+    /** 32 random bytes, base64: encrypts keys organizers connect (their own video provider). */
+    CONNECTOR_KEY?: string;
+  };
 type Vars = { userId: string; db: SupabaseClient };
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>().basePath("/api");
-const DEV = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The latest "typing…" state per chat, fed by the Evolution webhook. It lives
+ * in one Worker isolate's memory, so it is best effort: a webhook and a page
+ * view can land on different isolates. A real deployment would keep it in KV.
+ */
+const presence = new Map<string, { state: string; at: number }>();
 
 app.get("/health", (c) =>
   c.json({
@@ -43,17 +111,290 @@ app.get("/health", (c) =>
     clerk: Boolean(c.env.CLERK_SECRET_KEY && c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY),
     supabase: Boolean((c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL) && c.env.SUPABASE_SERVICE_ROLE_KEY),
     realtimekit: Boolean(c.env.CLOUDFLARE_ACCOUNT_ID && c.env.REALTIMEKIT_APP_ID && c.env.CLOUDFLARE_API_TOKEN),
+    sarvam: Boolean(c.env.SARVAM_API_KEY),
+    firecrawl: Boolean(c.env.FIRECRAWL_API_KEY),
   }),
 );
 
+/**
+ * Public counts for the sign-in screens: real row counts, never typed in. Cached for ten minutes per isolate so a
+ * busy sign-in page does not count tables on every view. A count that fails is left out rather than shown as 0.
+ */
+let statsCache: { at: number; body: Record<string, number> } | null = null;
+/**
+ * Seasonal decorations (13 Dec 2026): the festival live today for a region, from platform_festivals, which the
+ * platform admin edits. ?region=IN|US|GB|MY|ID (or another ISO code); ?preview=<key> shows one festival regardless
+ * of dates (the admin's preview). The master switch and "confirmed dates only" come from platform_festival_settings.
+ * Cached five minutes per region.
+ */
+const festivalCache = new Map<string, { at: number; body: unknown }>();
+app.get("/public/festival", async (c) => {
+  const region = (c.req.query("region") ?? "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2) || "ALL";
+  const preview = (c.req.query("preview") ?? "").replace(/[^a-z0-9-]/g, "").slice(0, 60);
+  const today = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10); // India time decides the day
+  const cacheKey = `${region}:${preview}:${today}`;
+  const hit = festivalCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 5 * 60_000) return c.json(hit.body);
+  const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ festival: null });
+  const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const cols = "key,name,regions,starts_on,ends_on,theme,greeting,greeting_local,sound";
+  let festival: Record<string, unknown> | null = null;
+  if (preview) {
+    const r = await db.from("platform_festivals").select(cols).eq("key", preview).maybeSingle();
+    festival = r.data ?? null;
+  } else {
+    const set = await db.from("platform_festival_settings").select("enabled,require_confirmed").eq("id", 1).maybeSingle();
+    if (set.data?.enabled !== false) {
+      let q = db.from("platform_festivals").select(cols).eq("enabled", true).lte("starts_on", today).gte("ends_on", today).order("starts_on", { ascending: false });
+      if (set.data?.require_confirmed !== false) q = q.eq("confirmed", true);
+      const r = await q;
+      const rows = (r.data ?? []) as { regions: string[] }[];
+      // A festival for this region first, then one for everyone.
+      festival = (rows.find((f) => f.regions.includes(region)) ?? rows.find((f) => f.regions.includes("ALL")) ?? null) as Record<string, unknown> | null;
+    }
+  }
+  const body = { festival, today, region };
+  festivalCache.set(cacheKey, { at: Date.now(), body });
+  return c.json(body);
+});
+
+app.get("/public/stats", async (c) => {
+  if (statsCache && Date.now() - statsCache.at < 10 * 60_000) return c.json(statsCache.body);
+  const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({}, 503);
+  const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const count = async (table: string) => {
+    const r = await db.from(table).select("*", { count: "exact", head: true });
+    return r.error ? null : (r.count ?? null);
+  };
+  const [conferences, checks, certificates, flagged] = await Promise.all([count("conference_index"), count("verification_history"), count("conference_credentials"), count("blacklist")]);
+  const body = Object.fromEntries(Object.entries({ conferences, checks, certificates, flagged }).filter(([, v]) => typeof v === "number")) as Record<string, number>;
+  statsCache = { at: Date.now(), body };
+  c.header("Cache-Control", "public, max-age=600");
+  return c.json(body);
+});
+
+/**
+ * One edition's public face (12 Dec 2026), for the in-app page /c/:slug and for the edition's own HTML site
+ * (site-connect.js). Read-only and cached five minutes. Only what the conference already publishes: dates, tracks,
+ * fees, the committee and speakers who accepted, and the live announcement. No emails, no counts of people.
+ */
+app.options("/public/conference/:slug", (c) => {
+  c.header("Access-Control-Allow-Origin", "*");
+  c.header("Access-Control-Allow-Methods", "GET, OPTIONS");
+  return c.body(null, 204);
+});
+app.get("/public/conference/:slug", async (c) => {
+  c.header("Access-Control-Allow-Origin", "*");
+  const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: "Not configured" }, 503);
+  const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const ed = await db
+    .from("conference_editions")
+    .select("id,name,short_name,slug,year,description,website_url,venue_name,city,country,delivery_mode,timezone,starts_at,ends_at,submission_opens_at,submission_closes_at,registration_opens_at,registration_closes_at,status,currency,series:conference_series(name,acronym),organization:conference_organizations(name)")
+    .eq("slug", c.req.param("slug"))
+    .maybeSingle();
+  if (ed.error) return c.json({ error: ed.error.message }, 502);
+  if (!ed.data || ed.data.status === "draft") return c.json({ error: "No published conference at this address." }, 404);
+  const id = ed.data.id as string;
+  const now = new Date().toISOString();
+  const [tracks, cats, roles, banners, members, forms] = await Promise.all([
+    db.from("conference_tracks").select("id,name,code,description").eq("conference_edition_id", id).eq("is_active", true).order("sort_order"),
+    db.from("conference_registration_categories").select("id,name,code,participant_type,amount,currency,closes_at").eq("conference_edition_id", id).eq("is_active", true).order("amount"),
+    db.from("conference_person_roles").select("role_code,role_status,person:conference_people(display_name,institution,country)").eq("conference_edition_id", id).in("role_status", ["accepted", "confirmed", "completed"]),
+    db.from("conference_banners").select("title,body,tone,action_label,action_url,starts_at,ends_at").eq("conference_edition_id", id).eq("is_active", true).in("audience", ["all", "all_except_organizers"]).order("created_at", { ascending: false }),
+    db.from("conference_members").select("role", { count: "exact", head: true }).eq("conference_edition_id", id).eq("status", "active"),
+    db.from("conference_form_schemas").select("form_type").eq("conference_edition_id", id).eq("is_active", true),
+  ]);
+  const e = ed.data as unknown as Record<string, unknown> & { series: { name: string | null; acronym: string | null } | null; organization: { name: string | null } | null };
+  const t = (x: unknown) => (x ? Date.parse(String(x)) : NaN);
+  const announcement = (banners.data ?? []).find((b) => !(t(b.starts_at) > Date.now()) && !(t(b.ends_at) < Date.now())) ?? null;
+  const formTypes = new Set((forms.data ?? []).map((f) => f.form_type as string));
+  // The same facts production's trust badge checks, each from a record; the score is the share that pass.
+  const checks = [
+    { label: "Organizers on record", ok: (members.count ?? 0) > 0 },
+    { label: "Dates published", ok: Boolean(e.submission_closes_at && e.starts_at) },
+    { label: "Fees published", ok: (cats.data ?? []).length > 0 },
+    { label: "Review process set up", ok: formTypes.has("review") },
+    { label: "Conference website", ok: Boolean(e.website_url) },
+  ];
+  c.header("Cache-Control", "public, max-age=300");
+  return c.json({
+    slug: e.slug,
+    name: e.name,
+    short: e.short_name,
+    year: e.year,
+    description: e.description,
+    website: e.website_url,
+    venue: e.venue_name,
+    city: e.city,
+    country: e.country,
+    mode: e.delivery_mode,
+    timezone: e.timezone,
+    starts: e.starts_at,
+    ends: e.ends_at,
+    submissionOpens: e.submission_opens_at,
+    submissionCloses: e.submission_closes_at,
+    registrationOpens: e.registration_opens_at,
+    registrationCloses: e.registration_closes_at,
+    status: e.status,
+    currency: e.currency,
+    series: e.series,
+    organization: e.organization?.name ?? null,
+    open: {
+      abstracts: e.status === "submission_open" && !(t(e.submission_closes_at) < Date.now()),
+      registration: !(t(e.registration_closes_at) < Date.now()) && (cats.data ?? []).length > 0 && e.status !== "completed",
+    },
+    tracks: tracks.data ?? [],
+    fees: (cats.data ?? []).map((x) => ({ id: x.id, name: x.name, code: x.code, type: x.participant_type, amount: Number(x.amount), currency: x.currency })),
+    people: (roles.data ?? []).map((r) => ({ role: r.role_code, name: (r.person as unknown as { display_name?: string } | null)?.display_name ?? null, institution: (r.person as unknown as { institution?: string } | null)?.institution ?? null })).filter((p) => p.name),
+    announcement,
+    trust: { score: Math.round((checks.filter((x) => x.ok).length / checks.length) * 100), checks },
+    at: now,
+  });
+});
+
+/* ── certificates: shapes shared by the owner and public routes ── */
+
+type CredRow = {
+  id: string; credential_number: string; credential_type: string; title: string | null; recipient_name: string | null; status: string; issued_at: string | null;
+  revoked_at: string | null; revocation_reason: string | null; superseded_by_id: string | null; storage_bucket: string | null; storage_path: string | null; user_id: string | null; person_id: string | null;
+  metadata: Record<string, unknown> | null;
+  edition: { slug: string | null; name: string | null; short_name: string | null; starts_at: string | null; ends_at: string | null; delivery_mode: string | null; city: string | null; country: string | null; series: { name: string | null } | null; organization: { name: string | null } | null; public_record: RecordSource["public_record"]; venue_details: string | null } | null;
+};
+const CRED_COLS = `id,credential_number,credential_type,title,recipient_name,status,issued_at,revoked_at,revocation_reason,superseded_by_id,storage_bucket,storage_path,user_id,person_id,metadata,edition:conference_editions(slug,name,short_name,starts_at,ends_at,delivery_mode,city,country,series:conference_series(name),organization:conference_organizations(name),${RECORD_COLS})`;
+
+function credDates(a: string | null, b: string | null) {
+  if (!a) return "";
+  const f = (x: string, o: Intl.DateTimeFormatOptions) => new Date(x).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", ...o });
+  if (!b || a.slice(0, 10) === b.slice(0, 10)) return f(a, { day: "numeric", month: "short", year: "numeric" });
+  return `${f(a, { day: "numeric", month: "short" })} – ${f(b, { day: "numeric", month: "short", year: "numeric" })}`;
+}
+
+/** The app's Credential shape (src/app/public/records.ts). `holder` is never sent. */
+function credOut(r: CredRow, supersededNumber: string | null) {
+  const m = r.metadata ?? {};
+  const paper = String(m.paper_title ?? m.presentation_title ?? "").trim().replace(/[.\s]+$/, "") || undefined;
+  const kind = r.title || r.credential_type.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
+  const forLine =
+    r.credential_type === "presentation" && paper ? `Presented “${paper}”`
+      : r.credential_type === "authorship" && paper ? `Author of “${paper}”`
+        : paper ? `For “${paper}”` : String(m.recipient_role ?? r.credential_type).replace(/_/g, " ");
+  const e = r.edition;
+  return {
+    number: r.credential_number,
+    status: r.status === "issued" && r.superseded_by_id ? "superseded" : r.status,
+    kind,
+    recipient: r.recipient_name ?? "",
+    for: forLine,
+    edition: {
+      name: e?.short_name ?? e?.name ?? String(m.conference_name ?? ""),
+      series: e?.series?.name ?? String(m.conference_name ?? e?.name ?? ""),
+      dates: credDates(e?.starts_at ?? null, e?.ends_at ?? null),
+      mode: e?.delivery_mode === "virtual" ? "Virtual" : e?.delivery_mode === "hybrid" ? "Hybrid" : "In person",
+      organizer: e?.organization?.name ?? "",
+      // Public record facts (worker/records.ts): the full name, the kind of event, countries, proceedings.
+      slug: e?.slug ?? undefined,
+      fullName: e?.name ?? String(m.conference_edition ?? "") ?? undefined,
+      place: [e?.city, e?.country].filter(Boolean).join(", ") || undefined,
+      over: e?.ends_at ? Date.now() > Date.parse(e.ends_at) : undefined,
+      record: publicRecordOf(e) as PublicRecord,
+    },
+    issuedAt: (r.issued_at ?? "").slice(0, 10),
+    revokedAt: r.revoked_at ? r.revoked_at.slice(0, 10) : undefined,
+    reason: r.revocation_reason ?? undefined,
+    supersededBy: supersededNumber ?? undefined,
+    paper,
+    hasPdf: Boolean(r.storage_bucket && r.storage_path) && r.status === "issued" && !r.superseded_by_id,
+  };
+}
+
+/**
+ * The public record behind every QR code and shared link (production: /credentials/:number). Read-only: no view is
+ * logged here. Never the PDF and never the holder's email; the file checksum lets anyone check a PDF they were sent.
+ */
+app.get("/public/credential/:number", async (c) => {
+  c.header("Access-Control-Allow-Origin", "*");
+  const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: "Not configured" }, 503);
+  const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const number = c.req.param("number").trim();
+  const r = await db.from("conference_credentials").select(CRED_COLS).ilike("credential_number", number).maybeSingle();
+  if (r.error) return c.json({ error: r.error.message }, 502);
+  if (!r.data) return c.json({ error: "No certificate has this number." }, 404);
+  const row = r.data as unknown as CredRow;
+  const [sup, file] = await Promise.all([
+    row.superseded_by_id ? db.from("conference_credentials").select("credential_number").eq("id", row.superseded_by_id).maybeSingle() : Promise.resolve({ data: null }),
+    db.from("conference_credential_files").select("checksum_sha256").eq("credential_id", row.id).eq("file_status", "active").maybeSingle(),
+  ]);
+  const out = credOut(row, (sup.data?.credential_number as string | undefined) ?? null);
+  const sums = [file.data?.checksum_sha256, row.metadata?.checksum].filter((x): x is string => typeof x === "string").map((x) => x.toLowerCase());
+  c.header("Cache-Control", "public, max-age=60");
+  return c.json({ ...out, hasPdf: undefined, checksums: [...new Set(sums)] });
+});
+
+// The public paper record behind every acceptance QR (worker/records.ts). Public: no sign-in.
+mountRecords(app);
+
+/**
+ * The invite landing page's lookup (16 Dec 2026): does this invite code exist, and the inviter's first name. Nothing
+ * else about them; an unknown code answers valid: false.
+ */
+app.get("/public/invite/:code", async (c) => {
+  const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: "Not configured" }, 503);
+  const code = c.req.param("code").trim().toUpperCase();
+  if (!/^SV-[A-Z0-9]{4,16}$/.test(code)) return c.json({ valid: false });
+  const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const r = await db.from("user_profiles").select("name").eq("referral_code", code).maybeSingle();
+  if (r.error) return c.json({ error: r.error.message }, 502);
+  c.header("Cache-Control", "public, max-age=300");
+  return c.json({ valid: Boolean(r.data), inviter: r.data ? String(r.data.name ?? "").trim().split(/\s+/)[0] || null : null, reward: 50 });
+});
+
+/** Work to finish after the response (pushes): waitUntil where the runtime has it, else just started. */
+function later(c: { executionCtx: { waitUntil(p: Promise<unknown>): void } }) {
+  return (p: Promise<unknown>) => {
+    try {
+      c.executionCtx.waitUntil(p);
+    } catch {
+      void p.catch(() => {});
+    }
+  };
+}
+
 /** Signed-in routes: a verified Clerk user and a read-only Supabase client. */
 app.use("/*", async (c, next) => {
-  if (c.req.path === "/api/health") return next();
-  // Local only: with sign-in off on this computer, the stage can still be
-  // tried. Needs both the dev server and a localhost address, so a deployed
-  // Worker never takes this path.
-  if (c.req.path.startsWith("/api/stage/") && DEV && LOCAL.has(new URL(c.req.url).hostname)) {
-    c.set("userId", "local-dev");
+  if (
+    c.req.path === "/api/health" ||
+    c.req.path === "/api/push/key" ||
+    c.req.path === "/api/webhooks/evolution" ||
+    c.req.path === "/api/webhooks/whatsapp" ||
+    c.req.path === "/api/billing/dodo/webhook" ||
+    c.req.path.startsWith("/api/organizer/calendar/") ||
+    c.req.path.startsWith("/api/quickpay/public/") ||
+    c.req.path === "/api/public/stats" ||
+    c.req.path.startsWith("/api/public/conference/") ||
+    c.req.path.startsWith("/api/public/credential/") ||
+    c.req.path.startsWith("/api/public/paper/") ||
+    c.req.path.startsWith("/api/public/invite/") ||
+    c.req.path === "/api/payments/federal/return"
+  ) {
+    return next();
+  }
+  // Local only: with sign-in off on this computer, the stage and organizer
+  // connector checks can still be tried. The hostname must be localhost, so a
+  // deployed Worker never takes this path, in dev or in a local preview.
+  if ((c.req.path.startsWith("/api/stage/") || c.req.path.startsWith("/api/organizer/") || c.req.path.startsWith("/api/chat") || c.req.path.startsWith("/api/audit") || c.req.path.startsWith("/api/voice") || c.req.path.startsWith("/api/review/") || c.req.path.startsWith("/api/access/") || c.req.path.startsWith("/api/credits") || c.req.path.startsWith("/api/connectors") || c.req.path.startsWith("/api/billing/") || c.req.path.startsWith("/api/tools/") || c.req.path === "/api/me" || c.req.path.startsWith("/api/research") || c.req.path.startsWith("/api/conferences/") || c.req.path.startsWith("/api/me/") || c.req.path.startsWith("/api/credentials/") || c.req.path.startsWith("/api/referral/") || c.req.path.startsWith("/api/real/") || c.req.path.startsWith("/api/push/")) && LOCAL.has(new URL(c.req.url).hostname)) {
+    // LOCAL_USER_ID lets a local run read one real account's rows, so the
+    // organizer pages can be checked against the data they will show.
+    c.set("userId", c.env.LOCAL_USER_ID || "local-dev");
+    // Organizer pages read real rows, so local dev needs the same client as a signed-in request.
+    const localUrl = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (localUrl && c.env.SUPABASE_SERVICE_ROLE_KEY) {
+      c.set("db", withPush(createClient(localUrl, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), c.env, later(c)));
+    }
     return next();
   }
   const { CLERK_SECRET_KEY: secretKey, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: publishableKey } = c.env;
@@ -66,11 +407,67 @@ app.use("/*", async (c, next) => {
   const auth = state.toAuth();
   if (!state.isAuthenticated || !auth?.userId) return c.json({ error: "Sign in first." }, 401);
   c.set("userId", auth.userId);
-  c.set("db", createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }));
+  // New notices are also pushed to the person's devices (worker/push.ts), after the response.
+  c.set("db", withPush(createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), c.env, later(c)));
   await next();
 });
 
 const ORGANIZER_ROLES = ["chair", "organizer", "certificate_manager"];
+
+/* ── platform admin ───────────────────────────────────────── */
+
+/**
+ * The platform admin runs ScholarVault itself: the company WhatsApp number, QuickPay money, invoices and
+ * everyone's AI usage. Other organizers run their own conferences and never see these.
+ *
+ * Who: `PLATFORM_ADMIN_EMAILS` (comma-separated) matched against the account's verified Clerk email, or
+ * `PLATFORM_ADMIN_IDS` (Clerk user ids). Email works across Clerk's test and live instances, which give the
+ * same person different ids. Nothing set means nobody is admin: the safe default for a fresh deploy.
+ * Local dev with sign-in off ("local-dev") is admin, as it already is organizer; with LOCAL_USER_ID set the
+ * account's own email in user_profiles is checked instead, since that id belongs to the other Clerk instance.
+ */
+const adminCache = new Map<string, { admin: boolean; at: number }>();
+async function isPlatformAdmin(c: Context<{ Bindings: Env; Variables: Vars }>): Promise<boolean> {
+  const userId = c.get("userId");
+  if (userId === "local-dev") return true;
+  const ids = (c.env.PLATFORM_ADMIN_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (ids.includes(userId)) return true;
+  const emails = (c.env.PLATFORM_ADMIN_EMAILS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (!emails.length) return false;
+  const hit = adminCache.get(userId);
+  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.admin;
+  let verified: string[] = [];
+  if (LOCAL.has(new URL(c.req.url).hostname) && userId === c.env.LOCAL_USER_ID) {
+    const p = await c.get("db").from("user_profiles").select("email").eq("clerk_id", userId).maybeSingle();
+    verified = p.data?.email ? [String(p.data.email).toLowerCase()] : [];
+  } else {
+    try {
+      const clerk = createClerkClient({ secretKey: c.env.CLERK_SECRET_KEY, publishableKey: c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY });
+      const u = await clerk.users.getUser(userId);
+      verified = u.emailAddresses.filter((e) => e.verification?.status === "verified").map((e) => e.emailAddress.toLowerCase());
+    } catch {
+      return false;
+    }
+  }
+  const admin = verified.some((e) => emails.includes(e));
+  adminCache.set(userId, { admin, at: Date.now() });
+  return admin;
+}
+
+/** Hosts the platform's own stage: the admin, local dev, or a Clerk id in STAGE_HOSTS (testing a deployed copy). */
+async function isStageHost(c: Context<{ Bindings: Env; Variables: Vars }>): Promise<boolean> {
+  const hosts = (c.env.STAGE_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean);
+  return hosts.includes(c.get("userId")) || isPlatformAdmin(c);
+}
+
+/** Every route under these paths is the platform admin's. One guard, so no single route can be missed. */
+const adminOnly = async (c: Context<{ Bindings: Env; Variables: Vars }>, next: () => Promise<void>) => {
+  if (!(await isPlatformAdmin(c))) return c.json({ error: "Only the ScholarVault team can open this." }, 403);
+  await next();
+};
+for (const path of ["/organizer/whatsapp/*", "/organizer/quickpay/*", "/organizer/invoices", "/organizer/invoices/*", "/organizer/invoice-settings", "/organizer/ai-usage"]) {
+  app.use(path, adminOnly);
+}
 
 /* ── virtual stage ────────────────────────────────────────── */
 
@@ -104,7 +501,10 @@ app.post("/stage/token", async (c) => {
   const userId = c.get("userId");
   const body = await c.req.json().catch(() => ({}));
   const who = await stageWho(c, body);
-  const reply = await stageToken(c.env, body, who, who.userId === userId && (await isOrganizer(userId, c.get("db"), c.env.STAGE_HOSTS)));
+  // The platform's stage (its Cloudflare account): the admin and STAGE_HOSTS open rooms and host. Other organizers
+  // bring their own provider (/organizer/video); on this stage they join as audience like anyone else.
+  const host = who.userId === userId && (await isStageHost(c));
+  const reply = await stageToken(c.env, body, who, host);
   return c.json(reply.body, reply.status);
 });
 
@@ -136,22 +536,549 @@ app.post("/stage/rename", async (c) => {
 app.get("/me", async (c) => {
   const userId = c.get("userId");
   const db = c.get("db");
-  const [profile, members] = await Promise.all([
-    db.from("user_profiles").select("full_name,email,plan_tier,orcid_id,onboarding_completed").eq("clerk_id", userId).maybeSingle(),
+  const [profile, members, admin] = await Promise.all([
+    db.from("user_profiles").select("name,email,plan_tier,orcid_id,onboarding_completed,created_at,total_checks,is_founding_member,preferred_currency").eq("clerk_id", userId).maybeSingle(),
     db.from("conference_members").select("role").eq("user_id", userId).eq("status", "active"),
+    isPlatformAdmin(c),
   ]);
   if (profile.error) return c.json({ error: profile.error.message }, 502);
+  // A failed role read must not silently drop the organizer and reviewer workspaces.
+  if (members.error) return c.json({ error: members.error.message }, 502);
   const roles = new Set((members.data ?? []).map((m) => m.role as string));
   return c.json({
     userId,
-    name: profile.data?.full_name ?? null,
+    name: profile.data?.name ?? null,
     email: profile.data?.email ?? null,
     plan: profile.data?.plan_tier ?? null,
     orcid: profile.data?.orcid_id ?? null,
     onboarded: Boolean(profile.data?.onboarding_completed),
     hasProfile: Boolean(profile.data),
-    workspaces: { researcher: true, reviewer: roles.has("reviewer"), organizer: ORGANIZER_ROLES.some((r) => roles.has(r)) },
+    since: profile.data?.created_at ?? null,
+    checks: Number(profile.data?.total_checks ?? 0),
+    founding: Boolean(profile.data?.is_founding_member),
+    currency: profile.data?.preferred_currency ?? "INR",
+    workspaces: { researcher: true, reviewer: roles.has("reviewer"), organizer: admin || ORGANIZER_ROLES.some((r) => roles.has(r)) },
+    /** Runs the platform: WhatsApp engine, Money, everyone's AI usage. */
+    admin,
   });
+});
+
+/* ── the organizer's real conferences ─────────────────────── */
+
+type EdRow = { id: string; name: string; short_name: string | null; slug: string; year: number | null; city: string | null; delivery_mode: string | null; status: string; lifecycle_status: string | null; starts_at: string | null; ends_at: string | null; submission_closes_at: string | null; registration_closes_at: string | null; created_at: string; series: { name: string | null; acronym: string | null } | null };
+
+/** One edition's phase, in the workspace's words, from its stored status and dates. */
+function phaseOf(e: EdRow): "draft" | "call" | "review" | "live" | "completed" {
+  if (e.status === "completed" || e.status === "archived" || e.status === "cancelled") return "completed";
+  const now = Date.now();
+  const t = (x: string | null) => (x ? Date.parse(x) : NaN);
+  if (t(e.ends_at) < now) return "completed";
+  if (t(e.starts_at) <= now) return "live";
+  if (e.status === "draft") return "draft";
+  if (e.status === "submission_open" && !(t(e.submission_closes_at) < now)) return "call";
+  return "review";
+}
+
+/**
+ * Every edition this person runs (chair, organizer, certificate manager), with its numbers counted from the real
+ * tables. Read-only. The platform admin sees every edition. Nothing is estimated: a number the tables can't give is 0
+ * and named in `unmeasured`.
+ */
+app.get("/organizer/editions", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  const admin = await isPlatformAdmin(c);
+  const mine = await db.from("conference_members").select("conference_edition_id, role").eq("user_id", userId).eq("status", "active");
+  if (mine.error) return c.json({ error: mine.error.message }, 502);
+  const ids = [...new Set((mine.data ?? []).filter((m) => ORGANIZER_ROLES.includes(m.role as string)).map((m) => m.conference_edition_id as string))];
+  const cols = "id,name,short_name,slug,year,city,delivery_mode,status,lifecycle_status,starts_at,ends_at,submission_closes_at,registration_closes_at,created_at,website_url,series:conference_series(name,acronym)";
+  const eds = admin ? await db.from("conference_editions").select(cols).order("starts_at", { ascending: false }) : ids.length ? await db.from("conference_editions").select(cols).in("id", ids).order("starts_at", { ascending: false }) : { data: [], error: null };
+  if (eds.error) return c.json({ error: eds.error.message }, 502);
+  const rows = (eds.data ?? []) as unknown as EdRow[];
+  const edIds = rows.map((e) => e.id);
+  if (!edIds.length) return c.json({ editions: [], unmeasured: [] });
+
+  const [tracksQ, catsQ, invQ, checklists] = await Promise.all([
+    db.from("conference_tracks").select("conference_edition_id").eq("is_active", true).in("conference_edition_id", edIds),
+    db.from("conference_registration_categories").select("conference_edition_id").eq("is_active", true).in("conference_edition_id", edIds),
+    db.from("conference_reviewer_invitations").select("conference_edition_id").in("conference_edition_id", edIds),
+    db.from("conference_organizer_checklists").select("conference_edition_id,completed_steps").eq("user_id", userId).in("conference_edition_id", edIds),
+  ]);
+  const has = (q: { data: { conference_edition_id: unknown }[] | null }, id: string) => (q.data ?? []).some((x) => x.conference_edition_id === id);
+  const [subs, regs, corr, noms, newLeads] = await Promise.all([
+    db.from("conference_submissions").select("id,conference_edition_id,screening_status,review_status,decision_status,withdrawn_at,custom_answers").in("conference_edition_id", edIds),
+    db.from("conference_registrations").select("conference_edition_id,registration_status,payment_status,amount_due,currency").in("conference_edition_id", edIds),
+    db.from("conference_credential_correction_requests").select("conference_edition_id,status").in("conference_edition_id", edIds),
+    db.from("conference_person_roles").select("conference_edition_id").eq("role_status", "nominated").in("conference_edition_id", edIds),
+    db.from("conference_inbound_leads").select("conference_edition_id").eq("status", "new").in("conference_edition_id", edIds),
+  ]);
+  const failed = [subs, regs, corr, noms, newLeads].find((r) => r.error);
+  if (failed?.error) return c.json({ error: failed.error.message }, 502);
+  const subIds = (subs.data ?? []).map((s) => s.id as string);
+  const asg = subIds.length ? await db.from("conference_review_assignments").select("submission_id,status,due_at").in("submission_id", subIds) : { data: [], error: null };
+  if (asg.error) return c.json({ error: asg.error.message }, 502);
+  const edOfSub = new Map((subs.data ?? []).map((s) => [s.id as string, s.conference_edition_id as string]));
+
+  const now = Date.now();
+  const day = (x: string | null) => (x ? x.slice(0, 10) : "");
+  const editions = rows.map((e, i) => {
+    const S = (subs.data ?? []).filter((s) => s.conference_edition_id === e.id && !s.withdrawn_at);
+    const R = (regs.data ?? []).filter((r) => r.conference_edition_id === e.id && r.registration_status !== "cancelled");
+    const paid = R.filter((r) => r.payment_status === "paid");
+    const A = (asg.data ?? []).filter((a) => edOfSub.get(a.submission_id as string) === e.id);
+    const toScreen = S.filter((s) => s.screening_status === "pending").length;
+    const series = e.series?.acronym || (e.short_name ?? e.name).replace(/\s*\d{4}\s*$/, "");
+    const dates = [
+      e.submission_closes_at && { id: "abstracts", label: "Submissions close", at: day(e.submission_closes_at) },
+      e.registration_closes_at && { id: "registration", label: "Registration closes", at: day(e.registration_closes_at) },
+      e.starts_at && { id: "day", label: "Conference day", at: day(e.starts_at) },
+    ].filter(Boolean);
+    return {
+      id: e.slug,
+      editionId: e.id,
+      short: e.short_name || `${series} ${e.year ?? ""}`.trim(),
+      name: e.name,
+      series,
+      seriesName: e.series?.name ?? e.name.replace(/\s*\d{4}\s*$/, ""),
+      edition: rows.filter((x) => (x.series?.acronym ?? "") === (e.series?.acronym ?? "") && x.created_at <= e.created_at).length,
+      mode: e.delivery_mode === "virtual" || e.delivery_mode === "online" ? "online" : e.delivery_mode === "hybrid" ? "hybrid" : "in-person",
+      city: e.city && e.city !== "Online" ? e.city : undefined,
+      starts: day(e.starts_at),
+      ends: day(e.ends_at) || day(e.starts_at),
+      phase: phaseOf(e),
+      tone: ((i % 5) + 1) as 1 | 2 | 3 | 4 | 5,
+      numbers: {
+        papers: S.length,
+        toScreen,
+        inReview: S.filter((s) => s.review_status === "assigned" || s.review_status === "in_review").length,
+        accepted: S.filter((s) => s.decision_status === "accepted").length,
+        registered: R.length,
+        paid: paid.length,
+        // Each currency on its own (16 Dec 2026): a $109 payment was being added to the rupee total as Rs 109.
+        revenue: Math.round(paid.filter((r) => String(r.currency ?? "INR").toUpperCase() === "INR").reduce((n, r) => n + Number(r.amount_due || 0), 0)),
+        revenueUsd: Math.round(paid.filter((r) => String(r.currency ?? "").toUpperCase() === "USD").reduce((n, r) => n + Number(r.amount_due || 0), 0) * 100) / 100,
+      },
+      needs: {
+        toScreen,
+        // Role applications + new enquiries + fee waivers still to decide, the way production counts Requests.
+        requests:
+          (noms.data ?? []).filter((x) => x.conference_edition_id === e.id).length +
+          (newLeads.data ?? []).filter((x) => x.conference_edition_id === e.id).length +
+          S.filter((s) => {
+            const w = (s.custom_answers as { waiver?: { status?: string } } | null)?.waiver;
+            return w && !["full_waiver", "concession_50", "dismissed"].includes(String(w.status));
+          }).length,
+        failedPayments: R.filter((r) => r.payment_status === "failed").length,
+        overdueReviews: A.filter((a) => a.status !== "completed" && a.due_at && Date.parse(a.due_at as string) < now).length,
+        corrections: (corr.data ?? []).filter((x) => x.conference_edition_id === e.id && x.status === "pending").length,
+      },
+      dates,
+      // Setup ticks itself from the records; steps ticked by hand in production's checklist count too.
+      setup: [
+        "basics",
+        ...(has(tracksQ, e.id) ? ["tracks"] : []),
+        ...(has(catsQ, e.id) ? ["fees"] : []),
+        ...(has(invQ, e.id) || A.length > 0 ? ["reviewers"] : []),
+        ...((rows.find((x) => x.id === e.id) as unknown as { website_url?: string })?.website_url ? ["site"] : []),
+        ...(e.status !== "draft" ? ["live"] : []),
+        ...(((checklists.data ?? []).find((x) => x.conference_edition_id === e.id)?.completed_steps as string[] | undefined) ?? []),
+      ].filter((v, i, a) => a.indexOf(v) === i),
+      sample: false,
+      live: true,
+    };
+  });
+  return c.json({ editions, unmeasured: [] });
+});
+
+/**
+ * New conference (12 Dec 2026): a draft edition in Supabase, the way production makes one: its series (made from
+ * the short name if it's new), the edition with status "draft", and the creator as chair. Nothing is public until the
+ * call opens. `dryRun: true` checks everything and returns the rows without writing, for testing.
+ */
+app.post("/organizer/editions", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  const b = (await c.req.json().catch(() => ({}))) as { name?: string; short?: string; mode?: string; starts?: string; ends?: string; city?: string; dryRun?: boolean };
+  const name = String(b.name ?? "").trim();
+  const short = String(b.short ?? "").trim();
+  const starts = String(b.starts ?? "");
+  if (!name || !short || !/^\d{4}-\d{2}-\d{2}$/.test(starts)) return c.json({ error: "A name, a short name and a start date are needed." }, 400);
+  const ends = /^\d{4}-\d{2}-\d{2}$/.test(String(b.ends ?? "")) ? String(b.ends) : starts;
+  if (ends < starts) return c.json({ error: "It ends before it starts." }, 400);
+  const mode = b.mode === "online" ? "virtual" : b.mode === "hybrid" ? "hybrid" : "physical";
+  const slugify = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+  const slug = slugify(short);
+  const acronym = short.replace(/\s*\d{4}\s*$/, "").trim() || short;
+  const year = Number(starts.slice(0, 4));
+
+  const taken = await db.from("conference_editions").select("id").eq("slug", slug).maybeSingle();
+  if (taken.error) return c.json({ error: taken.error.message }, 502);
+  if (taken.data) return c.json({ error: `The address ${slug} is taken. Change the short name.` }, 409);
+
+  // The organizer's organization: the one they belong to, or a new one named after them.
+  const om = await db.from("conference_organization_members").select("organization_id").eq("user_id", userId).eq("status", "active").limit(1).maybeSingle();
+  if (om.error) return c.json({ error: om.error.message }, 502);
+  let orgId = (om.data?.organization_id as string | undefined) ?? null;
+  const profile = await db.from("user_profiles").select("name").eq("clerk_id", userId).maybeSingle();
+  const orgName = `${(profile.data?.name as string | undefined) ?? "My"} conferences`;
+  const series = orgId ? await db.from("conference_series").select("id,name").eq("organization_id", orgId).eq("slug", slugify(acronym)).maybeSingle() : { data: null, error: null };
+  const seriesName = name.replace(/\s*\d{4}\s*$/, "").trim() || name;
+  const plan = {
+    organization: orgId ? { id: orgId, existing: true } : { name: orgName, slug: `${slugify(orgName)}-${userId.slice(-6).toLowerCase()}` },
+    series: series.data ? { id: series.data.id, existing: true } : { name: seriesName, acronym, slug: slugify(acronym) },
+    edition: { name, short_name: short, slug, year, delivery_mode: mode, city: b.city?.trim() || (mode === "virtual" ? "Online" : null), starts_at: `${starts}T09:00:00+05:30`, ends_at: `${ends}T18:00:00+05:30`, status: "draft", lifecycle_status: "draft", stage_provider: "realtimekit", created_by: userId },
+    member: { role: "chair", user_id: userId, status: "active" },
+  };
+  if (b.dryRun) return c.json({ dryRun: true, plan });
+
+  if (!orgId) {
+    const o = await db.from("conference_organizations").insert({ name: orgName, slug: plan.organization.slug as string, created_by: userId }).select("id").single();
+    if (o.error) return c.json({ error: o.error.message }, 502);
+    orgId = o.data.id as string;
+    const m = await db.from("conference_organization_members").insert({ organization_id: orgId, user_id: userId, role: "owner", status: "active" });
+    if (m.error) return c.json({ error: m.error.message }, 502);
+  }
+  let seriesId = (series.data?.id as string | undefined) ?? null;
+  if (!seriesId) {
+    const s2 = await db.from("conference_series").insert({ organization_id: orgId, name: seriesName, acronym, slug: slugify(acronym), created_by: userId }).select("id").single();
+    if (s2.error) return c.json({ error: s2.error.message }, 502);
+    seriesId = s2.data.id as string;
+  }
+  const ed = await db.from("conference_editions").insert({ ...plan.edition, series_id: seriesId, organization_id: orgId }).select("id,slug").single();
+  if (ed.error) return c.json({ error: ed.error.message }, 502);
+  const mem = await db.from("conference_members").insert({ conference_edition_id: ed.data.id, user_id: userId, role: "chair", status: "active" });
+  if (mem.error) return c.json({ error: mem.error.message }, 502);
+  return c.json({ ok: true, id: ed.data.slug, editionId: ed.data.id });
+});
+
+/**
+ * One edition's working lists, for the conference Home widgets. Read-only; only for people who run that edition
+ * (or the platform admin). Names and emails stay with the organizer who already holds them.
+ */
+app.get("/organizer/edition/:slug", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  const ed = await db.from("conference_editions").select("id,name,short_name,currency").eq("slug", c.req.param("slug")).maybeSingle();
+  if (ed.error) return c.json({ error: ed.error.message }, 502);
+  if (!ed.data) return c.json({ error: "No such conference." }, 404);
+  const id = ed.data.id as string;
+  if (!(await isPlatformAdmin(c))) {
+    const m = await db.from("conference_members").select("role").eq("user_id", userId).eq("conference_edition_id", id).eq("status", "active");
+    if (!(m.data ?? []).some((r) => ORGANIZER_ROLES.includes(r.role as string))) return c.json({ error: "You don't run this conference." }, 403);
+  }
+  const [subs, regs, creds, outbox, roles, invites, leads, sessions, banners] = await Promise.all([
+    db.from("conference_submissions").select("id,submission_number,title,submission_type,screening_status,review_status,decision_status,submitted_at,withdrawn_at,custom_answers,track:conference_tracks(name)").eq("conference_edition_id", id).order("submitted_at", { ascending: false }),
+    db.from("conference_registrations").select("registration_number,participant_type,registration_status,payment_status,amount_due,currency,created_at,confirmed_at").eq("conference_edition_id", id).order("created_at", { ascending: false }),
+    db.from("conference_credentials").select("credential_type,status,issued_at").eq("conference_edition_id", id),
+    db.from("conference_email_outbox").select("template_key,status,sent_at,created_at,last_error").eq("conference_edition_id", id).order("created_at", { ascending: false }).limit(500),
+    db.from("conference_person_roles").select("role_code,role_status,person:conference_people(display_name,institution)").eq("conference_edition_id", id),
+    db.from("conference_reviewer_invitations").select("status,created_at,responded_at").eq("conference_edition_id", id),
+    db.from("conference_inbound_leads").select("source,status,full_name,institution,created_at").eq("conference_edition_id", id).order("created_at", { ascending: false }),
+    db.from("conference_live_sessions").select("id,name,session_type,status,scheduled_at,scheduled_end,host_name,is_main_room,peak_participants,parent_session_id").eq("conference_edition_id", id).order("scheduled_at", { ascending: true }),
+    db.from("conference_banners").select("id,title,body,tone,audience,is_active,starts_at,ends_at,action_label,action_url").eq("conference_edition_id", id).neq("audience", "user").order("created_at", { ascending: false }),
+  ]);
+  const failed = [subs, regs, creds, outbox, roles, invites, leads, sessions, banners].find((r) => r.error);
+  if (failed?.error) return c.json({ error: failed.error.message }, 502);
+  const S = (subs.data ?? []).filter((s) => !s.withdrawn_at);
+  const subIds = S.map((s) => s.id as string);
+  const asg = subIds.length ? await db.from("conference_review_assignments").select("reviewer_user_id,status,due_at,completed_at").in("submission_id", subIds) : { data: [], error: null };
+  if (asg.error) return c.json({ error: asg.error.message }, 502);
+  const R = (regs.data ?? []).filter((r) => r.registration_status !== "cancelled");
+  const count = <T,>(xs: T[], key: (x: T) => string) => xs.reduce<Record<string, number>>((m, x) => ((m[key(x)] = (m[key(x)] ?? 0) + 1), m), {});
+  const SPEAKING = ["keynote_speaker", "invited_speaker", "speaker", "session_chair", "moderator", "committee_member"];
+  return c.json({
+    funnel: {
+      submitted: S.length,
+      screened: S.filter((s) => s.screening_status !== "pending").length,
+      inReview: S.filter((s) => s.review_status !== "unassigned" || s.decision_status !== "pending").length,
+      decided: S.filter((s) => s.decision_status !== "pending").length,
+      accepted: S.filter((s) => s.decision_status === "accepted").length,
+      registered: R.length,
+    },
+    queue: S.filter((s) => s.screening_status === "pending" || (s.screening_status === "passed" && s.decision_status === "pending"))
+      .slice(0, 12)
+      .map((s) => ({ id: s.id, number: s.submission_number, title: s.title || "Untitled", track: (s.track as unknown as { name?: string } | null)?.name ?? null, step: s.screening_status === "pending" ? "screen" : s.review_status === "unassigned" ? "assign" : "decide", at: s.submitted_at })),
+    registrations: {
+      total: R.length,
+      paid: R.filter((r) => r.payment_status === "paid").length,
+      waived: R.filter((r) => r.payment_status === "waived").length,
+      // Not paid yet: anything live that isn't paid, waived or refunded. The registrations board counts the same way.
+      pending: R.filter((r) => !["paid", "waived", "refunded", "cancelled"].includes(String(r.payment_status))).length,
+      collected: Math.round(R.filter((r) => r.payment_status === "paid").reduce((n, r) => n + Number(r.amount_due || 0), 0)),
+      currency: ed.data.currency ?? "INR",
+      byType: count(R, (r) => String(r.participant_type)),
+      recent: R.slice(0, 6).map((r) => ({ number: r.registration_number, type: r.participant_type, payment: r.payment_status, amount: Number(r.amount_due || 0), at: r.created_at })),
+      days: count(R, (r) => String(r.created_at).slice(0, 10)),
+    },
+    credentials: { issued: (creds.data ?? []).filter((x) => x.status === "issued").length, byType: count((creds.data ?? []).filter((x) => x.status === "issued"), (x) => String(x.credential_type)), revoked: (creds.data ?? []).filter((x) => x.status === "revoked").length },
+    outbox: { sent: (outbox.data ?? []).filter((x) => x.status === "sent").length, queued: (outbox.data ?? []).filter((x) => x.status === "queued" || x.status === "pending").length, failed: (outbox.data ?? []).filter((x) => x.status === "failed").length, byTemplate: count(outbox.data ?? [], (x) => String(x.template_key)), last: outbox.data?.[0]?.sent_at ?? null },
+    reviewers: {
+      invited: (invites.data ?? []).length,
+      accepted: (invites.data ?? []).filter((x) => x.status === "accepted").length,
+      pending: (invites.data ?? []).filter((x) => x.status === "pending" || x.status === "sent").length,
+      declined: (invites.data ?? []).filter((x) => x.status === "declined").length,
+      load: Object.entries(count(asg.data ?? [], (a) => String(a.reviewer_user_id))).length,
+      assigned: (asg.data ?? []).length,
+      done: (asg.data ?? []).filter((a) => a.status === "completed").length,
+      overdue: (asg.data ?? []).filter((a) => a.status !== "completed" && a.due_at && Date.parse(a.due_at as string) < Date.now()).length,
+    },
+    // Requests, as production keeps them: role applications (nominated), new enquiries from the site, fee waivers asked for.
+    requests: {
+      applications: (roles.data ?? []).filter((r) => r.role_status === "nominated").map((r) => ({ name: (r.person as unknown as { display_name?: string } | null)?.display_name ?? "Applicant", role: r.role_code as string })),
+      enquiries: (leads.data ?? []).filter((l) => l.status === "new").map((l) => ({ name: (l.full_name as string | null) ?? "Someone", source: l.source as string, at: l.created_at as string })),
+      waivers: S.filter((s) => {
+        const w = (s.custom_answers as { waiver?: { status?: string } } | null)?.waiver;
+        return w && !["full_waiver", "concession_50", "dismissed"].includes(String(w.status));
+      }).map((s) => ({ number: s.submission_number as string | null, title: (s.title as string) || "Untitled" })),
+      decidedWaivers: S.filter((s) => ["full_waiver", "concession_50"].includes(String((s.custom_answers as { waiver?: { status?: string } } | null)?.waiver?.status))).length,
+      leadsTotal: (leads.data ?? []).length,
+    },
+    // Same title twice in one edition, after trimming case and punctuation. Computed here; nothing is stored.
+    duplicates: Object.values(
+      S.reduce<Record<string, { number: string | null; title: string }[]>>((m, s) => {
+        const k = String(s.title ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+        if (k.length > 12) (m[k] = m[k] ?? []).push({ number: s.submission_number as string | null, title: s.title as string });
+        return m;
+      }, {}),
+    ).filter((g) => g.length > 1),
+    sessions: (sessions.data ?? []).filter((x) => !x.parent_session_id).map((x) => ({ id: x.id, name: x.name, type: x.session_type, status: x.status, at: x.scheduled_at, end: x.scheduled_end, host: x.host_name, main: x.is_main_room, peak: x.peak_participants })),
+    banners: (banners.data ?? []).map((b) => ({ id: b.id, title: b.title, body: b.body, tone: b.tone, audience: b.audience, active: b.is_active, starts: b.starts_at, ends: b.ends_at })),
+    people: (roles.data ?? [])
+      .filter((r) => SPEAKING.includes(r.role_code as string))
+      .map((r) => ({ name: (r.person as unknown as { display_name?: string } | null)?.display_name ?? "Unnamed", institution: (r.person as unknown as { institution?: string } | null)?.institution ?? null, role: r.role_code, status: r.role_status })),
+  });
+});
+
+/* ── the reviewer's real assignments ───────────────────────── */
+
+/** Papers assigned to this reviewer, with status and due date. Titles only: authors stay hidden from reviewers. */
+app.get("/review/home", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  const asg = await db
+    .from("conference_review_assignments")
+    .select("id,status,conflict_status,due_at,assigned_at,completed_at,submission:conference_submissions(submission_number,title,edition:conference_editions(name,short_name,year))")
+    .eq("reviewer_user_id", userId)
+    .order("assigned_at", { ascending: false });
+  if (asg.error) return c.json({ error: asg.error.message }, 502);
+  const ids = (asg.data ?? []).map((a) => a.id as string);
+  const reviews = ids.length ? await db.from("conference_reviews").select("assignment_id,status,recommendation,submitted_at").in("assignment_id", ids) : { data: [], error: null };
+  if (reviews.error) return c.json({ error: reviews.error.message }, 502);
+  const byAsg = new Map((reviews.data ?? []).map((r) => [r.assignment_id as string, r]));
+  const now = Date.now();
+  const items = (asg.data ?? []).map((a) => {
+    const sub = a.submission as unknown as { submission_number?: string; title?: string; edition?: EditionJoin } | null;
+    const r = byAsg.get(a.id as string);
+    const done = a.status === "completed" || r?.status === "submitted";
+    return {
+      id: a.id as string,
+      number: sub?.submission_number ?? null,
+      title: sub?.title || "Untitled paper",
+      conference: editionLabel(sub?.edition ?? null),
+      status: done ? "done" : r ? "draft" : "open",
+      conflict: (a.conflict_status as string) ?? "none",
+      dueAt: (a.due_at as string | null) ?? null,
+      overdue: !done && Boolean(a.due_at) && Date.parse(a.due_at as string) < now,
+      completedAt: (a.completed_at as string | null) ?? (r?.submitted_at as string | null) ?? null,
+    };
+  });
+  return c.json({
+    items,
+    stats: { assigned: items.length, inProgress: items.filter((i) => i.status === "draft").length, completed: items.filter((i) => i.status === "done").length, overdue: items.filter((i) => i.overdue).length },
+  });
+});
+
+/* ── the researcher's certificates ─────────────────────────── */
+
+/**
+ * Who this person is in conference records, as production resolves it (canonicalIdentity.ts): their account, person
+ * records linked to it, and person records with one of their verified emails that nobody else has claimed.
+ */
+async function personIdsFor(c: Context<{ Bindings: Env; Variables: Vars }>, db: SupabaseClient, userId: string): Promise<string[]> {
+  const emails = new Set<string>();
+  const prof = await db.from("user_profiles").select("email").eq("clerk_id", userId).maybeSingle();
+  if (prof.data?.email) emails.add(String(prof.data.email).toLowerCase());
+  if (c.env.CLERK_SECRET_KEY && userId.startsWith("user_")) {
+    try {
+      const u = await createClerkClient({ secretKey: c.env.CLERK_SECRET_KEY, publishableKey: c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }).users.getUser(userId);
+      for (const e of u.emailAddresses) if (e.verification?.status === "verified") emails.add(e.emailAddress.toLowerCase());
+    } catch {
+      /* a test instance may not know this id; the profile email still counts */
+    }
+  }
+  const [links, people] = await Promise.all([
+    db.from("conference_identity_links").select("person_id").eq("user_id", userId),
+    emails.size ? db.from("conference_people").select("id").in("email_normalized", [...emails]).or(`user_id.is.null,user_id.eq.${userId}`) : Promise.resolve({ data: [] as { id: string }[] }),
+  ]);
+  return [...new Set([...(links.data ?? []).map((x) => String(x.person_id)), ...(people.data ?? []).map((x) => String(x.id))])].filter(Boolean);
+}
+
+async function ownCredentials(c: Context<{ Bindings: Env; Variables: Vars }>, db: SupabaseClient, userId: string): Promise<CredRow[]> {
+  const persons = await personIdsFor(c, db, userId);
+  const filter = persons.length ? `user_id.eq.${userId},person_id.in.(${persons.join(",")})` : `user_id.eq.${userId}`;
+  const r = await db.from("conference_credentials").select(CRED_COLS).or(filter).order("issued_at", { ascending: false });
+  if (r.error) throw new Error(r.error.message);
+  return (r.data ?? []) as unknown as CredRow[];
+}
+
+app.get("/research/certificates", async (c) => {
+  const db = c.get("db");
+  try {
+    const rows = await ownCredentials(c, db, c.get("userId"));
+    const byId = new Map(rows.map((r) => [r.id, r.credential_number]));
+    // Correction requests on these certificates, so the holder sees where each one stands.
+    const reqs = rows.length ? await db.from("conference_credential_correction_requests").select("credential_id,request_type,message,status,resolution_note,created_at,resolved_at").in("credential_id", rows.map((r) => r.id)).order("created_at", { ascending: false }) : { data: [] };
+    return c.json({
+      items: rows.map((r) => ({ ...credOut(r, r.superseded_by_id ? (byId.get(r.superseded_by_id) ?? null) : null), corrections: (reqs.data ?? []).filter((x) => x.credential_id === r.id).map(({ credential_id: _c, ...x }) => x) })),
+    });
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : "Couldn't read certificates" }, 502);
+  }
+});
+
+/** The issued PDF itself, only for its owner (production: /api/credentials/:number/preview). */
+app.get("/research/certificates/:number/pdf", async (c) => {
+  const db = c.get("db");
+  const number = c.req.param("number");
+  let rows: CredRow[];
+  try {
+    rows = await ownCredentials(c, db, c.get("userId"));
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : "Couldn't read certificates" }, 502);
+  }
+  const r = rows.find((x) => x.credential_number.toLowerCase() === number.toLowerCase());
+  if (!r) return c.json({ error: "This certificate isn't on your account." }, 404);
+  if (r.status !== "issued" || r.superseded_by_id || !r.storage_bucket || !r.storage_path) return c.json({ error: "There is no current PDF for this certificate." }, 409);
+  const f = await db.storage.from(r.storage_bucket).download(r.storage_path);
+  if (f.error || !f.data) return c.json({ error: f.error?.message ?? "The PDF couldn't be read." }, 502);
+  return new Response(await f.data.arrayBuffer(), {
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${encodeURIComponent(r.credential_number)}.pdf"`, "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff" },
+  });
+});
+
+/* ── the conference workflow, ported from production (worker/prod) ── */
+mountExtras(app);
+// Designed-UI-on-real-data routes, one file per area (docs/13-real-data-rework-brief.md).
+mountResearcherReal(app);
+mountReviewerReal(app);
+mountOrganizerReal(app);
+mountPlatformReal(app, { isPlatformAdmin });
+mountConferenceWorkflow(app);
+// Learning from the chat: feedback, missing requests, the ai_training switch (worker/ai-learn.ts).
+mountAiLearn(app);
+mountPush(app);
+
+/* ── access applications (reviewer, organizer) ───────────── */
+
+/**
+ * An application made on a sign-in page, filed once the person has signed in. Same table production uses
+ * (portal_access_requests); one pending request per person and role, so a double tap files nothing twice.
+ */
+app.post("/access/apply", async (c) => {
+  const b = (await c.req.json().catch(() => ({}))) as { role?: string; fullName?: string; affiliation?: string; details?: Record<string, unknown> };
+  const role = b.role === "reviewer" || b.role === "organizer" ? b.role : null;
+  if (!role) return c.json({ error: "Say which access you're applying for." }, 400);
+  const db = c.get("db");
+  const userId = c.get("userId");
+  const open = await db.from("portal_access_requests").select("id, status").eq("user_id", userId).eq("requested_role", role).eq("status", "pending").maybeSingle();
+  if (open.data) return c.json({ ok: true, already: true });
+  const profile = await db.from("user_profiles").select("name, email").eq("clerk_id", userId).maybeSingle();
+  let email = (profile.data?.email as string | undefined) ?? "";
+  let name = (b.fullName || (profile.data?.name as string | undefined) || "").trim();
+  if (!email && c.env.CLERK_SECRET_KEY) {
+    try {
+      const u = await createClerkClient({ secretKey: c.env.CLERK_SECRET_KEY, publishableKey: c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }).users.getUser(userId);
+      email = u.primaryEmailAddress?.emailAddress ?? "";
+      name = name || u.fullName || "";
+    } catch {
+      /* fall through to the check below */
+    }
+  }
+  if (!email) return c.json({ error: "Your account has no email address yet. Add one in Settings, then apply again." }, 409);
+  const { error } = await db.from("portal_access_requests").insert({
+    user_id: userId,
+    email,
+    requested_role: role,
+    full_name: name.slice(0, 200) || email,
+    affiliation: String(b.affiliation ?? "").slice(0, 300),
+    designation: "",
+    country: "",
+    details: { ...(b.details ?? {}), source: "scholarvault-next sign-in" },
+    status: "pending",
+  });
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ ok: true });
+});
+
+/* ── reviewer ratings of a conference's review process ───── */
+
+type RatingInput = { editionId?: string; process_quality?: number; timeliness?: number; communication?: number; decisions_followed_reviews?: boolean | null; would_review_again?: boolean | null; comment?: string };
+
+/** Editions this reviewer completed at least one review for, with how many, and their rating if they gave one. */
+async function reviewedEditions(db: SupabaseClient, userId: string) {
+  const a = await db.from("conference_review_assignments").select("submission_id, status, completed_at").eq("reviewer_user_id", userId);
+  if (a.error) throw new Error(a.error.message);
+  const done = (a.data ?? []).filter((x) => x.completed_at || x.status === "completed").map((x) => x.submission_id as string);
+  if (!done.length) return [];
+  const subs = await db.from("conference_submissions").select("id, conference_edition_id").in("id", done);
+  if (subs.error) throw new Error(subs.error.message);
+  const per = new Map<string, number>();
+  for (const s of subs.data ?? []) if (s.conference_edition_id) per.set(s.conference_edition_id as string, (per.get(s.conference_edition_id as string) ?? 0) + 1);
+  const ids = [...per.keys()];
+  if (!ids.length) return [];
+  const [eds, mine] = await Promise.all([
+    db.from("conference_editions").select("id, name, short_name, year, city, country, ends_at").in("id", ids),
+    db.from("conference_reviewer_ratings").select("edition_id, process_quality, timeliness, communication, decisions_followed_reviews, would_review_again, comment, updated_at").eq("reviewer_user_id", userId).in("edition_id", ids),
+  ]);
+  if (eds.error) throw new Error(eds.error.message);
+  return (eds.data ?? []).map((e) => ({
+    editionId: e.id as string,
+    name: (e.short_name as string) || (e.name as string),
+    fullName: e.name as string,
+    year: e.year as number | null,
+    place: [e.city, e.country].filter(Boolean).join(", ") || null,
+    reviews: per.get(e.id as string) ?? 0,
+    rating: (mine.data ?? []).find((r) => r.edition_id === e.id) ?? null,
+  }));
+}
+
+app.get("/review/ratings", async (c) => {
+  try {
+    return c.json({ editions: await reviewedEditions(c.get("db"), c.get("userId")) });
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : "Could not read your reviews." }, 502);
+  }
+});
+
+app.post("/review/ratings", async (c) => {
+  const b = (await c.req.json().catch(() => ({}))) as RatingInput;
+  const userId = c.get("userId");
+  const db = c.get("db");
+  const score = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 5 ? (v as number) : null);
+  const [q, t, m] = [score(b.process_quality), score(b.timeliness), score(b.communication)];
+  if (!b.editionId || !q || !t || !m) return c.json({ error: "Rate all three: the review process, timeliness and communication." }, 400);
+  // Only someone who finished a review for this conference may rate it.
+  let mine: Awaited<ReturnType<typeof reviewedEditions>>;
+  try {
+    mine = await reviewedEditions(db, userId);
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : "Could not check your reviews." }, 502);
+  }
+  if (!mine.some((e) => e.editionId === b.editionId)) return c.json({ error: "You can rate a conference once you have finished a review for it." }, 403);
+  const row = {
+    edition_id: b.editionId,
+    reviewer_user_id: userId,
+    process_quality: q,
+    timeliness: t,
+    communication: m,
+    decisions_followed_reviews: typeof b.decisions_followed_reviews === "boolean" ? b.decisions_followed_reviews : null,
+    would_review_again: typeof b.would_review_again === "boolean" ? b.would_review_again : null,
+    comment: String(b.comment ?? "").trim().slice(0, 1000) || null,
+    updated_at: new Date().toISOString(),
+  };
+  const { error } = await db.from("conference_reviewer_ratings").upsert(row, { onConflict: "edition_id,reviewer_user_id" });
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ ok: true });
 });
 
 /* ── researcher workspace ─────────────────────────────────── */
@@ -217,12 +1144,112 @@ app.get("/research", async (c) => {
  * Public numbers from OpenAlex for the ORCID iD on the profile. Nothing is
  * stored: the Worker reads OpenAlex and Cloudflare caches the answer an hour.
  */
-app.get("/research/openalex", async (c) => {
-  const profile = await c.get("db").from("user_profiles").select("orcid_id").eq("clerk_id", c.get("userId")).maybeSingle();
-  const orcid = String(profile.data?.orcid_id ?? "").trim().replace(/^https?:\/\/orcid\.org\//, "");
-  if (!/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(orcid)) return c.json({ status: "no-orcid" as const });
+/**
+ * ORCID on the profile (16 Dec 2026). There are no ORCID sign-in keys, so the iD is typed, then checked here against
+ * ORCID's public record (the name on it) and OpenAlex (how many works it finds) before it is saved. Your numbers then
+ * come from OpenAlex by that iD (/research/openalex, /real/researcher/works). ORCID's documentation examples are
+ * refused, and a record whose name shares nothing with your profile name is flagged, not saved silently.
+ */
+async function orcidRecord(orcid: string) {
+  const [pr, oa] = await Promise.all([
+    fetch(`https://pub.orcid.org/v3.0/${orcid}/person`, { headers: { Accept: "application/json" } }).catch(() => null),
+    fetch(`https://api.openalex.org/authors/orcid:${orcid}?select=display_name,works_count,cited_by_count,last_known_institutions&mailto=support@scholarvault.org`, { headers: { Accept: "application/json" } }).catch(() => null),
+  ]);
+  if (pr && pr.status === 404) return { found: false as const };
+  type P = { name?: { "given-names"?: { value?: string }; "family-name"?: { value?: string }; "credit-name"?: { value?: string } | null } | null };
+  const pj = pr?.ok ? ((await pr.json()) as P) : null;
+  const n = pj?.name;
+  const name = (n?.["credit-name"]?.value ?? [n?.["given-names"]?.value, n?.["family-name"]?.value].filter(Boolean).join(" ")) || null;
+  type A = { display_name?: string; works_count?: number; cited_by_count?: number; last_known_institutions?: { display_name?: string }[] };
+  const aj = oa?.ok ? ((await oa.json()) as A) : null;
+  return { found: true as const, name: name ?? aj?.display_name ?? null, works: aj?.works_count ?? 0, citations: aj?.cited_by_count ?? 0, institution: aj?.last_known_institutions?.[0]?.display_name ?? null };
+}
 
-  const res = await fetch(`https://api.openalex.org/authors/orcid:${orcid}?select=id,display_name,works_count,cited_by_count,summary_stats&mailto=support@scholarvault.org`, {
+app.get("/me/orcid/check", async (c) => {
+  const orcid = profileOrcid(c.req.query("id"));
+  if (!orcid) return c.json({ ok: false, error: /1825-0097|5109-3700|1694-233X|5000-0007/.test(String(c.req.query("id"))) ? "That's ORCID's example iD, not a real researcher's. Enter your own." : "An ORCID iD looks like 0000-0002-1234-5678." });
+  const rec = await orcidRecord(orcid);
+  if (!rec.found) return c.json({ ok: false, error: "ORCID has no record with that iD. Check the digits." });
+  const profile = await c.get("db").from("user_profiles").select("name").eq("clerk_id", c.get("userId")).maybeSingle();
+  return c.json({ ok: true, orcid, ...rec, matches: sameperson(profile.data?.name, rec.name) });
+});
+
+app.post("/me/orcid", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { id?: string };
+  const orcid = profileOrcid(body.id);
+  if (!orcid) return c.json({ error: "An ORCID iD looks like 0000-0002-1234-5678." }, 400);
+  const rec = await orcidRecord(orcid);
+  if (!rec.found) return c.json({ error: "ORCID has no record with that iD." }, 404);
+  // Only this one column on your own row changes.
+  const r = await c.get("db").from("user_profiles").update({ orcid_id: orcid, updated_at: new Date().toISOString() }).eq("clerk_id", c.get("userId")).select("clerk_id").maybeSingle();
+  if (r.error) return c.json({ error: r.error.message }, 502);
+  if (!r.data) return c.json({ error: "Finish your profile first, then add your ORCID iD." }, 409);
+  return c.json({ ok: true, orcid, name: rec.name, works: rec.works });
+});
+
+// The conference audit (worker/audit): by name or link, the card, scam reports and watches. After sign-in.
+mountAudit(app);
+
+/** Find me automatically: OpenAlex authors with your profile name (and institution, when it helps) who have an ORCID. */
+app.get("/me/orcid/suggest", async (c) => {
+  const profile = await c.get("db").from("user_profiles").select("name,institution").eq("clerk_id", c.get("userId")).maybeSingle();
+  const name = String(profile.data?.name ?? "").trim();
+  if (name.length < 3) return c.json({ ok: false, error: "Add your name to your profile first, so there's something to search for." });
+  const r = await fetch(`https://api.openalex.org/authors?search=${encodeURIComponent(name)}&per-page=25&select=display_name,orcid,works_count,cited_by_count,last_known_institutions&mailto=support@scholarvault.org`, { headers: { Accept: "application/json" } }).catch(() => null);
+  if (!r?.ok) return c.json({ ok: false, error: "OpenAlex didn't answer. Try again in a minute." });
+  type A = { display_name: string; orcid: string | null; works_count: number; cited_by_count: number; last_known_institutions?: { display_name?: string }[] };
+  const inst = String(profile.data?.institution ?? "").toLowerCase();
+  const people = ((await r.json()) as { results?: A[] }).results ?? [];
+  const found = people
+    .filter((a) => a.orcid && profileOrcid(a.orcid))
+    .map((a) => ({ orcid: profileOrcid(a.orcid)!, name: a.display_name, works: a.works_count, citations: a.cited_by_count, institution: a.last_known_institutions?.[0]?.display_name ?? null }))
+    // Your institution first, then the most works.
+    .sort((a, b) => Number(Boolean(inst && b.institution?.toLowerCase().includes(inst.split(",")[0]))) - Number(Boolean(inst && a.institution?.toLowerCase().includes(inst.split(",")[0]))) || b.works - a.works)
+    .slice(0, 6);
+  return c.json({ ok: true, name, people: found });
+});
+
+/**
+ * Delete my account, as a request (16 Dec 2026). Nothing is deleted from Supabase by the app (the database is shared
+ * with production and the rule is no deletes): the request is recorded in account_deletion_requests and the team
+ * completes it by hand. One open request per account; asking again returns the open one.
+ */
+app.get("/me/deletion", async (c) => {
+  const r = await c.get("db").from("account_deletion_requests").select("id,status,requested_at,reason").eq("clerk_id", c.get("userId")).eq("status", "open").maybeSingle();
+  if (r.error) return c.json({ error: r.error.message }, 502);
+  return c.json({ request: r.data ?? null });
+});
+
+app.post("/me/deletion", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { reason?: string; confirm?: string };
+  if (String(body.confirm ?? "").trim().toUpperCase() !== "DELETE") return c.json({ error: "Type DELETE to confirm." }, 400);
+  const db = c.get("db");
+  const open = await db.from("account_deletion_requests").select("id,status,requested_at,reason").eq("clerk_id", c.get("userId")).eq("status", "open").maybeSingle();
+  if (open.data) return c.json({ request: open.data });
+  const me = await db.from("user_profiles").select("email,name").eq("clerk_id", c.get("userId")).maybeSingle();
+  const r = await db
+    .from("account_deletion_requests")
+    .insert({ clerk_id: c.get("userId"), email: me.data?.email ?? null, name: me.data?.name ?? null, reason: String(body.reason ?? "").slice(0, 1000) || null })
+    .select("id,status,requested_at,reason")
+    .single();
+  if (r.error) return c.json({ error: r.error.message }, 502);
+  return c.json({ request: r.data });
+});
+
+/** Changed your mind: the open request is withdrawn (its status changes; the row stays). */
+app.post("/me/deletion/cancel", async (c) => {
+  const r = await c.get("db").from("account_deletion_requests").update({ status: "withdrawn", closed_at: new Date().toISOString() }).eq("clerk_id", c.get("userId")).eq("status", "open");
+  if (r.error) return c.json({ error: r.error.message }, 502);
+  return c.json({ ok: true });
+});
+
+app.get("/research/openalex", async (c) => {
+  const profile = await c.get("db").from("user_profiles").select("orcid_id,name").eq("clerk_id", c.get("userId")).maybeSingle();
+  // ORCID's documentation examples are refused (13 Dec 2026): they belong to a made-up researcher, not to you.
+  const orcid = profileOrcid(profile.data?.orcid_id);
+  if (!orcid) return c.json({ status: "no-orcid" as const, example: Boolean(profile.data?.orcid_id) && /1825-0097|5109-3700|1694-233X|5000-0007/.test(String(profile.data?.orcid_id)) });
+
+  const res = await fetch(`https://api.openalex.org/authors/orcid:${orcid}?select=id,display_name,works_count,cited_by_count,summary_stats,counts_by_year&mailto=support@scholarvault.org`, {
     headers: { Accept: "application/json" },
     cf: { cacheTtl: 3600, cacheEverything: true },
   }).catch(() => null);
@@ -230,16 +1257,1321 @@ app.get("/research/openalex", async (c) => {
   if (res.status === 404) return c.json({ status: "not-found" as const, orcid });
   if (!res.ok) return c.json({ status: "unavailable" as const });
 
-  const a = (await res.json()) as { id: string; display_name: string; works_count: number; cited_by_count: number; summary_stats?: { h_index?: number; i10_index?: number } };
+  const a = (await res.json()) as { id: string; display_name: string; works_count: number; cited_by_count: number; summary_stats?: { h_index?: number; i10_index?: number }; counts_by_year?: { year: number; works_count: number; cited_by_count: number }[] };
   return c.json({
     status: "ok" as const,
     orcid,
     author: a.id.replace("https://openalex.org/", ""),
+    // Whose record this is, and whether that name matches the profile: the widget says "not you?" when it doesn't.
+    name: a.display_name,
+    matches: sameperson(profile.data?.name, a.display_name),
     works: a.works_count,
     citations: a.cited_by_count,
     h: a.summary_stats?.h_index ?? null,
     i10: a.summary_stats?.i10_index ?? null,
+    // Per year, oldest first (OpenAlex keeps about the last ten years): the Impact widget's chart.
+    years: (a.counts_by_year ?? []).map((y) => ({ year: y.year, works: y.works_count, citations: y.cited_by_count })).sort((x, y) => x.year - y.year),
   });
 });
 
-export default app;
+/* ── research tools that read public records ──────────────── */
+
+/**
+ * A pasted reference list, each line looked up in Crossref and checked for a
+ * retraction notice. Nothing is stored, and the text never leaves this request.
+ */
+app.post("/tools/citations", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { text?: string };
+  const text = String(body.text ?? "");
+  if (text.trim().length < 12) return c.json({ error: "Paste a reference list first." }, 400);
+  return c.json({ refs: await auditCitations(text) });
+});
+
+/* ── organizer connectors & swappable WhatsApp adapter ───── */
+
+/* ── the AI route ─────────────────────────────────────────────────────── */
+
+const CHAT_MODES = new Set<ChatMode>(["ask", "review", "cite", "venue", "integrity"]);
+
+/**
+ * Voice: a short recording (up to 30 s) to text with Sarvam's speech-to-text, which detects Indian languages
+ * itself. ₹0.49 a minute, so it costs no credit; the question it produces is charged when it is sent.
+ */
+app.post("/voice/transcribe", async (c) => {
+  if (!c.env.SARVAM_API_KEY) return c.json({ error: "The server has no Sarvam key." }, 503);
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File) || !file.size) return c.json({ error: "No recording." }, 400);
+  if (file.size > 5 * 1024 * 1024) return c.json({ error: "That recording is too long. Keep it under 30 seconds." }, 413);
+  const out = new FormData();
+  out.append("file", file, file.name || "question.webm");
+  out.append("model", "saaras:v3");
+  out.append("language_code", "unknown");
+  out.append("mode", "transcribe");
+  const res = await fetch("https://api.sarvam.ai/speech-to-text", { method: "POST", headers: { "api-subscription-key": c.env.SARVAM_API_KEY }, body: out }).catch(() => null);
+  if (!res) return c.json({ error: "Could not reach Sarvam." }, 502);
+  const j = (await res.json().catch(() => ({}))) as { transcript?: string; language_code?: string; error?: { message?: string } | string };
+  if (!res.ok) return c.json({ error: typeof j.error === "string" ? j.error : (j.error?.message ?? `Sarvam returned ${res.status}.`) }, 502);
+  return c.json({ text: String(j.transcript ?? "").trim(), language: j.language_code ?? null });
+});
+
+/** Which model and thinking effort each mode uses. No secrets, safe to show. */
+app.get("/chat/models", (c) => c.json({ modes: ROUTES }));
+
+/**
+ * One answer, streamed as server-sent events:
+ *   reasoning | text | tool | usage | error, then done.
+ * The browser sends the thread so far; the Worker keeps no state.
+ */
+/**
+ * "Ask AI about this" (13 Dec 2026): explain one widget from what it shows, in a few lines. Free: no credit, no tools,
+ * a small fast model and a short answer. At most 40 a day per person, so it can't stand in for the paid chat.
+ */
+app.post("/chat/about", async (c) => {
+  const b = (await c.req.json().catch(() => ({}))) as { title?: string; context?: string; question?: string; threadId?: string };
+  const title = String(b.title ?? "").trim().slice(0, 120);
+  const context = String(b.context ?? "").trim().slice(0, 4000);
+  const question = String(b.question ?? "").trim().slice(0, 500);
+  if (!title) return c.json({ error: "Which widget?" }, 400);
+  if (!c.env.SARVAM_API_KEY) return c.json({ error: "The server has no Sarvam key." }, 503);
+  const db = c.get("db");
+  const userId = c.get("userId");
+  if (db && userId) {
+    const since = new Date(Date.now() - 86_400_000).toISOString();
+    const n = await db.from("ai_usage_events").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("mode", "widget_about").gte("created_at", since);
+    if ((n.count ?? 0) >= 40) return c.json({ error: "That's today's 40 free explanations. Ask in the chat for more." }, 429);
+  }
+  const today = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
+  const system = [
+    "You explain one widget, or one whole screen (each widget on it as 'Title: what it shows'), of the user's ScholarVault dashboard. ScholarVault is a research workspace for Indian researchers: it checks conferences (predatory or genuine), tracks paper submissions to certificates, audits references and keeps a Vault of papers.",
+    "You are given the widget's title and exactly what it shows right now. Answer only from that text. Never invent numbers, names, dates or deadlines that are not in it.",
+    "Answer in at most 4 short sentences, plain text, no markdown, no lists: what the widget is telling them, then the one or two most useful next steps.",
+    "If the widget is empty or says nothing needs them, say so in one line and suggest one useful thing to do next in ScholarVault.",
+    "Where a next step is a ScholarVault page, name it as the user sees it in the sidebar: Home, Ask AI, Inbox, My conferences, Papers, Certificates, Conference check, Vault, Showcase, Profile.",
+    `Today is ${today}.`,
+  ].join(" ");
+  const user = `Widget: ${title}\nWhat it shows:\n${context || "(nothing; it is empty)"}${question ? `\n\nTheir question: ${question}` : ""}`;
+  const model = "deepseekv4.1-flash";
+  const aboutStarted = Date.now();
+  const res = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+    method: "POST",
+    headers: { "api-subscription-key": c.env.SARVAM_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 700, temperature: 0.2, reasoning_effort: "low" }),
+  }).catch(() => null);
+  if (!res?.ok) return c.json({ error: "The explanation didn't come back. Try again." }, 502);
+  const j = (await res.json().catch(() => null)) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } } | null;
+  const answer = String(j?.choices?.[0]?.message?.content ?? "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/\*\*/g, "").trim();
+  if (!answer) return c.json({ error: "The explanation came back empty. Try again." }, 502);
+  if (db && userId) {
+    const u = { prompt: Number(j?.usage?.prompt_tokens ?? 0), completion: Number(j?.usage?.completion_tokens ?? 0), cached: 0 };
+    const rec = Promise.all([
+      recordFree(db, userId, { mode: "widget_about", model, effort: "low", ...u, paise: costPaise(`${model}-1017`, u) }).catch(() => {}),
+      saveTurn(db, userId, { id: crypto.randomUUID(), threadId: b.threadId, mode: "widget_about", prompt: `${title}${question ? `: ${question}` : ""}`, answer, tools: [], cards: [], model, credits: 0, latencyMs: Date.now() - aboutStarted }),
+    ]);
+    try {
+      c.executionCtx.waitUntil(rec);
+    } catch {
+      await rec;
+    }
+  }
+  return c.json({ answer, credits: 0 });
+});
+
+app.post("/chat", async (c) => {
+  const started = Date.now();
+  const body = (await c.req.json().catch(() => ({}))) as { mode?: string; threadId?: string; messages?: { role?: string; content?: string }[]; attachments?: { name?: string; text?: string }[] };
+  const mode = (CHAT_MODES.has(body.mode as ChatMode) ? body.mode : "ask") as ChatMode;
+  // Up to three files, extracted to text in the browser. 30,000 characters in all (about 7,500 tokens), so a
+  // turn with a draft stays a few paise; a turn with files costs two credits.
+  let room = 30000;
+  const attachments = (body.attachments ?? [])
+    .slice(0, 3)
+    .map((a) => ({ name: String(a.name ?? "file").slice(0, 120), text: String(a.text ?? "") }))
+    .filter((a) => a.text.trim())
+    .map((a) => {
+      const text = a.text.slice(0, Math.max(0, room));
+      room -= text.length;
+      return { ...a, text };
+    })
+    .filter((a) => a.text);
+  const cost = attachments.length ? 2 : 1;
+  const messages = (body.messages ?? [])
+    .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
+    .map((m) => ({ role: m.role as string, content: String(m.content).slice(0, 20000) }));
+  if (!messages.length) return c.json({ error: "No messages." }, 400);
+  if (!c.env.SARVAM_API_KEY) return c.json({ error: "The server has no Sarvam key." }, 503);
+
+  // One credit per turn. No credit, no turn: the thread stays readable, the
+  // composer is what stops, and the browser shows the top-up card.
+  const db = c.get("db");
+  const userId = c.get("userId");
+  let wallet = null as Awaited<ReturnType<typeof getWallet>> | null;
+  if (db && userId) {
+    wallet = await getWallet(db, userId);
+    if (wallet.remaining < cost) {
+      return c.json({ error: "no_credits", wallet }, 402);
+    }
+    const paid = await spendCredits(db, userId, cost);
+    if (!paid) return c.json({ error: "no_credits", wallet }, 402);
+  }
+
+  const enc = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (event: string, data: unknown) => controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+      let usage: { model: string; effort: string; prompt: number; completion: number; cached: number; paise: number } | null = null;
+      // What the turn did, for ai_chat_turns (saved below unless the user turned it off).
+      let answer = "";
+      const tools: { name: string; result: string }[] = [];
+      const cardKinds: string[] = [];
+      const cardData: unknown[] = [];
+      const empty: string[] = [];
+      try {
+        send("cost", { type: "cost", credits: cost });
+        // The conference audit runs as this user (plan limits, their history), for the run_audit tool.
+        const auditEnv = {
+          ...c.env,
+          audit: async (q: string) => {
+            const r = await auditForUser(c.env, c.get("db"), c.get("userId"), q);
+            if (!r.ok) return JSON.stringify({ error: r.error, limit: r.code === "limit" || undefined });
+            const a = r.audit;
+            return JSON.stringify({ audit: a, for_the_answer: { verdict: a.verdictLabel, why: a.why, conference: a.name, website: a.domain, weakest: a.areas.filter((x) => x.level > 0 && x.level <= 2).map((x) => `${x.title}: ${x.line}`), organiser: a.organiser, indexing_warning: a.indexingWarning } });
+          },
+        };
+        for await (const e of runChat(auditEnv, { mode, messages, attachments })) {
+          if (e.type === "usage") usage = e;
+          else if (e.type === "text") answer += e.delta;
+          else if (e.type === "reset") answer = "";
+          else if (e.type === "tool" && e.status === "done") {
+            tools.push({ name: e.name, result: e.detail ?? "" });
+            if (e.empty) empty.push(e.name);
+          } else if (e.type === "cards") {
+            cardKinds.push(e.kind);
+            cardData.push({ kind: e.kind, data: e.data });
+          }
+          send(e.type, e);
+        }
+        if (db && userId) {
+          // Saved before "done", so a thumbs up tapped the moment the answer ends finds its turn.
+          const id = crypto.randomUUID();
+          const missing = emptyResult(empty, tools.length);
+          const saved = await saveTurn(db, userId, { id, threadId: body.threadId, mode, prompt: messages[messages.length - 1].content, answer, tools, cards: cardKinds, cardData, missingKind: missing, model: usage?.model, credits: cost, latencyMs: Date.now() - started });
+          send("turn", { type: "turn", id: saved ? id : null, empty: missing });
+        }
+        if (db && userId && usage) {
+          await recordTurn(db, userId, { mode, ...usage });
+          const after = await getWallet(db, userId);
+          // The browser reads `type` from the data, not the SSE event name.
+          send("wallet", { type: "wallet", wallet: after });
+        }
+      } catch (err) {
+        send("error", { type: "error", message: err instanceof Error ? err.message : "The answer stopped." });
+      } finally {
+        controller.enqueue(enc.encode("event: done\ndata: {}\n\n"));
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
+});
+
+/* —?—? credits, connectors and Dodo —?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—? */
+
+/** The three packs. Prices in rupees; credits are turns. */
+const PACKS = [
+  { id: "starter", credits: 100, priceInr: 49, env: "DODO_PRODUCT_STARTER" as const, label: "Starter", note: "100 turns, about a week of steady reading" },
+  { id: "standard", credits: 500, priceInr: 199, env: "DODO_PRODUCT_STANDARD" as const, label: "Standard", note: "500 turns, a full literature review" },
+  { id: "thesis", credits: 2000, priceInr: 699, env: "DODO_PRODUCT_THESIS" as const, label: "Thesis", note: "2,000 turns, a chapter a week for a term" },
+];
+
+app.get("/credits", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const wallet = await getWallet(db, userId);
+  const { data: s } = await db.from("ai_usage_settings").select("free_credits_per_month").eq("id", 1).maybeSingle();
+  return c.json({
+    wallet,
+    freePerMonth: Number(s?.free_credits_per_month ?? 100),
+    packs: PACKS.map((p) => ({ id: p.id, credits: p.credits, priceInr: p.priceInr, label: p.label, note: p.note, ready: Boolean(c.env[p.env]) })),
+    paymentsReady: Boolean(c.env.DODO_API_KEY),
+  });
+});
+
+/**
+ * What the credits were spent on, for the Plan page: per day, per mode, and
+ * which tools were opened. Read from the same two tables the chat and the
+ * tools write, so the page cannot disagree with the wallet.
+ */
+app.get("/credits/usage", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const since = new Date(Date.now() - 62 * 864e5).toISOString();
+  const [ev, tools] = await Promise.all([
+    db.from("ai_usage_events").select("mode,credits,paise,created_at").eq("user_id", userId).gte("created_at", since).order("created_at", { ascending: true }),
+    db.from("tool_usage_events").select("tool_slug,event_type,created_at").eq("user_id", userId).gte("created_at", since).order("created_at", { ascending: true }),
+  ]);
+  if (ev.error) return c.json({ error: ev.error.message }, 502);
+
+  /* India's day, not UTC's: a turn at 01:00 IST belongs to that day. */
+  const istDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const now = new Date();
+  const today = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const month = today.slice(0, 7);
+  const prevMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+
+  const days = new Map<string, { credits: number; paise: number }>();
+  const modes = new Map<string, { credits: number; paise: number; turns: number }>();
+  let todayCredits = 0;
+  let todayPaise = 0;
+  let thisMonth = { credits: 0, paise: 0, turns: 0 };
+  let lastMonth = { credits: 0, paise: 0, turns: 0 };
+  let turns = 0;
+
+  for (const row of ev.data ?? []) {
+    const mode = String(row.mode ?? "ask");
+    /* Purchase markers are bookkeeping, not a turn. */
+    if (mode.startsWith("purchase:")) continue;
+    const credits = Number(row.credits ?? 0);
+    const paise = Number(row.paise ?? 0);
+    const day = istDay(String(row.created_at));
+    const d = days.get(day) ?? { credits: 0, paise: 0 };
+    d.credits += credits;
+    d.paise += paise;
+    days.set(day, d);
+    const m = modes.get(mode) ?? { credits: 0, paise: 0, turns: 0 };
+    m.credits += credits;
+    m.paise += paise;
+    m.turns += 1;
+    modes.set(mode, m);
+    turns += 1;
+    if (day === today) {
+      todayCredits += credits;
+      todayPaise += paise;
+    }
+    if (day.startsWith(month)) {
+      thisMonth.credits += credits;
+      thisMonth.paise += paise;
+      thisMonth.turns += 1;
+    } else if (day.startsWith(prevMonth)) {
+      lastMonth.credits += credits;
+      lastMonth.paise += paise;
+      lastMonth.turns += 1;
+    }
+  }
+
+  /* One bar per day of this month so far, zeros included: a gap is a fact. */
+  const dayCount = Number(today.slice(8, 10));
+  const series = Array.from({ length: dayCount }, (_, i) => {
+    const date = `${month}-${String(i + 1).padStart(2, "0")}`;
+    const d = days.get(date) ?? { credits: 0, paise: 0 };
+    return { date, credits: d.credits, paise: Math.round(d.paise * 100) / 100 };
+  });
+
+  const toolMap = new Map<string, { slug: string; opened: number; used: number; lastAt: string }>();
+  for (const row of tools.data ?? []) {
+    const slug = String(row.tool_slug ?? "tool");
+    const t = toolMap.get(slug) ?? { slug, opened: 0, used: 0, lastAt: String(row.created_at) };
+    if (row.event_type === "used") t.used += 1;
+    else t.opened += 1;
+    if (String(row.created_at) > t.lastAt) t.lastAt = String(row.created_at);
+    toolMap.set(slug, t);
+  }
+
+  return c.json({
+    today: { date: today, credits: todayCredits, paise: Math.round(todayPaise * 100) / 100 },
+    thisMonth,
+    lastMonth,
+    days: series,
+    modes: [...modes.entries()].map(([mode, v]) => ({ mode, ...v, paise: Math.round(v.paise * 100) / 100 })).sort((a, b) => b.credits - a.credits),
+    tools: [...toolMap.values()].sort((a, b) => b.opened + b.used - (a.opened + a.used)),
+    turns,
+  });
+});
+
+/** Everything the current person can see: the platform's free sources plus their own. */
+app.get("/connectors", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const { data, error } = await db
+    .from("connector_connections")
+    .select("owner_type, owner_id, connector_id, status, config, secret_ref, connected_at, last_checked_at, last_check_ok, last_check_ms, last_check_note")
+    .or(`and(owner_type.eq.platform,owner_id.eq.scholarvault),and(owner_type.eq.user,owner_id.eq.${userId})`);
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ connections: data ?? [] });
+});
+
+/** A real probe. Green only if this returns ok: true. */
+app.post("/connectors/:id/check", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const id = c.req.param("id");
+  const r = await probeConnector(id, c.env);
+  const at = new Date().toISOString();
+  await db
+    .from("connector_connections")
+    .update({ last_checked_at: at, last_check_ok: r.ok, last_check_ms: r.ms, last_check_note: r.note })
+    .eq("connector_id", id)
+    .or(`and(owner_type.eq.platform,owner_id.eq.scholarvault),and(owner_type.eq.user,owner_id.eq.${userId})`);
+  return c.json({ id, ...r, checkedAt: at });
+});
+
+/** Connect: a row appears. Disconnect: the row goes. Nothing is hardcoded. */
+/* ── bring your own video (organizers other than the platform admin) ── */
+
+const VIDEO = "video";
+const asVideo = (b: Record<string, unknown>): VideoInput => ({
+  provider: b.provider === "cloudflare" || b.provider === "livekit" || b.provider === "link" ? b.provider : "link",
+  accountId: String(b.accountId ?? "").trim() || undefined,
+  appId: String(b.appId ?? "").trim() || undefined,
+  apiToken: String(b.apiToken ?? "").trim() || undefined,
+  url: String(b.url ?? "").trim() || undefined,
+  apiKey: String(b.apiKey ?? "").trim() || undefined,
+  apiSecret: String(b.apiSecret ?? "").trim() || undefined,
+  link: String(b.link ?? "").trim() || undefined,
+});
+
+/** Where this organizer's video comes from: the platform stage (admin) or their own saved provider. */
+app.get("/organizer/video", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const platform = await isStageHost(c);
+  const row = await c.get("db").from("connector_connections").select("status, config, connected_at, last_checked_at, last_check_ok, last_check_note").eq("owner_type", "user").eq("owner_id", c.get("userId")).eq("connector_id", VIDEO).maybeSingle();
+  if (row.error) return c.json({ error: row.error.message }, 502);
+  const on = row.data?.status === "connected";
+  return c.json({
+    platform,
+    canStoreKeys: Boolean(c.env.CONNECTOR_KEY),
+    connection: on ? { ...publicVideo(row.data?.config as Record<string, unknown>), connectedAt: row.data?.connected_at, checkedAt: row.data?.last_checked_at, ok: row.data?.last_check_ok, note: row.data?.last_check_note } : null,
+  });
+});
+
+/** Try keys without saving them. */
+app.post("/organizer/video/check", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  return c.json(await checkVideo(asVideo(await c.req.json().catch(() => ({})))));
+});
+
+/** Test, then save: keys that do not work are never stored. */
+app.post("/organizer/video/connect", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const input = asVideo(await c.req.json().catch(() => ({})));
+  const check = await checkVideo(input);
+  if (!check.ok) return c.json({ error: check.note, check }, 422);
+  let config: Record<string, unknown>;
+  try {
+    config = await sealVideo(c.env.CONNECTOR_KEY, input);
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : "Could not store the keys." }, 503);
+  }
+  const userId = c.get("userId");
+  const now = new Date().toISOString();
+  const { error } = await c.get("db").from("connector_connections").upsert(
+    { owner_type: "user", owner_id: userId, connector_id: VIDEO, status: "connected", config, secret_ref: null, connected_at: now, last_checked_at: now, last_check_ok: true, last_check_ms: check.ms, last_check_note: check.note, created_by: userId },
+    { onConflict: "owner_type,owner_id,connector_id" },
+  );
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ ok: true, check, connection: publicVideo(config) });
+});
+
+/** Test the saved keys again (decrypted on the server only). */
+app.post("/organizer/video/recheck", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = c.get("db");
+  const userId = c.get("userId");
+  const row = await db.from("connector_connections").select("config").eq("owner_type", "user").eq("owner_id", userId).eq("connector_id", VIDEO).eq("status", "connected").maybeSingle();
+  const cfg = row.data?.config as Record<string, string> | undefined;
+  if (!cfg?.provider) return c.json({ error: "Nothing is connected." }, 404);
+  const input: VideoInput = { ...(cfg as unknown as VideoInput) };
+  try {
+    if (cfg.provider !== "link") {
+      if (!c.env.CONNECTOR_KEY) return c.json({ error: "This server has no CONNECTOR_KEY." }, 503);
+      if (cfg.apiToken) input.apiToken = await openSecret(c.env.CONNECTOR_KEY, cfg.apiToken);
+      if (cfg.apiSecret) input.apiSecret = await openSecret(c.env.CONNECTOR_KEY, cfg.apiSecret);
+    }
+  } catch {
+    return c.json({ error: "The saved keys could not be read. Connect again." }, 409);
+  }
+  const check = await checkVideo(input);
+  await db.from("connector_connections").update({ last_checked_at: new Date().toISOString(), last_check_ok: check.ok, last_check_ms: check.ms, last_check_note: check.note }).eq("owner_type", "user").eq("owner_id", userId).eq("connector_id", VIDEO);
+  return c.json(check);
+});
+
+/** Disconnect: the row stays (nothing is deleted), the keys are wiped from it. */
+app.post("/organizer/video/disconnect", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const { error } = await c.get("db").from("connector_connections").update({ status: "off", config: {}, last_check_note: "Disconnected" }).eq("owner_type", "user").eq("owner_id", c.get("userId")).eq("connector_id", VIDEO);
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ ok: true });
+});
+
+app.post("/connectors/:id/connect", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as { config?: Record<string, unknown>; secretRef?: string };
+  const { error } = await db.from("connector_connections").upsert(
+    {
+      owner_type: "user",
+      owner_id: userId,
+      connector_id: id,
+      status: "connected",
+      config: body.config ?? {},
+      secret_ref: body.secretRef ?? null,
+      connected_at: new Date().toISOString(),
+      last_check_ok: null,
+      created_by: userId,
+    },
+    { onConflict: "owner_type,owner_id,connector_id" },
+  );
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ ok: true, id });
+});
+
+app.delete("/connectors/:id", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const id = c.req.param("id");
+  const { error } = await db
+    .from("connector_connections")
+    .delete()
+    .eq("connector_id", id)
+    .eq("owner_type", "user")
+    .eq("owner_id", userId);
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ ok: true, id });
+});
+
+/** A checkout session. The browser opens the URL in an overlay. */
+app.post("/billing/dodo/checkout", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  if (!c.env.DODO_API_KEY) return c.json({ error: "Payments are not switched on yet." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as { pack?: string };
+  const pack = PACKS.find((p) => p.id === body.pack);
+  if (!pack) return c.json({ error: "Unknown pack." }, 400);
+  const productId = c.env[pack.env];
+  if (!productId) return c.json({ error: `The ${pack.label} pack has no Dodo product yet.` }, 503);
+
+  const { data: profile } = await db.from("user_profiles").select("email, name").eq("clerk_id", userId).maybeSingle();
+  const base = c.env.DODO_MODE === "live" ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
+  const origin = new URL(c.req.url).origin;
+  const res = await fetch(`${base}/checkouts`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      product_cart: [{ product_id: productId, quantity: 1 }],
+      customer: profile?.email ? { email: profile.email, name: profile.name ?? undefined } : undefined,
+      return_url: `${origin}/?credits=done`,
+      metadata: { user_id: userId, credits: String(pack.credits), pack: pack.id },
+      short_link: true,
+    }),
+  }).catch(() => null);
+  if (!res || !res.ok) {
+    const detail = res ? await res.text().catch(() => "") : "network";
+    return c.json({ error: `Dodo refused the checkout (${res?.status ?? "network"}). ${detail.slice(0, 200)}` }, 502);
+  }
+  const data = (await res.json()) as { checkout_url?: string; session_id?: string };
+  return c.json({ url: data.checkout_url ?? null, sessionId: data.session_id ?? null });
+});
+
+/** Standard Webhooks: HMAC-SHA256 over "id.timestamp.body", base64, v1,<sig>. */
+async function dodoSignatureOk(raw: string, headers: Headers, secret: string): Promise<boolean> {
+  const id = headers.get("webhook-id");
+  const ts = headers.get("webhook-timestamp");
+  const sig = headers.get("webhook-signature");
+  if (!id || !ts || !sig) return false;
+  const keyB64 = secret.startsWith("whsec_") ? secret.slice(6) : secret;
+  const keyBytes = Uint8Array.from(atob(keyB64), (ch) => ch.charCodeAt(0));
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${id}.${ts}.${raw}`));
+  const mine = btoa(String.fromCharCode(...new Uint8Array(mac)));
+  return sig.split(" ").some((part) => {
+    const [v, value] = part.split(",");
+    return v === "v1" && value === mine;
+  });
+}
+
+app.post("/billing/dodo/webhook", async (c) => {
+  const raw = await c.req.text();
+  const secret = c.env.DODO_WEBHOOK_KEY;
+  if (!secret) return c.json({ error: "No webhook key." }, 503);
+  if (!(await dodoSignatureOk(raw, c.req.raw.headers, secret))) return c.json({ error: "Bad signature." }, 401);
+
+  const evt = JSON.parse(raw) as { type?: string; data?: { payment_id?: string; metadata?: Record<string, string> } };
+  if (evt.type === "payment.succeeded") {
+    const userId = evt.data?.metadata?.user_id;
+    const credits = Number(evt.data?.metadata?.credits ?? 0);
+    const ref = evt.data?.payment_id ?? "unknown";
+    if (userId && credits > 0) {
+      const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+      if (url && c.env.SUPABASE_SERVICE_ROLE_KEY) {
+        const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+        await addCredits(db, userId, credits, ref);
+      }
+    }
+  }
+  return c.json({ received: true });
+});
+
+app.get("/organizer/ai-usage", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = c.get("db");
+  const [summary, byUser, settings, alerts] = await Promise.all([
+    db.from("ai_usage_summary").select("*").maybeSingle(),
+    db.from("ai_usage_by_user").select("*").order("paise", { ascending: false }).limit(8),
+    db.from("ai_usage_settings").select("*").eq("id", 1).maybeSingle(),
+    db.from("conference_notifications").select("id, title, body, created_at, read_at").eq("notification_type", "ai_usage").order("created_at", { ascending: false }).limit(5),
+  ]);
+  // A raw Clerk id means nothing to an organizer, so put a name on each row.
+  const rows = byUser.data ?? [];
+  const ids = rows.map((r) => String(r.user_id)).filter((id) => id && id !== "local-dev");
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const { data: people } = await db.from("user_profiles").select("clerk_id, name, email").in("clerk_id", ids);
+    for (const p of people ?? []) {
+      const label = (p.name as string | null)?.trim() || (p.email as string | null)?.split("@")[0] || "";
+      if (p.clerk_id && label) names.set(String(p.clerk_id), label);
+    }
+  }
+  return c.json({
+    summary: summary.data ?? { turns: 0, users: 0, total_paise: 0, total_credits: 0, prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
+    byUser: rows.map((r) => ({
+      ...r,
+      name: r.user_id === "local-dev" ? "This computer (local test)" : names.get(String(r.user_id)) ?? null,
+    })),
+    settings: settings.data ?? null,
+    alerts: alerts.data ?? [],
+    /** The Sarvam grant this account is spending down. */
+    grantPaise: 500000,
+  });
+});
+
+async function requireOrganizer(c: Context<{ Bindings: Env; Variables: Vars }>): Promise<boolean> {
+  const userId = c.get("userId");
+  if (userId === "local-dev") return true;
+  return isOrganizer(userId, c.get("db"), c.env.STAGE_HOSTS);
+}
+
+app.get("/organizer/whatsapp/status", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const q = c.req.query();
+  const cfg = resolveWhatsAppConfig(c.env, {
+    provider: (q.provider as WhatsAppProviderKind | undefined) || undefined,
+    baseUrl: q.baseUrl,
+    instance: q.instance,
+  });
+  const adapter = createWhatsAppAdapter(cfg);
+  const status = await adapter.checkConnection();
+  return c.json(status);
+});
+
+app.post("/organizer/whatsapp/test", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+    event?: string;
+  };
+  const out = await testOrganizerConnector({
+    id: "whatsapp",
+    values: {
+      provider: body.provider ?? "",
+      baseUrl: body.baseUrl ?? "",
+      key: body.apiKey ?? "",
+      instance: body.instance ?? "",
+    },
+    event: body.event,
+    env: c.env,
+    origin: new URL(c.req.url).origin,
+  });
+  return c.json(out);
+});
+
+app.get("/organizer/whatsapp/chats", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const q = c.req.query();
+  const cfg = resolveWhatsAppConfig(c.env, {
+    provider: (q.provider as WhatsAppProviderKind | undefined) || undefined,
+    baseUrl: q.baseUrl,
+    instance: q.instance,
+  });
+  const adapter = createWhatsAppAdapter(cfg);
+  const limit = Math.min(Number(q.limit ?? 60) || 60, 200);
+  const out = await adapter.listChats(limit);
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+app.get("/organizer/whatsapp/messages", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const q = c.req.query();
+  const jid = q.jid?.trim();
+  if (!jid) return c.json({ error: "Missing jid." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, {
+    provider: (q.provider as WhatsAppProviderKind | undefined) || undefined,
+    baseUrl: q.baseUrl,
+    instance: q.instance,
+  });
+  const adapter = createWhatsAppAdapter(cfg);
+  const limit = Math.min(Number(q.limit ?? 60) || 60, 200);
+  const out = await adapter.listMessages(jid, limit);
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+/** The bytes of one media message, for the bubble to render it. */
+app.get("/organizer/whatsapp/media", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const q = c.req.query();
+  const jid = q.jid?.trim();
+  const messageId = q.messageId?.trim();
+  if (!jid || !messageId) return c.json({ ok: false, detail: "Missing jid or messageId." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, {
+    provider: (q.provider as WhatsAppProviderKind | undefined) || undefined,
+    baseUrl: q.baseUrl,
+    instance: q.instance,
+  });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.mediaBase64) return c.json({ ok: false, detail: "This engine cannot read media." }, 501);
+  const out = await adapter.mediaBase64(jid, messageId, q.fromMe === "true");
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+/** Name, photo and "about" line for one contact. */
+app.get("/organizer/whatsapp/profile", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const q = c.req.query();
+  const jid = q.jid?.trim();
+  if (!jid) return c.json({ ok: false, detail: "Missing jid." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, {
+    provider: (q.provider as WhatsAppProviderKind | undefined) || undefined,
+    baseUrl: q.baseUrl,
+    instance: q.instance,
+  });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.profile) return c.json({ ok: false, detail: "This engine cannot read profiles." }, 501);
+  const out = await adapter.profile(jid);
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+/** A business account's address, catalogue and categories. */
+app.get("/organizer/whatsapp/business", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const q = c.req.query();
+  const jid = q.jid?.trim();
+  if (!jid) return c.json({ ok: false, detail: "Missing jid." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, { provider: q.provider as WhatsAppProviderKind | undefined, baseUrl: q.baseUrl, instance: q.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.businessProfile) return c.json({ ok: false, detail: "This engine cannot read business profiles." }, 501);
+  const out = await adapter.businessProfile(jid);
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+/** The labels this account has made. */
+app.get("/organizer/whatsapp/labels", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const q = c.req.query();
+  const cfg = resolveWhatsAppConfig(c.env, { provider: q.provider as WhatsAppProviderKind | undefined, baseUrl: q.baseUrl, instance: q.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.labels) return c.json({ ok: false, labels: [], detail: "This engine has no labels." }, 501);
+  const out = await adapter.labels();
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+/** Add or remove one label on a chat. */
+app.post("/organizer/whatsapp/labels", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    jid?: string;
+    labelId?: string;
+    action?: "add" | "remove";
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  if (!body.jid || !body.labelId) return c.json({ ok: false, detail: "Missing jid or labelId." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.handleLabel) return c.json({ ok: false, detail: "This engine has no labels." }, 501);
+  const out = await adapter.handleLabel(body.jid, body.labelId, body.action === "remove" ? "remove" : "add");
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+/** The latest "typing…" state for one chat, from the webhook. */
+app.get("/organizer/whatsapp/presence", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const jid = c.req.query("jid")?.trim();
+  if (!jid) return c.json({ ok: false, detail: "Missing jid." }, 400);
+  const hit = presence.get(jid);
+  const fresh = Boolean(hit && Date.now() - hit.at < 20000);
+  return c.json({ ok: true, state: fresh ? hit?.state : "available", at: fresh ? hit?.at : null });
+});
+
+/** A group's subject, description and members. */
+app.get("/organizer/whatsapp/group", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const q = c.req.query();
+  const jid = q.jid?.trim();
+  if (!jid) return c.json({ ok: false, detail: "Missing jid." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, { provider: q.provider as WhatsAppProviderKind | undefined, baseUrl: q.baseUrl, instance: q.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.groupInfo) return c.json({ ok: false, detail: "This engine cannot read groups." }, 501);
+  const out = await adapter.groupInfo(jid);
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+/** Chat-level actions from the right-click menu. */
+app.post("/organizer/whatsapp/archive", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    jid?: string;
+    archive?: boolean;
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  if (!body.jid) return c.json({ ok: false, detail: "Missing jid." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.archiveChat) return c.json({ ok: false, detail: "This engine cannot archive chats." }, 501);
+  const result = await adapter.archiveChat(body.jid, body.archive !== false);
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+app.post("/organizer/whatsapp/unread", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    jid?: string;
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  if (!body.jid) return c.json({ ok: false, detail: "Missing jid." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.markChatUnread) return c.json({ ok: false, detail: "This engine cannot mark a chat unread." }, 501);
+  const result = await adapter.markChatUnread(body.jid);
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+app.post("/organizer/whatsapp/block", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    number?: string;
+    status?: "block" | "unblock";
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  if (!body.number) return c.json({ ok: false, detail: "Missing number." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.blockUser) return c.json({ ok: false, detail: "This engine cannot block numbers." }, 501);
+  const result = await adapter.blockUser(body.number, body.status === "unblock" ? "unblock" : "block");
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+app.post("/organizer/whatsapp/check-number", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    phone?: string;
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  const cfg = resolveWhatsAppConfig(c.env, {
+    provider: body.provider,
+    baseUrl: body.baseUrl,
+    apiKey: body.apiKey,
+    instance: body.instance,
+  });
+  const adapter = createWhatsAppAdapter(cfg);
+  const res = await adapter.checkNumber(body.phone ?? "");
+  return c.json(res, res.ok ? 200 : 400);
+});
+
+app.post("/organizer/whatsapp/send", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    to?: string;
+    text?: string;
+    media?: string;
+    mediaType?: "image" | "document" | "video" | "audio";
+    fileName?: string;
+    quotedMessageId?: string;
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  const cfg = resolveWhatsAppConfig(c.env, {
+    provider: body.provider,
+    baseUrl: body.baseUrl,
+    apiKey: body.apiKey,
+    instance: body.instance,
+  });
+  const adapter = createWhatsAppAdapter(cfg);
+  const result = body.media
+    ? await adapter.sendMedia(body.to ?? "", body.media, {
+        mediaType: body.mediaType ?? "document",
+        caption: body.text,
+        fileName: body.fileName,
+      })
+    : await adapter.sendText(body.to ?? "", body.text ?? "", { quotedMessageId: body.quotedMessageId });
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+/** "Typing…" on the customer's phone while the organizer writes. Best effort: never blocks a send. */
+app.post("/organizer/whatsapp/presence", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    to?: string;
+    presence?: "composing" | "recording" | "paused";
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  const cfg = resolveWhatsAppConfig(c.env, {
+    provider: body.provider,
+    baseUrl: body.baseUrl,
+    apiKey: body.apiKey,
+    instance: body.instance,
+  });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.sendPresence) return c.json({ ok: false, detail: "This engine has no presence." }, 501);
+  const presence = body.presence === "recording" || body.presence === "paused" ? body.presence : "composing";
+  const result = await adapter.sendPresence(body.to ?? "", presence);
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+/** React to one message. */
+app.post("/organizer/whatsapp/react", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    jid?: string;
+    messageId?: string;
+    fromMe?: boolean;
+    emoji?: string;
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  if (!body.jid || !body.messageId) return c.json({ ok: false, detail: "Missing jid or messageId." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.react) return c.json({ ok: false, detail: "This engine has no reactions." }, 501);
+  const result = await adapter.react(body.jid, body.messageId, Boolean(body.fromMe), body.emoji ?? "");
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+/** Revoke one of our own messages for everyone. */
+app.post("/organizer/whatsapp/delete", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    jid?: string;
+    messageId?: string;
+    fromMe?: boolean;
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  if (!body.jid || !body.messageId) return c.json({ ok: false, detail: "Missing jid or messageId." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.deleteMessage) return c.json({ ok: false, detail: "This engine cannot delete for everyone." }, 501);
+  const result = await adapter.deleteMessage(body.jid, body.messageId, Boolean(body.fromMe));
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+/** Mark incoming messages as read. */
+app.post("/organizer/whatsapp/read", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    jid?: string;
+    messageIds?: string[];
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  if (!body.jid || !Array.isArray(body.messageIds)) return c.json({ ok: false, detail: "Missing jid or messageIds." }, 400);
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.markRead) return c.json({ ok: false, detail: "This engine cannot mark read." }, 501);
+  const result = await adapter.markRead(body.jid, body.messageIds);
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+/** Polls, contacts and stickers: the three extra composer actions. */
+app.post("/organizer/whatsapp/send-poll", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    to?: string;
+    name?: string;
+    values?: string[];
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.sendPoll) return c.json({ ok: false, detail: "This engine has no polls." }, 501);
+  const values = (body.values ?? []).map((v) => v.trim()).filter(Boolean).slice(0, 12);
+  if (!body.name?.trim() || values.length < 2) return c.json({ ok: false, detail: "A poll needs a question and two options." }, 400);
+  const result = await adapter.sendPoll(body.to ?? "", body.name.trim(), values);
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+app.post("/organizer/whatsapp/send-contact", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    to?: string;
+    fullName?: string;
+    phone?: string;
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.sendContact) return c.json({ ok: false, detail: "This engine has no contact cards." }, 501);
+  if (!body.fullName?.trim() || !body.phone?.trim()) return c.json({ ok: false, detail: "A contact needs a name and a phone." }, 400);
+  const result = await adapter.sendContact(body.to ?? "", body.fullName.trim(), body.phone.trim());
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+app.post("/organizer/whatsapp/send-sticker", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    to?: string;
+    sticker?: string;
+    provider?: WhatsAppProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+    instance?: string;
+  };
+  const cfg = resolveWhatsAppConfig(c.env, { provider: body.provider, baseUrl: body.baseUrl, apiKey: body.apiKey, instance: body.instance });
+  const adapter = createWhatsAppAdapter(cfg);
+  if (!adapter.sendSticker) return c.json({ ok: false, detail: "This engine has no stickers." }, 501);
+  if (!body.sticker?.trim()) return c.json({ ok: false, detail: "Missing sticker." }, 400);
+  const result = await adapter.sendSticker(body.to ?? "", body.sticker.trim());
+  return c.json(result, result.ok ? 200 : 502);
+});
+
+/* ── QuickPay: links, ledger, and sending a link on WhatsApp ── */
+
+/** The signed-in Supabase client, or null when the Worker has no database settings. */
+function dbOrNull(c: Context<{ Bindings: Env; Variables: Vars }>) {
+  return c.get("db") ?? null;
+}
+
+app.get("/organizer/quickpay/links", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const out = await listQuickPayLinks(db, {
+    status: c.req.query("status"),
+    limit: Number(c.req.query("limit") ?? 100),
+    base: c.env.QUICKPAY_BASE_URL,
+  });
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+app.post("/organizer/quickpay/links", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const out = await createQuickPayLink(db, body, c.get("userId"), c.env.QUICKPAY_BASE_URL);
+  return c.json(out, out.ok ? 201 : 400);
+});
+
+app.patch("/organizer/quickpay/links/:id", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const out = await updateQuickPayLink(db, c.req.param("id"), body, c.env.QUICKPAY_BASE_URL);
+  return c.json(out, out.ok ? 200 : 400);
+});
+
+/** Send the link as a WhatsApp message through the same adapter the inbox uses. */
+app.post("/organizer/quickpay/links/:id/send", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as { phone?: string; text?: string };
+  const found = await listQuickPayLinks(db, { limit: 500, base: c.env.QUICKPAY_BASE_URL });
+  if (!found.ok) return c.json({ error: found.error ?? "Could not read the link." }, 502);
+  const link = found.links.find((l) => l.id === c.req.param("id"));
+  if (!link) return c.json({ error: "That link does not exist." }, 404);
+  const to = String(body.phone ?? link.recipientPhone ?? "").trim();
+  if (!to) return c.json({ error: "Add a phone number, or set one on the link." }, 400);
+  const text =
+    String(body.text ?? "").trim() ||
+    `${link.title}\nAmount: INR ${link.amount.toLocaleString("en-IN")}\nPay here: ${link.url}`;
+  const adapter = createWhatsAppAdapter(resolveWhatsAppConfig(c.env, {}));
+  const result = await adapter.sendText(to, text);
+  return c.json({ ...result, link: link.url }, result.ok ? 200 : 502);
+});
+
+app.get("/organizer/quickpay/ledger", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const out = await quickPayLedger(db, { limit: Number(c.req.query("limit") ?? 60) });
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+app.get("/organizer/quickpay/ledger.csv", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const out = await ledgerCsv(db);
+  if (!out.ok) return c.json({ error: out.error ?? "Could not build the file." }, 502);
+  const stamp = new Date().toISOString().slice(0, 10);
+  return new Response(out.csv, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="scholarvault-ledger-${stamp}.csv"`,
+      "Cache-Control": "no-store",
+    },
+  });
+});
+
+/** Registrations still owed money, for the match sheet. */
+app.get("/organizer/quickpay/unpaid", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const out = await unpaidRegistrations(db, Number(c.req.query("limit") ?? 50));
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+app.post("/organizer/quickpay/ledger/match", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as { transactionId?: string; registrationId?: string; utr?: string };
+  const out = await matchTransaction(db, { ...body, matchedBy: c.get("userId") });
+  return c.json(out, out.ok ? 200 : 400);
+});
+
+/* ── invoice settings ─────────────────────────────────────── */
+
+app.get("/organizer/invoice-settings", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const out = await getInvoiceSettings(db, c.req.query("conferenceSlug"));
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+app.put("/organizer/invoice-settings", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const out = await saveInvoiceSettings(db, body);
+  return c.json(out, out.ok ? 200 : 400);
+});
+
+/* ── invoices ─────────────────────────────────────────────── */
+
+app.get("/organizer/invoices", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const out = await listInvoices(db, Number(c.req.query("limit") ?? 100));
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+app.post("/organizer/invoices", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const out = await createInvoice(db, body, c.get("userId"));
+  return c.json(out, out.ok ? 201 : 400);
+});
+
+app.patch("/organizer/invoices/:id", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as { status?: string };
+  const out = await updateInvoiceStatus(db, c.req.param("id"), String(body.status ?? ""));
+  return c.json(out, out.ok ? 200 : 400);
+});
+
+/* ── the public pay page (no sign-in) ─────────────────────── */
+
+/** A database client for the two public routes, which run before the signed-in middleware. */
+function publicDb(c: Context<{ Bindings: Env; Variables: Vars }>) {
+  const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return null;
+  return createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+app.get("/quickpay/public/:code", async (c) => {
+  const db = publicDb(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const out = await publicLinkByCode(db, c.req.param("code"));
+  if (!out.ok) return c.json(out, 404);
+  return c.json(
+    {
+      ...out,
+      payTo: {
+        upi: c.env.QUICKPAY_UPI_ID ?? null,
+        bank: c.env.QUICKPAY_BANK_NAME ?? null,
+        accountName: c.env.QUICKPAY_ACCOUNT_NAME ?? null,
+        accountNumber: c.env.QUICKPAY_ACCOUNT_NUMBER ?? null,
+        ifsc: c.env.QUICKPAY_IFSC ?? null,
+      },
+    },
+    200,
+  );
+});
+
+app.post("/quickpay/public/:code/claim", async (c) => {
+  const db = publicDb(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const out = await claimLink(db, c.req.param("code"), body);
+  return c.json(out, out.ok ? 201 : 400);
+});
+
+app.get("/organizer/quickpay/summary", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const out = await quickPaySummary(db);
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+/** QuickPay checked against Federal Bank (worker/quickpay.ts syncQuickPayWithBank): the bank is the source of truth. */
+app.post("/organizer/quickpay/sync", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const db = dbOrNull(c);
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  const out = await syncQuickPayWithBank(db, c.env as OmniwareEnv, c.req.query("dry") === "1");
+  return c.json(out, out.ok ? 200 : 502);
+});
+
+app.post("/organizer/connectors/test", async (c) => {
+  if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as {
+    id?: string;
+    values?: Record<string, string>;
+    event?: string;
+  };
+  if (!body.id) return c.json({ error: "Missing connector id." }, 400);
+  const out = await testOrganizerConnector({
+    id: body.id,
+    values: body.values ?? {},
+    event: body.event,
+    env: c.env,
+    origin: new URL(c.req.url).origin,
+  });
+  return c.json(out);
+});
+
+app.get("/organizer/calendar/:slug", (c) => {
+  const slug = c.req.param("slug").replace(/\.ics$/i, "");
+  const name = c.req.query("name");
+  const ics = buildConferenceIcs({ slug, name });
+  return new Response(ics, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/calendar; charset=utf-8",
+      "Content-Disposition": `inline; filename="${slug.replace(/[^a-z0-9-]/gi, "-")}.ics"`,
+      "Cache-Control": "public, max-age=300",
+    },
+  });
+});
+
+app.post("/webhooks/evolution", async (c) => {
+  const rawBody = await c.req.text();
+  const cfg = resolveWhatsAppConfig(c.env, { provider: "evolution" });
+  const adapter = createWhatsAppAdapter(cfg);
+  const verified = await adapter.verifyWebhook(c.req.raw, rawBody);
+  if (!verified) return c.json({ error: "Invalid Evolution webhook signature or secret." }, 401);
+  let payload: unknown = null;
+  try {
+    payload = rawBody ? JSON.parse(rawBody) : null;
+  } catch {
+    return c.json({ error: "Invalid JSON payload." }, 400);
+  }
+  const events = adapter.normalizeWebhook(payload);
+  // Presence ("typing…") is not a message: keep the latest state per chat.
+  const p = payload as { event?: string; data?: { id?: string; presences?: Record<string, { lastKnownPresence?: string }> } } | null;
+  if (p && /presence/i.test(String(p.event ?? "")) && p.data?.id) {
+    const jid = p.data.id;
+    const own = p.data.presences?.[jid] ?? Object.values(p.data.presences ?? {})[0];
+    presence.set(jid, { state: String(own?.lastKnownPresence ?? "available"), at: Date.now() });
+  }
+  return c.json({ ok: true, provider: "evolution", count: events.length, events });
+});
+
+app.get("/webhooks/whatsapp", (c) => {
+  const mode = c.req.query("hub.mode");
+  const token = c.req.query("hub.verify_token");
+  const challenge = c.req.query("hub.challenge") ?? "";
+  if (mode === "subscribe" && c.env.META_WA_VERIFY_TOKEN && token === c.env.META_WA_VERIFY_TOKEN) {
+    return c.text(challenge, 200);
+  }
+  return c.json({ error: "Webhook verification failed." }, 403);
+});
+
+app.post("/webhooks/whatsapp", async (c) => {
+  const rawBody = await c.req.text();
+  const provider = (c.req.query("provider") as WhatsAppProviderKind | undefined) || undefined;
+  const cfg = resolveWhatsAppConfig(c.env, { provider });
+  const adapter = createWhatsAppAdapter(cfg);
+  const verified = await adapter.verifyWebhook(c.req.raw, rawBody);
+  if (!verified) return c.json({ error: "Invalid WhatsApp webhook signature." }, 401);
+  let payload: unknown = null;
+  try {
+    payload = rawBody ? JSON.parse(rawBody) : null;
+  } catch {
+    return c.json({ error: "Invalid JSON payload." }, 400);
+  }
+  const events = adapter.normalizeWebhook(payload);
+  return c.json({ ok: true, provider: cfg.provider, count: events.length, events });
+});
+
+// The Worker: requests through Hono, and the weekly cron re-checks watched conferences (worker/audit/watch.ts).
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    const url = env.SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL;
+    if (!url || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+    const db = withPush(createClient(url, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), env, (p) => ctx.waitUntil(p));
+    ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
+  },
+};

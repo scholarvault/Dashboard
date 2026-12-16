@@ -18,7 +18,10 @@
  *    redeemed. Rules in grant.ts, carried over from production.
  *  - Accepted: a `status-capsule` for the letter: downloaded (with the date)
  *    or not yet, with Resend.
- * Sample data: nothing is sent, downloaded or saved.
+ * Sample data with Demo data on: nothing is sent, downloaded or saved. With
+ * it off the board passes `ops`: every tool calls production's submissions
+ * route (resend confirmation, decision, waiver, waiver email), the WhatsApp
+ * re-send, and the paper's file and acceptance letter.
  */
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -54,6 +57,23 @@ export type Decided = "accepted" | "revision" | "rejected";
 
 export type PaperFacts = GrantFacts & { id: string; author: string; email?: string };
 
+/** One paper's real actions (Demo data off). */
+export type BarOps = {
+  pdf?: () => void;
+  resendConfirmation: () => Promise<void>;
+  resendDecision: () => Promise<void>;
+  whatsapp: () => Promise<void>;
+  waiver: (status: "concession_50" | "full_waiver" | "dismissed") => Promise<string | undefined>;
+  resendWaiver: () => Promise<void>;
+  letter: () => void;
+};
+/** Run a real action with a toast either way. */
+const act = (p: Promise<unknown>, ok: string, description?: string) =>
+  p.then(
+    () => void toast.success(ok, { description }),
+    (e: unknown) => void toast.error("That didn't go through", { description: e instanceof Error ? e.message : undefined }),
+  );
+
 export function PaperBar({
   paper,
   stage,
@@ -62,6 +82,7 @@ export function PaperBar({
   downloaded,
   waiver,
   onWaiver,
+  ops,
 }: {
   paper: PaperFacts;
   stage: PaperStage;
@@ -71,6 +92,7 @@ export function PaperBar({
   downloaded?: string | false;
   waiver: Waiver;
   onWaiver: (w: Waiver) => void;
+  ops?: BarOps;
 }) {
   const navigate = useNavigate();
   const tracker = `${typeof window === "undefined" ? "" : window.location.origin}/p/${paper.id}`;
@@ -88,7 +110,7 @@ export function PaperBar({
           .then(() => toast.success("Tracker link copied", { description: "The public page for this paper: its status, never the reviews." }))
           .catch(() => toast.error("Couldn't copy", { description: tracker })),
     },
-    { id: "pdf", label: "Abstract PDF", icon: <FileDown />, onClick: () => toast.success("Abstract PDF", { description: "Sample papers have no file. With real data this downloads the author's PDF." }) },
+    { id: "pdf", label: "Abstract PDF", icon: <FileDown />, onClick: () => (ops ? (ops.pdf ? ops.pdf() : toast("No file yet", { description: "The author sent the abstract only." })) : toast.success("Abstract PDF", { description: "Sample papers have no file. With real data this downloads the author's PDF." })) },
     { id: "page", label: "Paper's page", icon: <ExternalLink />, onClick: () => window.open(`/p/${paper.id}`, "_blank", "noopener") },
     { id: "emails", label: "Emails", icon: <Mail />, onClick: () => navigate({ href: `/organize/messages?log=${encodeURIComponent(paper.id)}` }) },
     {
@@ -97,8 +119,11 @@ export function PaperBar({
       icon: <MailPlus />,
       confirm: "Resend confirmation?",
       confirmLabel: "Resent",
-      onClick: () => toast.success("Confirmation ready to resend", { description: "Submission received, with the author portal link. Sample: nothing was sent." }),
+      onClick: () => (ops ? void act(ops.resendConfirmation(), "Confirmation sent again", paper.email) : toast.success("Confirmation ready to resend", { description: "Submission received, with the author portal link. Sample: nothing was sent." })),
     },
+    ...(ops
+      ? [{ id: "wa", label: "WhatsApp", icon: <Send />, confirm: "Send on WhatsApp?", confirmLabel: "Sent", onClick: () => void act(ops.whatsapp(), "Sent on WhatsApp", decided === "accepted" ? "With the acceptance letter." : undefined) }]
+      : []),
     ...(decided
       ? [
           {
@@ -108,7 +133,7 @@ export function PaperBar({
             tone: "primary" as const,
             confirm: decided === "accepted" ? "Resend acceptance?" : "Resend decision?",
             confirmLabel: "Resent",
-            onClick: () => toast.success("Decision email ready to resend", { description: decided === "accepted" ? "The acceptance, with the letter and the registration link. Sample: nothing was sent." : "Sample: nothing was sent." }),
+            onClick: () => (ops ? void act(ops.resendDecision(), "Decision email sent again", paper.email) : toast.success("Decision email ready to resend", { description: decided === "accepted" ? "The acceptance, with the letter and the registration link. Sample: nothing was sent." : "Sample: nothing was sent." })),
           },
         ]
       : []),
@@ -145,22 +170,22 @@ export function PaperBar({
               downloaded
                 ? [
                     { id: "d", label: "The author downloaded the letter", time: downloaded },
-                    { id: "s", label: "Acceptance email sent, letter attached", time: "5 Dec" },
+                    ...(ops ? [] : [{ id: "s", label: "Acceptance email sent, letter attached", time: "5 Dec" }]),
                   ]
                 : undefined
             }
             logLabel="Acceptance letter"
             action={
               downloaded
-                ? { label: "PDF", icon: <FileDown className="size-4" />, onClick: () => navigate({ to: "/$space/$page", params: { space: "organize", page: "letter" } }) }
-                : { label: "Resend", icon: <RotateCw className="size-4" />, onClick: () => toast.success("Acceptance ready to resend", { description: "The same email, with the letter. Sample: nothing was sent." }) }
+                ? { label: "PDF", icon: <FileDown className="size-4" />, onClick: () => (ops ? ops.letter() : navigate({ to: "/$space/$page", params: { space: "organize", page: "letter" } })) }
+                : { label: "Resend", icon: <RotateCw className="size-4" />, onClick: () => (ops ? void act(ops.resendDecision(), "Acceptance sent again", "The same email, with the letter.") : toast.success("Acceptance ready to resend", { description: "The same email, with the letter. Sample: nothing was sent." })) }
             }
           />
-          <WaiverTile paper={paper} waiver={waiver} onWaiver={onWaiver} />
+          <WaiverTile paper={paper} waiver={waiver} onWaiver={onWaiver} ops={ops} />
         </div>
       ) : (
         <div className="grid min-w-0 items-start gap-2.5 lg:grid-cols-2">
-          <WaiverTile paper={paper} waiver={waiver} onWaiver={onWaiver} />
+          <WaiverTile paper={paper} waiver={waiver} onWaiver={onWaiver} ops={ops} />
         </div>
       )}
     </section>
@@ -169,13 +194,25 @@ export function PaperBar({
 
 /* ── fee waiver ──────────────────────────────────────────── */
 
-function WaiverTile({ paper, waiver, onWaiver }: { paper: PaperFacts; waiver: Waiver; onWaiver: (w: Waiver) => void }) {
+function WaiverTile({ paper, waiver, onWaiver, ops }: { paper: PaperFacts; waiver: Waiver; onWaiver: (w: Waiver) => void; ops?: BarOps }) {
   const g = checkGrant(paper);
   const [offer, setOffer] = useState(false);
   const active = waiver.status === "full_waiver" || waiver.status === "concession_50";
   const flagged = waiver.status === "none" && (g.applied || g.candidate);
   const developing = g.income === "Low income" || g.income === "Lower-middle income";
   const decide = async (status: "concession_50" | "full_waiver" | "dismissed") => {
+    if (ops) {
+      try {
+        const code = await ops.waiver(status);
+        onWaiver({ status, code });
+        setOffer(false);
+        if (status !== "dismissed") toast.success(status === "full_waiver" ? "100% waiver approved" : "50% concession approved", { description: code ? `Code ${code} goes to the author with the registration link.` : "The author is emailed." });
+      } catch (e) {
+        toast.error("Not saved", { description: e instanceof Error ? e.message : undefined });
+        throw e;
+      }
+      return;
+    }
     await wait(500);
     const code = status === "dismissed" ? undefined : `${status === "full_waiver" ? "TGFULL" : "TG50"}-${paper.id.slice(-4)}`;
     onWaiver({ status, code });
@@ -196,7 +233,7 @@ function WaiverTile({ paper, waiver, onWaiver }: { paper: PaperFacts; waiver: Wa
             {active ? (waiver.redeemedBy ? `Redeemed with ${waiver.redeemedBy}` : "Not redeemed yet") : waiver.status === "dismissed" ? "Standard fee" : g.applied ? "Asked on the form" : g.candidate ? "From the ROR record" : "Nothing suggests one"}
           </span>
         </span>
-        <span className="shrink-0 rounded-full border border-dashed border-line-strong px-1.5 text-[10px] text-ink-3">Sample</span>
+        {!ops && <span className="shrink-0 rounded-full border border-dashed border-line-strong px-1.5 text-[10px] text-ink-3">Sample</span>}
       </div>
 
       {/* The evidence as checks, so the decision is one glance. */}
@@ -217,6 +254,7 @@ function WaiverTile({ paper, waiver, onWaiver }: { paper: PaperFacts; waiver: Wa
             label="Resend the waiver email"
             labels={{ idle: "Resend", pending: "Resending", success: "Resent" }}
             onConfirm={async () => {
+              if (ops) return act(ops.resendWaiver(), "Waiver email sent again", paper.email);
               await wait(500);
               toast.success("Waiver email ready to resend", { description: "Sample: nothing was sent." });
             }}
@@ -233,7 +271,7 @@ function WaiverTile({ paper, waiver, onWaiver }: { paper: PaperFacts; waiver: Wa
             <AsyncButton variant="outline" labels={{ idle: "50%", pending: "Approving", success: "Approved" }} run={() => decide("concession_50")} />
             <HoldToConfirm className="w-full" duration={900} labels={{ idle: "Hold to waive 100%", holding: "Keep holding", pending: "Approving", success: "Waived" }} icon={<GraduationCap />} onConfirm={() => decide("full_waiver")} />
           </div>
-          <button type="button" className="tap relative self-start text-[11px] text-ink-3 hover:text-ink" onClick={() => void decide("dismissed")}>
+          <button type="button" className="tap relative self-start text-[11px] text-ink-3 hover:text-ink" onClick={() => void decide("dismissed").catch(() => undefined)}>
             Dismiss
           </button>
         </div>

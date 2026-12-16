@@ -24,6 +24,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
+import { useTokenGetter } from "@/app/api";
+import { useQueryClient } from "@tanstack/react-query";
+import type { PublicConference } from "./real-edition";
 import { Tag } from "@/widgets/kit";
 import { CountryField, EmailWithCode, guessCountry, InstitutionField, PhoneField, phoneProblem, type PhoneState } from "@/app/public/fields";
 import { PublicFrame, type PreviewStates } from "@/app/public/PublicFrame";
@@ -56,7 +59,12 @@ export function SubmitFlow() {
   const v = useViewer();
   const [demo] = useDemo();
   const match = useAuthorMatch(demo);
-  const [availability] = usePageState<Availability>("submit", "open");
+  const [previewAvailability] = usePageState<Availability>("submit", "open");
+  // Real edition (demo off): open or closed as the edition says; the preview switch is for samples only.
+  const live = !demo && "live" in e ? (e as Edition & { live: PublicConference }).live : null;
+  const availability: Availability = live ? (live.open.abstracts ? "open" : "closed") : previewAvailability;
+  const token = useTokenGetter();
+  const qc = useQueryClient();
   const [claim, setClaim] = useState<"ask" | "yes" | "no">("ask");
 
   // You
@@ -333,6 +341,7 @@ export function SubmitFlow() {
       validate: () => {
         if (!file) return "Attach the paper as a PDF or DOCX.";
         if (!/\.(pdf|docx)$/i.test(file.name)) return "The paper must be a PDF or DOCX.";
+        if (live && !/\.pdf$/i.test(file.name)) return "The paper must be a PDF.";
         if (file.size > 20 * 1024 * 1024) return "The file is over 20 MB.";
         if (early === "yes" && (mentor.name.trim().length < 2 || !EMAIL.test(mentor.email))) return "Add your mentor's name and email.";
         if (ai === "disclosed" && aiNote.trim().length < 10) return "Say briefly how AI was used.";
@@ -347,11 +356,37 @@ export function SubmitFlow() {
         steps={steps}
         submitLabels={{ idle: "Send abstract", pending: "Sending", success: "Sent" }}
         onSubmit={async () => {
-          await new Promise((r) => setTimeout(r, 900));
+          if (!live) {
+            await new Promise((r) => setTimeout(r, 900));
+            localStorage.removeItem(draftKey(e.slug));
+            setRef(`SV-${e.mark}-${new Date().toISOString().slice(2, 10).replaceAll("-", "")}-${Math.random().toString(16).slice(2, 5).toUpperCase()}`);
+            return;
+          }
+          // Real: production's abstract route (POST /api/conferences/:slug/abstracts), same fields as its form.
+          const trackId = live.tracks.find((t) => (t.code ?? t.name) === track)?.id;
+          if (!trackId) throw new Error("Pick a track.");
+          const form = new FormData();
+          form.set("title", title.trim());
+          form.set("abstract", abstract.trim());
+          form.set("track_id", trackId);
+          form.set("submission_type", type);
+          form.set("keywords", keywords.map((k) => k.value).join(", "));
+          form.set("coauthors", JSON.stringify(coauthors.map((a) => ({ name: a.name.trim(), email: a.email.trim(), institution: a.affiliation.trim(), presenting: a.presenting }))));
+          form.set(
+            "custom_answers",
+            JSON.stringify({ ethics_confirmed: original, ai_use: ai, ai_note: ai === "disclosed" ? aiNote.trim() : null, early_career: early === "yes" ? { mentor_name: mentor.name.trim(), mentor_email: mentor.email.trim() } : null, presenting_author: youPresent ? "submitter" : "co-author", institution: institution?.label ?? null, department: department || null, country: country?.label ?? null, phone: phone?.e164 ?? null, submitted_from: "dashboard" }),
+          );
+          form.set("paper", file!);
+          const t = await token();
+          const res = await fetch(`/api/conferences/${encodeURIComponent(e.slug)}/abstracts`, { method: "POST", body: form, headers: t ? { Authorization: `Bearer ${t}` } : {} });
+          const j = (await res.json().catch(() => ({}))) as { error?: string; submission?: { submission_number: string } };
+          if (!res.ok || !j.submission) throw new Error(j.error ?? `The server answered ${res.status}`);
           localStorage.removeItem(draftKey(e.slug));
-          setRef(`SV-${e.mark}-${new Date().toISOString().slice(2, 10).replaceAll("-", "")}-${Math.random().toString(16).slice(2, 5).toUpperCase()}`);
+          setRef(j.submission.submission_number);
+          void qc.invalidateQueries({ queryKey: ["research"] });
+          void qc.invalidateQueries({ queryKey: ["me-papers"] });
         }}
-        done={<Done reference={ref} email={email} edition={e} guest={!v.signedIn} />}
+        done={<Done reference={ref} email={email} edition={e} guest={!v.signedIn} real={Boolean(live)} />}
       />
     </FlowFrame>
   );
@@ -403,7 +438,7 @@ export function FlowFrame({ edition, title, states, children }: { edition: Editi
       )}
       <h1 className="mb-1 text-2xl font-semibold tracking-tight">{title}</h1>
       <p className="mb-5 flex items-center gap-2 text-xs text-ink-3">
-        {edition.series} <Tag className="bg-sunken text-ink-3">Sample</Tag>
+        {edition.series} {!("live" in edition && (edition as { live?: unknown }).live) && <Tag className="bg-sunken text-ink-3">Sample</Tag>}
       </p>
     </>
   );
@@ -503,7 +538,7 @@ function AuthorRow({ index, name, sub, presenting, onPresenting }: { index: numb
 /** Sample: a new reference has no record yet, so "Open its page" shows the sample paper that is waiting for screening. */
 const WAITING_SAMPLE = "SV-ICDS-261205-7A1";
 
-function Done({ reference, email, edition, guest }: { reference: string; email: string; edition: Edition; guest: boolean }) {
+function Done({ reference, email, edition, guest, real = false }: { reference: string; email: string; edition: Edition; guest: boolean; real?: boolean }) {
   const next = useMemo(() => edition.dates.find((d) => d.id === "dec"), [edition]);
   return (
     <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-center">
@@ -511,13 +546,13 @@ function Done({ reference, email, edition, guest }: { reference: string; email: 
         <Check className="size-6" />
       </span>
       <p className="text-lg font-semibold">Abstract received</p>
-      <p className="num rounded-md bg-sunken px-2 py-1 text-xs text-ink-2">{reference || "SV-…"} · sample</p>
+      <p className="num rounded-md bg-sunken px-2 py-1 text-xs text-ink-2">{reference || "SV-…"}{real ? "" : " · sample"}</p>
       <p className="max-w-sm text-xs leading-relaxed text-ink-3">
         A copy went to {email || "your email"}. The committee screens new abstracts first; decisions go out by {next ? day(next.date, { day: "numeric", month: "long" }) : "the decision date"}.{" "}
         {guest ? "Everything shows on the paper's own page; the link is in the email." : "You can follow it under Papers in your workspace."}
       </p>
       <div className="flex flex-wrap justify-center gap-2">
-        <Button render={<Link to="/p/$reference" params={{ reference: WAITING_SAMPLE }} />} size="sm">
+        <Button render={<Link to="/p/$reference" params={{ reference: real && reference ? reference : WAITING_SAMPLE }} />} size="sm">
           Open the paper's page
         </Button>
         {!guest && (
@@ -529,7 +564,7 @@ function Done({ reference, email, edition, guest }: { reference: string; email: 
           Back to {edition.name}
         </Button>
       </div>
-      <p className="text-[11px] text-ink-3">Sample: the page that opens is a sample paper, since this one isn't saved.</p>
+      {!real && <p className="text-[11px] text-ink-3">Sample: the page that opens is a sample paper, since this one isn't saved.</p>}
     </div>
   );
 }

@@ -54,7 +54,24 @@ function read(): Profile {
   }
 }
 
+/**
+ * With a real account (Demo data off) the profile lives in user_profiles: ProfileSync loads it and registers a saver,
+ * so saveProfile writes to the account instead of this device (12 Dec 2026).
+ */
+let remoteSave: ((p: Profile) => Promise<void>) | null = null;
+export function connectProfile(p: Profile | null, save: ((p: Profile) => Promise<void>) | null) {
+  remoteSave = save;
+  current = save ? (p ?? EMPTY_PROFILE) : read();
+  listeners.forEach((l) => l());
+}
+export const EMPTY_PROFILE: Profile = { printName: "", title: "", institution: "", department: "", country: "", orcid: "", areas: [], phone: "", positions: [], education: [] };
+
 export function saveProfile(p: Profile) {
+  if (remoteSave) {
+    current = p;
+    listeners.forEach((l) => l());
+    return remoteSave(p);
+  }
   current = p;
   try {
     localStorage.setItem(KEY, JSON.stringify(p));

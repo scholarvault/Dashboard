@@ -10,7 +10,7 @@
  * press kit. Dodo Payments and Federal Bank use their official marks, given
  * to us by the user, in public/brands.
  */
-import { Landmark, Sparkles } from "lucide-react";
+import { CalendarClock, Landmark, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BRAND_ICONS } from "./brand-icons.generated";
 
@@ -42,6 +42,7 @@ export type SourceId =
   | "sentry"
   | "resend"
   | "brevo"
+  | "sendpulse"
   | "hostinger"
   | "dodo"
   | "omniware"
@@ -50,6 +51,14 @@ export type SourceId =
   | "realtime"
   | "crossrefDeposit"
   | "whatsapp"
+  | "telegram"
+  | "cfAnalytics"
+  | "posthog"
+  | "gsheets"
+  | "ics"
+  | "ror"
+  | "conference_series"
+  | "healthchecks"
   | "google"
   | "gmeet"
   | "zoom"
@@ -88,6 +97,7 @@ export const SOURCES: Record<SourceId, { name: string; mark: string; color: stri
   sentry: { name: "Sentry", mark: "Se", color: "#4a3b6b" },
   resend: { name: "Resend", mark: "R", color: "#222222" },
   brevo: { name: "Brevo", mark: "B", color: "#0b6e4f" },
+  sendpulse: { name: "SendPulse", mark: "SP", color: "#009fc1" },
   hostinger: { name: "Hostinger", mark: "H", color: "#5b3fc4" },
   dodo: { name: "Dodo Payments", mark: "Do", color: "#6f9a1a" },
   omniware: { name: "Federal Bank · Omniware", mark: "FB", color: "#1d4f91" },
@@ -95,7 +105,15 @@ export const SOURCES: Record<SourceId, { name: string; mark: string; color: stri
   ai: { name: "AI assistant key", mark: "AI", color: "#a8741a" },
   realtime: { name: "Cloudflare RealtimeKit", mark: "RT", color: "#d1691d" },
   crossrefDeposit: { name: "Crossref DOI deposit", mark: "DOI", color: "#b23a3a" },
-  whatsapp: { name: "WhatsApp Business", mark: "WA", color: "#1f8a4c" },
+  whatsapp: { name: "WhatsApp · Evolution API", mark: "WA", color: "#1f8a4c" },
+  telegram: { name: "Telegram Bot", mark: "TG", color: "#229ed9" },
+  cfAnalytics: { name: "Cloudflare Web Analytics", mark: "CF", color: "#f38020" },
+  posthog: { name: "PostHog", mark: "PH", color: "#1d4aff" },
+  gsheets: { name: "Google Sheets", mark: "GS", color: "#0f9d58" },
+  ics: { name: "Conference Calendar (ICS)", mark: "ICS", color: "#7a4a0c" },
+  ror: { name: "ROR Registry", mark: "ROR", color: "#53baa1" },
+  conference_series: { name: "ScholarVault Conference Series", mark: "SV", color: "#8a5a1e" },
+  healthchecks: { name: "Better Stack · Health Checks", mark: "BS", color: "#1f2937" },
   google: { name: "Google", mark: "G", color: "#4285f4" },
   gmeet: { name: "Google Meet", mark: "Me", color: "#00897b" },
   zoom: { name: "Zoom", mark: "Z", color: "#0b5cff" },
@@ -129,8 +147,8 @@ export function SourceTile({ id, size = "md", className }: { id: SourceId; size?
         <svg viewBox={icon.viewBox} className={glyph} dangerouslySetInnerHTML={{ __html: icon.body }} />
       </span>
     );
-  if (id === "bank" || id === "ai") {
-    const Icon = id === "bank" ? Landmark : Sparkles;
+  if (id === "bank" || id === "ai" || id === "ics") {
+    const Icon = id === "bank" ? Landmark : id === "ics" ? CalendarClock : Sparkles;
     return (
       <span aria-hidden className={cn(box, "border border-line bg-white text-ink-2", className)}>
         <Icon className={glyph} />

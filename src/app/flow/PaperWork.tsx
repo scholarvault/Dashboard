@@ -26,6 +26,7 @@ import { toast } from "@/components/hairline/toast-stack";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { useDemo } from "@/app/demo";
 import type { Paper } from "@/app/public/records";
 import { bytes, openFile, pdfFromLines, sha256, shortSha, wrap } from "./pdf";
 import { cue } from "./sound";
@@ -165,6 +166,7 @@ export function RevisionTask({ paper: p }: { paper: Paper }) {
   const [status, setStatus] = useState<ActionStatus>("idle");
   const [confirm, setConfirm] = useState(false);
   const [dropKey, setDropKey] = useState(0);
+  const [demo] = useDemo();
   const ask = flow?.ask;
   if (!flow || !ask) return null;
 
@@ -176,6 +178,20 @@ export function RevisionTask({ paper: p }: { paper: Paper }) {
     if (!staged) return;
     if (done < ask.notes.length && !confirm) return setConfirm(true);
     setStatus("pending");
+    // A real paper: the file goes to the server first, and the button only says "Sent" once it is saved.
+    if (!demo) {
+      try {
+        await sendRevision(p.reference, { ...staged, note: note.trim() || undefined });
+      } catch (e) {
+        setStatus("error");
+        toast.error("The revised version didn't go", { description: e instanceof Error ? e.message : "The server didn't answer. Try again." });
+        return;
+      }
+      setStatus("success");
+      cue("sent");
+      toast.success(`Version ${nextV} sent to the organizers`, { description: `${staged.name} replaces v${nextV - 1}. You'll hear back here and by email.` });
+      return;
+    }
     await new Promise((r) => setTimeout(r, 900));
     setStatus("success");
     cue("sent");
@@ -190,12 +206,16 @@ export function RevisionTask({ paper: p }: { paper: Paper }) {
           <FileUp />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[14px] font-semibold">Send your revised version by {new Date(ask.due).toLocaleDateString("en-IN", { day: "numeric", month: "long" })}</p>
+          <p className="text-[14px] font-semibold">{ask.due ? `Send your revised version by ${new Date(ask.due).toLocaleDateString("en-IN", { day: "numeric", month: "long" })}` : "Send your revised version"}</p>
           <p className="text-xs leading-relaxed text-ink-2">
             {ask.from} asked for {ask.notes.length === 1 ? "one change" : `${ask.notes.length} changes`}. Tick each one off as you make it; the organizers see your ticks and notes with the new file.
           </p>
         </div>
-        <span className={cn("num shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium", left <= 2 ? "bg-bad-wash text-bad" : "bg-warn-wash text-warn")}>{left < 0 ? "Overdue" : left === 0 ? "Due today" : `${left} day${left === 1 ? "" : "s"} left`}</span>
+        {ask.due ? (
+          <span className={cn("num shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium", left <= 2 ? "bg-bad-wash text-bad" : "bg-warn-wash text-warn")}>{left < 0 ? "Overdue" : left === 0 ? "Due today" : `${left} day${left === 1 ? "" : "s"} left`}</span>
+        ) : (
+          <span className="shrink-0 rounded-full bg-sunken px-2 py-0.5 text-[11px] font-medium text-ink-3">No deadline set</span>
+        )}
       </div>
 
       <div className="rounded-xl border border-line bg-surface">
@@ -235,11 +255,11 @@ export function RevisionTask({ paper: p }: { paper: Paper }) {
       ) : (
         <DropZoneMembrane
           key={dropKey}
-          accept=".pdf,application/pdf,.docx"
+          accept={demo ? ".pdf,application/pdf,.docx" : ".pdf,application/pdf"}
           maxSize={20 * 1024 * 1024}
           multiple={false}
           title={`Drop the revised file (v${nextV})`}
-          hint="PDF or Word, up to 20 MB. Sample: it stays in this browser."
+          hint={demo ? "PDF or Word, up to 20 MB. Sample: it stays in this browser." : "PDF, up to 20 MB."}
           onUpload={async (file, { progress, signal }) => {
             const buffer = await file.arrayBuffer();
             for (let i = 1; i <= 8; i++) {

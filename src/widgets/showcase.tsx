@@ -5,7 +5,9 @@
  * verified. Both can be shared as a card, a link or an embed.
  * Sample data for layout review.
  */
+import { OrcidConnect } from "@/app/profile/OrcidConnect";
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   Award,
   BadgeCheck,
@@ -43,7 +45,10 @@ import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, Dia
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { useOpenAlex, useResearch } from "@/app/api";
+import { liveState, useMyCertificates, ownNumbers, useOpenAlex, useResearch, useReviewHome } from "@/app/api";
+import { useResearcherOverview } from "@/app/real/researcher";
+import { useDemo } from "@/app/demo";
+import { useNavigate } from "@tanstack/react-router";
 import { Meter, Ring, SampleNote, Seg, Source, Tag, Widget, type WidgetState } from "./kit";
 import { SOURCES, SourceStack, SourceTile, type SourceId } from "./sources";
 
@@ -141,7 +146,7 @@ function useLiveMetrics() {
   const oa = useOpenAlex();
   const research = useResearch();
   if (!oa.live) return null;
-  const state: WidgetState | undefined = oa.error ? "error" : oa.isLoading || !oa.data ? "loading" : oa.data.status === "unavailable" ? "error" : oa.data.status === "ok" ? "active" : "empty";
+  const state: WidgetState | undefined = oa.error ? "error" : oa.isLoading || !oa.data ? "loading" : oa.data.status === "unavailable" ? "error" : ownNumbers(oa.data) ? "active" : "empty";
   if (oa.data?.status !== "ok") return { state, metrics: [] as typeof METRICS, orcid: oa.data && "orcid" in oa.data ? oa.data.orcid : null };
   const a = oa.data;
   const fromOpenAlex = (value: number | null, basis: string): SourceRead[] => [{ id: "openalex", value: value === null ? "—" : value.toLocaleString("en-IN"), basis, status: value === null ? "no data" : "one source" }];
@@ -179,7 +184,7 @@ export function ResearchNumbersWidget() {
       state={live?.state}
       source={live ? "OpenAlex" : "Scopus"}
       working="Syncing Scopus · 2 of 4 sources done"
-      actions={<ShareDialog kind="numbers" />}
+      actions={live ? undefined : <ShareDialog kind="numbers" />}
       footer={live ? <Source>public data from OpenAlex, by your ORCID iD</Source> : <SampleNote />}
       empty={{ custom: <NumbersEmpty />, title: "", body: "" }}
     >
@@ -297,8 +302,10 @@ function RangeStrip({ reads, value }: { reads: SourceRead[]; value: string }) {
 }
 
 function NumbersEmpty() {
-  // Each button says which service it is; "Add Author ID" alone didn't say it meant Scopus.
-  const label = (id: SourceId) => (id === "orcid" ? "Sign in with ORCID" : id === "scholar" ? "Google Scholar" : id === "scopus" ? "Scopus Author ID" : "Match automatically");
+  // 16 Dec 2026: the buttons work. ORCID opens the add-your-iD dialog (checked against ORCID and OpenAlex); "Find me"
+  // searches OpenAlex by your profile name. Google Scholar and Scopus have no open API to import from, so they're not
+  // offered as buttons; OpenAlex indexes most of the same papers.
+  const [open, setOpen] = useState<null | "enter" | "find">(null);
   return (
     <div className="flex flex-col gap-3">
       {/* Placeholder tiles only where there's room; on phones they pushed the widget past its slot. */}
@@ -307,27 +314,31 @@ function NumbersEmpty() {
           <div key={x.id} className="flex flex-col gap-1 rounded-xl border border-line p-3">
             <span className="text-[11px] text-ink-3">{x.label}</span>
             <span className="num text-2xl font-semibold text-ink-3">—</span>
-            <span className="text-[11px] font-medium text-brand-ink">{x.id === "talks" ? "Track a submission →" : x.id === "ready" ? "Import publications →" : "Sync ORCID →"}</span>
+            {x.id === "talks" || x.id === "ready" ? (
+              <Link to="/$space/$page" params={{ space: "research", page: x.id === "talks" ? "papers" : "profile" }} className="text-left text-[11px] font-medium text-brand-ink hover:underline">
+                {x.id === "talks" ? "Track a submission →" : "Finish your profile →"}
+              </Link>
+            ) : (
+              <button type="button" onClick={() => setOpen("enter")} className="text-left text-[11px] font-medium text-brand-ink hover:underline">
+                Add ORCID iD →
+              </button>
+            )}
           </div>
         ))}
       </div>
       <div className="grid grid-cols-2 gap-2 rounded-xl border border-dashed border-line-strong bg-paper p-3 @xl:flex @xl:flex-wrap @xl:items-center">
         <p className="col-span-2 text-[13px] leading-snug text-ink-2 @xl:mr-auto">
-          Bring your record in. <span className="text-ink-3">We check every number against the others before showing it.</span>
+          Bring your record in. <span className="text-ink-3">Your ORCID iD brings your papers and citations from OpenAlex, each number checked against the others.</span>
         </p>
         {/* The lead way in, but in the page's own colours: cream with a firm border, ORCID's green iD carrying the brand. */}
-        <Button size="sm" variant="outline" className="col-span-2 border-line-strong bg-surface text-[13px] font-semibold text-ink hover:bg-sunken">
-          <SourceTile id="orcid" size="sm" className="border-0 bg-transparent" /> {label("orcid")}
+        <Button size="sm" variant="outline" className="border-line-strong bg-surface text-[13px] font-semibold text-ink hover:bg-sunken" onClick={() => setOpen("enter")}>
+          <SourceTile id="orcid" size="sm" className="border-0 bg-transparent" /> Add your ORCID iD
         </Button>
-        {(["scholar", "scopus"] as SourceId[]).map((id) => (
-          <Button key={id} size="sm" variant="outline" className="min-w-0 justify-start text-[13px] @xl:justify-center">
-            <SourceTile id={id} size="sm" /> <span className="truncate">{label(id)}</span>
-          </Button>
-        ))}
-        <Button size="sm" variant="ghost" className="col-span-2 text-[13px] text-ink-2">
-          <SourceTile id="openalex" size="sm" /> {label("openalex")}
+        <Button size="sm" variant="ghost" className="text-[13px] text-ink-2" onClick={() => setOpen("find")}>
+          <SourceTile id="openalex" size="sm" /> Find me in OpenAlex
         </Button>
       </div>
+      <OrcidConnect open={open !== null} onOpenChange={(o) => !o && setOpen(null)} tab={open ?? "enter"} />
     </div>
   );
 }
@@ -492,9 +503,10 @@ function ShareCard({ kind, format, show, sources, qr }: { kind: "numbers" | "sho
 
 /* ── Showcase: trophies, awards, certificates, roles ─────── */
 
-type Proof = "issued" | "orcid" | "evidence" | "self";
+type Proof = "issued" | "record" | "orcid" | "evidence" | "self";
 const PROOF: Record<Proof, { label: string; tone: string }> = {
   issued: { label: "Issued on ScholarVault", tone: "bg-ok-wash text-ok" },
+  record: { label: "On ScholarVault", tone: "bg-ok-wash text-ok" },
   orcid: { label: "From ORCID", tone: "bg-ok-wash text-ok" },
   evidence: { label: "Evidence attached", tone: "bg-info-wash text-info" },
   self: { label: "Self-reported", tone: "bg-sunken text-ink-3" },
@@ -522,10 +534,37 @@ const SHOWCASE_TABS: { value: "all" | Kind; label: string }[] = [
 ];
 
 export function ShowcaseWidget() {
+  const [demo] = useDemo();
+  const certs = useMyCertificates();
+  const ov = useResearcherOverview();
+  const reviews = useReviewHome();
+  const oa = useOpenAlex();
+  const navigate = useNavigate();
+  // Demo off: your issued certificates (conference_credentials), then what ScholarVault's records and ORCID show
+  // (conferences you chair, papers accepted, reviews done, your OpenAlex works); the first three pinned.
+  const all: typeof SHOWCASE = demo
+    ? SHOWCASE
+    : [
+        ...(certs.data?.items ?? [])
+          .filter((c) => c.status === "issued")
+          .map((c) => {
+            const k = c.kind.toLowerCase();
+            const kind: Kind = k.includes("award") ? "award" : k.includes("chair") || k.includes("speaker") || k.includes("review") ? "role" : "certificate";
+            return { id: c.number, kind, icon: kind === "award" ? Trophy : FileCheck2, title: c.kind, by: c.edition.name, year: (c.issuedAt ?? "").slice(0, 4), proof: "issued" as Proof, pinned: false };
+          }),
+        ...(ov.data?.roles ?? []).filter((r) => !/manager|staff|admin|finance|support/i.test(r.role)).map((r) => ({ id: `role-${r.role}-${r.edition.id}`, kind: "role" as Kind, icon: UsersRound, title: `${r.role.charAt(0).toUpperCase()}${r.role.slice(1).replace(/[_-]/g, " ")}`, by: r.edition.name, year: (r.edition.startsAt ?? "").slice(0, 4), proof: "record" as Proof, pinned: false })),
+        ...(ov.data?.submissions ?? []).filter((p) => p.decision === "accepted").map((p) => ({ id: `paper-${p.id}`, kind: "certificate" as Kind, icon: FileCheck2, title: `Paper accepted: ${p.title}`, by: p.edition?.name ?? "", year: (p.edition?.startsAt ?? p.updatedAt).slice(0, 4), proof: "record" as Proof, pinned: false })),
+        ...(() => {
+          const done = (reviews.data?.items ?? []).filter((a) => a.status === "done");
+          return done.length ? [{ id: "reviews", kind: "role" as Kind, icon: BookOpenCheck, title: `Peer review · ${done.length} ${done.length === 1 ? "review" : "reviews"}`, by: [...new Set(done.map((a) => a.conference))].join(", "), year: (done[0].completedAt ?? "").slice(0, 4), proof: "record" as Proof, pinned: false }] : [];
+        })(),
+        ...(ownNumbers(oa.data) ? [{ id: "orcid", kind: "role" as Kind, icon: GraduationCap, title: `ORCID: ${oa.data.works} works, ${oa.data.citations.toLocaleString("en-IN")} citations`, by: "OpenAlex", year: String(new Date().getFullYear()), proof: "orcid" as Proof, pinned: false }] : []),
+      ].map((x, i) => ({ ...x, pinned: i < 3 }));
   const [tab, setTab] = useState<"all" | Kind>("all");
-  const [pins, setPins] = useState(() => new Set(SHOWCASE.filter((s) => s.pinned).map((s) => s.id)));
-  const items = SHOWCASE.filter((s) => tab === "all" || s.kind === tab || (tab === "role" && s.kind === "patent"));
-  const pinned = SHOWCASE.filter((s) => pins.has(s.id));
+  const [own, setPins] = useState<Set<string> | null>(() => (demo ? new Set(SHOWCASE.filter((s) => s.pinned).map((s) => s.id)) : null));
+  const pins = own ?? new Set(all.filter((s) => s.pinned).map((s) => s.id));
+  const items = all.filter((s) => tab === "all" || s.kind === tab || (tab === "role" && s.kind === "patent"));
+  const pinned = all.filter((s) => pins.has(s.id));
   return (
     <Widget
       title="Showcase"
@@ -534,9 +573,10 @@ export function ShowcaseWidget() {
       span={2}
       skeleton="tiles"
       source="ORCID"
-      actions={<ShareDialog kind="showcase" />}
-      footer={<SampleNote />}
-      empty={{ icon: <Trophy />, title: "Nothing to show yet", body: "Certificates you earn here land on your shelf by themselves. Add awards, grants and talks from elsewhere with a file or a link as evidence.", action: "Add an achievement", secondary: "Import from ORCID" }}
+      actions={demo ? <ShareDialog kind="showcase" /> : undefined}
+      footer={demo ? <SampleNote /> : <Source>Your certificates, conference records and ORCID</Source>}
+      state={liveState(certs, () => all.length === 0)}
+      empty={{ icon: <Trophy />, title: "Nothing to show yet", body: "Certificates you earn here land on your shelf by themselves. Add awards, grants and talks from elsewhere with a file or a link as evidence.", action: "Add an achievement", go: "showcase" }}
     >
       <div className="mb-3 grid grid-cols-3 gap-2">
         {pinned.slice(0, 3).map((s) => (
@@ -564,7 +604,7 @@ export function ShowcaseWidget() {
           items={SHOWCASE_TABS.map((t) => ({ id: t.value, label: t.label, icon: tab === t.value ? <Check /> : <span />, onSelect: () => setTab(t.value) }))}
         />
         <span className="flex-1" />
-        <Button size="xs" variant="ghost" className="shrink-0">
+        <Button size="xs" variant="ghost" className="shrink-0" onClick={() => navigate({ to: "/$space/$page", params: { space: "research", page: "showcase" } })}>
           <Plus /> Add
         </Button>
       </div>
@@ -589,8 +629,8 @@ export function ShowcaseWidget() {
               aria-label={pins.has(s.id) ? "Unpin from profile" : "Pin to profile"}
               aria-pressed={pins.has(s.id)}
               onClick={() =>
-                setPins((p) => {
-                  const n = new Set(p);
+                setPins(() => {
+                  const n = new Set(pins);
                   if (n.has(s.id)) n.delete(s.id);
                   else if (n.size < 6) n.add(s.id);
                   return n;

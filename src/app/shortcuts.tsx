@@ -30,6 +30,11 @@ export const SHORTCUTS: ShortcutGroup[] = [
   },
 ];
 
+/** The groups that apply where you are: the organizer search lives in the organizer workspace only. */
+export function shortcutsFor(path: string = typeof window === "undefined" ? "" : window.location.pathname): ShortcutGroup[] {
+  return path.startsWith("/organize") ? SHORTCUTS : SHORTCUTS.filter((g) => g.title !== "Organizer");
+}
+
 let open = false;
 const listeners = new Set<() => void>();
 const set = (v: boolean) => ((open = v), listeners.forEach((l) => l()));
@@ -42,5 +47,5 @@ export function ShortcutsDialog() {
     () => open,
     () => false,
   );
-  return <ShortcutSheet variant="dialog" groups={SHORTCUTS} open={isOpen} onOpenChange={set} hotkey="?" />;
+  return <ShortcutSheet variant="dialog" groups={shortcutsFor()} open={isOpen} onOpenChange={set} hotkey="?" />;
 }

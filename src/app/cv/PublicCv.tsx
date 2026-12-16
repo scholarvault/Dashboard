@@ -12,6 +12,7 @@ import { FileDown, FileType2, Link2Off, ShieldCheck } from "lucide-react";
 import { PagedPreview, type PagedHandle } from "@/components/doc/paged";
 import { Button } from "@/components/ui/button";
 import { systemNote } from "@/app/flow/store";
+import { useDemo } from "@/app/demo";
 import { useProfile } from "@/app/profile/profile";
 import { PublicFrame } from "@/app/public/PublicFrame";
 import { buildItems, countView, shareExpired, useCv } from "./cv";
@@ -27,7 +28,9 @@ export function PublicCv() {
   const counted = useRef(false);
   const live = !!v?.share && v.share.on && !shareExpired(v.share);
   const email = v?.share?.owner ?? "";
-  const items = useMemo(() => (v ? buildItems(cv.master, profile, email, true) : []), [v, cv.master, profile, email]);
+  const [demo] = useDemo();
+  // Sample items only with Demo data on; a real CV is built from its own records.
+  const items = useMemo(() => (v ? buildItems(cv.master, profile, email, demo) : []), [v, cv.master, profile, email, demo]);
   const blocks = useMemo(() => (v ? cvBlocks(v, items, profile, email) : []), [v, items, profile, email]);
 
   useEffect(() => {

@@ -1,0 +1,225 @@
+// Ported from the production app (ScholarVault Web App v2) on 12 Dec 2026. Keep in step with it.
+// @ts-nocheck
+import { resend } from "../../lib/resend";
+import { supabaseAdmin } from "../../../shim/supabase-admin";
+import { keepAlive } from "../../../shim/context";
+import { renderConferenceEmail, retryDelayMinutes, type ConferenceEmailRow } from "./emailOutbox";
+
+const MAX_ATTEMPTS = 5;
+/**
+ * A send that dies after claiming a row leaves it in "processing" forever: the
+ * worker only selects pending/failed, so nothing ever picks it up again. Two
+ * rows sat in that state from October 2026 until this lease was added. Anything
+ * claimed longer ago than this is treated as abandoned and returned to the
+ * queue; Resend's per-row idempotency key makes a repeat send harmless.
+ */
+const STALE_LEASE_MINUTES = 30;
+const ALLOWED_TEMPLATES = [
+  "credential_issued",
+  "credential_reissued",
+  "credential_revoked",
+  "recipient_claim_created",
+  "credential_correction_received",
+  "credential_correction_requested",
+  "guest_submission_confirmation",
+  "guest_access_token",
+  "submission_received",
+  "submission_screening",
+  "revision_requested",
+  "submission_accepted",
+  "submission_rejected",
+  "reviewer_invitation",
+  "review_assigned",
+  "review_submitted",
+  "registration_confirmed",
+  "payment_required",
+  "payment_confirmed",
+  "payment_failed",
+  "role_application_received",
+  "role_application_approved",
+  "role_application_declined",
+  "inbound_lead_received",
+  "travel_grant_approved",
+] as const;
+
+type DispatchOptions = {
+  idempotencyKey?: string;
+  limit?: number;
+  templateKey?: (typeof ALLOWED_TEMPLATES)[number];
+  recipientEmail?: string;
+};
+
+type DispatchResult = {
+  dryRun: boolean;
+  deliveryEnabled: boolean;
+  processed: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  eligible: number;
+  results: Array<{ id: string; status: "sent" | "failed" | "skipped"; error?: string }>;
+};
+
+export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {}): Promise<DispatchResult> {
+  const deliveryEnabled = process.env.CONFERENCE_EMAIL_DELIVERY_ENABLED === "true";
+  const dryRun = !deliveryEnabled || process.env.NODE_ENV === "test" || process.env.CONFERENCE_EMAIL_DRY_RUN === "true";
+  if (!dryRun && !process.env.RESEND_API_KEY) {
+    throw new Error("RESEND_API_KEY is not configured");
+  }
+
+  const requested = Number(options.limit || 20);
+  const limit = Number.isFinite(requested) ? Math.min(50, Math.max(1, Math.floor(requested))) : 20;
+  const now = new Date().toISOString();
+
+  // Reclaim abandoned claims before selecting, so a crashed worker cannot strand
+  // a message permanently. Skipped in dry-run: a read-only pass must not write.
+  if (!dryRun) {
+    const staleBefore = new Date(Date.now() - STALE_LEASE_MINUTES * 60_000).toISOString();
+    const { error: reclaimError } = await supabaseAdmin
+      .from("conference_email_outbox")
+      .update({ status: "pending", next_attempt_at: null, last_error: "Reclaimed after a stalled delivery attempt" })
+      .eq("status", "processing")
+      .lt("created_at", staleBefore);
+    if (reclaimError) console.warn("Stale conference email claims could not be reclaimed", reclaimError.message);
+  }
+
+  let query = supabaseAdmin
+    .from("conference_email_outbox")
+    .select("id,template_key,recipient_email,template_data,status,attempts,next_attempt_at")
+    .in("status", ["pending", "failed"])
+    .lt("attempts", MAX_ATTEMPTS)
+    .or(`next_attempt_at.is.null,next_attempt_at.lte.${now}`)
+    .order("created_at", { ascending: true })
+    .limit(limit);
+
+  if (options.idempotencyKey) query = query.eq("idempotency_key", options.idempotencyKey);
+  else query = query.in("template_key", [...ALLOWED_TEMPLATES]);
+  if (options.templateKey) query = query.eq("template_key", options.templateKey);
+  if (options.recipientEmail) query = query.eq("recipient_email", options.recipientEmail);
+
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  const rows = data || [];
+
+  if (dryRun) {
+    return {
+      dryRun: true,
+      deliveryEnabled,
+      processed: 0,
+      sent: 0,
+      failed: 0,
+      skipped: 0,
+      eligible: rows.length,
+      results: rows.map((row) => ({ id: row.id, status: "skipped" as const })),
+    };
+  }
+
+  const results: DispatchResult["results"] = [];
+  for (const row of rows) {
+    const attempt = Number(row.attempts || 0) + 1;
+    const { data: claimed, error: claimError } = await supabaseAdmin
+      .from("conference_email_outbox")
+      .update({ status: "processing", attempts: attempt, last_error: null })
+      .eq("id", row.id)
+      .eq("status", row.status)
+      .select("id")
+      .maybeSingle();
+
+    if (claimError || !claimed) {
+      results.push({ id: row.id, status: "skipped", error: claimError?.message });
+      continue;
+    }
+
+    try {
+      const message = renderConferenceEmail(row as ConferenceEmailRow);
+      const response = await resend.emails.send({
+        from: process.env.CONFERENCE_EMAIL_FROM || "ScholarVault <notifications@scholarvault.in>",
+        replyTo: process.env.CONFERENCE_EMAIL_REPLY_TO || "support@scholarvault.in",
+        to: [row.recipient_email],
+        subject: message.subject,
+        html: message.html,
+        text: message.text,
+      }, { idempotencyKey: `conference-outbox/${row.id}` });
+      if (response.error) throw new Error(response.error.message);
+
+      const providerId = response.data?.id || null;
+      await Promise.all([
+        supabaseAdmin
+          .from("conference_email_outbox")
+          .update({
+            status: "sent",
+            provider_message_id: providerId,
+            sent_at: new Date().toISOString(),
+            next_attempt_at: null,
+            last_error: null,
+          })
+          .eq("id", row.id)
+          .eq("status", "processing"),
+        supabaseAdmin.from("conference_email_provider_events").insert({
+          outbox_id: row.id,
+          provider: "resend",
+          provider_message_id: providerId,
+          event_type: "provider_accepted",
+          occurred_at: new Date().toISOString(),
+          payload: { attempt },
+        }),
+      ]);
+      results.push({ id: row.id, status: "sent" });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Email provider request failed";
+      const nextAttemptAt = attempt >= MAX_ATTEMPTS ? null : new Date(Date.now() + retryDelayMinutes(attempt) * 60_000).toISOString();
+      await Promise.all([
+        supabaseAdmin
+          .from("conference_email_outbox")
+          .update({
+            status: "failed",
+            last_error: message.slice(0, 1000),
+            next_attempt_at: nextAttemptAt,
+          })
+          .eq("id", row.id)
+          .eq("status", "processing"),
+        supabaseAdmin.from("conference_email_provider_events").insert({
+          outbox_id: row.id,
+          provider: "resend",
+          event_type: "send_failed",
+          occurred_at: new Date().toISOString(),
+          payload: { attempt, error: message.slice(0, 1000) },
+        }),
+      ]);
+      results.push({ id: row.id, status: "failed", error: message });
+    }
+  }
+
+  return {
+    dryRun: false,
+    deliveryEnabled: true,
+    processed: results.length,
+    sent: results.filter((row) => row.status === "sent").length,
+    failed: results.filter((row) => row.status === "failed").length,
+    skipped: results.filter((row) => row.status === "skipped").length,
+    eligible: rows.length,
+    results,
+  };
+}
+
+/** Deliver the committed outbox event immediately; cron remains the retry safety net. */
+/** On Workers the send is kept alive past the response (shim/context.ts keepAlive). Port fix, 12 Dec 2026. */
+export function scheduleConferenceEmail(idempotencyKey: string): Promise<DispatchResult | null> {
+  return keepAlive(scheduleConferenceEmailNow(idempotencyKey));
+}
+
+async function scheduleConferenceEmailNow(idempotencyKey: string): Promise<DispatchResult | null> {
+  const deliveryEnabled = process.env.CONFERENCE_EMAIL_DELIVERY_ENABLED === "true";
+  const dryRun = !deliveryEnabled || process.env.NODE_ENV === "test" || process.env.CONFERENCE_EMAIL_DRY_RUN === "true";
+  if (dryRun) return null;
+  try {
+    const result = await dispatchConferenceEmailOutbox({ idempotencyKey, limit: 1 });
+    if (result.dryRun || result.failed) {
+      console.warn("Conference email not delivered immediately; retained for cron retry", { idempotencyKey, dryRun: result.dryRun, failed: result.failed });
+    }
+    return result;
+  } catch (error) {
+    console.error("Immediate conference email dispatch failed; retained for cron retry", error);
+    return null;
+  }
+}

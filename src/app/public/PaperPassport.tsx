@@ -33,8 +33,10 @@ import { useViewer } from "@/app/conference/viewer";
 import { inr, usd } from "@/app/conference/edition";
 import { ErrorState, PublicFrame } from "./PublicFrame";
 import { usePageState } from "./preview";
-import { findPaper, paperUrl, SAMPLE_REFERENCES, type Paper, type PaperEvent } from "./records";
-import { useFlow } from "@/app/flow/store";
+import { findPaper, paperUrl, SAMPLE_REFERENCES, type Paper, type PaperEvent, type PublicPaper } from "./records";
+import { AcceptanceRecord } from "./AcceptanceRecord";
+import { useQuery } from "@tanstack/react-query";
+import { sendRevision, useFlow } from "@/app/flow/store";
 import { RevisionSent, RevisionTask, usePaperFlow, YourPaper } from "@/app/flow/PaperWork";
 
 type View = "auto" | "public" | "author" | "expired" | "loading" | "error";
@@ -70,16 +72,34 @@ export function PaperPassport() {
   }, [reference]);
 
   const paper = findPaper(reference ?? "", demo);
-  const mark = paper ? { text: paper.edition.mark, name: paper.edition.name, to: `/c/${paper.edition.slug}` } : undefined;
+  // Anyone else's real paper (a university scanning the letter's QR): the public record from Supabase.
+  const ref = (reference ?? "").trim();
+  const pub = useQuery({
+    queryKey: ["public-paper", ref],
+    enabled: !demo && !paper && ref.length > 5 && ref !== "find",
+    staleTime: 60_000,
+    queryFn: async () => {
+      const r = await fetch(`/api/public/paper/${encodeURIComponent(ref)}`);
+      if (r.status === 404 || r.status === 400) return null;
+      if (!r.ok) throw new Error(String(r.status));
+      return (await r.json()) as PublicPaper;
+    },
+  });
+  const mark = paper
+    ? { text: paper.edition.mark, name: paper.edition.name, to: `/c/${paper.edition.slug}` }
+    : pub.data
+      ? { text: pub.data.edition.short.replace(/\s*\d{4}$/, "").slice(0, 3), name: pub.data.edition.short, to: `/c/${pub.data.edition.slug}` }
+      : undefined;
 
   let body: ReactNode;
-  if (view === "loading" || booting) body = <PassportSkeleton />;
-  else if (view === "error") body = <ErrorState reference="ERR-PASS01" onRetry={() => location.reload()} title="We couldn't load this paper" line="The record is safe. This is a problem on our side; try again in a moment." />;
+  if (view === "loading" || booting || (!paper && pub.isLoading)) body = <PassportSkeleton />;
+  else if (view === "error" || (!paper && pub.error)) body = <ErrorState reference="ERR-PASS01" onRetry={() => location.reload()} title="We couldn't load this paper" line="The record is safe. This is a problem on our side; try again in a moment." />;
+  else if (!paper && pub.data) body = <AcceptanceRecord paper={pub.data} />;
   else if (!paper) body = <FindPaper reference={reference} demo={demo} />;
   else body = <Passport paper={paper} view={view} />;
 
   return (
-    <PublicFrame mark={mark} states={STATES}>
+    <PublicFrame mark={mark} states={STATES} width={!paper && pub.data ? "lg" : "md"}>
       {body}
     </PublicFrame>
   );
@@ -133,7 +153,7 @@ function FindPaper({ reference, demo }: { reference: string; demo: boolean }) {
               ))}
             </div>
           )}
-          {!demo && <p className="mt-4 text-[11px] text-ink-3">Demo data is off, so no sample papers are listed.</p>}
+          {!demo && <p className="mt-4 text-[11px] text-ink-3">No papers are listed for this address yet.</p>}
         </div>
       )}
     </div>
@@ -280,6 +300,7 @@ function Passport({ paper: p, view }: { paper: Paper; view: View }) {
 /* ── public layer: how an author gets in ─────────────────── */
 
 function Unlock({ paper, signedIn, onUnlock }: { paper: Paper; signedIn: boolean; onUnlock: () => void }) {
+  const [demo] = useDemo();
   const [step, setStep] = useState<"ask" | "email" | "code">("ask");
   const [email, setEmail] = useState("");
   const listed = paper.authors.some((a) => a.email.toLowerCase() === email.trim().toLowerCase());
@@ -344,7 +365,7 @@ function Unlock({ paper, signedIn, onUnlock }: { paper: Paper; signedIn: boolean
               return { retryAfter: 30 };
             }}
           />
-          <p className="text-[11px] text-ink-3">Sample: no email is sent. Any 6 digits work when the email is on the paper ({maskEmail(paper.authors[0].email)} or {maskEmail(paper.authors[paper.authors.length - 1].email)}).</p>
+          {demo && <p className="text-[11px] text-ink-3">Sample: no email is sent. Any 6 digits work when the email is on the paper ({maskEmail(paper.authors[0].email)} or {maskEmail(paper.authors[paper.authors.length - 1].email)}).</p>}
         </div>
       )}
     </section>
@@ -430,6 +451,7 @@ function EmailTick({ email }: { email: NonNullable<PaperEvent["email"]> }) {
 
 function NextStep({ paper: p }: { paper: Paper }) {
   const [claimed, setClaimed] = useState(false);
+  const [demo] = useDemo();
   const flow = usePaperFlow(p.reference);
   const bounced = p.events.find((e) => e.email?.status === "bounced");
 
@@ -443,15 +465,24 @@ function NextStep({ paper: p }: { paper: Paper }) {
   } else if (p.decision === "minor_revision" || p.decision === "major_revision") {
     content = (
       <>
-        <Head icon={<FileUp />} title={`Send your revision by ${p.revisionDue ? when(p.revisionDue, { day: "numeric", month: "long" }) : "the due date"}`} line="Change what the reviewers asked, then upload the new PDF. The old one stays on the record." />
+        <Head icon={<FileUp />} title={p.revisionDue ? `Send your revision by ${when(p.revisionDue, { day: "numeric", month: "long" })}` : "Send your revision"} line="Change what the reviewers asked, then upload the new PDF. The old one stays on the record." />
         {p.feedback && <blockquote className="rounded-xl border-l-2 border-warn bg-warn-wash/40 px-3 py-2 text-[13px] leading-relaxed text-ink-2">“{p.feedback}”</blockquote>}
         <DropZoneMembrane
           accept=".pdf,application/pdf"
           maxSize={20 * 1024 * 1024}
           multiple={false}
           title="Drop the revised PDF"
-          hint="PDF, up to 20 MB. Sample: the file stays on this device."
-          onUpload={async (_f, { progress, signal }) => {
+          hint={demo ? "PDF, up to 20 MB. Sample: the file stays on this device." : "PDF, up to 20 MB. It goes to the organizers as your next version."}
+          onUpload={async (f, { progress, signal }) => {
+            if (!demo) {
+              // Real: the next version of this submission (POST /api/conferences/submissions/:id/revision).
+              progress(0.3);
+              const buf = await f.arrayBuffer();
+              const sha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buf)), (b) => b.toString(16).padStart(2, "0")).join("");
+              await sendRevision(p.reference, { name: f.name, size: f.size, sha, url: URL.createObjectURL(f) });
+              progress(1);
+              return;
+            }
             for (let i = 1; i <= 10; i++) {
               if (signal.aborted) return;
               await wait(120);
@@ -462,7 +493,7 @@ function NextStep({ paper: p }: { paper: Paper }) {
       </>
     );
   } else if (p.decision === "accepted" && !p.registration) {
-    content = p.grant?.kind === "full" ? (
+    content = p.grant?.kind === "full" && demo ? (
       <>
         <Head icon={<Sparkles />} title={claimed ? "Your seat is confirmed" : "Your registration is free"} line={claimed ? "No payment needed. Your ticket and the stage link come by email." : "A full student grant covers the fee. Confirm your seat in one tap; nothing to pay."} />
         {!claimed ? (
@@ -494,7 +525,7 @@ function NextStep({ paper: p }: { paper: Paper }) {
       <>
         <Head icon={<BadgeCheck />} title="You're on the programme" line={`${p.edition.name}, ${p.edition.dates}. The stage link arrives the day before.`} />
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => downloadLetter(p)}>
+          <Button size="sm" onClick={() => (demo ? downloadLetter(p) : window.open(`/api/conferences/${p.edition.slug}/submissions/${encodeURIComponent(p.reference)}/acceptance-letter`, "_blank"))}>
             <Download /> Acceptance letter
           </Button>
           <Button size="sm" variant="outline" onClick={() => downloadIcs(p)}>
@@ -553,6 +584,7 @@ function RegistrationCard({ paper: p }: { paper: Paper }) {
 }
 
 function KeepOnRecord({ paper, listed, signedIn }: { paper: Paper; listed: boolean; signedIn: boolean }) {
+  const [demo] = useDemo();
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState(false);
   if (signedIn && listed)
@@ -602,7 +634,7 @@ function KeepOnRecord({ paper, listed, signedIn }: { paper: Paper; listed: boole
             onSuccess={() => setDone(true)}
             codeLength={6}
             resendAfter={30}
-            footer={<p className="text-center text-[11px] text-ink-3">Sample: no account is made and no email is sent.</p>}
+            footer={demo ? <p className="text-center text-[11px] text-ink-3">Sample: no account is made and no email is sent.</p> : undefined}
           />
           <button type="button" onClick={() => setOpen(false)} className="text-[11px] text-ink-3 hover:text-ink">
             Not now

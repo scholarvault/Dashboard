@@ -43,6 +43,8 @@ import {
   type Mode,
 } from "./conferences";
 import { ConferenceTile, openNewConference, setUi as set, useUi, type Prefill } from "./ui";
+import { useIsAdmin, usePost } from "@/app/api";
+import { useQueryClient } from "@tanstack/react-query";
 
 /* ── the layer ───────────────────────────────────────────── */
 
@@ -53,6 +55,7 @@ export function OrganizerLayer() {
   const current = useCurrentConference();
   const flow = useFlow();
   const [demo] = useDemo();
+  const admin = useIsAdmin();
   const go = (page: string) => (page === "overview" ? navigate({ to: "/$space", params: { space: "organize" } }) : navigate({ to: "/$space/$page", params: { space: "organize", page } }));
   const enter = (c: Conference, page = "home") => (openConference(c.id), go(page));
 
@@ -103,7 +106,7 @@ export function OrganizerLayer() {
 
     // Conferences, then this conference's pages, then papers.
     all.forEach((c) => items.push({ id: `c-${c.id}`, group: "Conferences", label: c.short, icon: <ConferenceTile c={c} />, description: `${PHASE_LABEL[c.phase]} · ${countdown(c)}`, keywords: [c.name, c.seriesName], onSelect: () => enter(c) }));
-    navFor("organizer", { conference: current })
+    navFor("organizer", { conference: current, admin: admin === true })
       .flatMap((s) => s.items)
       .flatMap((i) => (i.items?.length ? i.items : [i]))
       .forEach((i) => items.push({ id: `p-${i.id}`, group: current ? `Go to · ${current.short}` : "Go to", label: i.label, icon: i.icon ? <i.icon className="size-4" /> : <ArrowRight className="size-4" />, onSelect: () => (i.id === "new-conference" ? openNewConference() : go(i.id)) }));
@@ -114,7 +117,7 @@ export function OrganizerLayer() {
     items.push({ id: "new", group: "Actions", label: "New conference", icon: <CalendarPlus className="size-4" />, onSelect: () => openNewConference() });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, current, flow.inbox, demo]);
+  }, [all, current, flow.inbox, demo, admin]);
 
   return (
     <>
@@ -138,6 +141,9 @@ function suggestShort(name: string) {
 
 function NewConference({ open, prefill, onClose, onMade }: { open: boolean; prefill: Prefill | null; onClose: () => void; onMade: () => void }) {
   const all = useConferences();
+  const [demo] = useDemo();
+  const post = usePost();
+  const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [short, setShort] = useState("");
   const [shortEdited, setShortEdited] = useState(false);
@@ -177,8 +183,24 @@ function NewConference({ open, prefill, onClose, onMade }: { open: boolean; pref
     setTried(true);
     if (!ok || !starts) return;
     setStatus("pending");
-    await new Promise((r) => setTimeout(r, 450));
-    const c = createConference({ name, short: shortName, mode, city: mode === "online" ? undefined : city.trim() || undefined, starts, ends: ends ?? starts }, all);
+    const input = { name, short: shortName, mode, city: mode === "online" ? undefined : city.trim() || undefined, starts, ends: ends ?? starts };
+    let c: { short: string };
+    if (demo) {
+      await new Promise((r) => setTimeout(r, 450));
+      c = createConference(input, all);
+    } else {
+      // A real draft edition in Supabase (worker: POST /organizer/editions): series, edition, you as chair.
+      try {
+        const made = await post<{ ok?: boolean; id?: string; error?: string }>("/organizer/editions", input);
+        await queryClient.invalidateQueries({ queryKey: ["org-editions"] });
+        if (made?.id) openConference(made.id);
+        c = { short: shortName };
+      } catch (err) {
+        setStatus("idle");
+        toast.error("The conference wasn't created", { description: err instanceof Error ? err.message : "Try again in a moment." });
+        return;
+      }
+    }
     setStatus("success");
     window.setTimeout(() => {
       onClose();

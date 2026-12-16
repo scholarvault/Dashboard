@@ -5,8 +5,9 @@
  * read it; submitting and registering open their own short flows, and a
  * signed-in researcher is recognised so nothing is typed twice.
  */
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { Link, useParams } from "@tanstack/react-router";
+import type { PublicConference } from "./real-edition";
 import { ArrowRight, BadgeCheck, CalendarDays, Check, CircleDashed, Clock3, Globe2, HandHeart, IndianRupee, Layers, MessageCircleQuestion, MapPin, ShieldCheck, Ticket, Upload, UsersRound, Video } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { FaqAccordion, type FaqItem } from "@/components/hairline/faq-accordion";
@@ -18,10 +19,12 @@ import { day, inr, SAMPLE_EDITION, usd, type Edition } from "./edition";
 import { APPLY_ROLES } from "./ApplyFlow";
 import { useViewer, ViewerChip } from "./viewer";
 
-export function useEdition(): Edition {
-  // One sample edition for now; the slug picks the edition once pages read Supabase.
+/** The real edition, when a page sits inside <RealEdition> (Demo data off). Otherwise the sample. */
+export const EditionContext = createContext<(Edition & { live?: PublicConference }) | null>(null);
+
+export function useEdition(): Edition & { live?: PublicConference } {
   useParams({ strict: false });
-  return SAMPLE_EDITION;
+  return useContext(EditionContext) ?? SAMPLE_EDITION;
 }
 
 function daysTo(iso: string) {
@@ -55,9 +58,10 @@ export function ConferencePage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="grid size-9 place-items-center rounded-lg bg-ink text-[11px] font-bold tracking-wide text-paper">{e.mark}</span>
               <span className="text-xs text-ink-3">
-                {e.series} · edition {e.edition}
+                {e.series}
+                {e.edition ? ` · edition ${e.edition}` : ""}
               </span>
-              <Tag className="bg-sunken text-ink-3">Sample</Tag>
+              {!e.live && <Tag className="bg-sunken text-ink-3">Sample</Tag>}
             </div>
             <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">{e.name}</h1>
             <p className="mt-2 max-w-xl text-[15px] text-ink-2">{e.tagline}</p>
@@ -66,7 +70,7 @@ export function ConferencePage() {
                 {day(e.starts, { day: "numeric", month: "short" })} to {day(e.ends)}
               </Meta>
               <Meta icon={<Video />}>{e.mode}</Meta>
-              <Meta icon={<MapPin />}>{e.venue}</Meta>
+              {e.venue !== e.mode && <Meta icon={<MapPin />}>{e.venue}</Meta>}
             </div>
             <div className="mt-6 flex flex-wrap items-center gap-2">
               {e.open.abstracts && (
@@ -99,7 +103,7 @@ export function ConferencePage() {
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <OutlineFrame title={e.name} windowScroll items={SECTIONS.map((s) => ({ id: s.id, title: s.title, level: 2 }))}>
           <div className="flex flex-col gap-12">
-            <Section id="about" icon={<Layers />} title="About" line={`${e.series}, edition ${e.edition}`}>
+            <Section id="about" icon={<Layers />} title="About" line={e.edition ? `${e.series}, edition ${e.edition}` : e.series}>
               <div className="flex max-w-2xl flex-col gap-3 text-[15px] leading-relaxed text-ink-2">
                 {e.about.map((p) => (
                   <p key={p}>{p}</p>
@@ -268,7 +272,7 @@ function TrustCard({ edition: e }: { edition: Edition }) {
             {e.health.score}
             <span className="text-sm font-normal text-ink-3">/100</span>
           </p>
-          <p className="text-xs text-ink-3">ScholarVault trust check · sample</p>
+          <p className="text-xs text-ink-3">ScholarVault trust check{"live" in e && e.live ? " · from the record" : " · sample"}</p>
         </div>
       </div>
       <p className="mt-3 text-xs leading-relaxed text-ink-2">Organizers are verified, dates and fees are public, and every certificate can be checked by anyone.</p>
@@ -315,7 +319,7 @@ function faq(e: Edition): FaqItem[] {
   return [
     { question: "Do I need an account to submit?", answer: "No. Confirm your email with a 6-digit code and submit. You get a link to your paper's page, where you follow it through review, and you can add it to a ScholarVault account later if you want." },
     { question: "How do I check where my paper stands?", answer: "Open the link in your confirmation email, or find the paper by its reference (it starts with SV-). The page shows the stage, and once you confirm your email it shows the reviewers' notes and what to do next." },
-    { question: "When do I pay?", answer: `Only after your paper is accepted. Listeners can register any time. Fees are in rupees in India and in dollars elsewhere${e.gstRate ? `, with ${e.gstRate}% GST on rupee payments` : ""}.` },
+    { question: "When do I pay?", answer: `Only after your paper is accepted. Listeners can register any time. Fees are in rupees in India and in dollars elsewhere${e.gstRate ? `, with ${Math.round(e.gstRate * 100)}% GST on rupee payments` : ""}.` },
     { question: "Can I pay from my institution's account?", answer: "Yes. Choose bank transfer and enter the transfer's UTR. Your seat is held while the payment is checked, usually within two working days. Ask for a GST invoice in the same step." },
     { question: "How do I prove my certificate is real?", answer: "Every certificate has a number and a QR code. Anyone can check it at the certificate check page, and a PDF can be checked against the one that was issued." },
     { question: `Is ${e.name} indexed or published?`, answer: "Ask the organizers: publication and indexing are their arrangement, and this page only states what they have confirmed." },

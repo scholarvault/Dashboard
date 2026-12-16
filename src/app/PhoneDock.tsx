@@ -13,8 +13,12 @@
  * comes back on the first scroll up, at the end of the page, and when the
  * overlay closes. It never hides while Ask is open.
  */
+import { AiMark } from "@/components/brand/ai-mark";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { BookOpenCheck, ClipboardCheck, FileText, Home, Inbox, LayoutDashboard, MailOpen, Search, Sparkles, Telescope, Trophy } from "lucide-react";
+import { aboutQuestion, askAbout, clearAskAbout, useAskAbout, type AskAbout } from "@/chat/ask-about";
+import { useResearcherOverview } from "@/app/real/researcher";
+import { ArrowRight, BookOpenCheck, ClipboardCheck, FileText, Home, Inbox, LayoutDashboard, MailOpen, Search, Telescope, Trophy } from "lucide-react";
 import type { LiveActivityData } from "@/components/hairline/live-activity";
 import { MagnifyingDock, type DockItem } from "@/components/hairline/magnifying-dock";
 import { useVoiceAudio, VoiceBar, type VoiceBarState } from "@/components/hairline/voice-bar";
@@ -53,6 +57,17 @@ const PROMPTS: Record<Role, string[]> = {
 
 export function PhoneDock({ role, page, pageLabel, demo, onNav, agent }: { role: Role; page: string; pageLabel: string; demo: boolean; onNav: (id: string) => void; agent?: LiveActivityData | null }) {
   const [askOpen, setAskOpen] = useState(false);
+  // "Ask AI about this" from a widget, on a phone: the dock grows into Ask, about that widget.
+  const about = useAskAbout();
+  const dockAbout = about?.target === "dock" ? about : null;
+  useEffect(() => {
+    if (dockAbout) setAskOpen(true);
+  }, [dockAbout?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  // While Ask is open, floating nudges (Finish your profile) step out of its way.
+  useEffect(() => {
+    document.body.toggleAttribute("data-ask-open", askOpen);
+    return () => document.body.removeAttribute("data-ask-open");
+  }, [askOpen]);
   const wrap = useRef<HTMLDivElement>(null);
   const hidden = useStepAside(wrap, askOpen, page);
   // Things that sit above the dock (the reading pill) drop down while it's away.
@@ -65,12 +80,12 @@ export function PhoneDock({ role, page, pageLabel, demo, onNav, agent }: { role:
 
   const items: DockItem[] = [
     ...places.map((p) => ({ id: p.id, label: p.label, icon: <p.icon className="size-5" strokeWidth={1.9} />, badge: demo ? p.badge : 0 })),
-    // Organizers have no AI chat: the last slot is Search, which also answers questions about their data.
-    ...(role === "organizer"
+    // Only researchers have the AI. Organizers and reviewers get Search, which also answers questions about their data.
+    ...(role !== "researcher"
       ? [{ id: "search", label: "Search", title: "Search or ask", icon: <Search className="size-5" strokeWidth={1.9} /> }]
       : [
     // A running agent shows as a count on Ask; its progress is the first thing in the panel.
-    { id: "ask", label: "Ask", title: "Ask about this screen", badge: agent?.status === "running" ? 1 : 0, icon: <Sparkles className="size-5 text-brand" strokeWidth={1.9} />, content: <AskPanel role={role} context={pageLabel} agent={agent} onDone={() => setAskOpen(false)} /> },
+    { id: "ask", label: "Ask", title: "Ask ScholarVault AI", badge: agent?.status === "running" ? 1 : 0, icon: <AiMark className="size-5 text-ink-2" active={agent?.status === "running"} />, content: <AskPanel key={dockAbout?.at ?? "page"} role={role} demo={demo} context={pageLabel} about={dockAbout} agent={agent} onDone={() => setAskOpen(false)} /> },
         ]),
   ];
 
@@ -88,7 +103,11 @@ export function PhoneDock({ role, page, pageLabel, demo, onNav, agent }: { role:
         value={askOpen ? "ask" : here}
         onValueChange={(id) => (id === "search" ? openSearch() : id !== "ask" && onNav(id))}
         open={askOpen}
-        onOpenChange={setAskOpen}
+        onOpenChange={(o) => {
+          setAskOpen(o);
+          // Closed without asking: forget the widget, so the next Ask is about the screen again.
+          if (!o && dockAbout) window.setTimeout(() => !location.pathname.endsWith("/ask") && clearAskAbout(), 400);
+        }}
         size={42}
         magnification={1.45}
         panelWidth={360}
@@ -142,8 +161,23 @@ function useStepAside(dock: RefObject<HTMLElement | null>, askOpen: boolean, pag
   // Reading: down hides, up shows; the top and the end of a page show it.
   useEffect(() => {
     const last = new WeakMap<EventTarget, number>();
+    // Smoothness (13 Dec 2026): the dock only exists below 768 px (md:hidden), so a wide screen skips this
+    // entirely, and on phones the reading of scroll sizes happens once per frame, not once per scroll event.
+    const phone = window.matchMedia("(max-width: 767.98px)");
+    let pending: EventTarget | null = null;
+    let frame = 0;
     const onScroll = (e: Event) => {
-      const t = e.target === document ? document.scrollingElement : (e.target as HTMLElement | null);
+      if (!phone.matches) return;
+      pending = e.target;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        const target = pending;
+        pending = null;
+        if (target) read(target);
+      });
+    };
+    const read = (target: EventTarget) => {
+      const t = target === document ? document.scrollingElement : (target as HTMLElement | null);
       if (!t || !(t instanceof HTMLElement) || dock.current?.contains(t)) return;
       if (t.scrollHeight - t.clientHeight < 120) return; // a short strip (chips, tabs) is not the page
       const y = t.scrollTop;
@@ -155,7 +189,7 @@ function useStepAside(dock: RefObject<HTMLElement | null>, askOpen: boolean, pag
       setScrolledAway(y > 64 && d > 0 && !atEnd);
     };
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    return () => document.removeEventListener("scroll", onScroll, { capture: true });
+    return () => (document.removeEventListener("scroll", onScroll, { capture: true }), cancelAnimationFrame(frame));
   }, [dock]);
 
   // A new page starts with the dock showing.
@@ -164,8 +198,42 @@ function useStepAside(dock: RefObject<HTMLElement | null>, askOpen: boolean, pag
   return !askOpen && (overlay || typing || scrolledAway);
 }
 
-function AskPanel({ role, context, agent, onDone }: { role: Role; context: string; agent?: LiveActivityData | null; onDone: () => void }) {
-  const [text, setText] = useState("");
+/** What's on the screen right now (the page's main region), for "Explain this screen". */
+const screenText = () => {
+  const squash = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, " ").trim();
+  // A board has no <main>: read each widget as "Title: what it shows", one per line.
+  const widgets = [...document.querySelectorAll<HTMLElement>("section.sv-widget")];
+  const text = widgets.length
+    ? widgets.map((w) => `${squash(w.querySelector("h3")?.textContent)}: ${squash(w.querySelector("[data-widget-body]")?.textContent ?? w.textContent)}`).join("\n")
+    : squash(document.querySelector("main")?.textContent);
+  return text.slice(0, 4000);
+};
+
+/** Starters from your own records (Demo data off): a call closing, your latest paper; then two that always help. */
+function useStarters(role: Role, demo: boolean): string[] {
+  const ov = useResearcherOverview();
+  if (demo || role !== "researcher") return PROMPTS[role];
+  const d = ov.data;
+  const out: string[] = [];
+  const days = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
+  const call = d?.saved.map((x) => x.edition).concat(d?.open ?? []).find((e) => e.closesAt && days(e.closesAt) >= 0);
+  if (call) out.push(`Is ${call.name} a genuine conference?`);
+  const paper = d?.submissions[0];
+  if (paper) out.push(`What's next for my paper "${paper.title.length > 40 ? `${paper.title.slice(0, 38)}…` : paper.title}"?`);
+  out.push("Find a conference I can still submit to", "Audit my references");
+  return out.slice(0, 4);
+}
+
+function AskPanel({ role, demo, context, about, agent, onDone }: { role: Role; demo: boolean; context: string; about?: AskAbout | null; agent?: LiveActivityData | null; onDone: () => void }) {
+  const navigate = useNavigate();
+  const starters = useStarters(role, demo);
+  // "Explain this screen": what the page shows goes along, and it's answered free (POST /api/chat/about).
+  const explainScreen = () => {
+    askAbout(context, screenText());
+    onDone();
+    void navigate({ to: "/$space/$page", params: { space: "research", page: "ask" }, search: { q: aboutQuestion(context) } as never });
+  };
+  const [text, setText] = useState(about ? aboutQuestion(about.title) : "");
   const [note, setNote] = useState("");
   const voice = useVoice();
   return (
@@ -185,12 +253,23 @@ function AskPanel({ role, context, agent, onDone }: { role: Role; context: strin
           {agent.detail && <p className="mt-1.5 text-[11px] text-ink-3">{agent.detail}</p>}
         </div>
       )}
-      <div className="flex flex-wrap gap-1.5">
-        <Tag className="bg-brand-wash text-brand-ink">{context}</Tag>
-      </div>
+      {about ? (
+        <div className="flex flex-wrap gap-1.5">
+          <Tag className="bg-brand-wash text-brand-ink">{about.title}</Tag>
+          <span className="self-center text-[11px] text-ink-3">what it shows goes with your question</span>
+        </div>
+      ) : (
+        <button type="button" onClick={explainScreen} className="flex items-center gap-2 rounded-xl bg-brand-wash/60 px-3 py-2 text-left text-[13px] text-ink transition-colors hover:bg-brand-wash active:scale-[.99]">
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">Explain this screen</span>
+            <span className="block text-[11px] text-ink-3">{context} · free, reads what's shown</span>
+          </span>
+          <ArrowRight className="size-4 shrink-0 text-brand-ink" />
+        </button>
+      )}
       {/* One swipeable row of starters, so the panel stays short. */}
       <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
-        {PROMPTS[role].map((s) => (
+        {starters.map((s) => (
           <button key={s} type="button" onClick={() => setText(s)} className="shrink-0 whitespace-nowrap rounded-full border border-line px-3 py-1.5 text-xs text-ink-2 transition-colors hover:bg-sunken active:scale-[.98]">
             {s}
           </button>
@@ -216,12 +295,13 @@ function AskPanel({ role, context, agent, onDone }: { role: Role; context: strin
         error={voice.error || undefined}
         placeholder="Ask, check or draft"
         onSubmit={async (v) => {
-          // The bar shows Thinking while this runs; state is ours, so we hand it back to idle.
-          voice.setState("thinking");
-          await new Promise((r) => setTimeout(r, 900));
+          const q = v.trim();
+          if (!q) return;
+          // The answer lives in Ask AI, with its cards and sources: hand the question over and close the sheet.
           voice.stop();
           setText("");
-          setNote(`Asked: "${v.trim().slice(0, 60)}". The assistant is not connected in this build yet, so no answer comes back.`);
+          onDone();
+          void navigate({ to: "/$space/$page", params: { space: "research", page: "ask" }, search: { q } as never });
         }}
       />
       {note && (
@@ -279,7 +359,7 @@ function useVoice() {
       }
     } catch {
       setState("idle");
-      setError("The microphone is blocked. Allow it in the browser, or type instead.");
+      setError("Voice needs the microphone. Allow it from the lock icon in the address bar, or type your question.");
     }
   };
 

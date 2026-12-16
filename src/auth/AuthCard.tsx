@@ -22,6 +22,8 @@ import { ArrowRight, AtSign, Building2, Check, KeyRound, Loader2, Mail, PenLine,
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { CardDecor } from "@/components/fx/festival-looks";
+import { useDemo } from "@/app/demo";
 import { SourceTile, type SourceId } from "@/widgets/sources";
 import { OrganizerApply, ReviewerApply } from "./ApplyFlows";
 import { useAuthDriver, useSignedInHandler, type Provider } from "./driver";
@@ -83,7 +85,10 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
   const driver = useAuthDriver();
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>("start");
-  const [back, setBack] = useState(driver.live ? null : (RETURNING[role] ?? null));
+  // "Continue as you" from a sample person shows only with Demo data on (the creator's dev server); with Clerk,
+  // it is the real last session on this device.
+  const [demo] = useDemo();
+  const [back, setBack] = useState(driver.live || !demo ? null : (RETURNING[role] ?? null));
   const [value, setValue] = useState("");
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -117,120 +122,124 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
     setSent(null);
     setValue("");
     setError(null);
-    setBack(driver.live ? null : (RETURNING[role] ?? null));
+    setBack(driver.live || !demo ? null : (RETURNING[role] ?? null));
   }
 
   const muted = dark ? "text-white/55" : "text-ink-3";
   const surface = dark ? "border-white/12 bg-white/[0.04]" : "border-line bg-paper";
 
   return (
-    <div className={cn("w-full max-w-[400px] overflow-hidden rounded-[22px] border shadow-float", dark ? "border-white/10 bg-[#1c1b18] text-[#f1ede5]" : "border-line bg-surface text-ink", className)}>
-      <div className="p-6">
-        <AnimatePresence mode="wait" initial={false}>
-          {view === "start" && (
-            <motion.div key="start" {...fade}>
-              <p className={cn("text-[11px] font-semibold uppercase tracking-[0.14em]", muted)}>{c.eyebrow}</p>
-              <h2 className="mt-1 text-[19px] font-semibold tracking-tight">{c.title}</h2>
+    // Seasonal touch on the card (festival-looks CardDecor): outside its clipped edge, so it sits on top.
+    <div className="relative w-full max-w-[400px] has-[>[data-card-decor]]:mt-6">
+      <CardDecor />
+      <div className={cn("w-full max-w-[400px] overflow-hidden rounded-[22px] border shadow-float", dark ? "border-white/10 bg-[#1c1b18] text-[#f1ede5]" : "border-line bg-surface text-ink", className)}>
+        <div className="p-6">
+          <AnimatePresence mode="wait" initial={false}>
+            {view === "start" && (
+              <motion.div key="start" {...fade}>
+                <p className={cn("text-[11px] font-semibold uppercase tracking-[0.14em]", muted)}>{c.eyebrow}</p>
+                <h2 className="mt-1 text-[19px] font-semibold tracking-tight">{c.title}</h2>
 
-              <AnimatePresence initial={false}>
-                {back && !sent && (
-                  <motion.div key="back" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
-                    <div className={cn("mt-4 flex items-center gap-3 rounded-2xl border p-2 pl-2.5", surface)}>
-                      <span className="relative">
-                        <span className={cn("grid size-9 place-items-center rounded-full text-xs font-semibold", dark ? "bg-white/10" : "bg-brand-wash text-brand-ink")}>{back.initials}</span>
-                        <SourceTile id={back.via} size="sm" className="absolute -bottom-1 -right-1 size-4 rounded-full ring-2 ring-surface" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[13px] font-semibold">Continue as you</span>
-                        <span className={cn("num block truncate text-[11px]", muted)}>{back.masked}</span>
-                      </span>
-                      <button type="button" aria-label="Not you" onClick={() => setBack(null)} className={cn("grid size-7 place-items-center rounded-full", dark ? "hover:bg-white/10" : "hover:bg-sunken")}>
-                        <X className="size-3.5 opacity-60" />
-                      </button>
-                      <Button size="sm" onClick={() => oauth(back.via)} className={cn("rounded-full", dark && "bg-[#f1ede5] text-[#1b1a17] hover:bg-white")}>
-                        {busy === back.via ? <Loader2 className="animate-spin" /> : <ArrowRight />}
-                      </Button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                <AnimatePresence initial={false}>
+                  {back && !sent && (
+                    <motion.div key="back" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+                      <div className={cn("mt-4 flex items-center gap-3 rounded-2xl border p-2 pl-2.5", surface)}>
+                        <span className="relative">
+                          <span className={cn("grid size-9 place-items-center rounded-full text-xs font-semibold", dark ? "bg-white/10" : "bg-brand-wash text-brand-ink")}>{back.initials}</span>
+                          <SourceTile id={back.via} size="sm" className="absolute -bottom-1 -right-1 size-4 rounded-full ring-2 ring-surface" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-semibold">Continue as you</span>
+                          <span className={cn("num block truncate text-[11px]", muted)}>{back.masked}</span>
+                        </span>
+                        <button type="button" aria-label="Not you" onClick={() => setBack(null)} className={cn("grid size-7 place-items-center rounded-full", dark ? "hover:bg-white/10" : "hover:bg-sunken")}>
+                          <X className="size-3.5 opacity-60" />
+                        </button>
+                        <Button size="sm" onClick={() => oauth(back.via)} className={cn("rounded-full", dark && "bg-[#f1ede5] text-[#1b1a17] hover:bg-white")}>
+                          {busy === back.via ? <Loader2 className="animate-spin" /> : <ArrowRight />}
+                        </Button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
-              <SmartField dark={dark} value={value} onChange={setValue} r={r} sent={sent} onEdit={() => setSent(null)} onSubmit={submit} busy={busy} id={`auth-${role}`} />
-              <AnimatePresence>
-                {error && (
-                  <motion.p initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} role="alert" className={cn("mt-2 rounded-xl px-3 py-2 text-[12px]", dark ? "bg-[#ff8a7a]/10 text-[#ffb4a8]" : "bg-bad-wash text-bad")}>
-                    {error}
-                  </motion.p>
-                )}
-              </AnimatePresence>
+                <SmartField dark={dark} value={value} onChange={setValue} r={r} sent={sent} onEdit={() => setSent(null)} onSubmit={submit} busy={busy} id={`auth-${role}`} />
+                <AnimatePresence>
+                  {error && (
+                    <motion.p initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} role="alert" className={cn("mt-2 rounded-xl px-3 py-2 text-[12px]", dark ? "bg-[#ff8a7a]/10 text-[#ffb4a8]" : "bg-bad-wash text-bad")}>
+                      {error}
+                    </motion.p>
+                  )}
+                </AnimatePresence>
 
-              <AnimatePresence initial={false} mode="wait">
-                {sent ? (
-                  <motion.div key="code" {...fade}>
-                    <CodeStep email={sent} isNew={isNew} dark={dark} onDone={() => setView("ready")} />
-                  </motion.div>
-                ) : (
-                  <motion.div key="others" {...fade} className="mt-5">
-                    <p className={cn("mb-2 text-[11px]", muted)}>Or continue with</p>
-                    <div className="flex gap-2">
-                      {c.order.map((p) => (
-                        <Tooltip key={p}>
-                          <TooltipTrigger
-                            render={
-                              <button
-                                type="button"
-                                aria-label={`Continue with ${NAME[p]}`}
-                                onClick={() => oauth(p)}
-                                className={cn("relative grid h-11 flex-1 place-items-center rounded-xl border transition active:scale-[0.97]", dark ? "border-white/12 bg-white/[0.04] hover:bg-white/10" : "border-line-strong bg-surface hover:bg-paper")}
-                              />
-                            }
-                          >
-                            {busy === p ? <Loader2 className="size-4 animate-spin opacity-60" /> : <SourceTile id={p} size="md" className="border-0 bg-transparent" />}
+                <AnimatePresence initial={false} mode="wait">
+                  {sent ? (
+                    <motion.div key="code" {...fade}>
+                      <CodeStep email={sent} isNew={isNew} dark={dark} onDone={() => setView("ready")} />
+                    </motion.div>
+                  ) : (
+                    <motion.div key="others" {...fade} className="mt-5">
+                      <p className={cn("mb-2 text-[11px]", muted)}>Or continue with</p>
+                      <div className="flex gap-2">
+                        {c.order.map((p) => (
+                          <Tooltip key={p}>
+                            <TooltipTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  aria-label={`Continue with ${NAME[p]}`}
+                                  onClick={() => oauth(p)}
+                                  className={cn("relative grid h-11 flex-1 place-items-center rounded-xl border transition active:scale-[0.97]", dark ? "border-white/12 bg-white/[0.04] hover:bg-white/10" : "border-line-strong bg-surface hover:bg-paper")}
+                                />
+                              }
+                            >
+                              {busy === p ? <Loader2 className="size-4 animate-spin opacity-60" /> : <SourceTile id={p} size="md" className="border-0 bg-transparent" />}
+                            </TooltipTrigger>
+                            <TooltipPopup>Continue with {NAME[p]}</TooltipPopup>
+                          </Tooltip>
+                        ))}
+                        <Tooltip>
+                          <TooltipTrigger render={<button type="button" aria-label="Use a passkey" className={cn("grid h-11 flex-1 place-items-center rounded-xl border border-dashed", dark ? "border-white/20 text-white/70 hover:bg-white/5" : "border-line-strong text-ink-2 hover:bg-paper")} />}>
+                            <KeyRound className="size-4" />
                           </TooltipTrigger>
-                          <TooltipPopup>Continue with {NAME[p]}</TooltipPopup>
+                          <TooltipPopup>Passkey · Proposed</TooltipPopup>
                         </Tooltip>
-                      ))}
-                      <Tooltip>
-                        <TooltipTrigger render={<button type="button" aria-label="Use a passkey" className={cn("grid h-11 flex-1 place-items-center rounded-xl border border-dashed", dark ? "border-white/20 text-white/70 hover:bg-white/5" : "border-line-strong text-ink-2 hover:bg-paper")} />}>
-                          <KeyRound className="size-4" />
-                        </TooltipTrigger>
-                        <TooltipPopup>Passkey · Proposed</TooltipPopup>
-                      </Tooltip>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </motion.div>
-          )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+            )}
 
-          {view === "ready" && (
-            <motion.div key="ready" {...fade}>
-              <Ready role={role} isNew={isNew} dark={dark} onReplay={reset} />
-            </motion.div>
-          )}
+            {view === "ready" && (
+              <motion.div key="ready" {...fade}>
+                <Ready role={role} isNew={isNew} dark={dark} onReplay={reset} />
+              </motion.div>
+            )}
 
-          {view === "apply" && (role === "reviewer" || role === "organizer") && (
-            <motion.div key="apply" {...fade}>{role === "reviewer" ? <ReviewerApply onBack={reset} /> : <OrganizerApply onBack={reset} dark={dark} />}</motion.div>
-          )}
-        </AnimatePresence>
+            {view === "apply" && (role === "reviewer" || role === "organizer") && (
+              <motion.div key="apply" {...fade}>{role === "reviewer" ? <ReviewerApply onBack={reset} /> : <OrganizerApply onBack={reset} dark={dark} />}</motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {(role === "reviewer" || role === "organizer") && view === "start" && !sent && (
+          <button
+            type="button"
+            onClick={() => setView("apply")}
+            className={cn("group flex w-full items-center gap-3 border-t px-6 py-3.5 text-left text-[13px] transition", dark ? "border-white/10 hover:bg-white/[0.04]" : "border-line bg-paper/60 hover:bg-paper")}
+          >
+            <span className="flex-1">
+              <span className="block font-semibold">{role === "reviewer" ? "Not reviewing with us yet?" : "Running a conference?"}</span>
+              <span className={cn("block text-[11px]", muted)}>{role === "reviewer" ? "Your ORCID record fills in most of it." : "Tell us in one sentence. Three questions in all."}</span>
+            </span>
+            <ArrowRight className="size-4 transition group-hover:translate-x-0.5" />
+          </button>
+        )}
+        <p className={cn("flex items-center justify-center gap-1.5 pb-3 text-[10px]", view === "start" && (role === "reviewer" || role === "organizer") && !sent ? "pt-0" : "", dark ? "text-white/35" : "text-ink-3/80")}>
+          <ShieldCheck className="size-3" /> Secured by Clerk · codes sent with Resend
+        </p>
       </div>
-
-      {(role === "reviewer" || role === "organizer") && view === "start" && !sent && (
-        <button
-          type="button"
-          onClick={() => setView("apply")}
-          className={cn("group flex w-full items-center gap-3 border-t px-6 py-3.5 text-left text-[13px] transition", dark ? "border-white/10 hover:bg-white/[0.04]" : "border-line bg-paper/60 hover:bg-paper")}
-        >
-          <span className="flex-1">
-            <span className="block font-semibold">{role === "reviewer" ? "Not reviewing with us yet?" : "Running a conference?"}</span>
-            <span className={cn("block text-[11px]", muted)}>{role === "reviewer" ? "Your ORCID record fills in most of it." : "Tell us in one sentence. Three questions in all."}</span>
-          </span>
-          <ArrowRight className="size-4 transition group-hover:translate-x-0.5" />
-        </button>
-      )}
-      <p className={cn("flex items-center justify-center gap-1.5 pb-3 text-[10px]", view === "start" && (role === "reviewer" || role === "organizer") && !sent ? "pt-0" : "", dark ? "text-white/35" : "text-ink-3/80")}>
-        <ShieldCheck className="size-3" /> Secured by Clerk · codes sent with Resend
-      </p>
     </div>
   );
 }

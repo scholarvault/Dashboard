@@ -1,0 +1,35 @@
+# Changelog
+
+What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
+
+## 1.0.0: Welcome to the new dashboard (16 December 2026)
+
+The new ScholarVault dashboard, on Cloudflare. Your account, papers, certificates and checks carry over from the previous app, because both read the same database.
+
+### New
+- **Conference audit, by name or link.** Ask *"Is ICCIT 2026 genuine?"* in Ask AI or Conference check. We find the official site and read it now. You get a verdict in plain words (*Looks genuine*, *Be careful*, *Don't pay or submit*), a trust bar, five areas, the site's real age and who runs it. From the same card you can ask a reviewer, download the evidence PDF, report a scam or watch the conference weekly.
+- **Integrity check on your own drafts** from the Research Vault: references resolved, retracted work caught, repeated phrases and long sentences marked in the text.
+- **Invite links.** A page with your name; your colleague joins with their email and the code is applied for them. Codes work within 14 days of joining, once, and never your own. 50 credits each after their first conference paper.
+- **ORCID iD on Home**, checked against ORCID's public record, or found in OpenAlex by your name.
+- **Install as an app**, with notifications for decisions, payments and certificates.
+- **Christmas looks:** a moonlit loading screen, Santa's sleigh once a day, and a winter scene in the sidebar.
+
+### Improved
+- **Plans.** Free: 100 AI credits and 3 audits a month. Gold: 1,000 credits, unlimited audits, the evidence PDF, watch alerts and a human reviewer.
+- **Acceptance letters** come from the conference's own details; seals and signatures print only when an organizer uploads them; the letter's colour can follow the brand colour.
+- **Public record pages** show the conference's international facts, so a university can confirm a record in seconds.
+- **Delete account** files a real request you can withdraw.
+- **Ask AI** picks a mode from one compact menu; the AI icon has a friendlier face.
+
+### Fixed
+- **Money** now counts QuickPay payments made on Federal Bank's own page, checked against the bank, with USD and INR kept separate.
+- The page-loading flash is now a centred loading screen.
+- The profile photo shows in the sidebar, and tapping your name opens the right menu.
+
+## 0.9: Ask AI with cards (11 December 2026)
+
+- Ask AI answers with cards: conferences with deadlines, venue verdicts, papers and DOIs.
+- Ask in Indian languages or by voice, with files.
+- Rate the conferences you reviewed for.
+- Run sessions on your own video account.
+- Payment links, invoices and the ledger for the platform admin.

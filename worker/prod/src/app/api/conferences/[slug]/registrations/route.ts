@@ -1,0 +1,403 @@
+// Ported from the production app (ScholarVault Web App v2) on 12 Dec 2026. Keep in step with it.
+// @ts-nocheck
+/* eslint-disable @typescript-eslint/no-explicit-any -- Supabase relation payloads are validated at the API boundary. */
+
+import { NextRequest, NextResponse } from "../../../../../../shim/next-server";
+import { scheduleConferenceEmail } from "../../../../../features/conferences/emailDelivery";
+import { auth, currentUser } from "../../../../../../shim/clerk";
+import { supabaseAdmin } from "../../../../../../shim/supabase-admin";
+import {
+  createReference,
+  getEditionBySlug,
+} from "../../../../../features/conferences/server";
+import {
+  conferenceGoldPrice,
+  conferenceProductPrice,
+} from "../../../../../features/conferences/paymentPricing";
+import { recordConferenceFunnelEvent } from "../../../../../features/conferences/funnelTracking";
+
+export async function GET(
+  _request: NextRequest,
+  { params }: { params: Promise<{ slug: string }> },
+) {
+  const { userId } = await auth();
+  if (!userId)
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const { slug } = await params;
+  const { data: edition } = await getEditionBySlug(slug);
+  if (!edition)
+    return NextResponse.json(
+      { error: "Conference not found" },
+      { status: 404 },
+    );
+  const { data, error } = await supabaseAdmin
+    .from("conference_registrations")
+    .select("*, category:conference_registration_categories(*)")
+    .eq("conference_edition_id", edition.id)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+  if (error)
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ registrations: data || [] });
+}
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ slug: string }> },
+) {
+  const { userId } = await auth();
+  if (!userId)
+    return NextResponse.json({ error: "Sign in is required" }, { status: 401 });
+  const user = await currentUser();
+  const { slug } = await params;
+  const { data: edition, error: editionError } = await getEditionBySlug(slug);
+  if (editionError)
+    return NextResponse.json({ error: editionError.message }, { status: 500 });
+  if (!edition)
+    return NextResponse.json(
+      { error: "Conference not found" },
+      { status: 404 },
+    );
+  if (
+    !["published", "submission_open", "registration_open", "live"].includes(
+      edition.status,
+    )
+  )
+    return NextResponse.json(
+      { error: "Conference registration is not open" },
+      { status: 409 },
+    );
+  if (
+    edition.registration_opens_at &&
+    new Date(edition.registration_opens_at) > new Date()
+  )
+    return NextResponse.json(
+      { error: "Conference registration has not opened yet" },
+      { status: 409 },
+    );
+  if (
+    edition.registration_closes_at &&
+    new Date(edition.registration_closes_at) < new Date()
+  )
+    return NextResponse.json(
+      { error: "Conference registration has closed" },
+      { status: 409 },
+    );
+
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object")
+    return NextResponse.json(
+      { error: "Invalid registration request" },
+      { status: 400 },
+    );
+  const categoryId = String(body.category_id || "");
+  const participationMode =
+    body.participation_mode === "virtual" ? "virtual" : "physical";
+  const submissionId = body.submission_id ? String(body.submission_id) : null;
+  const attemptId = String(body.attempt_id || "");
+  const goldAddon = body.gold_addon === true;
+
+  const { data: category, error: categoryError } = await supabaseAdmin
+    .from("conference_registration_categories")
+    .select("*")
+    .eq("id", categoryId)
+    .eq("conference_edition_id", edition.id)
+    .eq("is_active", true)
+    .maybeSingle();
+  if (categoryError)
+    return NextResponse.json({ error: categoryError.message }, { status: 500 });
+  if (!category)
+    return NextResponse.json(
+      { error: "Registration category is unavailable" },
+      { status: 400 },
+    );
+  if (category.opens_at && new Date(category.opens_at) > new Date())
+    return NextResponse.json(
+      { error: "This registration category has not opened yet" },
+      { status: 409 },
+    );
+  if (category.closes_at && new Date(category.closes_at) < new Date())
+    return NextResponse.json(
+      { error: "This registration category has closed" },
+      { status: 409 },
+    );
+  if (
+    category.participation_mode !== "hybrid" &&
+    category.participation_mode !== participationMode
+  )
+    return NextResponse.json(
+      { error: "Invalid participation mode" },
+      { status: 400 },
+    );
+
+  let submission: any = null;
+  if (submissionId) {
+    const { data } = await supabaseAdmin
+      .from("conference_submissions")
+      .select("id,title,decision_status,owner_user_id,custom_answers")
+      .eq("id", submissionId)
+      .eq("conference_edition_id", edition.id)
+      .eq("owner_user_id", userId)
+      .maybeSingle();
+    submission = data;
+    if (!submission)
+      return NextResponse.json(
+        { error: "Submission not found" },
+        { status: 404 },
+      );
+    if (
+      category.participant_type === "presenter" &&
+      submission.decision_status !== "accepted"
+    )
+      return NextResponse.json(
+        { error: "Presenter registration opens after acceptance" },
+        { status: 409 },
+      );
+  }
+  if (category.participant_type === "presenter" && !submission)
+    return NextResponse.json(
+      { error: "Select an accepted submission for presenter registration" },
+      { status: 400 },
+    );
+
+  const { data: profile } = await supabaseAdmin
+    .from("user_profiles")
+    .select("plan_tier")
+    .eq("clerk_id", userId)
+    .maybeSingle();
+  const goldMember =
+    profile?.plan_tier === "gold" ||
+    String(user?.publicMetadata?.plan_tier || "").toLowerCase() === "gold";
+  const goldPrice =
+    goldMember || goldAddon
+      ? conferenceGoldPrice(category, category.currency || edition.currency)
+      : null;
+  if (goldAddon && !goldPrice)
+    return NextResponse.json(
+      {
+        error:
+          "The ScholarVault Gold bundle is unavailable for this category and currency",
+      },
+      { status: 409 },
+    );
+  const standardProduct = conferenceProductPrice(
+    category,
+    category.currency || edition.currency,
+  );
+
+  const existingQuery = supabaseAdmin
+    .from("conference_registrations")
+    .select("*")
+    .eq("conference_edition_id", edition.id)
+    .eq("user_id", userId)
+    .eq("category_id", category.id)
+    .neq("registration_status", "cancelled");
+  const { data: existing } = submissionId
+    ? await existingQuery.eq("submission_id", submissionId).maybeSingle()
+    : await existingQuery.is("submission_id", null).maybeSingle();
+  if (existing)
+    return NextResponse.json({
+      registration: existing,
+      existing: true,
+      requiresPayment: ["awaiting_payment", "failed", "cancelled"].includes(
+        existing.payment_status,
+      ),
+    });
+
+  const standardAmount = Number(category.amount || 0);
+  let amount = goldPrice?.amount ?? standardProduct?.amount ?? standardAmount;
+
+  // Travel Grant & Student Fee Waiver Evaluation
+  const waiverData = (submission as any)?.custom_answers?.waiver;
+  let waiverApplied: { type: string; discount_percent: number; code?: string | null } | null = null;
+  if (waiverData?.status === "full_waiver") {
+    amount = 0;
+    waiverApplied = {
+      type: "full_waiver",
+      discount_percent: 100,
+      code: waiverData.concession_code,
+    };
+  } else if (waiverData?.status === "concession_50") {
+    amount = Math.round(amount * 0.5);
+    waiverApplied = {
+      type: "concession_50",
+      discount_percent: 50,
+      code: waiverData.concession_code,
+    };
+  }
+
+  const free = amount <= 0;
+  if (!free && !(goldPrice || standardProduct))
+    return NextResponse.json(
+      {
+        error:
+          "Online payment is not configured for this registration category yet",
+      },
+      { status: 409 },
+    );
+  const registrationNumber = createReference(
+    "REG",
+    edition.series?.acronym || edition.short_name,
+  );
+  const attendeeSnapshot = {
+    name: user?.fullName || "Researcher",
+    email: user?.primaryEmailAddress?.emailAddress || "",
+    submission_title: submission?.title || null,
+  };
+  const { data: registration, error } = await supabaseAdmin
+    .from("conference_registrations")
+    .insert({
+      conference_edition_id: edition.id,
+      category_id: category.id,
+      submission_id: submissionId,
+      user_id: userId,
+      registration_number: registrationNumber,
+      participant_type: category.participant_type,
+      participation_mode: participationMode,
+      attendee_snapshot: attendeeSnapshot,
+      custom_answers: {
+        ...(body.custom_answers && typeof body.custom_answers === "object"
+          ? body.custom_answers
+          : {}),
+        pricing: {
+          tier: goldPrice ? (goldMember ? "gold" : "gold_bundle") : "standard",
+          standard_amount: standardAmount,
+          amount,
+          currency: category.currency || edition.currency,
+          waiver: waiverApplied,
+        },
+        funnel: /^[0-9a-f-]{36}$/i.test(attemptId)
+          ? { attempt_id: attemptId }
+          : null,
+      },
+      payment_status: free ? "waived" : "awaiting_payment",
+      registration_status: free ? "confirmed" : "pending",
+      amount_due: amount,
+      currency: category.currency || edition.currency,
+      confirmed_at: free ? new Date().toISOString() : null,
+    })
+    .select("*")
+    .single();
+  if (error || !registration)
+    return NextResponse.json(
+      { error: error?.message || "Registration could not be created" },
+      { status: 500 },
+    );
+
+  const writes: any[] = [
+    supabaseAdmin.from("conference_notifications").insert({
+      user_id: userId,
+      conference_edition_id: edition.id,
+      notification_type: free ? "registration_confirmed" : "payment_required",
+      title: free ? "Registration confirmed" : "Complete conference payment",
+      body: `${registrationNumber} for ${edition.name}`,
+      action_url: "/dashboard/registrations",
+    }),
+    supabaseAdmin.from("conference_audit_log").insert({
+      organization_id: edition.organization_id,
+      conference_edition_id: edition.id,
+      actor_user_id: userId,
+      action: "registration.created",
+      entity_type: "registration",
+      entity_id: registration.id,
+      new_data: {
+        registration_number: registrationNumber,
+        category: category.code,
+        amount,
+        pricing_tier: goldPrice
+          ? goldMember
+            ? "gold"
+            : "gold_bundle"
+          : "standard",
+        waiver: waiverApplied,
+      },
+    }),
+  ];
+  if (/^[0-9a-f-]{36}$/i.test(attemptId))
+    writes.push(
+      recordConferenceFunnelEvent({
+        conferenceEditionId: edition.id,
+        attemptId,
+        flowType: "registration",
+        eventType: "registration_created",
+        userId,
+        fullName: attendeeSnapshot.name,
+        email: attendeeSnapshot.email,
+        categoryId: category.id,
+        registrationId: registration.id,
+      }).then((trackingError) => ({
+        error: trackingError?.code === "42P01" ? null : trackingError,
+      })),
+    );
+  if (free)
+    writes.push(
+      supabaseAdmin.from("conference_participants").insert({
+        conference_edition_id: edition.id,
+        registration_id: registration.id,
+        user_id: userId,
+        participation_status: "registered",
+      }),
+    );
+  if (submission && waiverApplied && free) {
+    const updatedWaiver = {
+      ...(submission.custom_answers?.waiver || {}),
+      is_redeemed: true,
+      redeemed_at: new Date().toISOString(),
+      redeemed_registration_id: registration.id,
+      redeemed_registration_number: registrationNumber,
+      redeemed_by_email: attendeeSnapshot.email,
+    };
+    writes.push(
+      supabaseAdmin
+        .from("conference_submissions")
+        .update({
+          custom_answers: {
+            ...(submission.custom_answers || {}),
+            waiver: updatedWaiver,
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", submission.id),
+      supabaseAdmin.from("conference_submission_events").insert({
+        submission_id: submission.id,
+        event_type: "waiver_code_redeemed",
+        new_state: {
+          code: waiverApplied.code,
+          discount_percent: 100,
+          registration_id: registration.id,
+          registration_number: registrationNumber,
+          redeemed_at: new Date().toISOString(),
+          redeemed_by_email: attendeeSnapshot.email,
+        },
+        actor_user_id: userId,
+        visible_to_author: true,
+      }),
+    );
+  }
+  const email = user?.primaryEmailAddress?.emailAddress;
+  if (email)
+    writes.push(
+      supabaseAdmin.from("conference_email_outbox").insert({
+        conference_edition_id: edition.id,
+        event_key: free ? "registration_confirmed" : "payment_required",
+        idempotency_key: `registration_created:${registration.id}`,
+        recipient_email: email,
+        recipient_user_id: userId,
+        template_key: free ? "registration_confirmed" : "payment_required",
+        template_data: {
+          conferenceName: edition.name,
+          shortName: edition.short_name || undefined,
+          conferenceTag: edition.short_name || undefined,
+          registrationNumber,
+          amount,
+          currency: category.currency,
+        },
+      }),
+    );
+  await Promise.all(writes);
+  if (email) scheduleConferenceEmail(`registration_created:${registration.id}`);
+  return NextResponse.json(
+    { registration, requiresPayment: !free },
+    { status: 201 },
+  );
+}

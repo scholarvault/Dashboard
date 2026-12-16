@@ -4,7 +4,7 @@
  * notification bell, the assistant panel and the agents island.
  * Shared by the app and the design preview.
  */
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { BellRing, Check, GripVertical, LayoutGrid, MoveDown, MoveUp, PanelRightOpen, Plus, Wand2, X } from "lucide-react";
 import { AnnouncementPill } from "@/components/hairline/announcement-pill";
 import { LiveActivity } from "@/components/hairline/live-activity";
@@ -16,9 +16,14 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetDescription, SheetHeader, SheetPanel, SheetPopup, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { ResearchChat } from "@/chat/ResearchChat";
+import { AiMark } from "@/components/brand/ai-mark";
+import { clearAskAbout, useAskAbout } from "@/chat/ask-about";
 import { cn } from "@/lib/utils";
 import { CATALOG, type Role } from "@/widgets/catalog";
-import { WidgetAiProvider, WidgetLayoutProvider, WidgetStateProvider, type Span } from "@/widgets/kit";
+import { useCurrentConference } from "@/app/organizer/conferences";
+import { useReviewHome } from "@/app/api";
+import { useDemo } from "@/app/demo";
+import { WidgetAiProvider, WidgetLayoutProvider, WidgetStateProvider, type Span, type WidgetState } from "@/widgets/kit";
 import { columnsFor, pack, type Placed } from "./pack";
 import type { Scenario } from "./scenarios";
 
@@ -43,11 +48,30 @@ export function BoardPage({
   level?: "all" | "one";
 }) {
   const catalog = level ? CATALOG[role].filter((c) => !c.level || c.level === level) : CATALOG[role];
+  // A widget on real data keeps its own state with Demo data off; an edition widget only for a real edition.
+  const conf = useCurrentConference();
+  // The reviewer's bell: their real open and overdue reviews (the sample count only with Demo data on).
+  const [demoOn] = useDemo();
+  const reviews = useReviewHome();
+  const reviewBell = demoOn ? 3 : (reviews.data?.items.filter((x) => x.status !== "done").length ?? 0);
+  const isLive = (l: true | "edition" | undefined) => l === true || (l === "edition" && Boolean(conf?.live));
   // Organizers have no AI chat: no assistant panel, no "Ask AI" on widgets. Ctrl+K answers their questions.
   const ai = role !== "organizer";
   const [auto, setAuto] = useState(true);
   const [editing, setEditing] = useState(false);
   const [assistant, setAssistant] = useState(false);
+  // "Ask AI about this" from a widget, on a wide screen: open the assistant with that widget attached.
+  const about = useAskAbout();
+  const panelAbout = about?.target === "panel" ? about : null;
+  useEffect(() => {
+    if (panelAbout) setAssistant(true);
+  }, [panelAbout?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The profile nudge is fixed at the bottom right and would sit over the
+  // assistant's composer; hide it while the panel is open.
+  useEffect(() => {
+    document.body.toggleAttribute("data-assistant-open", assistant);
+    return () => document.body.removeAttribute("data-assistant-open");
+  }, [assistant]);
   const [banner, setBanner] = useState(Boolean(scenario.banner));
   const [ids, setIds] = useState<string[]>(scenario.order);
   const [spans, setSpans] = useState<Record<string, Span>>({});
@@ -75,6 +99,8 @@ export function BoardPage({
     return new Map(pack(items, cols, { lookahead: auto ? 6 : 0 }).map((p) => [p.id, p]));
   }, [order, catalog, spans, heights, cols, auto]);
 
+  const moveRef = useRef(move);
+  moveRef.current = move;
   function move(id: string, by: number | "top") {
     setAuto(false);
     setIds((list) => {
@@ -91,22 +117,16 @@ export function BoardPage({
     <div className="relative flex h-full min-w-0 flex-1 flex-col">
       <header className="relative z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-line bg-paper/90 px-3 backdrop-blur sm:gap-2 sm:px-5">
         <SidebarTrigger className="-ml-1 shrink-0" />
-        <div className="min-w-0 flex-1 lg:flex-none">
+        <div className="min-w-0 flex-1">
           {crumb ?? <p className="truncate text-[11px] text-ink-3">{eyebrow}</p>}
           <p className="truncate text-sm font-semibold text-ink">{title}</p>
-        </div>
-        <div className="ml-4 hidden items-center gap-2 lg:flex">
-          <label className="flex items-center gap-2 text-xs text-ink-2">
-            <Switch checked={auto} onCheckedChange={setAuto} /> Auto-arrange
-          </label>
-          {auto && <AnnouncementPill badge="Why" card={<p className="p-4 text-sm leading-relaxed text-ink-2">{scenario.whyLong}</p>}>{scenario.why}</AnnouncementPill>}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5">
           <AddWidget entries={catalog} on={ids} onToggle={(id, on) => setIds((l) => (on ? [...l, id] : l.filter((x) => x !== id)))} />
           <Button size="sm" variant={editing ? "default" : "ghost"} onClick={() => setEditing((e) => !e)} aria-label={editing ? "Done" : "Edit layout"}>
             {editing ? <Check /> : <LayoutGrid />} <span className="hidden sm:inline">{editing ? "Done" : "Edit layout"}</span>
           </Button>
-          {role === "reviewer" ? <NotificationBell count={3} size={34} /> : <FlowBell side={role === "organizer" ? "organizer" : "author"} />}
+          {role === "reviewer" ? (demoOn ? <NotificationBell count={reviewBell} size={34} /> : <FlowBell side="author" reviewer />) : <FlowBell side={role === "organizer" ? "organizer" : "author"} />}
           {ai && (
             <Button size="icon-sm" variant={assistant ? "secondary" : "ghost"} aria-label="Assistant" onClick={() => setAssistant((a) => !a)}>
               <PanelRightOpen />
@@ -114,6 +134,16 @@ export function BoardPage({
           )}
         </div>
       </header>
+
+      {editing && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface/70 px-3 py-2 backdrop-blur sm:px-5">
+          <label className="flex items-center gap-2 text-xs text-ink-2">
+            <Switch checked={auto} onCheckedChange={setAuto} /> Auto-arrange
+          </label>
+          {auto && <AnnouncementPill badge="Why" card={<p className="p-4 text-sm leading-relaxed text-ink-2">{scenario.whyLong}</p>}>{scenario.why}</AnnouncementPill>}
+          <span className="ml-auto hidden text-[11px] text-ink-3 sm:inline">Drag a widget by its handle, or use its menu.</span>
+        </div>
+      )}
 
       <WidgetAiProvider on={ai}>
       <div className="@container min-h-0 flex-1 overflow-y-auto px-3 pb-44 pt-3 sm:px-5 sm:pt-5 md:pb-24">
@@ -129,6 +159,22 @@ export function BoardPage({
               </Button>
             </AlertAction>
           </Alert>
+        )}
+        {/* Every widget hidden: never a blank page. Say so, and offer the way back (12 Dec 2026 fix). */}
+        {order.length === 0 && (
+          <div className="mx-auto mt-6 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed border-line-strong bg-surface px-6 py-10 text-center">
+            <span className="grid size-10 place-items-center rounded-xl bg-sunken text-ink-2">
+              <LayoutGrid className="size-5" />
+            </span>
+            <p className="text-[15px] font-semibold">Your board is empty</p>
+            <p className="text-[13px] text-ink-2">You hid every widget. Put the suggested ones back, or add only the ones you want.</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button size="sm" onClick={() => setIds(scenario.order)}>
+                <Wand2 /> Restore the suggested board
+              </Button>
+              <AddWidget entries={catalog} on={ids} onToggle={(id, on) => setIds((l) => (on ? [...l, id] : l.filter((x) => x !== id)))} />
+            </div>
+          </div>
         )}
         {/* Packed grid: rows are 4 px, each widget spans as many as its height
             needs, so short widgets sit under short ones and no gaps open up.
@@ -147,11 +193,18 @@ export function BoardPage({
                 onHeight={(h) => setHeights((m) => (m[id] === h ? m : { ...m, [id]: h }))}
                 innerClassName={cn(editing && "[&>section]:outline-2 [&>section]:outline-offset-2 [&>section]:outline-dashed [&>section]:outline-line-strong")}
               >
-                <WidgetLayoutProvider value={{ span, setSpan: (s) => setSpans((m) => ({ ...m, [id]: s })), hide: () => setIds((l) => l.filter((x) => x !== id)), move: (to) => move(id, to), first: i === 0, last: i === order.length - 1 }}>
-                  <WidgetStateProvider state={empty ? "empty" : (scenario.states?.[id] ?? "active")} strict={empty}>
-                    <C />
-                  </WidgetStateProvider>
-                </WidgetLayoutProvider>
+                <WidgetCell
+                  id={id}
+                  C={C}
+                  span={span}
+                  first={i === 0}
+                  last={i === order.length - 1}
+                  state={empty ? (isLive(e.live) ? null : "empty") : (scenario.states?.[id] ?? "active")}
+                  strict={empty && !isLive(e.live)}
+                  setSpans={setSpans}
+                  setIds={setIds}
+                  moveRef={moveRef}
+                />
                 {editing && (
                   <div className="absolute inset-x-0 top-0 bottom-4 z-10 flex items-start justify-between rounded-xl bg-paper/40 p-2 backdrop-blur-[1px]">
                     <span className="inline-flex h-7 items-center gap-1 rounded-md bg-ink px-2 text-xs font-medium text-primary-foreground">
@@ -188,21 +241,62 @@ export function BoardPage({
       )}
 
       {ai && assistant && (
-        <aside className="absolute inset-y-0 right-0 z-20 flex w-full flex-col border-l border-line bg-surface shadow-float sm:w-[420px]">
+        <aside className="absolute inset-x-0 bottom-0 top-14 z-50 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface pb-[calc(env(safe-area-inset-bottom,0px)+8.5rem)] shadow-float md:pb-0 lg:inset-x-auto lg:right-0 lg:w-[420px]">
           <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4">
-            <Wand2 className="size-4 text-brand" />
+            <AiMark className="size-5 text-ink-2" active={false} />
             <p className="text-sm font-semibold text-ink">Assistant</p>
-            <span className="text-xs text-ink-3">sees this board</span>
-            <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label="Close assistant" onClick={() => setAssistant(false)}>
+            <span className="min-w-0 truncate text-xs text-ink-3">{panelAbout ? `about ${panelAbout.title}` : "sees this board"}</span>
+            <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label="Close assistant" onClick={() => (setAssistant(false), clearAskAbout())}>
               <X />
             </Button>
           </div>
-          <ResearchChat className="min-h-0 flex-1" compact />
+          <ResearchChat className="min-h-0 flex-1" compact about={panelAbout} />
         </aside>
       )}
     </div>
   );
 }
+
+/**
+ * One widget with its layout and state context, memoized (13 Dec 2026): a height report re-packs the board, and
+ * that should move the cells, not re-render every widget inside them. Its props are plain values and stable
+ * setters, so a re-pack passes them through untouched.
+ */
+const WidgetCell = memo(function WidgetCell({
+  id,
+  C,
+  span,
+  first,
+  last,
+  state,
+  strict,
+  setSpans,
+  setIds,
+  moveRef,
+}: {
+  id: string;
+  C: ComponentType;
+  span: Span;
+  first: boolean;
+  last: boolean;
+  state: WidgetState | null;
+  strict: boolean;
+  setSpans: Dispatch<SetStateAction<Record<string, Span>>>;
+  setIds: Dispatch<SetStateAction<string[]>>;
+  moveRef: RefObject<(id: string, by: number | "top") => void>;
+}) {
+  const layout = useMemo(
+    () => ({ span, setSpan: (s: Span) => setSpans((m) => ({ ...m, [id]: s })), hide: () => setIds((l) => l.filter((x) => x !== id)), move: (to: number | "top") => moveRef.current(id, to), first, last }),
+    [id, span, first, last, setSpans, setIds, moveRef],
+  );
+  return (
+    <WidgetLayoutProvider value={layout}>
+      <WidgetStateProvider state={state} strict={strict}>
+        <C />
+      </WidgetStateProvider>
+    </WidgetLayoutProvider>
+  );
+});
 
 /**
  * One widget's cell, placed by the packer. It reports its natural height in
@@ -218,22 +312,43 @@ function Packed({ at, onHeight, innerClassName, children }: { at: Placed; onHeig
   useLayoutEffect(() => {
     const el = inner.current;
     if (!el) return;
+    // Smoothness (13 Dec 2026): once the board has settled, a cell off screen skips style, layout and paint
+    // (and its running CSS animations) via content-visibility, held at its last natural height so the packer
+    // never sees a placeholder size. Turned on only after a quiet spell, so widgets that are still filling in
+    // (data, fonts) are measured at their real height first; a stretched height is never kept.
+    let natural = 0;
+    let settle = 0;
+    const skipOffscreen = () => {
+      if (!natural) return;
+      el.style.containIntrinsicSize = `${Math.max(0, natural - 16)}px`;
+      el.style.contentVisibility = "auto";
+    };
     const fit = () => {
       // offsetHeight, not getBoundingClientRect: the Display size setting zooms the page (CSS zoom),
       // and the rect comes back zoomed (90% at Compact) while the 4 px grid rows are not, so cells
       // came out short and the next widget slid over this one.
       const px = el.offsetHeight;
       if (minPx && px <= minPx + 1) return;
+      natural = px;
+      if (el.style.contentVisibility) el.style.containIntrinsicSize = `${Math.max(0, px - 16)}px`;
+      else {
+        window.clearTimeout(settle);
+        settle = window.setTimeout(skipOffscreen, 1500);
+      }
       report.current(Math.max(1, Math.ceil(px / 4)));
     };
-    fit();
+    // No fit() here (16 Dec 2026): measuring in each cell's layout effect forced a full layout per widget, ~30 in
+    // a row on load (about 250 ms). The observer's first report arrives after one layout and before paint, for
+    // every cell at once, and offsetHeight is free then.
     const ro = new ResizeObserver(fit);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => (ro.disconnect(), window.clearTimeout(settle));
   }, [minPx]);
   return (
     <div className="min-w-0" style={{ gridColumn: `${at.col + 1} / span ${at.w}`, gridRow: `${at.row + 1} / span ${at.h + at.ext}` }}>
-      <div ref={inner} className={cn("relative flex flex-col pb-4 [&>section]:flex-1", innerClassName)} style={minPx ? { minHeight: minPx } : undefined}>
+      {/* overflow-clip-margin: content-visibility clips paint at the cell's edge, so leave room for snow caps,
+          shadows and small pop-outs; a hovered or focused cell rises so its pop-outs sit over its neighbours. */}
+      <div ref={inner} className={cn("relative flex flex-col pb-4 [overflow-clip-margin:64px] hover:z-10 focus-within:z-10 [&>section]:flex-1", innerClassName)} style={minPx ? { minHeight: minPx } : undefined}>
         {children}
       </div>
     </div>

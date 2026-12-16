@@ -1,7 +1,7 @@
 {
-  "name": "scholarvault-next",
+  "name": "scholarvault-dashboard",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,7 @@
     "typecheck": "tsc -b",
     "preview": "vite build && vite preview",
     "cf-typegen": "wrangler types",
-    "deploy": "echo 'Deploys are manual: see README, Deploy to Cloudflare.'",
+    "deploy": "vite build && wrangler deploy",
     "deploy:secrets": "node scripts/deploy-secrets.mjs",
     "deploy:check": "vite build && wrangler deploy --dry-run",
     "lint": "oxlint"
@@ -17,6 +17,7 @@
   "dependencies": {
     "@ai-sdk/react": "^4.0.195",
     "@base-ui/react": "^1.9.0",
+    "@block65/webcrypto-web-push": "2.0.0",
     "@clerk/backend": "^3.36.0",
     "@clerk/react": "^6.20.1",
     "@cloudflare/realtimekit-react": "^2.2.0",
@@ -38,8 +39,11 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "docx-preview": "^0.4.1",
+    "dodopayments": "^2.65.0",
     "hono": "^4.13.23",
     "html-to-image": "^1.11.13",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "jszip": "^3.10.2",
     "lucide-react": "^1.87.0",
     "motion": "^15.0.1",

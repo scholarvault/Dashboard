@@ -8,8 +8,12 @@
  *    menu, and destructive ones can be undone for a few seconds instead of
  *    asking "are you sure" first.
  * New meetings start in MeetingComposer.
+ *
+ * Demo data on: the example meetings, nothing saved. Off: your meetings from stage_meetings (worker
+ * /real/platform/stage), New meeting saves one, End / Cancel / Delete change its status (with Undo), Copy link
+ * copies the real address and Rejoin / Open the room early open /meet/<room>.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, Check, Copy, MoreHorizontal, Plus, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,10 +21,32 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/compone
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/hairline/toast-stack";
 import { MeetingComposer, type CreatedMeeting } from "./MeetingComposer";
+import { usePlatformPost, useStage, type StageMeetingRow } from "@/app/real/platform";
+import { useMe } from "@/app/api";
 
 type Meeting = { id: string; name: string; path: string; state: "live" | "scheduled" | "ended"; start: Date; mins: number; people: string[] };
 
-const NOW = new Date(2026, 11, 5, 15, 12);
+const SAMPLE_NOW = new Date(2026, 11, 5, 15, 12);
+/** The clock the rows count from: the sample day with samples, today otherwise (set by MeetingsPanel). */
+let NOW = SAMPLE_NOW;
+
+const initials = (name: string) =>
+  name
+    .replace(/^Dr\.? /, "")
+    .split(/[\s.@]+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+/** A stage_meetings row in the panel's own shape. A booked meeting whose time has passed by its length counts as ended. */
+function fromRow(r: StageMeetingRow, me: string): Meeting {
+  const start = new Date(r.metadata?.start ?? r.created_at);
+  const mins = r.metadata?.mins ?? 30;
+  const over = r.status === "ended" || r.status === "cancelled" || (r.status === "scheduled" && start.getTime() + mins * 60000 < Date.now() - 6 * 3600000);
+  return { id: r.id, name: r.name, path: `/meet/${r.room_key}`, state: over ? "ended" : r.status === "live" ? "live" : "scheduled", start, mins, people: [me, ...(r.metadata?.guests ?? []).map((g) => initials(g.name))] };
+}
 const START: Meeting[] = [
   { id: "demo", name: "Demo", path: "/meet/demo", state: "live", start: new Date(NOW.getTime() - 4 * 60000), mins: 30, people: ["SR"] },
   { id: "thesis", name: "Thesis committee check-in", path: "/meet/thesis-committee", state: "scheduled", start: new Date(2026, 11, 10, 16, 0), mins: 30, people: ["AR", "PI", "SK"] },
@@ -28,21 +54,42 @@ const START: Meeting[] = [
   { id: "calib", name: "Reviewer calibration", path: "/meet/reviewer-calibration", state: "ended", start: new Date(2026, 11, 2, 17, 0), mins: 48, people: ["PI", "AR", "MT", "SK", "+5"] },
 ];
 
-export function MeetingsPanel() {
-  const [list, setList] = useState(START);
+/** `samples` shows the example meetings (Demo data on, creator's dev server only); otherwise it starts empty. */
+export function MeetingsPanel({ samples = false }: { samples?: boolean }) {
+  NOW = samples ? SAMPLE_NOW : new Date();
+  const [local, setLocal] = useState<Meeting[]>(samples ? START : []);
+  const stage = useStage();
+  const post = usePlatformPost();
+  const me = useMe();
+  const mine = initials(me.data?.name ?? "") || "You";
+  const real = useMemo(() => (stage.data?.meetings ?? []).map((r) => fromRow(r, mine)), [stage.data, mine]);
+  const list = samples ? local : real;
+  const rowOf = (id: string) => stage.data?.meetings.find((r) => r.id === id);
+  const setStatus = (id: string, status: string) => post(`/stage/meetings/${id}`, { status }).catch((e: Error) => toast.error("Not changed", { description: e.message }));
   // The app's shared toast: bottom right on desktop, just above the dock on phones, one line wide.
-  const act = (label: string, next: Meeting[]) => {
-    const restore = list;
-    setList(next);
-    toast(label, { duration: 5000, action: { label: "Undo", onClick: () => setList(restore) } });
+  const act = (label: string, next: Meeting[], change?: { id: string; status: string }) => {
+    if (samples) {
+      const restore = local;
+      setLocal(next);
+      toast(label, { duration: 5000, action: { label: "Undo", onClick: () => setLocal(restore) } });
+      return;
+    }
+    if (!change) return;
+    const before = rowOf(change.id)?.status ?? "scheduled";
+    void setStatus(change.id, change.status);
+    toast(label, { duration: 5000, action: { label: "Undo", onClick: () => void setStatus(change.id, before) } });
   };
   const live = list.filter((m) => m.state === "live");
   const next = list.filter((m) => m.state === "scheduled").sort((a, b) => +a.start - +b.start);
   const past = list.filter((m) => m.state === "ended");
 
   function add(c: CreatedMeeting) {
+    if (!samples) {
+      void post("/stage/meetings", { name: c.name, room: c.path.replace(/^\/meet\//, ""), start: c.start?.toISOString() ?? null, mins: c.mins, guests: c.guests.map((g) => ({ name: g.name })) }).catch((e: Error) => toast.error("Meeting not saved", { description: e.message }));
+      return;
+    }
     const m: Meeting = { id: crypto.randomUUID(), name: c.name, path: c.path, state: c.start ? "scheduled" : "live", start: c.start ?? NOW, mins: c.mins, people: ["SR", ...c.guests.map((g) => g.name.replace(/^Dr\. /, "").slice(0, 2).toUpperCase())] };
-    setList((l) => [m, ...l]);
+    setLocal((l) => [m, ...l]);
   }
 
   return (
@@ -53,6 +100,7 @@ export function MeetingsPanel() {
           <p className="text-xs text-ink-3">For everything that isn't a conference session: a viva, a committee, a call with the HOD.</p>
         </div>
         <MeetingComposer
+          samples={samples}
           onCreate={add}
           trigger={
             <Button size="sm" className="rounded-full">
@@ -65,18 +113,18 @@ export function MeetingsPanel() {
       <AnimatePresence initial={false}>
         {live.map((m) => (
           <motion.div key={m.id} layout initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98 }}>
-            <LiveCard m={m} onEnd={() => act(`Ended "${m.name}"`, list.map((x) => (x.id === m.id ? { ...x, state: "ended" } : x)))} onDelete={() => act(`Deleted "${m.name}"`, list.filter((x) => x.id !== m.id))} />
+            <LiveCard m={m} onEnd={() => act(`Ended "${m.name}"`, list.map((x) => (x.id === m.id ? { ...x, state: "ended" } : x)), { id: m.id, status: "ended" })} onDelete={() => act(`Deleted "${m.name}"`, list.filter((x) => x.id !== m.id), { id: m.id, status: "hidden" })} />
           </motion.div>
         ))}
       </AnimatePresence>
 
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
         <p className="border-b border-line px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Coming up</p>
-        {next.length === 0 && <p className="px-4 py-6 text-center text-[13px] text-ink-3">Nothing booked. Type a time in New meeting to book one.</p>}
+        {next.length === 0 && <p className="px-4 py-6 text-center text-[13px] text-ink-3">{!samples && stage.isLoading ? "Reading your meetings…" : "Nothing booked. Type a time in New meeting to book one."}</p>}
         <AnimatePresence initial={false}>
           {next.map((m) => (
             <motion.div key={m.id} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
-              <DiaryRow m={m} onCancel={() => act(`Cancelled "${m.name}". Guests will be told.`, list.filter((x) => x.id !== m.id))} />
+              <DiaryRow m={m} samples={samples} onCancel={() => act(samples ? `Cancelled "${m.name}". Guests will be told.` : `Cancelled "${m.name}"`, list.filter((x) => x.id !== m.id), { id: m.id, status: "cancelled" })} />
             </motion.div>
           ))}
         </AnimatePresence>
@@ -84,7 +132,7 @@ export function MeetingsPanel() {
           <>
             <p className="border-y border-line bg-paper px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Earlier</p>
             {past.map((m) => (
-              <DiaryRow key={m.id} m={m} onCancel={() => act(`Deleted "${m.name}"`, list.filter((x) => x.id !== m.id))} />
+              <DiaryRow key={m.id} m={m} samples={samples} onCancel={() => act(`Deleted "${m.name}"`, list.filter((x) => x.id !== m.id), { id: m.id, status: "hidden" })} />
             ))}
           </>
         )}
@@ -126,6 +174,7 @@ function LiveCard({ m, onEnd, onDelete }: { m: Meeting; onEnd: () => void; onDel
           type="button"
           aria-label="Copy link"
           onClick={() => {
+            void navigator.clipboard?.writeText(`${window.location.origin}${m.path}`).catch(() => undefined);
             setCopied(true);
             setTimeout(() => setCopied(false), 1300);
           }}
@@ -145,7 +194,7 @@ function LiveCard({ m, onEnd, onDelete }: { m: Meeting; onEnd: () => void; onDel
             </MenuItem>
           </MenuPopup>
         </Menu>
-        <Button className="rounded-full bg-[#f1ede5] text-[#161513] hover:bg-white">
+        <Button className="rounded-full bg-[#f1ede5] text-[#161513] hover:bg-white" onClick={() => window.open(m.path, "_blank", "noopener")}>
           Rejoin <ArrowRight />
         </Button>
       </div>
@@ -153,7 +202,7 @@ function LiveCard({ m, onEnd, onDelete }: { m: Meeting; onEnd: () => void; onDel
   );
 }
 
-function DiaryRow({ m, onCancel }: { m: Meeting; onCancel: () => void }) {
+function DiaryRow({ m, onCancel, samples }: { m: Meeting; onCancel: () => void; samples: boolean }) {
   const ended = m.state === "ended";
   const days = Math.round((new Date(m.start.getFullYear(), m.start.getMonth(), m.start.getDate()).getTime() - new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate()).getTime()) / 86400000);
   const [copied, setCopied] = useState(false);
@@ -183,6 +232,7 @@ function DiaryRow({ m, onCancel }: { m: Meeting; onCancel: () => void }) {
             type="button"
             aria-label="Copy link"
             onClick={() => {
+              void navigator.clipboard?.writeText(`${window.location.origin}${m.path}`).catch(() => undefined);
               setCopied(true);
               setTimeout(() => setCopied(false), 1300);
             }}
@@ -202,11 +252,11 @@ function DiaryRow({ m, onCancel }: { m: Meeting; onCancel: () => void }) {
               </MenuItem>
             ) : (
               <>
-                <MenuItem>Open the room early</MenuItem>
-                <MenuItem>Reschedule</MenuItem>
+                <MenuItem onClick={() => !samples && window.open(m.path, "_blank", "noopener")}>Open the room early</MenuItem>
+                {samples && <MenuItem>Reschedule</MenuItem>}
                 <MenuSeparator />
                 <MenuItem variant="destructive" onClick={onCancel}>
-                  Cancel and tell guests
+                  {samples ? "Cancel and tell guests" : "Cancel meeting"}
                 </MenuItem>
               </>
             )}

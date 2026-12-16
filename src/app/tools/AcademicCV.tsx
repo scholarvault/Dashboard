@@ -22,7 +22,8 @@
  *   out        PDF (exactly these pages), Word, LaTeX, BibTeX, plain text,
  *              and a backup of everything.
  */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { takeHandoff } from "@/chat/handoff";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -76,6 +77,7 @@ import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
+import { useMyCertificates } from "@/app/api";
 import { useViewer } from "@/app/conference/viewer";
 import { systemNote, useFlow } from "@/app/flow/store";
 import { orcidOk, useProfile } from "@/app/profile/profile";
@@ -93,6 +95,7 @@ import {
   PURPOSE,
   removeVersion,
   resetCv,
+  clearMyCv,
   restoreVersion,
   runChecks,
   SECTION,
@@ -129,25 +132,33 @@ export function AcademicCV() {
   const flow = useFlow();
   const profile = useProfile();
   const cv = useCv();
+  // Demo off: your real certificates fill talks, reviewing and awards (records.ts holds them); re-read when they arrive.
+  const realCerts = useMyCertificates();
   const [tab, setTab] = useState<Tab>("content");
+  // A summary drafted in Ask AI arrives as a new summary on the master profile, tagged so it is easy to find.
+  useEffect(() => {
+    const h = takeHandoff("cv");
+    if (!h?.text) return;
+    updateMaster({ summaries: [{ id: `ask-${Date.now()}`, tag: "From Ask AI", text: h.text.slice(0, 2000) }, ...cv.master.summaries] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [handle, setHandle] = useState<PagedHandle | null>(null);
-  const v = cv.versions.find((x) => x.id === cv.active) ?? cv.versions[0];
-  const email = viewer.email || "shyam@example.edu";
+  // The three CVs a new install starts with are a design reference, not yours.
+  // With the sample switch off they do not count, so the first CV is yours to make.
+  const SEEDED = new Set(["v-faculty", "v-industry", "v-cas"]);
+  const found = cv.versions.find((x) => x.id === cv.active) ?? cv.versions[0];
+  const v = demo || (found && !SEEDED.has(found.id)) ? found : undefined;
+  const email = viewer.email || (demo ? "shyam@example.edu" : "");
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const items = useMemo(() => buildItems(cv.master, profile, email, demo), [cv.master, profile, email, demo, flow]);
+  const items = useMemo(() => buildItems(cv.master, profile, email, demo), [cv.master, profile, email, demo, flow, realCerts.data]);
   const blocks = useMemo(() => (v ? cvBlocks(v, items, profile, email) : []), [v, items, profile, email]);
   const checks = useMemo(() => (v ? runChecks(v, items, profile, email, handle?.pageCount ?? 1, orcidOk) : []), [v, items, profile, email, handle?.pageCount]);
 
-  if (!demo)
-    return (
-      <div className="rounded-2xl border border-line bg-surface py-6 shadow-card">
-        <EmptyState scene="inbox" title="Your academic CV" description="One master record, a CV for each purpose, and lines anyone can check. Your papers, talks, reviewing and awards from ScholarVault fill it in. Demo data is off." />
-      </div>
-    );
   if (!v)
     return (
-      <div className="rounded-2xl border border-line bg-surface p-6 shadow-card">
+      <div className="flex flex-col items-center gap-4 rounded-2xl border border-line bg-surface p-6 shadow-card">
+        <EmptyState scene="inbox" title="Your academic CV" description="One master record, a CV for each purpose, and lines anyone can check. Your papers, talks, reviewing and awards from ScholarVault fill it in." />
         <NewVersion trigger={<Button>Make your first CV</Button>} />
       </div>
     );
@@ -972,6 +983,7 @@ function ShareTab({ v, name, email }: { v: Version; name: string; email: string 
 
 function ExportMenu({ ctx, icon }: { ctx: Parameters<typeof cvDocx>[0]; icon?: boolean }) {
   const file = useRef<HTMLInputElement>(null);
+  const [demo] = useDemo();
   return (
     <>
       <Menu>
@@ -1004,11 +1016,12 @@ function ExportMenu({ ctx, icon }: { ctx: Parameters<typeof cvDocx>[0]; icon?: b
           <MenuItem
             onClick={() => {
               const snapshot = JSON.stringify({ master: cvState().master, versions: cvState().versions });
-              resetCv();
-              toast.success("Back to the sample CV", { action: { label: "Undo", onClick: () => importBackup(snapshot) } });
+              if (demo) resetCv();
+              else clearMyCv();
+              toast.success(demo ? "Back to the sample CV" : "Your CV starts again, empty", { action: { label: "Undo", onClick: () => importBackup(snapshot) } });
             }}
           >
-            <RotateCcw /> Start again from the sample
+            <RotateCcw /> {demo ? "Start again from the sample" : "Start again"}
           </MenuItem>
         </MenuPopup>
       </Menu>

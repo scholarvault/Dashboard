@@ -10,7 +10,10 @@
  *             an issued record.
  *   decline   with an answer the author reads on their card.
  *
- * Sample only: nothing is issued and no email goes.
+ * Sample with Demo data on. The organizer's Certificates → Corrections tab
+ * passes `real` (src/app/real/corrections.ts) with Demo data off: the
+ * conference's own requests, approved by uploading the corrected PDF
+ * (production's reissue route) or declined with a note.
  */
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -29,6 +32,17 @@ import { OutlineFrame, SectionHead } from "@/preview/organizer/OutlineFrame";
 import { MiniCertificate } from "./MyCertificates";
 import { cue } from "./sound";
 import { approveCorrection, declineCorrection, FIELD_LABEL, useFlow, type Correction } from "./store";
+import type { Credential } from "@/app/public/records";
+
+/** The same queue on real records: the requests, each one's certificate, and production's own actions. */
+export type RealCorrectionsFeed = {
+  open: Correction[];
+  done: Correction[];
+  credentialOf: (number: string) => Credential | null;
+  approve: (req: Correction, file: File) => Promise<string>;
+  decline: (req: Correction, answer: string) => Promise<void>;
+  loading?: boolean;
+};
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const SECTIONS = [
@@ -36,25 +50,28 @@ const SECTIONS = [
   { id: "cc-done", title: "Answered" },
 ];
 
-export function CorrectionsQueue() {
-  const [demo] = useDemo();
+export function CorrectionsQueue({ real }: { real?: RealCorrectionsFeed } = {}) {
+  const [sampleDemo] = useDemo();
   const flow = useFlow();
-  const open = flow.corrections.filter((c) => c.status === "open");
-  const done = flow.corrections.filter((c) => c.status === "approved" || c.status === "declined");
+  const demo = sampleDemo || !!real;
+  const open = real ? real.open : flow.corrections.filter((c) => c.status === "open");
+  const done = real ? real.done : flow.corrections.filter((c) => c.status === "approved" || c.status === "declined");
   return (
     <OutlineFrame title="Certificate corrections" items={SECTIONS.map((s) => ({ ...s, level: 2 }))}>
       <div className="flex flex-col gap-10">
         <section id="cc-open" className="scroll-mt-4">
           <SectionHead icon={<FileSignature />} title={`Waiting · ${open.length}`} line="Recipients ask here when something on their certificate is wrong. Approving re-issues it under a new number; the old one points to it." />
           {!demo ? (
-            <Empty line="Demo data is off. Correction requests appear here." />
+            <Empty line="Correction requests appear here." />
+          ) : real?.loading ? (
+            <div className="h-40 animate-pulse rounded-2xl border border-line bg-surface" aria-busy="true" />
           ) : open.length === 0 ? (
-            <Empty line="Nothing waiting. To try it, open Research → Certificates and request a correction on the sample certificate." />
+            <Empty line={real ? "Nothing waiting. Recipients ask here when something on their certificate is wrong." : "Nothing waiting. To try it, open Research → Certificates and request a correction on the sample certificate."} />
           ) : (
             <ul className="flex flex-col gap-3">
               {open.map((c) => (
                 <li key={c.id}>
-                  <Request req={c} />
+                  <Request req={c} real={real} />
                 </li>
               ))}
             </ul>
@@ -73,7 +90,7 @@ export function CorrectionsQueue() {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-ink">
-                      {c.recipient} · {c.items.map((i) => FIELD_LABEL[i.field].toLowerCase()).join(", ")}
+                      {c.recipient} · {c.items.map((i) => (i.label ?? FIELD_LABEL[i.field]).toLowerCase()).join(", ")}
                     </span>
                     <span className="num block truncate text-[11px] text-ink-3">
                       {c.number}
@@ -100,13 +117,15 @@ function Empty({ line }: { line: string }) {
   return <p className="rounded-xl border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">{line}</p>;
 }
 
-function Request({ req }: { req: Correction }) {
+function Request({ req, real }: { req: Correction; real?: RealCorrectionsFeed }) {
   const [demo] = useDemo();
   const v = useViewer();
-  const old = findCredential(req.number, demo);
+  const old = real ? real.credentialOf(req.number) : findCredential(req.number, demo);
   const [mode, setMode] = useState<"approve" | "decline" | null>(null);
-  const [via, setVia] = useState<"template" | "upload">("template");
+  // Real certificates are PDFs made outside the template, so a correction is always a new upload.
+  const [via, setVia] = useState<"template" | "upload">(real ? "upload" : "template");
   const [file, setFile] = useState<string | null>(null);
+  const [upload, setUpload] = useState<File | null>(null);
   const [answer, setAnswer] = useState("");
   const [error, setError] = useState("");
   if (!old) return null;
@@ -115,6 +134,14 @@ function Request({ req }: { req: Correction }) {
   const after = { ...old, recipient: set("recipient") ?? old.recipient, kind: set("kind") ?? old.kind, for: set("for") ?? old.for, edition: { ...old.edition, dates: set("dates") ?? old.edition.dates } };
 
   const approve = () => {
+    if (real) {
+      if (!upload) return setError("Add the corrected PDF first.");
+      real.approve(req, upload).then(
+        (number) => (cue("card"), toast.success(`Re-issued as ${number}`, { description: `${req.number} now shows “Replaced” and points to it. ${req.recipient} has been told.` })),
+        (e: unknown) => setError(e instanceof Error ? e.message : "It didn't re-issue."),
+      );
+      return;
+    }
     const number = approveCorrection(req.id, old, via);
     cue("card");
     toast.success(`Re-issued as ${number}`, { description: `${req.number} now shows “Replaced” and points to it. ${req.recipient} has been told.` });
@@ -136,7 +163,7 @@ function Request({ req }: { req: Correction }) {
           <ul className="flex flex-col gap-1.5">
             {req.items.map((i) => (
               <li key={i.field} className="rounded-lg border border-line px-3 py-2 text-xs">
-                <span className="block text-[11px] text-ink-3">{FIELD_LABEL[i.field]}</span>
+                <span className="block text-[11px] text-ink-3">{i.label ?? FIELD_LABEL[i.field]}</span>
                 {i.field !== "other" && <span className="mr-1.5 text-ink-3 line-through decoration-ink-3/60">{i.now}</span>}
                 <span className="font-medium text-ink">{i.field === "other" ? i.should : `→ ${i.should}`}</span>
               </li>
@@ -145,7 +172,7 @@ function Request({ req }: { req: Correction }) {
           {req.why && <p className="rounded-lg bg-sunken px-3 py-2 text-xs text-ink-2">“{req.why}”</p>}
           {req.proof && (
             <span className="inline-flex w-fit items-center gap-1 rounded-md border border-line px-2 py-0.5 text-[11px] text-ink-2">
-              <Paperclip className="size-3 text-ink-3" /> {req.proof} <span className="text-ink-3">· sample, not stored</span>
+              <Paperclip className="size-3 text-ink-3" /> {req.proof} {!real && <span className="text-ink-3">· sample, not stored</span>}
             </span>
           )}
         </div>
@@ -177,7 +204,7 @@ function Request({ req }: { req: Correction }) {
 
       {mode === "approve" && (
         <div className="mt-4 flex flex-col gap-3 rounded-xl border border-line bg-paper p-3">
-          <div role="radiogroup" aria-label="How to re-issue" className="grid gap-2 sm:grid-cols-2">
+          {!real && <div role="radiogroup" aria-label="How to re-issue" className="grid gap-2 sm:grid-cols-2">
             {(
               [
                 ["template", "Re-issue from the template", "The corrections go into the edition's certificate design, with the same signatures."],
@@ -189,7 +216,7 @@ function Request({ req }: { req: Correction }) {
                 <span className="block text-[11px] leading-snug text-ink-3">{line}</span>
               </button>
             ))}
-          </div>
+          </div>}
           {via === "upload" &&
             (file ? (
               <p className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs">
@@ -204,8 +231,9 @@ function Request({ req }: { req: Correction }) {
                 maxSize={10 * 1024 * 1024}
                 multiple={false}
                 title="Drop the corrected certificate"
-                hint="PDF, up to 10 MB. Sample: it stays in this browser."
+                hint={real ? "PDF, up to 10 MB. It replaces the old certificate when you re-issue." : "PDF, up to 10 MB. Sample: it stays in this browser."}
                 onUpload={async (f, { progress }) => {
+                  setUpload(f);
                   for (let i = 1; i <= 6; i++) {
                     await wait(90);
                     progress(i / 6);
@@ -216,7 +244,18 @@ function Request({ req }: { req: Correction }) {
             ))}
           {error && <p className="text-[11px] text-bad">{error}</p>}
           <div className="flex flex-wrap gap-2">
-            <SudoGate
+{real ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  if (via === "upload" && !file) return setError("Add the corrected PDF first.");
+                  approve();
+                }}
+              >
+                <BadgeCheck /> Re-issue {old.number.slice(-6)} as a new number
+              </Button>
+            ) : (
+                        <SudoGate
               scope="certificates"
               reason="Re-issuing changes a record anyone can check."
               methods={["code", "passkey"]}
@@ -238,6 +277,7 @@ function Request({ req }: { req: Correction }) {
                 <BadgeCheck /> Re-issue {old.number.slice(-6)} as a new number
               </Button>
             </SudoGate>
+            )}
             <Button size="sm" variant="ghost" onClick={() => (setMode(null), setError(""))}>
               Cancel
             </Button>
@@ -258,6 +298,13 @@ function Request({ req }: { req: Correction }) {
               variant="destructive"
               onClick={() => {
                 if (answer.trim().length < 8) return setError("Say why, in a sentence.");
+                if (real) {
+                  real.decline(req, answer.trim()).then(
+                    () => void toast("Declined", { description: `${req.recipient} has been told why.` }),
+                    (e: unknown) => setError(e instanceof Error ? e.message : "It didn't save."),
+                  );
+                  return;
+                }
                 declineCorrection(req.id, answer.trim());
                 toast("Declined", { description: `${req.recipient} has been told why.` });
               }}
