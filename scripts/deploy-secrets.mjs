@@ -29,7 +29,8 @@ const out = {};
 const missing = [];
 for (const k of NEEDED) (env[k] ? (out[k] = env[k]) : missing.push(k));
 // Optional: who runs the platform (Money, WhatsApp engine, AI usage). Without them nobody is admin.
-for (const k of ["PLATFORM_ADMIN_EMAILS", "PLATFORM_ADMIN_IDS", "CONNECTOR_KEY", "FEDERAL_OMNIWARE_API_KEY", "FEDERAL_OMNIWARE_SALT", "FEDERAL_OMNIWARE_STATUS_URL", "RESEND_API_KEY", "NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]) if (env[k]) out[k] = env[k]; // VAPID: push alerts (worker/push.ts)
+// Ask AI and the conference audit (16 Dec 2026), payments, and email are added too when present.
+for (const k of ["PLATFORM_ADMIN_EMAILS", "PLATFORM_ADMIN_IDS", "CONNECTOR_KEY", "SARVAM_API_KEY", "FIRECRAWL_API_KEY", "FEDERAL_OMNIWARE_API_KEY", "FEDERAL_OMNIWARE_SALT", "FEDERAL_OMNIWARE_MERCHANT_ID", "FEDERAL_OMNIWARE_ENVIRONMENT", "FEDERAL_OMNIWARE_PAYMENT_URL", "FEDERAL_OMNIWARE_STATUS_URL", "DODO_PAYMENTS_API_KEY", "DODO_PAYMENTS_ENVIRONMENT", "DODO_WEBHOOK_KEY", "DODO_GOLD_MONTHLY_PRODUCT_ID", "DODO_GOLD_YEARLY_PRODUCT_ID", "DODO_GOLD_MONTHLY_USD_PRODUCT_ID", "DODO_GOLD_YEARLY_USD_PRODUCT_ID", "RESEND_API_KEY", "CONFERENCE_EMAIL_FROM", "CONFERENCE_EMAIL_REPLY_TO", "NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]) if (env[k]) out[k] = env[k]; // VAPID: push alerts (worker/push.ts)
 const hosts = process.argv[2];
 if (hosts) out.STAGE_HOSTS = hosts;
 
