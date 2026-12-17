@@ -326,8 +326,8 @@ function NumbersEmpty() {
           </div>
         ))}
       </div>
-      <div className="grid grid-cols-2 gap-2 rounded-xl border border-dashed border-line-strong bg-paper p-3 @xl:flex @xl:flex-wrap @xl:items-center">
-        <p className="col-span-2 text-[13px] leading-snug text-ink-2 @xl:mr-auto">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line-strong bg-paper p-3">
+        <p className="w-full text-[13px] leading-snug text-ink-2 @xl:mr-auto @xl:w-auto @xl:flex-1">
           Bring your record in. <span className="text-ink-3">Your ORCID iD brings your papers and citations from OpenAlex, each number checked against the others.</span>
         </p>
         {/* The lead way in, but in the page's own colours: cream with a firm border, ORCID's green iD carrying the brand. */}

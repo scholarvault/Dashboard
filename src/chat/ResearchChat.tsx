@@ -518,7 +518,7 @@ export function ResearchChat({ className, compact = false, about }: { className?
       <div ref={scrollRef} className={cn("min-h-0 flex-1 overflow-y-auto", compact ? "px-4" : "px-1")}>
         {turns.length === 0 ? (
           // Calm and personal, like the briefing card on Home: the Scholar bot, one question, four ways in.
-          <div className="mx-auto flex h-full w-full max-w-md flex-col justify-end gap-5 pb-4 pt-8 sm:justify-center sm:py-10">
+          <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-end gap-5 pb-4 pt-8 sm:justify-center sm:py-10 [@media(max-height:700px)]:gap-3 [@media(max-height:700px)]:pt-3">
             <div className="flex items-center gap-3 px-1">
               <AiMark tile className="size-11 shrink-0" />
               <div className="min-w-0">
@@ -526,7 +526,7 @@ export function ResearchChat({ className, compact = false, about }: { className?
                 <p className="mt-0.5 text-[12.5px] leading-snug text-ink-3">Papers, checks and verdicts you can act on.</p>
               </div>
             </div>
-            <ul className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <ul className="shrink-0 overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
               {STARTS.map((r) => (
                 <li key={r.label} className="border-t border-line first:border-t-0">
                   <button

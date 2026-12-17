@@ -306,7 +306,7 @@ function EmptyBody({ spec }: { spec: EmptySpec }) {
         <p className="mt-0.5 max-w-sm text-xs leading-relaxed text-ink-3">{spec.body}</p>
       </div>
       {(spec.action || spec.secondary) && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {spec.action && (
             <Button size="sm" onClick={onAction}>
               {spec.action}

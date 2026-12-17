@@ -242,17 +242,25 @@ function Greeting({ f }: { f: Festival }) {
       return true;
     }
   });
+  // It says hello and goes: after 7 seconds it closes by itself (and stays closed today).
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(() => close(), 7000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   if (!open) return null;
-  const close = () => {
+  function close() {
     try {
       localStorage.setItem(key, "1");
     } catch {
       /* private mode */
     }
     setOpen(false);
-  };
+  }
   return (
-    <div role="status" className="fixed left-1/2 top-[64px] z-[60] md:top-3 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1.5 pl-3.5 pr-1.5 text-[12.5px] text-ink shadow-float backdrop-blur">
+    // Phones: just above the dock, so it never covers the header or the page's first buttons.
+    <div role="status" className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+5.75rem)] left-1/2 z-[60] animate-[ui-fade-up_.3s_ease-out] md:bottom-auto md:top-3 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1.5 pl-3.5 pr-1.5 text-[12.5px] text-ink shadow-float backdrop-blur">
       <span className="min-w-0 truncate">
         <span className="font-medium">{f.greeting}</span>
         {f.greeting_local && <span className="ml-1.5 text-ink-2">· {f.greeting_local}</span>}

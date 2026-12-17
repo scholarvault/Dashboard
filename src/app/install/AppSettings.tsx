@@ -29,13 +29,14 @@ function Group({ title, children, foot }: { title: string; children: ReactNode; 
 
 function Row({ icon, title, line, children }: { icon: ReactNode; title: string; line: string; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-3 px-4 py-3">
+    // Phones: the button goes under the words, so neither is squeezed.
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
       <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-ink-2 [&_svg]:size-4">{icon}</span>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0">
         <span className="block text-[13px] font-medium text-ink">{title}</span>
         <span className="block text-[12px] text-ink-3">{line}</span>
       </span>
-      <span className="shrink-0">{children}</span>
+      <span className="col-start-2 justify-self-start empty:hidden sm:col-start-3 sm:justify-self-end">{children}</span>
     </div>
   );
 }
