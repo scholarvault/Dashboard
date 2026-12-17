@@ -10,10 +10,35 @@
  * iOS pauses a web page's camera and microphone in the background; the window keeps showing and playing the others.
  */
 import { useEffect } from "react";
+import { toast } from "@/components/hairline/toast-stack";
 
 type Peer = { videoEnabled?: boolean; videoTrack?: MediaStreamTrack | null; audioTrack?: MediaStreamTrack | null };
 type MeetingLike = { self: Peer; participants: { joined: { toArray: () => Peer[] } } };
-type SafariVideo = HTMLVideoElement & { webkitSupportsPresentationMode?: (m: string) => boolean; webkitSetPresentationMode?: (m: string) => void; autoPictureInPicture?: boolean };
+type SafariVideo = HTMLVideoElement & { webkitSupportsPresentationMode?: (m: string) => boolean; webkitSetPresentationMode?: (m: string) => void; webkitPresentationMode?: string; autoPictureInPicture?: boolean };
+
+/** The app opened from the Home Screen (not a Safari tab). */
+function installedApp() {
+  return window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
+/**
+ * iOS refuses to float live call video in apps added to the Home Screen (WebKit bug 303885, still open in iOS 26),
+ * and says nothing when it does. So we look a moment later, and say so plainly when the window didn't open.
+ */
+function checkFloated(v: SafariVideo) {
+  window.setTimeout(() => {
+    if (v.webkitPresentationMode === "picture-in-picture" || document.pictureInPictureElement === v) return;
+    tellCantFloat();
+  }, 900);
+}
+
+function tellCantFloat() {
+  toast.info("This iPhone didn't float the call", {
+    description: installedApp()
+      ? "iOS doesn't allow a floating call window in apps added to the Home Screen yet. Open the call in Safari to float it."
+      : "iOS said no to a floating window for this call. The call keeps going when you come back.",
+  });
+}
 
 let video: SafariVideo | null = null;
 
@@ -69,15 +94,17 @@ export function floatVideo(meeting: MeetingLike): boolean {
   try {
     if (v.webkitSupportsPresentationMode?.("picture-in-picture")) {
       v.webkitSetPresentationMode?.("picture-in-picture");
+      checkFloated(v);
       return true;
     }
     if (document.pictureInPictureEnabled) {
-      void v.requestPictureInPicture().catch(() => {});
+      void v.requestPictureInPicture().catch(tellCantFloat);
       return true;
     }
   } catch {
     /* the phone said no */
   }
+  tellCantFloat();
   return false;
 }
 

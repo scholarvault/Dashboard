@@ -41,7 +41,7 @@ import { useAccount } from "./account-state";
 import { useProfileSync } from "./profile/ProfileSync";
 import { usePapersSync } from "./papers/usePapersSync";
 import { FestiveLayer } from "@/components/fx/festive";
-import { FestivalLayer } from "@/components/fx/festival-looks";
+import { FestivalLayer, FestiveLoading } from "@/components/fx/festival-looks";
 import { InstallLayer } from "@/app/install/InstallSheet";
 import { OfficialForm, RealEdition } from "./conference/real-edition";
 import { findPaper } from "./public/records";
@@ -180,7 +180,13 @@ function Workspace() {
   // One conference only: there is nothing to overview, so its Home opens first.
   const page = params.page ?? (organizer && conferences.length === 1 ? "home" : HOME[role]);
 
-  if (!auth.isLoaded) return <div className="grid h-app place-items-center text-sm text-ink-3">Opening your workspace…</div>;
+  // While sign-in loads: the same festive loading scene as the pages (a Christmas touch when decorations are on).
+  if (!auth.isLoaded)
+    return (
+      <div className="grid h-app place-items-center" role="status" aria-busy="true" aria-label="Opening your workspace">
+        <FestiveLoading />
+      </div>
+    );
   if (!auth.isSignedIn) return <Navigate to={SIGN_IN[role]} />;
 
   const ws = WORKSPACES.find((w) => w.id === role)!;

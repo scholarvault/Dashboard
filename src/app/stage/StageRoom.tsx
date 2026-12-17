@@ -19,6 +19,7 @@
  * Leaving, being removed or turned away each end on a short card.
  */
 import { canFloatVideo, floatVideo, useAutoFloat } from "./video-pip";
+import { Toaster } from "@/components/hairline/toast-stack";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { motion } from "motion/react";
@@ -94,7 +95,13 @@ export function StageRoom() {
   const title = titleOf(room);
   if (!me.loaded) return <div className="grid min-h-dvh place-items-center bg-paper text-sm text-ink-3">Opening the stage…</div>;
   if (!me.signedIn) return <StageSignIn room={room} title={title} />;
-  return <Room room={room} title={title} me={me} />;
+  return (
+    <>
+      <Room room={room} title={title} me={me} />
+      {/* For short notes from the stage itself, such as iOS refusing a floating window (video-pip.ts). */}
+      <Toaster position="top-center" hotkey="" className="max-sm:!top-[calc(3.75rem+env(safe-area-inset-top))]" />
+    </>
+  );
 }
 
 function Room({ room, title, me }: { room: string; title: string; me: StageIdentity }) {
