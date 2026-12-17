@@ -18,6 +18,7 @@
  * here, with the service-role key, and only SELECTs run: this project does
  * not write to the production database until a write is approved.
  */
+import * as Sentry from "@sentry/cloudflare";
 import { activityOf } from "./activity";
 import { comingUp } from "./coming-up";
 import { createClerkClient } from "@clerk/backend";
@@ -76,6 +77,9 @@ type Env = StageEnv &
     SUPABASE_URL?: string;
     NEXT_PUBLIC_SUPABASE_URL?: string;
     SUPABASE_SERVICE_ROLE_KEY?: string;
+    /** Sentry (17 Dec 2026): errors are reported only when this is set (a Cloudflare secret in production). */
+    SENTRY_DSN?: string;
+    SENTRY_ENVIRONMENT?: string;
     /** Dodo: money in, credits out. The key and the webhook secret are separate. */
     DODO_API_KEY?: string;
     DODO_MODE?: string;
@@ -2865,12 +2869,22 @@ app.post("/webhooks/whatsapp", async (c) => {
 });
 
 // The Worker: requests through Hono, and the weekly cron re-checks watched conferences (worker/audit/watch.ts).
-export default {
+/**
+ * Sentry (17 Dec 2026). The Worker runs inside Sentry's wrapper, which does nothing until SENTRY_DSN is set; then
+ * uncaught errors, route errors (app.onError below) and the nightly watch are reported, with 10% of requests traced.
+ */
+app.onError((err, c) => {
+  Sentry.captureException(err);
+  console.error(err);
+  return c.json({ error: "Something went wrong on our side. It's been reported." }, 500);
+});
+
+export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: Boolean(env.SENTRY_DSN), environment: env.SENTRY_ENVIRONMENT ?? "production", tracesSampleRate: 0.1 }), {
   fetch: app.fetch,
-  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     const url = env.SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL;
     if (!url || !env.SUPABASE_SERVICE_ROLE_KEY) return;
     const db = withPush(createClient(url, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), env, (p) => ctx.waitUntil(p));
     ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
   },
-};
+} satisfies ExportedHandler<Env>);

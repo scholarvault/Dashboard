@@ -11,6 +11,7 @@
  *   /preview               the approved design preview, kept as the reference
  *   /c/:slug[/submit|/register]  a hosted conference's public page and its two flows
  */
+import { captureError, sendFeedback, sentryOn } from "@/lib/sentry";
 import { GoldReturn, GoldSheet } from "@/app/billing/gold";
 import { SidebarScene } from "@/components/fx/winter";
 import { InviteLanding } from "./refer/InviteLanding";
@@ -389,6 +390,10 @@ function RouteError({ error }: { error: unknown }) {
   useEffect(() => {
     if (stale && !reloadOnce()) setGaveUp(true);
   }, [stale]);
+  // A real failure goes to Sentry (when it's on: src/lib/sentry.ts).
+  useEffect(() => {
+    if (!stale) captureError(error, "route");
+  }, [stale, error]);
   if (stale && !gaveUp)
     return (
       <div className="grid min-h-dvh place-items-center bg-paper" role="status" aria-busy="true" aria-label="Updating ScholarVault">
@@ -399,9 +404,45 @@ function RouteError({ error }: { error: unknown }) {
     <div className="grid min-h-dvh place-items-center bg-paper px-6">
       <div className="flex max-w-sm flex-col items-center gap-3 text-center">
         <p className="text-[17px] font-semibold text-ink">{stale ? "ScholarVault was updated" : "This screen didn't open"}</p>
-        <p className="text-[13px] leading-relaxed text-ink-2">{stale ? "Reload to get the new version. Nothing you saved is lost." : "Reload to try again. If it keeps happening, tell us in Help and feedback."}</p>
+        <p className="text-[13px] leading-relaxed text-ink-2">{stale ? "Reload to get the new version. Nothing you saved is lost." : sentryOn ? "We've been told about it. Reload to try again." : "Reload to try again. If it keeps happening, tell us in Help and feedback."}</p>
         <Button className="rounded-full" onClick={() => location.reload()}>Reload</Button>
+        {!stale && <TellUs />}
       </div>
+    </div>
+  );
+}
+
+/** "Tell us what happened" under a crashed screen: a line or two, sent with the error to Sentry (user feedback). */
+function TellUs() {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [sent, setSent] = useState<"idle" | "sending" | "sent" | "off">("idle");
+  if (!sentryOn)
+    return (
+      <a href="/research/help" className="text-[12.5px] font-medium text-ink-2 underline underline-offset-2">
+        Open Help and feedback
+      </a>
+    );
+  if (sent === "sent") return <p className="text-[12.5px] font-medium text-ok">Thank you. The team will look at it.</p>;
+  if (!open)
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="text-[12.5px] font-medium text-ink-2 underline underline-offset-2">
+        Tell us what happened
+      </button>
+    );
+  return (
+    <div className="mt-1 flex w-full flex-col gap-2 text-left">
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={2000} placeholder="What were you doing just before?" className="w-full resize-none rounded-xl border border-line-strong bg-surface px-3 py-2 text-[14px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-ring/40" />
+      <Button
+        size="sm"
+        disabled={text.trim().length < 3 || sent === "sending"}
+        onClick={async () => {
+          setSent("sending");
+          setSent((await sendFeedback(text.trim())) ? "sent" : "off");
+        }}
+      >
+        {sent === "sending" ? "Sending…" : "Send to the team"}
+      </Button>
     </div>
   );
 }
