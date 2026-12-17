@@ -169,14 +169,15 @@ export function MoonLoader() {
 
 /**
  * The sidebar's empty space: a small winter scene. A reindeer grazing by a fir, a cabin with a lit window, a few
- * flakes. Shown above Credits; 88 px high.
+ * flakes. Shown above Credits; 88 px high, 64 on shorter screens such as phones (17 Dec 2026: it used to hide below
+ * 780 px, so phones never showed it), hidden only under 600 px.
  */
 export function SidebarScene() {
   const on = useChristmasOn();
   const reduce = Boolean(useReducedMotion());
   if (!on) return null;
   return (
-    <div aria-hidden className="relative h-[88px] shrink-0 overflow-hidden rounded-xl [@media(max-height:780px)]:hidden bg-gradient-to-b from-[#e9eff7] to-[#f7f4ee] ring-1 ring-line dark:from-[#1c2740] dark:to-[#253252]">
+    <div aria-hidden className="relative h-[88px] shrink-0 overflow-hidden rounded-xl [@media(max-height:780px)]:h-16 [@media(max-height:600px)]:hidden bg-gradient-to-b from-[#e9eff7] to-[#f7f4ee] ring-1 ring-line dark:from-[#1c2740] dark:to-[#253252]">
       <span className="absolute right-4 top-3 size-7 rounded-full bg-[#fff7e4] shadow-[0_0_18px_4px_rgba(255,236,190,.55)] dark:bg-[#f3e7cf]" />
       {!reduce &&
         Array.from({ length: 8 }, (_, i) => (

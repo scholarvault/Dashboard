@@ -127,6 +127,13 @@ export const ENTRIES: ChangelogEntry[] = [
     body: <p>Questions, bug reports and ideas now go to the team for real, and the answer comes by email. If a screen ever fails to open, you can tell us what happened right there.</p>,
   },
   {
+    id: "2026-12-17-scene-phone",
+    date: "2026-12-17",
+    title: "The winter scene in the sidebar shows on phones too",
+    tags: ["fixed"],
+    body: <p>The little scene above Credits (the reindeer, the cabin and the presents) was hidden on screens shorter than a computer's. Phones now show a shorter version of it.</p>,
+  },
+  {
     id: "2026-12-17-kept",
     date: "2026-12-17",
     title: "Home keeps your layout, and half-typed text is kept",
