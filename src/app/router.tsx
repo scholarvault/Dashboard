@@ -11,6 +11,7 @@
  *   /preview               the approved design preview, kept as the reference
  *   /c/:slug[/submit|/register]  a hosted conference's public page and its two flows
  */
+import { GoldReturn, GoldSheet } from "@/app/billing/gold";
 import { SidebarScene } from "@/components/fx/winter";
 import { InviteLanding } from "./refer/InviteLanding";
 import { useApplyPendingInvite } from "./refer/pending-invite";
@@ -251,6 +252,9 @@ function Workspace() {
       <FestiveLayer />
       <FestivalLayer />
       <InstallLayer />
+      {/* Gold in one tap, from anywhere (src/app/billing/gold.tsx), and the welcome back from the checkout. */}
+      <GoldSheet />
+      <GoldReturn />
       <UpdateNotice space={SLUG[role]} page={page} />
       <ShortcutsDialog />
       <FirstRun role={role} page={page} accountName={me.data?.name ?? auth.name ?? ""} />

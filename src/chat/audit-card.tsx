@@ -15,10 +15,10 @@
  *
  * Parts: coss Button; Motion; own layout in the app's tokens.
  */
+import { openGold } from "@/app/billing/gold";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Download, Eye, Flag, Info, Loader2, Lock, UserRoundCheck, X } from "lucide-react";
-import { Link } from "@tanstack/react-router";
 import { toast } from "@/components/hairline/toast-stack";
 import { cn } from "@/lib/utils";
 import { useTokenGetter } from "@/app/api";
@@ -98,7 +98,7 @@ export function AuditWorking() {
   );
 }
 
-type Panel = null | "reviewer" | "pdf" | "watch" | "gold" | "report" | "thanks";
+type Panel = null | "reviewer" | "pdf" | "watch" | "report" | "thanks";
 
 export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => void }) {
   const token = useTokenGetter();
@@ -128,7 +128,9 @@ export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => vo
       setBusy(null);
     }
   };
-  const goldOr = (name: Panel, fn: () => Promise<void>) => () => (gold ? void act(String(name), fn) : setPanel("gold"));
+  // Not Gold yet: the Gold sheet, one tap to Dodo's checkout (src/app/billing/gold.tsx).
+  const GOLD_FOR: Partial<Record<string, string>> = { reviewer: "Asking a reviewer", pdf: "The evidence report", watch: "Watching a conference" };
+  const goldOr = (name: Panel, fn: () => Promise<void>) => () => (gold ? void act(String(name), fn) : openGold(GOLD_FOR[String(name)]));
 
   const reviewer = goldOr("reviewer", async () => {
     await post("real/researcher/expert-reviews", { url: a.url, name: a.name, message: `Please check ${a.domain} by hand. ScholarVault's audit ${a.reportId ?? ""} says: ${a.verdictLabel}. ${a.why}` });
@@ -292,16 +294,6 @@ export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => vo
           <Note key="w" tone="brand" onClose={() => setPanel(null)}>
             <b>Watching {a.domain}.</b> We re-check it every week and tell you in your Inbox if the dates, fees, committee or reputation change.
           </Note>
-        )}
-        {panel === "gold" && (
-          <motion.div key="g" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex flex-wrap items-center gap-3.5 rounded-2xl bg-ink p-4 text-[13.5px] leading-relaxed text-[#f4efe4]">
-            <span className="min-w-[220px] flex-1">
-              <b className="text-[#f1d27a]">Part of Gold.</b> A human reviewer, the evidence PDF, weekly watch alerts and unlimited audits. ₹599 a month.
-            </span>
-            <Link to="/$space/$page" params={{ space: "research", page: "plan" }} className="inline-flex h-9 items-center rounded-[10px] bg-[#f1d27a] px-3.5 text-[13px] font-bold text-ink">
-              See Gold
-            </Link>
-          </motion.div>
         )}
         {panel === "report" && (
           <motion.div key="f" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">

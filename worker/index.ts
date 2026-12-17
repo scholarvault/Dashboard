@@ -81,6 +81,11 @@ type Env = StageEnv &
     DODO_PRODUCT_STARTER?: string;
     DODO_PRODUCT_STANDARD?: string;
     DODO_PRODUCT_THESIS?: string;
+    /** Gold's Dodo products, as production names them; without them, production's live products (live mode only). */
+    DODO_GOLD_MONTHLY_PRODUCT_ID?: string;
+    DODO_GOLD_YEARLY_PRODUCT_ID?: string;
+    DODO_GOLD_MONTHLY_USD_PRODUCT_ID?: string;
+    DODO_GOLD_YEARLY_USD_PRODUCT_ID?: string;
     /** Optional, for testing a deployed copy: Clerk user ids (comma-separated) who join every room as host. */
     STAGE_HOSTS?: string;
     /** Local dev only: read this account's rows instead of "local-dev". */
@@ -1884,6 +1889,55 @@ app.post("/billing/dodo/checkout", async (c) => {
   }
   const data = (await res.json()) as { checkout_url?: string; session_id?: string };
   return c.json({ url: data.checkout_url ?? null, sessionId: data.session_id ?? null });
+});
+
+/**
+ * Gold in one tap (17 Dec 2026). Opens Dodo's checkout for the Gold subscription, the same products and the same
+ * checkout details production's own Gold checkout sends (src/app/api/dodo/checkout there): metadata type
+ * "scholarvault_gold" with the user's id, plan, currency and the product. Production's webhook, already wired to this
+ * Dodo account, then turns the account to Gold (user_profiles.plan_tier) and back to Free if the subscription ends,
+ * so both apps agree on who has Gold. This route only opens the checkout; it never changes the plan itself.
+ */
+const GOLD_LIVE = { INR: { monthly: "pdt_0NZmRYTQZ0gA4wAsdjQNF", yearly: "pdt_0NZmTi73MbQiAGWw0d4n7" }, USD: { monthly: "pdt_0NdcqLfwNlqhdnM0UvDfp", yearly: "pdt_0NdcqUpMQHAQqdX6RZUVK" } } as const;
+app.post("/billing/dodo/gold", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
+  if (!c.env.DODO_API_KEY) return c.json({ error: "Payments are not switched on yet." }, 503);
+  const body = (await c.req.json().catch(() => ({}))) as { period?: string; currency?: string; back?: string };
+  const period = body.period === "yearly" ? "yearly" : "monthly";
+  const currency = body.currency === "USD" ? "USD" : "INR";
+  const live = c.env.DODO_MODE === "live";
+  const envId = currency === "INR" ? (period === "yearly" ? c.env.DODO_GOLD_YEARLY_PRODUCT_ID : c.env.DODO_GOLD_MONTHLY_PRODUCT_ID) : period === "yearly" ? c.env.DODO_GOLD_YEARLY_USD_PRODUCT_ID : c.env.DODO_GOLD_MONTHLY_USD_PRODUCT_ID;
+  const productId = envId?.trim() || (live ? GOLD_LIVE[currency][period] : "");
+  if (!productId) return c.json({ error: "Gold has no Dodo product in test mode yet." }, 503);
+
+  const { data: profile } = await db.from("user_profiles").select("email, name, plan_tier").eq("clerk_id", userId).maybeSingle();
+  if (["gold", "institution"].includes(String(profile?.plan_tier ?? "").toLowerCase())) return c.json({ error: "You already have Gold." }, 409);
+  if (!profile?.email) return c.json({ error: "Add your email to your profile before paying, so the receipt reaches you." }, 409);
+  const plan = period === "yearly" ? "gold_yearly" : "gold_monthly";
+  const base = live ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
+  const origin = new URL(c.req.url).origin;
+  // Back to where they were, on this app (a path only, never another site).
+  const back = typeof body.back === "string" && body.back.startsWith("/") && !body.back.startsWith("//") ? body.back.split("#")[0] : "/research";
+  const res = await fetch(`${base}/checkouts`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": `sv-gold:${userId}:${plan}:${new Date().toISOString().slice(0, 13)}` },
+    body: JSON.stringify({
+      product_cart: [{ product_id: productId, quantity: 1 }],
+      customer: { email: profile.email, name: profile.name ?? "Researcher" },
+      return_url: `${origin}${back}${back.includes("?") ? "&" : "?"}gold=return`,
+      metadata: { type: "scholarvault_gold", userId, plan, currency, expectedProductId: productId },
+      short_link: true,
+    }),
+  }).catch(() => null);
+  if (!res || !res.ok) {
+    const detail = res ? await res.text().catch(() => "") : "network";
+    return c.json({ error: `Dodo refused the checkout (${res?.status ?? "network"}). ${detail.slice(0, 200)}` }, 502);
+  }
+  const data = (await res.json()) as { checkout_url?: string };
+  if (!data.checkout_url) return c.json({ error: "Dodo didn't return a checkout page." }, 502);
+  return c.json({ url: data.checkout_url, plan, currency });
 });
 
 /** Standard Webhooks: HMAC-SHA256 over "id.timestamp.body", base64, v1,<sig>. */

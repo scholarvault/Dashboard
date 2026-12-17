@@ -10,6 +10,7 @@
  * The sample version (BillingPage's demo path) stays as the design reference;
  * this is the same layout with real numbers and honest gaps.
  */
+import { openGold } from "./gold";
 import { useEffect, useRef, useState } from "react";
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
 import { Link } from "@tanstack/react-router";
@@ -364,9 +365,7 @@ export function RealBillingPage() {
           currentPlanId={plan}
           currency={currency}
           locale="en-IN"
-          onCheckout={async () => {
-            throw new Error("Gold is arranged with the team for now. Credit packs above are live.");
-          }}
+          onCheckout={async () => openGold()}
         />
       </section>
     </div>
