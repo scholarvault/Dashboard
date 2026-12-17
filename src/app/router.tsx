@@ -352,14 +352,22 @@ const meet = createRoute({ getParentRoute: () => root, path: "/meet/$room", comp
 const claim = createRoute({ getParentRoute: () => root, path: "/claim/$token", component: ClaimLink });
 const quickPay = createRoute({ getParentRoute: () => root, path: "/q/$code", component: lazyRouteComponent(() => import("./public/QuickPayPage"), "QuickPayPage") });
 const legacyClaim = createRoute({ getParentRoute: () => root, path: "/claim/conference/$token", component: ClaimLink });
+/** A public profile's address (17 Dec 2026): app/<handle>, the same rule as the Worker's. */
+const HANDLE = /^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$/;
+const PublicProfile = lazyRouteComponent(() => import("./public/PublicProfile"), "PublicProfile");
 const space = createRoute({
   getParentRoute: () => root,
   path: "/$space",
   beforeLoad: ({ params }) => {
-    if (!(params.space in SPACES)) throw redirect({ to: "/$space", params: { space: "research" } });
+    // A workspace (research, review, organize), else a public profile's handle; anything else goes to Research.
+    if (!(params.space in SPACES) && !HANDLE.test(params.space.toLowerCase())) throw redirect({ to: "/$space", params: { space: "research" } });
   },
-  component: Workspace,
+  component: SpaceOrProfile,
 });
+function SpaceOrProfile() {
+  const { space: s } = useParams({ strict: false }) as { space: string };
+  return s in SPACES ? <Workspace /> : <PublicProfile />;
+}
 const page = createRoute({ getParentRoute: () => space, path: "$page" });
 /** One item inside a page, e.g. /review/assignments/214 opens the review desk. */
 const item = createRoute({ getParentRoute: () => page, path: "$item" });

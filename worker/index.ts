@@ -381,6 +381,7 @@ app.use("/*", async (c, next) => {
     c.req.path.startsWith("/api/quickpay/public/") ||
     c.req.path === "/api/public/stats" ||
     c.req.path.startsWith("/api/public/conference/") ||
+    c.req.path.startsWith("/api/public/profile/") ||
     c.req.path.startsWith("/api/public/credential/") ||
     c.req.path.startsWith("/api/public/paper/") ||
     c.req.path.startsWith("/api/public/invite/") ||
@@ -664,6 +665,107 @@ app.post("/real/profile/settings", async (c) => {
   const r = await db.from("profile_settings").upsert({ user_id: userId, visibility, cover, updated_at: new Date().toISOString() });
   if (r.error) return c.json({ error: r.error.message }, 502);
   return c.json({ visibility, cover });
+});
+
+/**
+ * The public profile (17 Dec 2026): app.scholarvault.in/<handle>. The owner picks the handle and switches the page on
+ * (profile_settings.handle / published); until then nobody sees it.
+ *   GET  /real/profile/handle            yours, and a suggestion from your name
+ *   POST /real/profile/handle            { handle?, published? }
+ *   GET  /public/profile/:handle         the page's data, read only, only fields set to Everyone
+ */
+const HANDLE = /^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$/;
+const RESERVED = new Set(["research", "review", "organize", "c", "s", "p", "q", "i", "v", "cv", "meet", "join", "sign-in", "sign-up", "signin", "login", "logout", "sso-callback", "team", "preview", "share", "api", "assets", "icons", "fonts", "admin", "help", "settings", "profile", "app", "www", "scholarvault", "offline", "credential", "credentials", "certificate", "certificates", "claim", "conference", "conferences", "verify", "pay", "about", "pricing", "plan", "gold", "support", "terms", "privacy", "legal", "status", "docs", "blog", "news", "new", "home", "inbox", "search", "official", "staff", "root", "null", "undefined"]);
+const slugify = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
+
+app.get("/real/profile/handle", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  const [mine, prof] = await Promise.all([db.from("profile_settings").select("handle,published").eq("user_id", userId).maybeSingle(), db.from("user_profiles").select("name").eq("clerk_id", userId).maybeSingle()]);
+  let suggested = slugify(String(prof.data?.name ?? ""));
+  if (suggested.length < 3 || RESERVED.has(suggested)) suggested = "";
+  if (suggested) {
+    const taken = await db.from("profile_settings").select("user_id").ilike("handle", suggested).neq("user_id", userId).maybeSingle();
+    if (taken.data) suggested = `${suggested}-${Math.floor(10 + Math.random() * 89)}`.slice(0, 30);
+  }
+  return c.json({ handle: mine.data?.handle ?? null, published: Boolean(mine.data?.published), suggested: suggested || null });
+});
+
+app.post("/real/profile/handle", async (c) => {
+  const db = c.get("db");
+  const userId = c.get("userId");
+  const body = (await c.req.json().catch(() => ({}))) as { handle?: string; published?: boolean };
+  const now = await db.from("profile_settings").select("handle,published").eq("user_id", userId).maybeSingle();
+  let handle = (now.data?.handle as string | null) ?? null;
+  if (typeof body.handle === "string") {
+    const h = body.handle.trim().toLowerCase();
+    if (!HANDLE.test(h)) return c.json({ error: "Use 3 to 30 letters, numbers or dashes, starting and ending with a letter or number." }, 400);
+    if (RESERVED.has(h)) return c.json({ error: "That address is kept for ScholarVault. Try another." }, 409);
+    const taken = await db.from("profile_settings").select("user_id").ilike("handle", h).neq("user_id", userId).maybeSingle();
+    if (taken.data) return c.json({ error: "Someone already has that address. Try another." }, 409);
+    handle = h;
+  }
+  const published = typeof body.published === "boolean" ? body.published : Boolean(now.data?.published);
+  if (published && !handle) return c.json({ error: "Choose your address first." }, 400);
+  const r = await db.from("profile_settings").upsert({ user_id: userId, handle, published, updated_at: new Date().toISOString() });
+  if (r.error) return c.json({ error: r.error.code === "23505" ? "Someone already has that address. Try another." : r.error.message }, r.error.code === "23505" ? 409 : 502);
+  return c.json({ handle, published });
+});
+
+app.get("/public/profile/:handle", async (c) => {
+  const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: "Not available." }, 503);
+  const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const h = c.req.param("handle").toLowerCase();
+  if (!HANDLE.test(h)) return c.json({ error: "No profile at this address." }, 404);
+  const st = await db.from("profile_settings").select("user_id,visibility,cover,published,handle").ilike("handle", h).maybeSingle();
+  if (!st.data?.published) return c.json({ error: "No profile at this address." }, 404);
+  const uid = st.data.user_id as string;
+  const vis = (st.data.visibility ?? {}) as Record<string, string>;
+  const shown = (f: string, def = "everyone") => (vis[f] ?? def) === "everyone";
+  const [prof, creds, subs, checks, reports] = await Promise.all([
+    db.from("user_profiles").select("name,designation,institution,location,orcid_id,research_domains,plan_tier,created_at,onboarding_state").eq("clerk_id", uid).maybeSingle(),
+    db.from("conference_credentials").select("credential_number,title,credential_type,issued_at,status,edition:conference_editions(name,short_name)").eq("user_id", uid).eq("status", "issued").order("issued_at", { ascending: false }).limit(24),
+    db.from("conference_submissions").select("submission_number,title,decision_status,edition:conference_editions(name,short_name,starts_at)").eq("owner_user_id", uid).eq("decision_status", "accepted").order("updated_at", { ascending: false }).limit(24),
+    db.from("verification_history").select("id", { count: "exact", head: true }).eq("user_id", uid),
+    db.from("community_reports").select("id", { count: "exact", head: true }).eq("reporter_id", uid),
+  ]);
+  const p = prof.data;
+  if (!p) return c.json({ error: "No profile at this address." }, 404);
+  const cv = ((p.onboarding_state as Record<string, unknown> | null)?.cv ?? {}) as Record<string, unknown>;
+  // The photo is the account's (Clerk), when there is one.
+  let photo: string | null = null;
+  if (c.env.CLERK_SECRET_KEY && uid.startsWith("user_")) {
+    try {
+      const u = await createClerkClient({ secretKey: c.env.CLERK_SECRET_KEY, publishableKey: c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }).users.getUser(uid);
+      photo = u.hasImage ? u.imageUrl : null;
+    } catch {
+      /* this instance doesn't know the account: initials instead */
+    }
+  }
+  const ed = (e: unknown) => {
+    const x = (Array.isArray(e) ? e[0] : e) as { name?: string; short_name?: string } | null;
+    return x?.short_name || x?.name || null;
+  };
+  c.header("Cache-Control", "public, max-age=60");
+  return c.json({
+    handle: st.data.handle,
+    name: String(p.name ?? "").trim() || "A ScholarVault researcher",
+    title: shown("title") ? p.designation ?? null : null,
+    department: shown("department") ? (typeof cv.department === "string" ? cv.department : null) : null,
+    institution: shown("institution") ? p.institution ?? null : null,
+    country: shown("country", "organizers") ? p.location ?? null : null,
+    orcid: shown("orcid") ? p.orcid_id ?? null : null,
+    areas: shown("areas") ? ((p.research_domains as string[] | null) ?? []) : [],
+    gold: ["gold", "institution"].includes(String(p.plan_tier ?? "").toLowerCase()),
+    since: p.created_at ?? null,
+    photo,
+    cover: st.data.cover ?? null,
+    certificates: (creds.data ?? []).map((r) => ({ number: r.credential_number, title: r.title, kind: r.credential_type, at: r.issued_at, edition: ed(r.edition) })),
+    papers: (subs.data ?? []).map((r) => ({ reference: r.submission_number, title: r.title, edition: ed(r.edition) })),
+    checks: checks.count ?? 0,
+    reports: reports.count ?? 0,
+  });
 });
 
 app.post("/stage/rename", async (c) => {

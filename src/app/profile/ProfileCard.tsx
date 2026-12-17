@@ -15,6 +15,7 @@
  *
  * Sample data with Demo data on, like the rest of the page; off, a new account's own numbers.
  */
+import { publicUrl, usePublicHandle } from "./PublicPageCard";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { toast } from "@/components/hairline/toast-stack";
 import { useProfileSettings, type Cover } from "./settings";
@@ -22,7 +23,7 @@ import { usePhoto } from "@/app/clerk";
 import { useMemo, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
-import { BadgeCheck, BookOpen, Crown, ImageIcon, ImagePlus, RotateCcw, FileText, MapPin, PenLine, ScrollText, Stamp } from "lucide-react";
+import { BadgeCheck, BookOpen, Crown, ImageIcon, ImagePlus, RotateCcw, Share2, FileText, MapPin, PenLine, ScrollText, Stamp } from "lucide-react";
 import { GoldRing } from "@/components/brand/gold-ring";
 import { useMe } from "@/app/api";
 import { ActivityHeatmap, type HeatmapDay } from "@/components/hairline/activity-heatmap";
@@ -43,6 +44,7 @@ export function ProfileCard({ p, sample = true, onEdit }: { p: Profile; sample?:
   const photo = usePhoto().url;
   const me = useMe();
   const ps = useProfileSettings();
+  const handle = usePublicHandle();
   // A Gold member's card wears it: a gold ring round the photo and a "Gold member" mark by the name (17 Dec 2026).
   const gold = !sample && ["gold", "institution"].includes(String(me.data?.plan ?? "").toLowerCase());
   const records = useRecords();
@@ -62,7 +64,7 @@ export function ProfileCard({ p, sample = true, onEdit }: { p: Profile; sample?:
 
   return (
     <section aria-label="Your profile card" className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-      <Cover seed={name} cover={ps.settings.cover} onChange={sample ? undefined : (c) => void ps.save({ cover: c }).catch(() => toast.error("The cover wasn't saved", { description: "Check your connection and try again." }))} />
+      <ProfileCover seed={name} cover={ps.settings.cover} onChange={sample ? undefined : (c) => void ps.save({ cover: c }).catch(() => toast.error("The cover wasn't saved", { description: "Check your connection and try again." }))} />
 
       <div className="px-4 pb-4 sm:px-5">
         <div className="flex items-end justify-between gap-3">
@@ -70,14 +72,21 @@ export function ProfileCard({ p, sample = true, onEdit }: { p: Profile; sample?:
             <Photo name={name} src={photo} lifted={!gold} />
           </GoldRing>
           <div className="flex items-center gap-1.5 pb-1">
-            <CopyButton
-              text={`${location.origin}/s/${SHOWCASE_SLUG}`}
-              label="Share"
-              copiedLabel="Link copied"
-              showLabel
-              variant="outline"
-              aria-label="Copy your Showcase link"
-            />
+            {/* Share (17 Dec 2026): your public page's link when it's on; otherwise it takes you to switch it on. */}
+            {sample || (handle.data?.published && handle.data.handle) ? (
+              <CopyButton
+                text={sample ? `${location.origin}/s/${SHOWCASE_SLUG}` : publicUrl(handle.data!.handle!)}
+                label="Share"
+                copiedLabel="Link copied"
+                showLabel
+                variant="outline"
+                aria-label="Copy the link to your public page"
+              />
+            ) : (
+              <Button size="sm" variant="outline" onClick={() => document.getElementById("profile-public")?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+                <Share2 /> Share
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={onEdit}>
               <PenLine /> Edit
             </Button>
@@ -190,14 +199,14 @@ const TONES: Record<string, { bg: string; dark?: boolean; label: string }> = {
  * waves, or plain; on a colour (sand, sage, sea, rose, dusk, ink); or your own photo. Kept on the account
  * (profile settings). Low strength, so it reads in light and dark and never fights the content.
  */
-function Cover({ seed, cover, onChange }: { seed: string; cover: Cover | null; onChange?: (c: Cover | null) => void }) {
+export function ProfileCover({ seed, cover, onChange, className }: { seed: string; cover: Cover | null; onChange?: (c: Cover | null) => void; className?: string }) {
   const still = useReducedMotion();
   const lines = useMemo(() => contours(seed), [seed]);
   const kind = cover?.kind ?? "contours";
   const tone = TONES[cover?.tone ?? "sand"] ?? TONES.sand;
   const ink = tone.dark ? "#f4efe4" : "currentColor";
   return (
-    <div className="relative h-24 overflow-hidden sm:h-32" style={{ background: kind === "photo" ? undefined : tone.bg }}>
+    <div className={cn("relative h-24 overflow-hidden sm:h-32", className)} style={{ background: kind === "photo" ? undefined : tone.bg }}>
       {kind === "photo" && cover?.image && <img src={cover.image} alt="" className="absolute inset-0 size-full object-cover" />}
       {kind === "contours" && (
         <svg aria-hidden viewBox="0 0 800 160" preserveAspectRatio="xMidYMid slice" className="absolute inset-0 size-full text-ink">

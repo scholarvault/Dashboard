@@ -17,6 +17,7 @@
  * Data: profile.ts (sample, this device). With real data on:
  * user_profiles, as production's /api/profile reads it.
  */
+import { PublicPageCard } from "./PublicPageCard";
 import { publicProfile, useProfileSettings, type Seen, type VisField } from "./settings";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
 import { CLERK_ON, usePhoto } from "@/app/clerk";
@@ -140,6 +141,8 @@ export function ProfilePage() {
     <div className="flex min-w-0 flex-col gap-4 pb-20">
       <SaveStatus status={status} orcidBad={orcidBad} nameShort={nameShort} />
       <ProfileCard p={saved} sample={demo} onEdit={() => goTo("profile-name")} />
+      {/* Your public page at your own address (17 Dec 2026); not in the sample. */}
+      {!demo && <PublicPageCard />}
 
       <div ref={form} className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-4">
