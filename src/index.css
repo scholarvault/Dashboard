@@ -609,3 +609,32 @@ body:has([aria-modal="true"]) .sv-nudge { opacity: 0; pointer-events: none; }
 @media (max-width: 767px) {
   body:has(.sv-phone-dock[data-hidden]) .sv-assistant-pad { padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px); }
 }
+
+/* Live icons (17 Dec 2026): each icon moves once in its own way, never in a loop. Played by .sv-live (the dock, when a
+   finger glides onto an icon or a page opens; restarted by re-mounting), and in the sidebar on hover and when a row
+   becomes the current page. Lucide names each icon in its class, so the motion follows the icon. */
+@keyframes sv-ic-hop { 0%, 100% { transform: none; } 35% { transform: translateY(-18%) scale(1.06); } 60% { transform: translateY(4%) scale(.97, 1.03); } 80% { transform: translateY(-3%); } }
+@keyframes sv-ic-ring { 0%, 100% { transform: none; } 15% { transform: rotate(16deg); } 35% { transform: rotate(-13deg); } 55% { transform: rotate(8deg); } 75% { transform: rotate(-4deg); } }
+@keyframes sv-ic-drop { 0% { transform: none; } 30% { transform: translateY(-14%); } 55% { transform: translateY(6%) scaleY(.92); } 80% { transform: translateY(-2%); } 100% { transform: none; } }
+@keyframes sv-ic-tilt { 0%, 100% { transform: none; } 30% { transform: rotate(-10deg) translateY(-6%); } 65% { transform: rotate(5deg); } }
+@keyframes sv-ic-scan { 0%, 100% { transform: none; } 30% { transform: rotate(-14deg); } 65% { transform: rotate(10deg); } }
+@keyframes sv-ic-turn { 0% { transform: none; } 100% { transform: rotate(120deg); } }
+@keyframes sv-ic-pop { 0%, 100% { transform: none; } 40% { transform: scale(1.18); } 70% { transform: scale(.95); } }
+.sv-live > svg, .sv-live > span > svg { animation: sv-ic-pop .55s cubic-bezier(.3, 1.4, .5, 1) both; transform-origin: 50% 60%; }
+.sv-live > .lucide-house, .sv-live > .lucide-home { animation-name: sv-ic-hop; animation-duration: .65s; transform-origin: 50% 100%; }
+.sv-live > .lucide-bell { animation-name: sv-ic-ring; animation-duration: .8s; transform-origin: 50% 8%; }
+.sv-live > .lucide-inbox, .sv-live > .lucide-mail { animation-name: sv-ic-drop; animation-duration: .6s; transform-origin: 50% 100%; }
+.sv-live > .lucide-file-text, .sv-live > .lucide-files, .sv-live > .lucide-book-open { animation-name: sv-ic-tilt; animation-duration: .6s; transform-origin: 50% 100%; }
+.sv-live > .lucide-telescope, .sv-live > .lucide-search { animation-name: sv-ic-scan; animation-duration: .7s; transform-origin: 40% 70%; }
+.sv-live > .lucide-settings, .sv-live > .lucide-settings-2, .sv-live > .lucide-cog { animation-name: sv-ic-turn; animation-duration: .7s; animation-timing-function: cubic-bezier(.3, 1.3, .5, 1); transform-origin: 50% 50%; }
+@media (hover: hover) {
+  [data-nav-row]:hover .sv-nav-icon > svg { animation: sv-ic-pop .5s cubic-bezier(.3, 1.4, .5, 1) both; transform-origin: 50% 60%; }
+  [data-nav-row]:hover .sv-nav-icon > .lucide-house, [data-nav-row]:hover .sv-nav-icon > .lucide-home { animation-name: sv-ic-hop; transform-origin: 50% 100%; }
+  [data-nav-row]:hover .sv-nav-icon > .lucide-inbox { animation-name: sv-ic-drop; transform-origin: 50% 100%; }
+  [data-nav-row]:hover .sv-nav-icon > .lucide-settings { animation-name: sv-ic-turn; transform-origin: 50% 50%; }
+  [data-nav-row]:hover .sv-nav-icon > .lucide-telescope, [data-nav-row]:hover .sv-nav-icon > .lucide-search { animation-name: sv-ic-scan; transform-origin: 40% 70%; }
+  [data-nav-row]:hover .sv-nav-icon > .lucide-bell { animation-name: sv-ic-ring; transform-origin: 50% 8%; }
+}
+[data-nav-row][aria-current="page"] .sv-nav-icon > svg { animation: sv-ic-pop .55s cubic-bezier(.3, 1.4, .5, 1) both; transform-origin: 50% 60%; }
+[data-nav-row][aria-current="page"] .sv-nav-icon > .lucide-house { animation-name: sv-ic-hop; transform-origin: 50% 100%; }
+@media (prefers-reduced-motion: reduce) { .sv-live > svg, .sv-live > span > svg, [data-nav-row] .sv-nav-icon > svg { animation: none !important; } }

@@ -142,6 +142,11 @@ export function NotificationBell({ count = 0, max = 99, variant = "count", size 
         type="button"
         aria-label={name}
         {...props}
+        onPointerDown={(event) => {
+          props.onPointerDown?.(event);
+          // A tap on a phone rings it too (17 Dec 2026): there's no hover there.
+          if (event.pointerType !== "mouse" && !reduced) hit(HIT);
+        }}
         onPointerEnter={(event) => {
           onPointerEnter?.(event);
           // A nudge under the mouse, so it plainly hangs loose.

@@ -249,7 +249,7 @@ function WorkspaceMark({ workspace, index }: { workspace: SidebarWorkspace; inde
 function ItemIcon({ item }: { item: SidebarItem }) {
   const Icon = item.icon;
   return (
-    <span className="relative flex size-4 shrink-0 items-center justify-center">
+    <span className="sv-nav-icon relative flex size-4 shrink-0 items-center justify-center">
       {Icon ? (
         <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
       ) : (

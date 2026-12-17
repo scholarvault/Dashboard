@@ -113,12 +113,27 @@ export function MagnifyingDock({
   const open = (openProp ?? ownOpen) && Boolean(items[selected]?.content);
 
   const [hovered, setHovered] = React.useState<number | null>(null);
+  // Live icons (17 Dec 2026): a count per tool; bumping it re-mounts the icon, which plays its motion once (index.css,
+  // .sv-live). It plays when a finger glides onto the tool, when the tool becomes the current page, and, while you stay
+  // on a page, the current tool gives one small motion every 12 seconds.
+  const [live, setLive] = React.useState<Record<number, number>>({});
+  const bump = React.useCallback((i: number) => setLive((m) => ({ ...m, [i]: (m[i] ?? 0) + 1 })), []);
   const lens = useDockLens({ count: items.length, size: S, gap: GAP, inset: INSET, magnification: M, reduced, onHover: setHovered });
 
   const root = React.useRef<HTMLDivElement>(null);
   const content = React.useRef<HTMLDivElement>(null);
   const [rootWidth, setRootWidth] = React.useState(0);
   const panelW = Math.max(200, Math.min(panelWidth, rootWidth ? rootWidth - 16 : panelWidth));
+
+  React.useEffect(() => {
+    if (hovered !== null && !reduced) bump(hovered);
+  }, [hovered, reduced, bump]);
+  React.useEffect(() => {
+    if (reduced) return;
+    bump(selected);
+    const t = window.setInterval(() => document.visibilityState === "visible" && bump(selected), 12_000);
+    return () => window.clearInterval(t);
+  }, [selected, reduced, bump]);
 
   // The panel shows the open tool; while folding away it keeps the last one.
   const [shown, setShown] = React.useState(selected);
@@ -310,7 +325,7 @@ export function MagnifyingDock({
                   isSelected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
                 } ${INTERACTION_FOCUS}`}
               >
-                <span aria-hidden="true" className="flex size-[50%] items-center justify-center [&>svg]:size-full [&>svg]:stroke-[1.75]">
+                <span key={live[index] ?? 0} aria-hidden="true" className={`flex size-[50%] items-center justify-center [&>svg]:size-full [&>svg]:stroke-[1.75] ${live[index] ? "sv-live" : ""}`}>
                   {item.icon}
                 </span>
                 {item.badge !== undefined && (
