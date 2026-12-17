@@ -138,7 +138,7 @@ export function RealEdition({ children, slug: forced }: { children: ReactNode; s
   return (
     <EditionContext.Provider value={e}>
       {a && (
-        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-[#e8d5ad] bg-[#fbf3e2] px-4 py-2 text-center text-[13px] text-ink">
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-[#e8d5ad] bg-[#fbf3e2] px-4 py-2 dark:border-[#4a3b20] dark:bg-[#2a2317] text-center text-[13px] text-ink">
           <Megaphone className="size-4 shrink-0 text-brand" />
           <b className="font-semibold">{a.title}</b>
           {a.body && <span className="text-ink-2">{a.body}</span>}
