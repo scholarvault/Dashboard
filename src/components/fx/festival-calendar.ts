@@ -63,6 +63,31 @@ export function useFestivalPreview(): string | null {
   );
 }
 
+/*
+ * The last answer, kept on this device (17 Dec 2026), so the first screens (the loading screen above all) show the
+ * festival straight away instead of the plain logo while the calendar is fetched. Used only while it is still that
+ * festival's dates; the fresh answer replaces it a moment later.
+ */
+const LAST_KEY = "sv:festival-last";
+const today = () => new Date().toISOString().slice(0, 10);
+function readLast(region: string, preview: string | null): Festival | null | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAST_KEY) ?? "null") as { key: string; festival: Festival | null; on: string } | null;
+    if (!v || v.key !== `${region}|${preview ?? ""}`) return undefined;
+    if (!v.festival) return v.on === today() ? null : undefined;
+    return v.festival.starts_on <= today() && today() <= v.festival.ends_on ? v.festival : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function saveLast(region: string, preview: string | null, festival: Festival | null) {
+  try {
+    localStorage.setItem(LAST_KEY, JSON.stringify({ key: `${region}|${preview ?? ""}`, festival, on: today() }));
+  } catch {
+    /* private mode */
+  }
+}
+
 /** Today's festival for this visitor: null when none, undefined while it loads. Cached (refetched every 30 minutes). */
 export function useFestival(): Festival | null | undefined {
   const profile = useProfile();
@@ -77,8 +102,12 @@ export function useFestival(): Festival | null | undefined {
       if (preview) u.searchParams.set("preview", preview);
       const res = await fetch(u);
       if (!res.ok) return null;
-      return ((await res.json()) as { festival: Festival | null }).festival;
+      const f = ((await res.json()) as { festival: Festival | null }).festival;
+      saveLast(region, preview, f);
+      return f;
     },
+    initialData: () => readLast(region, preview),
+    initialDataUpdatedAt: 0, // shown at once, still fetched fresh
   });
   return q.isLoading ? undefined : (q.data ?? null);
 }

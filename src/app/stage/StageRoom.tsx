@@ -20,6 +20,7 @@
  */
 import { canFloatVideo, floatVideo, useAutoFloat } from "./video-pip";
 import { Toaster } from "@/components/hairline/toast-stack";
+import { FestiveLoading } from "@/components/fx/festival-looks";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { motion } from "motion/react";
@@ -93,7 +94,13 @@ export function StageRoom() {
   const { room } = useParams({ strict: false }) as { room: string };
   const me = useStageIdentity();
   const title = titleOf(room);
-  if (!me.loaded) return <div className="grid min-h-dvh place-items-center bg-paper text-sm text-ink-3">Opening the stage…</div>;
+  // The same seasonal loading scene as the rest of the app (festival-looks.tsx).
+  if (!me.loaded)
+    return (
+      <div className="grid min-h-dvh place-items-center bg-paper" role="status" aria-busy="true" aria-label="Opening the stage">
+        <FestiveLoading />
+      </div>
+    );
   if (!me.signedIn) return <StageSignIn room={room} title={title} />;
   return (
     <>

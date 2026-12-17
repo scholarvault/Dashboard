@@ -980,6 +980,44 @@ async function check3_Blacklist(domain: string, html: string): Promise<AuditPoin
 // Scopus indexing belongs to the JOURNAL, not the conference.
 // A conference that makes no Scopus claim is being honest.
 // A conference that says "papers WILL BE indexed in Scopus" is misleading.
+/**
+ * The indexing services a page claims its papers go to (17 Dec 2026). The old test looked for bare letters anywhere
+ * in the HTML, so "scie" matched every "Science(s)" (a university's name, "Computer Science"), "wos" and "esci" hid
+ * inside other words, and a logo link to doaj.org or a sample text counted as a claim: our own conference sites were
+ * flagged as "claims 4 indexing bodies". Now: visible text only (no tags, links or alt text), whole words, and only
+ * when the name sits near an indexing word ("indexed", "indexing", "abstracted", "covered by").
+ */
+const INDEXING_NAMES: Array<[string, RegExp]> = [
+  ["scopus", /\bscopus\b/i],
+  ["web of science", /\bweb of science\b|\bwos\b/i],
+  ["ugc care", /\bugc[\s-]*care\b/i],
+  ["doaj", /\bdoaj\b/i],
+  ["pubmed", /\bpubmed\b/i],
+  ["sci / scie", /\bscie\b|\bsci[\s-]*expanded\b|\bscience citation index\b/i],
+  ["esci", /\besci\b|\bemerging sources citation index\b/i],
+];
+const INDEX_WORD = /\b(index(ed|ing)?|abstracted|covered by|listed in)\b/i;
+
+function claimedIndexingBodies(html: string): string[] {
+  const text = html
+    .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&[a-z#0-9]+;/gi, " ")
+    .replace(/\s+/g, " ");
+  const found: string[] = [];
+  for (const [name, re] of INDEXING_NAMES) {
+    const g = new RegExp(re.source, "gi");
+    for (const m of text.matchAll(g)) {
+      const around = text.slice(Math.max(0, (m.index ?? 0) - 120), (m.index ?? 0) + m[0].length + 120);
+      if (INDEX_WORD.test(around)) {
+        found.push(name);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
 async function check4_ScopusVerification(html: string): Promise<AuditPoint> {
   const lower = html.toLowerCase();
   const mentionsScopus = /scopus/i.test(html);
@@ -1021,9 +1059,8 @@ async function check4_ScopusVerification(html: string): Promise<AuditPoint> {
   ];
   const hasHonestClaim = honestLanguage.some(p => p.test(html));
 
-  // Too many indexing bodies = almost certainly false
-  const indexingBodies = ["scopus", "web of science", "wos", "ugc", "doaj", "pubmed", "scie", "esci"];
-  const bodiesFound = indexingBodies.filter(b => lower.includes(b));
+  // Too many indexing bodies claimed together = almost certainly false (only real "indexed in" claims count).
+  const bodiesFound = claimedIndexingBodies(html);
   const tooManyBodies = bodiesFound.length >= 4;
 
   const hasISSN = /\b\d{4}-\d{4}\b/.test(html);
@@ -1487,8 +1524,7 @@ async function check11_PublicationHonesty(html: string): Promise<AuditPoint> {
   }
 
   // NEGATIVE: Too many indexing bodies listed together
-  const indexingBodies = ["scopus", "web of science", "wos", "ugc care", "doaj", "pubmed", "scie", "esci", "sci expanded"];
-  const bodiesFound = indexingBodies.filter(b => lower.includes(b));
+  const bodiesFound = claimedIndexingBodies(html);
   if (bodiesFound.length >= 4) {
     score -= 3;
     issues.push(`Lists ${bodiesFound.length} indexing bodies (${bodiesFound.slice(0, 3).join(", ")}...) — no single journal covers all these`);

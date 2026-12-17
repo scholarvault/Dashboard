@@ -26,7 +26,7 @@ import { MoonLoader } from "./winter";
 import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 import { X } from "lucide-react";
-import { useFestiveSwitch } from "./festive";
+import { seasonOn, useFestiveSwitch } from "./festive";
 import { useFestival, type Festival } from "./festival-calendar";
 
 type Fall = { shape: "dot" | "petal" | "leaf" | "confetti" | "ember" | "powder"; colors: string[]; count: number; speed: number; rise?: boolean };
@@ -411,7 +411,11 @@ export function FestiveLoading() {
   const f = useFestival();
   const reduce = Boolean(useReducedMotion());
   const fest = on && f ? f : null;
-  const snow = fest?.theme === "snow";
+  // Before the calendar answers on a first visit, the dates stand in (as for the snow), so it's never the bare logo.
+  const guess = on && f === undefined ? seasonOn() : null;
+  const snow = fest?.theme === "snow" || guess === "christmas";
+  // The festival's own app icon (public/icons/seasonal), as on the browser tab.
+  const variant = fest ? ICON_THEME[fest.theme] : guess === "newyear" ? "confetti" : undefined;
   const tint = fest ? (LINE[fest.theme]?.[0] ?? FALL[fest.theme]?.colors[0] ?? "#d8a23a") : "#d8a23a";
   return (
     <div className="flex flex-col items-center gap-4 text-center">
@@ -419,7 +423,7 @@ export function FestiveLoading() {
         <MoonLoader />
       ) : (
       <div className="relative size-16">
-        <img src="/icons/favicon-180.png" alt="" className="size-16 rounded-2xl shadow-card" />
+        <img src={variant ? `/icons/seasonal/${variant}-180.png` : "/icons/favicon-180.png"} alt="" className="size-16 rounded-2xl shadow-card" />
         {snow && <span aria-hidden className="absolute -top-1.5 left-1.5 right-1.5 h-3 rounded-full bg-white shadow-[0_1px_0_rgba(84,112,150,.45)]" />}
         {fest && (
           <svg aria-hidden viewBox="0 0 20 30" className={`absolute -right-3 top-1 h-9 w-6 origin-top ${reduce ? "" : "animate-[sv-sway_2.6s_ease-in-out_infinite]"}`}>
