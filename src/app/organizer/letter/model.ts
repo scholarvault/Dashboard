@@ -73,7 +73,7 @@ has been accepted after {{review_process}} for presentation in the {{track}} tra
 
 We invite you and your co-authors to present your work. Details of your session will reach you before the conference day.`,
   // No "camera-ready" or manuscript (17 Dec 2026): ScholarVault's conferences publish abstracts, and a full-paper ask confused authors.
-  directives: "Please complete your registration, confirm who is presenting and check your slides (16:9) before the deadline, so your slot and your abstract's place in the proceedings are confirmed.",
+  directives: "Please complete your registration and prepare your slides in 16:9 format (PPTX) before the deadline.",
   regimes: ["us", "uk", "schengen", "india"],
   clauses: [
     { id: "employment", title: "No employment or payment", on: true, text: "The participant will receive no salary, honorarium, allowance or payment of any kind from sources in the host country. The sole purpose of the visit is to attend the conference and present peer-reviewed research." },
