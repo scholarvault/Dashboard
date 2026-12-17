@@ -16,6 +16,7 @@
  * anything). With real data on, suggestions come from the Worker's writing
  * model, as production's tone studio does.
  */
+import { useKeptText } from "@/lib/kept-text";
 import { useEffect, useMemo, useState } from "react";
 import { takeHandoff } from "@/chat/handoff";
 import { Link } from "@tanstack/react-router";
@@ -68,7 +69,7 @@ function measure(text: string) {
 
 export function AbstractPolish() {
   const [demo] = useDemo();
-  const [text, setText] = useState(demo ? SAMPLE : "");
+  const [text, setText] = useKeptText("abstract-polish", demo ? SAMPLE : "");
   // Ask AI's "Continue in Abstract polish" carries the abstract over. Once, on arrival.
   useEffect(() => {
     const h = takeHandoff("polish");

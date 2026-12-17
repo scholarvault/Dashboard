@@ -8,6 +8,7 @@
  * WhatsApp through the engine. "Send me a test first" sends the same message to the organizer only.
  * Worker: worker/prod/real/platform.ts. Hooks: src/app/real/platform.ts.
  */
+import { useKeptText } from "@/lib/kept-text";
 import { useEffect, useMemo, useState } from "react";
 import { Bell, FlaskConical, Mail, Send, Sparkles, UserPlus } from "lucide-react";
 import { HoldToConfirm } from "@/components/hairline/hold-to-confirm";
@@ -98,7 +99,7 @@ export function MessageComposer() {
   const emailLine = demo ? "Through Resend · domain verified" : channels.data?.email.detail ?? "Through Resend";
 
   const [subject, setSubject] = useState(demo ? SAMPLE_SUBJECT : TEMPLATES["Accepted, please register"].subject);
-  const [body, setBody] = useState(demo ? SAMPLE_BODY : TEMPLATES["Accepted, please register"].body);
+  const [body, setBody, forgetBody] = useKeptText("organizer-message", demo ? SAMPLE_BODY : TEMPLATES["Accepted, please register"].body);
   const [stage, setStage] = useState<"edit" | "preview">("edit");
   const [testing, setTesting] = useState(false);
   // Draft with AI: a one-line brief; Sarvam writes the subject and body (Demo data on: a sample draft, nothing called).
@@ -131,6 +132,7 @@ export function MessageComposer() {
     try {
       const r = await post<SendResult>("/messages/send", payload(false));
       toast.success(`Sent to ${r.recipients} ${r.recipients === 1 ? "person" : "people"}`, { description: sentLine(r) });
+      forgetBody();
       setStage("edit");
     } catch (e) {
       toast.error("Not sent", { description: e instanceof Error ? e.message : String(e) });

@@ -5,6 +5,7 @@
  * In the preview a script plays the parts; in production `useChat` streams
  * them from the Worker. The renderer does not change.
  */
+import { useKeptText } from "@/lib/kept-text";
 import { AuditWorking } from "./audit-card";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/react";
@@ -226,7 +227,8 @@ function ComposerNote({ live, wallet, out, onTopUp }: { live: boolean; wallet: W
 export function ResearchChat({ className, compact = false, about }: { className?: string; compact?: boolean; about?: AskAbout | null }) {
   const [mode, setMode] = useState("ask");
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [value, setValue] = useState("");
+  // What you were typing survives leaving the page or a reload (kept-text.ts); sending clears it.
+  const [value, setValue] = useKeptText(compact ? "ask-compact" : "ask");
   const [topUp, setTopUp] = useState(false);
   const [out, setOut] = useState(false);
   const [files, setFiles] = useState<Attached[]>([]);

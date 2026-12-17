@@ -17,6 +17,7 @@
  * is called retracted. With real data on, the Worker resolves each reference
  * against Crossref and OpenAlex and checks Retraction Watch.
  */
+import { useKeptText } from "@/lib/kept-text";
 import { useEffect, useMemo, useState } from "react";
 import { takeHandoff } from "@/chat/handoff";
 import { AnimatePresence, motion } from "motion/react";
@@ -84,7 +85,7 @@ function format(refs: Ref[], style: Style) {
 export function CitationAudit() {
   const [demo] = useDemo();
   const post = usePost();
-  const [text, setText] = useState("");
+  const [text, setText] = useKeptText("citation-audit");
   // References carried over from Ask AI land in the box, ready to check.
   useEffect(() => {
     const h = takeHandoff("cite");

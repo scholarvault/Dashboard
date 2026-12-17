@@ -22,6 +22,7 @@
  * Sample, kept on this device. Nothing is written for you: a section with no
  * material stays a gap.
  */
+import { useKeptText } from "@/lib/kept-text";
 import { useEffect, useMemo, useState } from "react";
 import { takeHandoff } from "@/chat/handoff";
 import { Link } from "@tanstack/react-router";
@@ -529,7 +530,7 @@ function FormatThumb({ cols }: { cols: 1 | 2 }) {
 /* ── References ───────────────────────────────────────────── */
 
 function RefsTab({ d }: { d: Draft }) {
-  const [paste, setPaste] = useState("");
+  const [paste, setPaste] = useKeptText("manuscript-paste");
   const [edit, setEdit] = useState<string | null>(null);
   const style = FORMATS[d.format].refs;
   const cc = citationCheck(d);

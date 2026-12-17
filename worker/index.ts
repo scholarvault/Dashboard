@@ -649,6 +649,31 @@ app.get("/real/banners", async (c) => {
 const VIS_FIELDS = ["title", "department", "institution", "country", "orcid", "areas"] as const;
 const VIS_VALUES = ["everyone", "organizers", "you"] as const;
 const COVER_KINDS = ["contours", "dots", "waves", "plain", "photo"] as const;
+/**
+ * Home's layout (17 Dec 2026), per person and board: which widgets, their order, sizes and auto-arrange, plus the
+ * widgets the board had when it was saved (`known`), so a widget added in a later release still appears.
+ * It used to live only in memory and reset on every reload and release.
+ */
+const BOARD_KEY = /^[a-z]+(?::[a-z]+)?$/;
+app.get("/real/board/:board", async (c) => {
+  const board = c.req.param("board");
+  if (!BOARD_KEY.test(board)) return c.json({ error: "Which board?" }, 400);
+  const r = await c.get("db").from("board_layouts").select("layout,updated_at").eq("user_id", c.get("userId")).eq("board", board).maybeSingle();
+  return c.json({ layout: r.data?.layout ?? null, updatedAt: r.data?.updated_at ?? null });
+});
+app.post("/real/board/:board", async (c) => {
+  const board = c.req.param("board");
+  if (!BOARD_KEY.test(board)) return c.json({ error: "Which board?" }, 400);
+  const b = (await c.req.json().catch(() => ({}))) as { ids?: unknown; spans?: unknown; auto?: unknown; known?: unknown };
+  const list = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string" && /^[a-z0-9-]{1,60}$/i.test(v)).slice(0, 80) : []);
+  const spans: Record<string, number> = {};
+  if (b.spans && typeof b.spans === "object") for (const [k, v] of Object.entries(b.spans as Record<string, unknown>)) if (/^[a-z0-9-]{1,60}$/i.test(k) && (v === 1 || v === 2 || v === 3)) spans[k] = v;
+  const layout = { ids: list(b.ids), known: list(b.known), spans, auto: b.auto !== false };
+  const r = await c.get("db").from("board_layouts").upsert({ user_id: c.get("userId"), board, layout, updated_at: new Date().toISOString() });
+  if (r.error) return c.json({ error: r.error.message }, 502);
+  return c.json({ ok: true });
+});
+
 app.get("/real/profile/settings", async (c) => {
   const r = await c.get("db").from("profile_settings").select("visibility,cover").eq("user_id", c.get("userId")).maybeSingle();
   return c.json({ visibility: r.data?.visibility ?? {}, cover: r.data?.cover ?? null });

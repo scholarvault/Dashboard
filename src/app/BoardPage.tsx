@@ -22,6 +22,7 @@ import { clearAskAbout, useAskAbout } from "@/chat/ask-about";
 import { cn } from "@/lib/utils";
 import { CATALOG, type Role } from "@/widgets/catalog";
 import { FestivalGiftPill } from "@/app/gift/FestivalGift";
+import { useBoardLayout } from "@/app/board-layout";
 import { useCurrentConference } from "@/app/organizer/conferences";
 import { useReviewHome } from "@/app/api";
 import { useDemo } from "@/app/demo";
@@ -59,7 +60,12 @@ export function BoardPage({
   const isLive = (l: true | "edition" | undefined) => l === true || (l === "edition" && Boolean(conf?.live));
   // Organizers have no AI chat: no assistant panel, no "Ask AI" on widgets. Ctrl+K answers their questions.
   const ai = role !== "organizer";
-  const [auto, setAuto] = useState(true);
+  // Kept per account and board (board-layout.ts): it used to reset on every reload and release.
+  const { ids, setIds, spans, setSpans, auto, setAuto } = useBoardLayout(
+    role + (level ? `:${level}` : ""),
+    scenario.order,
+    catalog.map((c) => c.id),
+  );
   const [editing, setEditing] = useState(false);
   const [assistant, setAssistant] = useState(false);
   // "Ask AI about this" from a widget, on a wide screen: open the assistant with that widget attached.
@@ -75,8 +81,6 @@ export function BoardPage({
     return () => document.body.removeAttribute("data-assistant-open");
   }, [assistant]);
   const [banner, setBanner] = useState(Boolean(scenario.banner));
-  const [ids, setIds] = useState<string[]>(scenario.order);
-  const [spans, setSpans] = useState<Record<string, Span>>({});
 
   const order = useMemo(() => (auto ? scenario.order.filter((id) => ids.includes(id)).concat(ids.filter((id) => !scenario.order.includes(id))) : ids), [auto, ids, scenario.order]);
 

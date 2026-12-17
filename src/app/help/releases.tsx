@@ -127,6 +127,13 @@ export const ENTRIES: ChangelogEntry[] = [
     body: <p>Questions, bug reports and ideas now go to the team for real, and the answer comes by email. If a screen ever fails to open, you can tell us what happened right there.</p>,
   },
   {
+    id: "2026-12-17-kept",
+    date: "2026-12-17",
+    title: "Home keeps your layout, and half-typed text is kept",
+    tags: ["fixed"],
+    body: <p>Widgets you hide, move or resize on Home now stay that way after a reload or an update, and follow your account to your other devices. New widgets still appear once when we add them. What you were typing in Ask AI, Abstract polish, Citation audit, Manuscript Studio's reference paste and organizer messages is kept on your device until you send it.</p>,
+  },
+  {
     id: "2026-12-17-festival-gift",
     date: "2026-12-17",
     title: "Festival gift and light-mode decorations",
