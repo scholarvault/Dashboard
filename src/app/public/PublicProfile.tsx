@@ -176,10 +176,12 @@ function Profile({ p }: { p: Pub }) {
 
       {/* The record */}
       <motion.section {...rise(2)} className="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-[16px] font-semibold text-ink">The record</h2>
-          <span className="inline-flex items-center gap-1 text-[11.5px] text-ink-3">
-            <ShieldCheck className="size-3.5 text-ok" /> Each line checks itself on ScholarVault
+        {/* One line, even on small phones (17 Dec 2026). */}
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <h2 className="shrink-0 whitespace-nowrap text-[16px] font-semibold text-ink">The record</h2>
+          <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-[11px] text-ink-3">
+            <ShieldCheck className="size-3.5 shrink-0 text-ok" />
+            <span className="truncate">Verified on ScholarVault</span>
           </span>
         </div>
         {p.certificates.length === 0 && p.papers.length === 0 ? (
