@@ -46,7 +46,7 @@ import { usePapersSync } from "./papers/usePapersSync";
 import { FestiveLayer } from "@/components/fx/festive";
 import { FestivalLayer, FestiveLoading } from "@/components/fx/festival-looks";
 import { isStaleBuild, reloadOnce } from "./stale-build";
-import { InstallLayer } from "@/app/install/InstallSheet";
+import { InstallLayer, openInstall } from "@/app/install/InstallSheet";
 import { OfficialForm, RealEdition } from "./conference/real-edition";
 import { findPaper } from "./public/records";
 import { useFlow } from "./flow/store";
@@ -205,7 +205,7 @@ function Workspace() {
         nav={page}
         onNav={go}
         onRole={(r) => navigate({ to: "/$space", params: { space: SLUG[r] } })}
-        onUserMenu={(id) => (id === "theme" ? toggleTheme() : id === "keys" ? openShortcuts() : id === "out" ? signOut() : ["settings", "profile", "plan", "invite", "help"].includes(id) ? go(id) : undefined)}
+        onUserMenu={(id) => (id === "theme" ? toggleTheme() : id === "keys" ? openShortcuts() : id === "install" ? openInstall() : id === "out" ? signOut() : ["settings", "profile", "plan", "invite", "help"].includes(id) ? go(id) : undefined)}
         user={{ name: me.data?.name ?? auth.name ?? "Your account", avatar: photo ?? undefined, gold: ["gold", "institution"].includes(String(me.data?.plan ?? "").toLowerCase()), detail: me.data?.plan ? `${me.data.plan[0].toUpperCase()}${me.data.plan.slice(1)} plan` : LOCAL_NO_SIGN_IN ? "Sign-in off" : CLERK_ON ? undefined : "Preview mode" }}
         notice={<div className="flex flex-col gap-2"><SidebarScene /><SidebarCredits />{DEMO_ALLOWED && <DemoNotice on={demo} onChange={setDemo} />}</div>}
       >

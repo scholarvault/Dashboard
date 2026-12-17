@@ -126,6 +126,13 @@ export const ENTRIES: ChangelogEntry[] = [
     body: <p>Questions, bug reports and ideas now go to the team for real, and the answer comes by email. If a screen ever fails to open, you can tell us what happened right there.</p>,
   },
   {
+    id: "2026-12-17-install-menu",
+    date: "2026-12-17",
+    title: "Install app from your account menu works",
+    tags: ["fixed"],
+    body: <p>Choosing Install app in the account menu now opens the install window straight away, instead of doing nothing. In the installed app the item isn't shown.</p>,
+  },
+  {
     id: "2026-12-17-sound",
     date: "2026-12-17",
     title: "A seasonal notification sound",
