@@ -41,6 +41,19 @@ const TICK_GAP = 70;
 const isIOS = () => typeof navigator !== "undefined" && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 const touch = () => typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 
+/**
+ * iOS 26.5 and later (17 Dec 2026): Apple closed the switch trick for websites; a scripted click on the switch no
+ * longer plays the haptic (ios-haptics notes it works on 17.4 to 26.4). Nothing to do there, so we don't try, and
+ * Settings says so instead of offering a switch that does nothing.
+ */
+export function iosHapticsBlocked() {
+  if (!isIOS()) return false;
+  const m = /OS (\d+)[_.](\d+)/.exec(navigator.userAgent);
+  if (!m) return false;
+  const [major, minor] = [Number(m[1]), Number(m[2])];
+  return major > 26 || (major === 26 && minor >= 5);
+}
+
 let label: HTMLLabelElement | null = null;
 function iosSwitch() {
   if (label?.isConnected) return label;
@@ -67,6 +80,7 @@ export function haptic(kind: Haptic = "tap") {
   }
   last = now;
   if (isIOS()) {
+    if (iosHapticsBlocked()) return;
     const l = iosSwitch();
     l.click();
     for (let i = 1; i < TICKS[kind]; i++) setTimeout(() => l.click(), i * TICK_GAP);

@@ -522,6 +522,11 @@ body[data-ask-open] .sv-nudge { visibility: hidden !important; opacity: 0 !impor
 /* Scholar bot (src/components/brand/ai-mark.tsx): a blink now and then, and a scan while the assistant works. */
 @keyframes sv-ai-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.12); } }
 @keyframes sv-ai-scan { 0%, 100% { transform: translateX(-1.1px); } 50% { transform: translateX(1.1px); } }
+/* The sparkle AI mark (17 Dec 2026, src/components/brand/ai-mark.tsx). */
+@keyframes sv-ai-twinkle { 0%, 100% { transform: scale(1); opacity: 1; } 45% { transform: scale(.55); opacity: .45; } 60% { transform: scale(1.12); opacity: 1; } }
+@keyframes sv-ai-swell { 0%, 82%, 100% { transform: scale(1) rotate(0); } 90% { transform: scale(1.08) rotate(8deg); } }
+@keyframes sv-ai-turn { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(45deg) scale(.92); } 100% { transform: rotate(90deg) scale(1); } }
+@keyframes sv-ai-pop { 0% { transform: scale(1); } 40% { transform: scale(1.22) rotate(-10deg); } 100% { transform: scale(1) rotate(0); } }
 
 /* Season's decorations (src/components/fx/festive.tsx): a drift of snow along the top of each widget at Christmas. */
 body[data-festive="christmas"] .sv-widget::before {

@@ -19,7 +19,6 @@ import {
   MoreHorizontal,
   Pin,
   RefreshCw,
-  Settings2,
   WifiOff,
 } from "lucide-react";
 import { Skeleton } from "@/components/hairline/skeleton";
@@ -144,6 +143,8 @@ export function Widget({
     return () => clearTimeout(t);
   }, [refreshing]);
 
+  // The page this widget belongs to: its empty state's page (or the page its action label names).
+  const openPage = useActionGo(empty?.action, empty?.go);
   let state: WidgetState = stateProp ?? ctx ?? "active";
   const strictEmpty = useContext(AlwaysEmpty);
   if (state === "empty" && !empty && !strictEmpty) state = "active";
@@ -195,7 +196,7 @@ export function Widget({
         <div className="flex shrink-0 items-center gap-0.5 self-start opacity-70 transition-opacity group-hover/widget:opacity-100 pointer-coarse:gap-2 pointer-coarse:opacity-100 @sm:self-center">
           {state === "active" && actions}
           {/* Ask AI about this lives in the menu (13 Dec 2026): a bot on every header was too much. */}
-          <WidgetMenu ai={ai} onAsk={ask} title={title} size={size} onSize={setSize} onRefresh={() => setRefreshing(true)} onHide={() => (layout ? layout.hide() : setHidden(true))} move={layout?.move} first={layout?.first} last={layout?.last} />
+          <WidgetMenu ai={ai} onAsk={ask} onOpen={openPage} title={title} size={size} onSize={setSize} onRefresh={() => setRefreshing(true)} onHide={() => (layout ? layout.hide() : setHidden(true))} move={layout?.move} first={layout?.first} last={layout?.last} />
         </div>
       </header>
 
@@ -237,7 +238,7 @@ const SIZES: { value: Span; label: string; short: string }[] = [
 ];
 
 /** Compact: size and order as one row of small controls, then three actions. */
-function WidgetMenu({ ai = true, onAsk, title, size, onSize, onRefresh, onHide, move, first, last }: { ai?: boolean; onAsk?: () => void; title: string; size: Span; onSize: (s: Span) => void; onRefresh: () => void; onHide: () => void; move?: (to: "top" | -1 | 1) => void; first?: boolean; last?: boolean }) {
+function WidgetMenu({ ai = true, onAsk, onOpen, title, size, onSize, onRefresh, onHide, move, first, last }: { ai?: boolean; onAsk?: () => void; onOpen?: () => void; title: string; size: Span; onSize: (s: Span) => void; onRefresh: () => void; onHide: () => void; move?: (to: "top" | -1 | 1) => void; first?: boolean; last?: boolean }) {
   const tool = "grid size-8 min-h-0 place-items-center rounded-md p-0 text-ink-2 [&_svg]:!size-4";
   const row = "!min-h-8 gap-2 py-1 !text-[13px]";
   return (
@@ -262,9 +263,13 @@ function WidgetMenu({ ai = true, onAsk, title, size, onSize, onRefresh, onHide, 
           ))}
         </div>
         <div className="flex items-center justify-between border-t border-line px-1 pt-1 max-md:border-t-0 max-md:pt-0">
-          <MenuItem aria-label="Pin to top" title="Pin to top" disabled={!move || first} onClick={() => move?.("top")} className={tool}>
-            <Pin />
-          </MenuItem>
+          {/* 17 Dec 2026: only what works. Pin hides when the widget is already first; "Open full page" shows only when
+              the widget has a page (its empty state's page), and "Widget settings", which had nothing behind it, is gone. */}
+          {move && !first && (
+            <MenuItem aria-label="Pin to top" title="Pin to top" onClick={() => move("top")} className={tool}>
+              <Pin />
+            </MenuItem>
+          )}
           <MenuItem aria-label="Move earlier" title="Move earlier" disabled={!move || first} onClick={() => move?.(-1)} className={tool}>
             <ArrowUp />
           </MenuItem>
@@ -274,9 +279,11 @@ function WidgetMenu({ ai = true, onAsk, title, size, onSize, onRefresh, onHide, 
           <MenuItem aria-label="Refresh" title="Refresh" onClick={onRefresh} className={tool}>
             <RefreshCw />
           </MenuItem>
-          <MenuItem aria-label="Open full page" title="Open full page" className={tool}>
-            <ExternalLink />
-          </MenuItem>
+          {onOpen && (
+            <MenuItem aria-label="Open full page" title="Open full page" onClick={onOpen} className={tool}>
+              <ExternalLink />
+            </MenuItem>
+          )}
         </div>
         <MenuSeparator />
         {ai && (
@@ -284,9 +291,6 @@ function WidgetMenu({ ai = true, onAsk, title, size, onSize, onRefresh, onHide, 
             <AiMark className="size-4" /> Ask AI about this
           </MenuItem>
         )}
-        <MenuItem className={row}>
-          <Settings2 /> Widget settings
-        </MenuItem>
         <MenuItem variant="destructive" onClick={onHide} className={row}>
           <EyeOff /> Hide widget
         </MenuItem>

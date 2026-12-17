@@ -340,7 +340,7 @@ function Appearance() {
             <span className="block text-[13px] font-medium text-ink">Season's decorations</span>
             <span className="block text-[12px] text-ink-3">Festival decorations and greetings for your region, and confetti when something good happens</span>
           </span>
-          <input type="checkbox" checked={festive} onChange={(e) => setFestive(e.target.checked)} aria-label="Season's decorations" />
+          <Switch checked={festive} onCheckedChange={setFestive} aria-label="Season's decorations" className="shrink-0" />
         </label>
       </Group>
       {/* The festival calendar, for the platform admin only (13 Dec 2026): src/app/admin/FestivalCalendar.tsx. */}

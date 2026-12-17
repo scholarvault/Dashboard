@@ -26,9 +26,48 @@
       // Opened from the Home Screen: iOS 26 doesn't always match (display-mode: standalone), so we mark it here too.
       if (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches) document.documentElement.classList.add("sv-installed");
     </script>
+    <style>
+      /* The first paint (17 Dec 2026): the app icon and a running line while the code loads, so opening or coming
+         back to the app never shows a blank screen. React replaces it as soon as it starts. */
+      html, body { background: #f7f5f0; }
+      html.dark, html.dark body { background: #151412; }
+      .sv-boot { position: fixed; inset: 0; display: grid; place-items: center; font: 500 13px/1.4 Inter, system-ui, -apple-system, sans-serif; color: #6b655c; }
+      html.dark .sv-boot { color: #b4ada0; }
+      .sv-boot-in { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; animation: sv-boot-in .3s ease-out both; }
+      .sv-boot img { width: 64px; height: 64px; border-radius: 16px; box-shadow: 0 10px 24px -14px rgba(27, 26, 23, .45); }
+      .sv-boot b { display: block; font-weight: 600; font-size: 15px; color: #1b1a17; }
+      html.dark .sv-boot b { color: #f1ede5; }
+      .sv-boot-bar { position: relative; width: 128px; height: 4px; overflow: hidden; border-radius: 9px; background: rgba(27, 26, 23, .08); }
+      html.dark .sv-boot-bar { background: rgba(241, 237, 229, .1); }
+      .sv-boot-bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 33%; border-radius: 9px; background: #d8a23a; animation: sv-boot-run 1.1s ease-in-out infinite; }
+      @keyframes sv-boot-run { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+      @keyframes sv-boot-in { from { opacity: 0; transform: translateY(4px); } }
+      @media (prefers-reduced-motion: reduce) { .sv-boot-in, .sv-boot-bar::after { animation: none; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="sv-boot" role="status" aria-label="Opening ScholarVault"><div class="sv-boot-in"><img id="sv-boot-icon" src="/icons/favicon-180.png" alt="" /><div id="sv-boot-text">Getting your page ready…</div><span class="sv-boot-bar"></span></div></div></div>
+    <script>
+      // Today's festival, as the app last saw it (src/components/fx/festival-calendar.ts keeps it), unless
+      // decorations are off: its app icon and greeting on the first paint too.
+      try {
+        var last = JSON.parse(localStorage.getItem("sv:festival-last") || "null");
+        var f = last && last.festival;
+        var today = new Date().toISOString().slice(0, 10);
+        var icons = { snow: "christmas", confetti: "confetti", kolam: "kolam", diyas: "diyas", tricolour: "tricolour", crescent: "crescent", lanterns: "lanterns", halloween: "halloween", autumn: "autumn", spring: "spring", stars: "stars", fireworks: "fireworks", "jalur-gemilang": "jalur-gemilang", "merah-putih": "merah-putih", calm: "calm", lotus: "lotus", colours: "colours", pookalam: "pookalam", flowers: "flowers", harvest: "harvest", bonfire: "bonfire", rakhi: "rakhi" };
+        if (f && localStorage.getItem("sv:festive") !== "off" && f.starts_on <= today && today <= f.ends_on) {
+          if (icons[f.theme]) document.getElementById("sv-boot-icon").src = "/icons/seasonal/" + icons[f.theme] + "-180.png";
+          if (f.greeting) {
+            var t = document.getElementById("sv-boot-text");
+            t.textContent = "";
+            var b = document.createElement("b");
+            b.textContent = f.greeting;
+            t.appendChild(b);
+            t.appendChild(document.createTextNode("Getting your page ready…"));
+          }
+        }
+      } catch (e) {}
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

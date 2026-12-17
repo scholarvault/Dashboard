@@ -183,15 +183,16 @@ export function MagnifyingDock({
     if (!d || d.id !== e.pointerId) return;
     if (Math.abs(e.clientX - d.x0) > 8) d.moved = true;
     const at = indexAt(e.clientX, e.clientY);
-    if (at !== null && at !== d.at) {
-      d.at = at;
-      if (d.moved) void import("@/lib/haptics").then((m) => m.haptic("select")).catch(() => {});
-    }
+    if (at !== null && at !== d.at) d.at = at;
+    // The highlight follows the finger once it slides (the lens itself ticks per icon).
+    if (d.moved && at !== null && !items[at]?.disabled) lens.set({ preview: at });
   };
   const onRowEnd = (e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
     const d = drag.current;
     drag.current = null;
     if (e.pointerType !== "mouse") lens.leave();
+    // The highlight stays where the finger lifted until the new choice arrives, then hands over (no jump back).
+    window.setTimeout(() => lens.set({ preview: null }), cancelled || !d ? 0 : 450);
     if (!d || cancelled) return;
     // Touch handles both a tap and a swipe here (the finger was captured, so the browser's own click may land on the
     // row or not at all): open where the finger lifted, and swallow the click the lift may still send.

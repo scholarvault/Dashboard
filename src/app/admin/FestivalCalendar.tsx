@@ -5,11 +5,15 @@
  *   - switch all decorations on or off for everyone (people can still turn them off for themselves in Settings);
  *   - choose whether only festivals with a confirmed date go live (lunar and regional dates move every year);
  *   - edit each festival's dates, confirm its date, switch it off, and preview it on this screen.
- * Pieces: coss Switch, Input and Button; Hairline toast; own layout.
+ * Pieces: coss Switch, Input, Button and Sheet; Hairline toast; own layout.
+ *
+ * 17 Dec 2026: the long list of dates pushed the rest of Settings far down. Settings now shows the two switches and a
+ * one-line summary (live now, next up, dates to check); the dates open in a sheet (from the bottom on phones).
  */
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarCheck2, Eye, TriangleAlert } from "lucide-react";
+import { CalendarCheck2, CalendarDays, ChevronRight, Eye, TriangleAlert } from "lucide-react";
+import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -61,10 +65,17 @@ export function FestivalCalendar() {
   const { q, save } = useFestivalAdmin();
   const preview = useFestivalPreview();
   const [onlyUpcoming, setOnlyUpcoming] = useState(true);
+  const [open, setOpen] = useState(false);
+  const narrow = typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches;
   const today = new Date().toISOString().slice(0, 10);
   const list = useMemo(() => (q.data?.festivals ?? []).filter((f) => !onlyUpcoming || f.ends_on >= today), [q.data, onlyUpcoming, today]);
   const unconfirmed = list.filter((f) => !f.confirmed && f.enabled).length;
   const s = q.data?.settings;
+  const all = q.data?.festivals ?? [];
+  const isLive = (f: FestivalRow) => f.enabled && f.starts_on <= today && f.ends_on >= today && (f.confirmed || s?.require_confirmed === false);
+  const liveNow = all.filter(isLive);
+  const next = all.filter((f) => f.enabled && f.starts_on > today).sort((a, b) => a.starts_on.localeCompare(b.starts_on))[0];
+  const short = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
   const run = async (label: string, path: string, body: unknown) => {
     try {
@@ -97,59 +108,93 @@ export function FestivalCalendar() {
         </label>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:bg-sunken/50"
+      >
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-sunken text-ink-2">
+          <CalendarDays className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-medium text-ink">Manage festival dates</span>
+          <span className="block truncate text-[11.5px] text-ink-3">
+            {[liveNow.length ? `Live now: ${liveNow.map((f) => f.name).join(", ")}` : "Nothing live today", next ? `Next: ${next.name}, ${short(next.starts_on)}` : null].filter(Boolean).join(" · ")}
+          </span>
+        </span>
         {unconfirmed > 0 && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-warn-wash px-2.5 py-1 font-medium text-warn">
-            <TriangleAlert className="size-3.5" /> {unconfirmed} {unconfirmed === 1 ? "date needs" : "dates need"} checking
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn-wash px-2 py-0.5 text-[11px] font-medium text-warn">
+            <TriangleAlert className="size-3" /> {unconfirmed}
           </span>
         )}
-        <label className="ml-auto inline-flex items-center gap-2">
-          <Switch checked={onlyUpcoming} onCheckedChange={setOnlyUpcoming} /> Upcoming only
-        </label>
-        {preview && (
-          <Button size="xs" variant="outline" onClick={() => setFestivalPreview(null)}>
-            Stop preview
-          </Button>
-        )}
-      </div>
+        <ChevronRight className="size-4 shrink-0 text-ink-3" />
+      </button>
+      {preview && (
+        <Button size="xs" variant="outline" className="self-start" onClick={() => setFestivalPreview(null)}>
+          Stop preview
+        </Button>
+      )}
 
-      <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
-        {list.map((f) => {
-          const live = f.enabled && f.starts_on <= today && f.ends_on >= today && (f.confirmed || s?.require_confirmed === false);
-          return (
-            <li key={f.key} className={cn("flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:gap-3", !f.enabled && "opacity-60")}>
-              <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-ink">
-                  {f.name}
-                  {live && <span className="rounded-full bg-ok-wash px-1.5 py-px text-[10.5px] font-semibold text-ok">Live now</span>}
-                  {!f.confirmed && <span className="rounded-full bg-warn-wash px-1.5 py-px text-[10.5px] font-semibold text-warn">Check date</span>}
-                  <span className="text-[11px] font-normal text-ink-3">{f.regions.map((r) => REGION[r] ?? r).join(", ")}</span>
-                </p>
-                <p className="truncate text-[11.5px] text-ink-3">
-                  {f.greeting}
-                  {f.greeting_local ? ` · ${f.greeting_local}` : ""}
-                  {f.note ? ` · ${f.note}` : ""}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Input type="date" aria-label={`${f.name} starts`} defaultValue={f.starts_on} className="h-8 w-[138px] text-xs" onBlur={(e) => e.target.value && e.target.value !== f.starts_on && run(`${f.name}: dates saved`, `/festivals/${f.key}`, { starts_on: e.target.value })} />
-                <span className="text-xs text-ink-3">to</span>
-                <Input type="date" aria-label={`${f.name} ends`} defaultValue={f.ends_on} className="h-8 w-[138px] text-xs" onBlur={(e) => e.target.value && e.target.value !== f.ends_on && run(`${f.name}: dates saved`, `/festivals/${f.key}`, { ends_on: e.target.value })} />
-                {!f.confirmed && (
-                  <Button size="xs" variant="outline" onClick={() => run(`${f.name}: date confirmed`, `/festivals/${f.key}`, { confirmed: true })}>
-                    <CalendarCheck2 /> Confirm date
-                  </Button>
-                )}
-                <Button size="xs" variant={preview === f.key ? "secondary" : "ghost"} onClick={() => setFestivalPreview(preview === f.key ? null : f.key)} aria-pressed={preview === f.key}>
-                  <Eye /> Preview
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetPopup side={narrow ? "bottom" : "right"} className={cn(narrow ? "max-h-[88dvh] rounded-t-2xl" : "max-w-xl")}>
+          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-4 sm:p-5">
+            <SheetTitle className="text-[15px] font-semibold text-ink">Festival dates</SheetTitle>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
+              {unconfirmed > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-warn-wash px-2.5 py-1 font-medium text-warn">
+                  <TriangleAlert className="size-3.5" /> {unconfirmed} {unconfirmed === 1 ? "date needs" : "dates need"} checking
+                </span>
+              )}
+              <label className="ml-auto inline-flex items-center gap-2">
+                <Switch checked={onlyUpcoming} onCheckedChange={setOnlyUpcoming} /> Upcoming only
+              </label>
+              {preview && (
+                <Button size="xs" variant="outline" onClick={() => setFestivalPreview(null)}>
+                  Stop preview
                 </Button>
-                <Switch checked={f.enabled} onCheckedChange={(v) => run(`${f.name} ${v ? "on" : "off"}`, `/festivals/${f.key}`, { enabled: v })} aria-label={`${f.name} on`} />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="text-[11px] text-ink-3">Each visitor sees the festival for their region (their profile's country, or else their time zone). Changes reach everyone within five minutes.</p>
+              )}
+            </div>
+
+            <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+              {list.map((f) => {
+                const live = isLive(f);
+                return (
+                  <li key={f.key} className={cn("flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:gap-3", !f.enabled && "opacity-60")}>
+                    <div className="min-w-0 flex-1">
+                      <p className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-ink">
+                        {f.name}
+                        {live && <span className="rounded-full bg-ok-wash px-1.5 py-px text-[10.5px] font-semibold text-ok">Live now</span>}
+                        {!f.confirmed && <span className="rounded-full bg-warn-wash px-1.5 py-px text-[10.5px] font-semibold text-warn">Check date</span>}
+                        <span className="text-[11px] font-normal text-ink-3">{f.regions.map((r) => REGION[r] ?? r).join(", ")}</span>
+                      </p>
+                      <p className="truncate text-[11.5px] text-ink-3">
+                        {f.greeting}
+                        {f.greeting_local ? ` · ${f.greeting_local}` : ""}
+                        {f.note ? ` · ${f.note}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Input type="date" aria-label={`${f.name} starts`} defaultValue={f.starts_on} className="h-8 w-[138px] text-xs" onBlur={(e) => e.target.value && e.target.value !== f.starts_on && run(`${f.name}: dates saved`, `/festivals/${f.key}`, { starts_on: e.target.value })} />
+                      <span className="text-xs text-ink-3">to</span>
+                      <Input type="date" aria-label={`${f.name} ends`} defaultValue={f.ends_on} className="h-8 w-[138px] text-xs" onBlur={(e) => e.target.value && e.target.value !== f.ends_on && run(`${f.name}: dates saved`, `/festivals/${f.key}`, { ends_on: e.target.value })} />
+                      {!f.confirmed && (
+                        <Button size="xs" variant="outline" onClick={() => run(`${f.name}: date confirmed`, `/festivals/${f.key}`, { confirmed: true })}>
+                          <CalendarCheck2 /> Confirm date
+                        </Button>
+                      )}
+                      <Button size="xs" variant={preview === f.key ? "secondary" : "ghost"} onClick={() => setFestivalPreview(preview === f.key ? null : f.key)} aria-pressed={preview === f.key}>
+                        <Eye /> Preview
+                      </Button>
+                      <Switch checked={f.enabled} onCheckedChange={(v) => run(`${f.name} ${v ? "on" : "off"}`, `/festivals/${f.key}`, { enabled: v })} aria-label={`${f.name} on`} />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="text-[11px] text-ink-3">Each visitor sees the festival for their region (their profile's country, or else their time zone). Changes reach everyone within five minutes.</p>
+          </div>
+        </SheetPopup>
+      </Sheet>
     </div>
   );
 }

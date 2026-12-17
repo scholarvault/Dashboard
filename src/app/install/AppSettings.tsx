@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/hairline/toast-stack";
 import { getDisplay, setDisplay } from "@/app/display";
-import { haptic } from "@/lib/haptics";
+import { haptic, iosHapticsBlocked } from "@/lib/haptics";
 import { cue } from "@/app/flow/sound";
 import { openInstall } from "./InstallSheet";
 import { useInstall } from "./pwa";
@@ -167,8 +167,18 @@ export function AppSettings() {
             aria-label="Sound for new notifications"
           />
         </Row>
-        <Row icon={<Vibrate />} title="Haptics" line={s.os === "ios" ? "A light tick under your finger (iPhone, iOS 18 and later)." : "A short vibration when you tap or something lands."}>
-          <Switch
+        <Row
+          icon={<Vibrate />}
+          title="Haptics"
+          line={
+            iosHapticsBlocked()
+              ? "Not available on this iPhone: since iOS 26.5, Apple doesn't let websites and web apps tick under your finger. Android phones still vibrate."
+              : s.os === "ios"
+                ? "A light tick under your finger (iPhone, iOS 17.4 to 26.4)."
+                : "A short vibration when you tap or something lands."
+          }
+        >
+          {!iosHapticsBlocked() && <Switch
             checked={buzz}
             onCheckedChange={(v) => {
               setBuzz(v);
@@ -179,7 +189,7 @@ export function AppSettings() {
               }
             }}
             aria-label="Haptics"
-          />
+          />}
         </Row>
       </Group>
     </>

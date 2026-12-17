@@ -25,7 +25,7 @@ export type DockLensOptions = {
   onHover: (index: number | null) => void;
 };
 
-type Targets = { pointer: number | null; focus: number | null; selected: number; open: boolean; panelHeight: number; panelWidth: number };
+type Targets = { pointer: number | null; focus: number | null; preview: number | null; selected: number; open: boolean; panelHeight: number; panelWidth: number };
 
 // Seconds to close ~63% of the gap. While the pointer sweeps the lens is all but attached to it (TRACK); entering and
 // leaving the dock, where the targets jump, ease more gently (LENS) so the tools swell and settle instead of snapping.
@@ -42,7 +42,7 @@ export function useDockLens({ count, size, gap, inset, magnification, reduced, o
   const panel = React.useRef<HTMLDivElement>(null);
   const row = React.useRef<HTMLDivElement>(null);
 
-  const target = React.useRef<Targets>({ pointer: null, focus: null, selected: 0, open: false, panelHeight: 0, panelWidth: 0 });
+  const target = React.useRef<Targets>({ pointer: null, focus: null, preview: null, selected: 0, open: false, panelHeight: 0, panelWidth: 0 });
   const sim = React.useRef({
     s: [] as number[],
     sV: [] as number[],
@@ -124,7 +124,8 @@ export function useDockLens({ count, size, gap, inset, magnification, reduced, o
     }
 
     // The pad snaps with a lively harmonic spring (hint of overshoot for magnetic tactile feel)
-    const padGoal = rest(t.selected);
+    // A finger sliding along the dock carries the highlight with it (preview); lifting settles it on the choice.
+    const padGoal = rest(t.preview ?? t.selected);
     if (still || Number.isNaN(st.pad)) {
       st.pad = padGoal;
       st.padV = 0;
@@ -260,7 +261,8 @@ export function useDockLens({ count, size, gap, inset, magnification, reduced, o
   }, [kick]);
 
   const pointer = React.useCallback((event: React.PointerEvent) => {
-    if (event.pointerType === 'touch' || !row.current) return;
+    // Touch too (17 Dec 2026): a finger gliding along the dock drives the lens and the label like a mouse does.
+    if (!row.current) return;
     // The row never moves under the lens (only transforms do), so its edge is read once per hover.
     if (origin.current === null) origin.current = row.current.getBoundingClientRect().left;
     target.current.focus = null;
