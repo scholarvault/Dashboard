@@ -151,7 +151,7 @@ export function AnnouncementPill({ badge = "New", children, more, href, card, ca
   const line = (
     <>
       <span className="flex h-6 shrink-0 items-center rounded-full bg-primary/10 px-2 text-[11.5px] font-medium text-primary">{badge}</span>
-      <span className="whitespace-nowrap text-[13px] text-foreground">{children}</span>
+      <span className="min-w-0 truncate whitespace-nowrap text-[13px] text-foreground">{children}</span>
       {more && (
         <span
           className="flex overflow-hidden whitespace-nowrap text-[13px] text-muted-foreground transition-[max-width,opacity] duration-500 group-hover/pill:opacity-100 group-focus-visible/pill:opacity-100 [max-width:0] group-hover/pill:[max-width:var(--more)] group-focus-visible/pill:[max-width:var(--more)] opacity-0"
@@ -169,11 +169,11 @@ export function AnnouncementPill({ badge = "New", children, more, href, card, ca
     </>
   );
 
-  const pillClass = `group/pill inline-flex h-8 items-center gap-2 rounded-full bg-background pl-1 pr-3 shadow-[inset_0_0_0_1px_var(--border)] transition-[box-shadow] duration-300 hover:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--foreground)_22%,transparent)] ${FOCUS}`;
+  const pillClass = `group/pill inline-flex h-8 min-w-0 max-w-full items-center gap-2 rounded-full bg-background pl-1 pr-3 shadow-[inset_0_0_0_1px_var(--border)] transition-[box-shadow] duration-300 hover:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--foreground)_22%,transparent)] ${FOCUS}`;
 
   if (!card) {
     return (
-      <div className={`inline-flex ${className}`} {...props}>
+      <div className={`inline-flex min-w-0 max-w-full ${className}`} {...props}>
         <a ref={(el) => void (pillRef.current = el)} href={href} className={pillClass}>
           {line}
         </a>
@@ -182,7 +182,7 @@ export function AnnouncementPill({ badge = "New", children, more, href, card, ca
   }
 
   return (
-    <div ref={wrapRef} className={`relative inline-flex ${className}`} {...props}>
+    <div ref={wrapRef} className={`relative inline-flex min-w-0 max-w-full ${className}`} {...props}>
       <button
         ref={(el) => void (pillRef.current = el)}
         type="button"

@@ -51,7 +51,7 @@ export function WhatsNewPage() {
                   </Link>
                 </div>
               }
-              className="self-start"
+              className="self-center sm:self-start"
             >
               {top.title}
             </AnnouncementPill>
