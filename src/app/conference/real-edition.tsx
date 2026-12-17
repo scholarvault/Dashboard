@@ -6,10 +6,10 @@
  * EditionContext. Submitting and registering hand over to the edition's live forms, which write through production
  * today: nothing here writes, so no test record can reach the real tables.
  */
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation, useParams } from "@tanstack/react-router";
-import { ArrowRight, ArrowUpRight, Megaphone, Ticket, Upload, UserPlus, X } from "lucide-react";
+import { Link, useParams } from "@tanstack/react-router";
+import { ArrowUpRight, Ticket, Upload, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EditionContext } from "./ConferencePage";
 import type { Edition, KeyDate } from "./edition";
@@ -39,7 +39,7 @@ export type PublicConference = {
   tracks: { id: string; name: string; code: string | null; description: string | null }[];
   fees: { id: string; name: string; code: string | null; type: string; amount: number; currency: string }[];
   people: { role: string; name: string; institution: string | null }[];
-  announcement: { title: string; body: string | null; tone: string; action_label: string | null; action_url: string | null } | null;
+  announcement: { title: string; body: string | null; tone: string; action_label: string | null; action_url: string | null; ends_at?: string | null } | null;
   trust: { score: number; checks: { label: string; ok: boolean }[] };
 };
 
@@ -133,60 +133,13 @@ export function RealEdition({ children, slug: forced }: { children: ReactNode; s
       </Shell>
     );
   const e = toEdition(q.data);
-  const a = q.data.announcement;
-  const href = absolute(a?.action_url ?? null);
   return (
     <EditionContext.Provider value={e}>
-      {a && <Announcement a={a} href={href} slug={slug ?? ""} />}
       {children}
     </EditionContext.Provider>
   );
 }
 
-/**
- * The organizers' announcement (17 Dec 2026): on the conference's main page only, not inside the submission,
- * registration or application forms (it pointed back at the form you were already in), and it can be closed. Closed
- * stays closed on this device until the organizers post a different announcement.
- */
-function Announcement({ a, href, slug }: { a: NonNullable<PublicConference["announcement"]>; href: string | null; slug: string }) {
-  const path = useLocation({ select: (l) => l.pathname.replace(/\/+$/, "") });
-  const key = `sv:announcement-closed:${slug}:${a.title}`;
-  const [closed, setClosed] = useState(() => {
-    try {
-      return localStorage.getItem(key) === "1";
-    } catch {
-      return false;
-    }
-  });
-  if (closed || path !== `/c/${slug}`) return null;
-  const close = () => {
-    try {
-      localStorage.setItem(key, "1");
-    } catch {
-      /* private mode: closed for this visit */
-    }
-    setClosed(true);
-  };
-  return (
-    <div className="relative">
-      {(
-        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-[#e8d5ad] bg-[#fbf3e2] px-10 py-2 dark:border-[#4a3b20] dark:bg-[#2a2317] text-center text-[13px] text-ink">
-          <Megaphone className="size-4 shrink-0 text-brand" />
-          <b className="font-semibold">{a.title}</b>
-          {a.body && <span className="text-ink-2">{a.body}</span>}
-          {href && a.action_label && (
-            <a href={href} className="inline-flex items-center gap-1 font-medium underline underline-offset-2">
-              {a.action_label} <ArrowRight className="size-3.5" />
-            </a>
-          )}
-        </div>
-      )}
-      <button type="button" aria-label="Close the announcement" onClick={close} className="absolute right-1.5 top-1.5 grid size-8 place-items-center rounded-full text-ink-3 hover:bg-black/5 hover:text-ink dark:hover:bg-white/10">
-        <X className="size-4" />
-      </button>
-    </div>
-  );
-}
 
 const FORMS = {
   submit: { icon: Upload, title: "Submit your abstract", page: "submit-paper", line: "Abstracts go through the conference's official form, which confirms your email and gives you a reference starting SV-." },

@@ -576,6 +576,54 @@ app.post("/help/request", async (c) => {
   return c.json({ ok: true, id: r.data.id });
 });
 
+/**
+ * Announcements for the signed-in person (17 Dec 2026), for Home. Production's own rules (its GET /api/banners), read
+ * only: active and inside its dates; audience "all", "all_except_organizers" (not for chairs, organizers or certificate
+ * managers), "user" (theirs alone), or registrants / paid delegates of that edition; not already dismissed in
+ * production. Unlike production it writes nothing (no impression rows): closing here is kept on the device.
+ * The one shown is production's pick: urgent, then gold, then neutral, newest first.
+ */
+const BANNER_TONE: Record<string, number> = { urgent: 0, gold: 1, neutral: 2 };
+app.get("/real/banners", async (c) => {
+  const userId = c.get("userId");
+  const db = c.get("db");
+  const b = await db
+    .from("conference_banners")
+    .select("id,conference_edition_id,title,body,action_label,action_url,tone,audience,target_user_id,starts_at,ends_at,dismissible,created_at,edition:conference_editions(slug,name,short_name)")
+    .eq("is_active", true)
+    .order("created_at", { ascending: false })
+    .limit(20);
+  if (b.error) return c.json({ banner: null });
+  const now = Date.now();
+  const live = (b.data ?? []).filter((x) => (x.starts_at ? Date.parse(x.starts_at) : 0) <= now && (!x.ends_at || Date.parse(x.ends_at) > now));
+  if (!live.length) return c.json({ banner: null });
+  const [dismissed, regs, staff] = await Promise.all([
+    db.from("conference_banner_events").select("banner_id").eq("user_id", userId).eq("event_type", "dismiss"),
+    db.from("conference_registrations").select("conference_edition_id,payment_status").eq("user_id", userId).eq("registration_status", "confirmed"),
+    db.from("conference_members").select("id").eq("user_id", userId).eq("status", "active").in("role", ["chair", "organizer", "certificate_manager"]).limit(1),
+  ]);
+  const gone = new Set((dismissed.data ?? []).map((r) => r.banner_id));
+  const organizer = Boolean(staff.data?.length);
+  const mine = (regs.data ?? []) as { conference_edition_id: string; payment_status: string | null }[];
+  const visible = live.filter((x) => {
+    if (gone.has(x.id)) return false;
+    if (x.audience === "all") return true;
+    if (x.audience === "all_except_organizers") return !organizer;
+    if (x.audience === "user") return x.target_user_id === userId;
+    const scoped = x.conference_edition_id ? mine.filter((r) => r.conference_edition_id === x.conference_edition_id) : mine;
+    if (x.audience === "edition_registrants") return scoped.length > 0;
+    if (x.audience === "edition_paid") return scoped.some((r) => r.payment_status === "paid");
+    return false;
+  });
+  visible.sort((x, y) => (BANNER_TONE[x.tone] ?? 3) - (BANNER_TONE[y.tone] ?? 3) || Date.parse(y.created_at ?? "0") - Date.parse(x.created_at ?? "0"));
+  const top = visible[0];
+  if (!top) return c.json({ banner: null });
+  const ed = (Array.isArray(top.edition) ? top.edition[0] : top.edition) as { slug?: string; name?: string; short_name?: string } | null;
+  return c.json({
+    banner: { id: top.id, title: top.title, body: top.body, action_label: top.action_label, action_url: top.action_url, tone: top.tone, ends_at: top.ends_at, dismissible: top.dismissible !== false, edition: ed ? { slug: ed.slug, name: ed.short_name || ed.name } : null },
+  });
+});
+
 app.post("/stage/rename", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const reply = await stageRename(c.env, body, c.get("userId"));

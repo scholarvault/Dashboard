@@ -4,6 +4,7 @@
  * notification bell, the assistant panel and the agents island.
  * Shared by the app and the design preview.
  */
+import { HomeAnnouncement } from "@/app/announce/Announcement";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { BellRing, Check, GripVertical, LayoutGrid, MoveDown, MoveUp, PanelRightOpen, Plus, Wand2, X } from "lucide-react";
 import { AnnouncementPill } from "@/components/hairline/announcement-pill";
@@ -160,6 +161,8 @@ export function BoardPage({
             </AlertAction>
           </Alert>
         )}
+        {/* A conference announcement from the team, when there is one for this person (src/app/announce). */}
+        {empty && <HomeAnnouncement className="mb-4" />}
         {/* Every widget hidden: never a blank page. Say so, and offer the way back (12 Dec 2026 fix). */}
         {order.length === 0 && (
           <div className="mx-auto mt-6 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed border-line-strong bg-surface px-6 py-10 text-center">

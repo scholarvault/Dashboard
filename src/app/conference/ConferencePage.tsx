@@ -5,6 +5,7 @@
  * read it; submitting and registering open their own short flows, and a
  * signed-in researcher is recognised so nothing is typed twice.
  */
+import { EditionAnnouncement } from "@/app/announce/Announcement";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Link, useParams } from "@tanstack/react-router";
 import type { PublicConference } from "./real-edition";
@@ -50,6 +51,8 @@ export function ConferencePage() {
   return (
     <div className="min-h-dvh bg-paper text-ink">
       <PublicBar edition={e} />
+      {/* The organizers' announcement, when one is live (src/app/announce/Announcement.tsx). */}
+      <EditionAnnouncement a={e.live?.announcement} slug={e.slug} />
 
       {/* Hero */}
       <header className="border-b border-line bg-gradient-to-b from-brand-wash/50 to-paper">
