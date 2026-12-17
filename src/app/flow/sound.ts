@@ -8,7 +8,7 @@
  *   paid      a payment went through          (bencho "Paid")
  *   copied    a link or number was copied     (bencho "Copied")
  *   card      a certificate arrives           (bencho "Card place")
- *   chime     a notification for you          (bencho "Chime")
+ *   chime     a notification for you          (bencho "Chime"; sleigh bells at Christmas, a sparkle at New Year)
  *   sent      something went to the other side
  *   error     something didn't work
  */
@@ -67,25 +67,63 @@ export function cue(name: Cue, force = false) {
   }
 }
 
+/**
+ * The season now, as the app last heard it (17 Dec 2026): the festival the calendar sent (festival-calendar.ts keeps
+ * it on the device), unless decorations are off. Christmas rings sleigh bells, New Year a rising sparkle; any other
+ * time the usual two notes.
+ */
+function season(): "christmas" | "newyear" | null {
+  try {
+    if (localStorage.getItem("sv:festive") === "off") return null;
+    const f = JSON.parse(localStorage.getItem("sv:festival-last") ?? "null")?.festival as { theme?: string; starts_on?: string; ends_on?: string } | null;
+    const today = new Date().toISOString().slice(0, 10);
+    if (!f || !f.starts_on || !f.ends_on || f.starts_on > today || today > f.ends_on) return null;
+    return f.theme === "snow" ? "christmas" : f.theme === "confetti" ? "newyear" : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The notes of each chime: frequency, when, loudness, how long it rings. */
+const CHIMES: Record<"normal" | "christmas" | "newyear", [number, number, number, number][]> = {
+  normal: [
+    [1046.5, 0, 0.16, 0.9],
+    [1568, 0.11, 0.12, 0.9],
+  ],
+  // Sleigh bells: a quick shimmer of high bells, then the first notes of a carol-like fall (E E E).
+  christmas: [
+    [2637, 0, 0.05, 0.25],
+    [3136, 0.04, 0.045, 0.25],
+    [2637, 0.08, 0.04, 0.25],
+    [1318.5, 0.16, 0.14, 0.7],
+    [1318.5, 0.36, 0.12, 0.7],
+    [1318.5, 0.62, 0.14, 1.1],
+  ],
+  // New Year: a rising sparkle.
+  newyear: [
+    [1046.5, 0, 0.1, 0.5],
+    [1318.5, 0.07, 0.1, 0.5],
+    [1568, 0.14, 0.1, 0.5],
+    [2093, 0.21, 0.12, 0.9],
+  ],
+};
+
 function chime() {
   // The shared, already unlocked context (ui-sounds.ts): a second one would start locked on an iPhone.
   const ctx = audio();
   if (!ctx) return;
   const t = ctx.currentTime + 0.01;
-  // Two soft bell partials, a fifth apart, the second a beat later.
-  for (const [freq, at, level] of [
-    [1046.5, 0, 0.16],
-    [1568, 0.11, 0.12],
-  ] as const) {
+  const notes = CHIMES[season() ?? "normal"];
+  for (const [freq, at, level, ring] of notes) {
     const osc = ctx.createOscillator();
     osc.type = "sine";
     osc.frequency.value = freq;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, t + at);
     gain.gain.exponentialRampToValueAtTime(level, t + at + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.9);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + at + ring);
     osc.connect(gain).connect(ctx.destination);
     osc.start(t + at);
-    osc.stop(t + at + 0.95);
+    osc.stop(t + at + ring + 0.05);
   }
 }

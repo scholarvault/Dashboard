@@ -18,7 +18,7 @@
  */
 import { useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, BadgeCheck, FileSearch, Gift, Landmark, PenLine, ShieldCheck, Smartphone, Star, Video, type LucideIcon } from "lucide-react";
+import { ArrowRight, BadgeCheck, CalendarClock, Crown, Eye, Globe, type LucideIcon } from "lucide-react";
 import { AiMark } from "@/components/brand/ai-mark";
 import type { ChangelogEntry } from "@/components/hairline/changelog-trace";
 
@@ -45,20 +45,16 @@ export type Highlight = {
 
 /** The latest update. `notify` puts it in the after-update notice. */
 export const RELEASE = {
-  id: "2026-12-16-new-dashboard",
-  date: "2026-12-16",
-  name: "Welcome to the new dashboard",
+  id: "2026-12-17-public-profile",
+  date: "2026-12-17",
+  name: "Your own page, Gold in one tap, and conferences picked for you",
   notify: true,
   highlights: [
-    { id: "audit", space: "research", page: "ask", icon: ShieldCheck, title: "Is this conference real? Ask by its name", line: "Type a conference's name or paste its link. We read its website now and show a verdict in plain words, five areas and who runs it. Ask a reviewer, download the report, or report a scam from the same card.", cta: "Check a conference", art: "ask" },
-    { id: "integrity", space: "research", page: "integrity", icon: FileSearch, title: "Integrity check on your own drafts", line: "Pick a draft from your Vault: every reference resolved, retracted work caught, repeated phrases and long sentences marked in place.", cta: "Check a draft", art: "sources" },
-    { id: "invite", space: "research", page: "invite", icon: Gift, title: "Invite colleagues with your own link", line: "Your link shows your name. They join with their email and the code is applied for them. 50 credits each once they send their first conference paper.", cta: "Invite a colleague", art: "foil" },
-    { id: "orcid", space: "research", page: "home", icon: BadgeCheck, title: "Your record, from your ORCID iD", line: "Add your ORCID iD, or let us find you in OpenAlex. Papers, citations and h-index fill in, each checked against the others.", cta: "Add your ORCID iD", art: "sources" },
-    { id: "app", space: "research", page: "settings", icon: Smartphone, title: "Install ScholarVault as an app", line: "On your phone or computer, with notifications when a decision, payment or certificate arrives.", cta: "Install the app", art: "credits" },
-    { id: "rate", space: "review", page: "recognition", icon: Star, title: "Rate the conferences you reviewed for", line: "Tell researchers how a conference treats its reviewers. Anonymous; only an average of five or more ratings is ever shown.", cta: "Rate a conference", art: "rate" },
-    { id: "letters", space: "organize", page: "letter", icon: PenLine, title: "Acceptance letters from your conference's own details", line: "Name, dates, place and review process come from your conference. Only you upload the seal and signatures, and pick the letter's colour from your brand.", cta: "Open the letter studio", art: "sources" },
-    { id: "stage-byo", space: "organize", page: "stage", icon: Video, title: "Run sessions on your own video account", line: "Connect Cloudflare RealtimeKit, LiveKit or your usual meeting link. Keys are tested first and kept encrypted.", cta: "Connect video", art: "stage" },
-    { id: "bank-sync", space: "organize", page: "money", icon: Landmark, admin: true, title: "QuickPay matches Federal Bank", line: "Money checks every QuickPay payment against Federal Bank's own records, so payments made on the bank's page are counted too.", cta: "Open Money", art: "money" },
+    { id: "public-profile", space: "research", page: "profile", icon: Globe, title: "Your public page, at your own address", line: "Share app.scholarvault.in/your-name: your cover, photo, research areas, verified certificates, accepted papers and research activity. Only what you set to Everyone; off until you switch it on.", cta: "Set up your page", art: "sources" },
+    { id: "coming-up", space: "research", page: "home", icon: CalendarClock, title: "Conferences picked for your field", line: "Coming up on Home now suggests conferences in your research areas with open calls and confirmed official pages, nearest deadline first. Tap one to check it before you submit.", cta: "See Coming up", art: "ask" },
+    { id: "gold", space: "research", page: "plan", icon: Crown, title: "Gold in one tap", line: "Anything Gold-only opens one sheet: what Gold adds, monthly or yearly, and straight to a secure checkout. Gold members get a gold ring on their photo.", cta: "See Gold", art: "credits" },
+    { id: "profile-controls", space: "research", page: "profile", icon: Eye, title: "Choose who sees each part of your profile", line: "Every field can be Everyone, the organizers you submit to, or only you. Pick a cover. Your profile now saves as you type.", cta: "Open your profile", art: "sources" },
+    { id: "name-check", space: "organize", page: "certificates", icon: BadgeCheck, title: "Certificate names checked before you publish", line: "Certificates lists anyone whose roster name differs from the name they set for certificates on their own profile, so the PDF matches.", cta: "Open Certificates", art: "money" },
   ] satisfies Highlight[],
 };
 
@@ -68,6 +64,74 @@ export function highlightsFor(space: Space, admin: boolean) {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {
+    id: "2026-12-17-public-profile",
+    date: "2026-12-17",
+    title: "Your public page at your own address",
+    tags: ["new"],
+    body: (
+      <>
+        <p>Pick your address in Profile and switch your page on. It shows your cover and photo, your research areas, earned badges (ORCID iD, conference checker, scam spotter), your numbers, your research activity, and every certificate and accepted paper with its own check page. Only fields set to Everyone appear.</p>
+        <Try page="profile">Set up your page</Try>
+      </>
+    ),
+  },
+  {
+    id: "2026-12-17-coming-up",
+    date: "2026-12-17",
+    title: "Coming up: conferences picked for your field",
+    tags: ["new"],
+    body: <p>Matched to your research areas, open calls first, only conferences whose official page is confirmed. ScholarVault's own conferences come first. Swipe on phones; arrows and the mouse wheel on a computer.</p>,
+  },
+  {
+    id: "2026-12-17-gold",
+    date: "2026-12-17",
+    title: "Gold in one tap, and a gold ring for members",
+    tags: ["new"],
+    body: <p>Every Gold-only button opens the same sheet with the price and one button to checkout. Gold members no longer see Gold badges on buttons, and wear a gold ring on their photo and a Gold member mark on their profile.</p>,
+  },
+  {
+    id: "2026-12-17-profile",
+    date: "2026-12-17",
+    title: "Profile: visibility you choose, covers, autosave, real numbers",
+    tags: ["improved"],
+    body: <p>Each field's chip is now a menu (Everyone, organizers you submit to, only you), and your Showcase and CV follow it. Choose a cover pattern, colour or photo. Changes save as you type. Your profile's numbers and activity come from your real records.</p>,
+  },
+  {
+    id: "2026-12-17-activity",
+    date: "2026-12-17",
+    title: "Research activity counts everything",
+    tags: ["fixed"],
+    body: <p>Home's Research activity read only your last 50 checks and the profile card read nothing. Both, and your public page, now count every check, paper, draft, registration and save.</p>,
+  },
+  {
+    id: "2026-12-17-phones",
+    date: "2026-12-17",
+    title: "Smoother on phones",
+    tags: ["improved"],
+    body: <p>The dock follows your finger as you glide and each icon moves its own way. The sparkle is back for AI. Widget menus show only what works. Notices take turns instead of piling up when the app opens. Opening or coming back shows a loading screen, never a blank one. The header in the installed iPhone app sits below the top blur.</p>,
+  },
+  {
+    id: "2026-12-17-checks",
+    date: "2026-12-17",
+    title: "Conference check: fairer indexing verdicts",
+    tags: ["fixed"],
+    body: <p>The indexing check no longer counts the word "Sciences", logo links or "we never promise Scopus" as indexing claims, and a fix to the checker makes the next check fresh instead of reusing last week's report.</p>,
+  },
+  {
+    id: "2026-12-17-help",
+    date: "2026-12-17",
+    title: "Help and feedback reaches the team",
+    tags: ["fixed"],
+    body: <p>Questions, bug reports and ideas now go to the team for real, and the answer comes by email. If a screen ever fails to open, you can tell us what happened right there.</p>,
+  },
+  {
+    id: "2026-12-17-sound",
+    date: "2026-12-17",
+    title: "A seasonal notification sound",
+    tags: ["improved"],
+    body: <p>At Christmas the notification chime is sleigh bells, at New Year a sparkle; the rest of the year the usual two notes. Decorations off in Settings brings back the usual one.</p>,
+  },
   {
     id: "2026-12-16-audit",
     date: "2026-12-16",

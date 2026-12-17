@@ -130,9 +130,24 @@ const MARK_OF: Partial<Record<SourceId, string>> = { crossrefDeposit: "crossref"
 /** Official marks kept as images. */
 const LOGO_FILE: Partial<Record<SourceId, string>> = { dodo: "/brands/dodo.png", omniware: "/brands/federal-bank.png" };
 
+/**
+ * Marks drawn here from the services' own logos (17 Dec 2026), used before the generated set: OpenAlex's three joined
+ * lobes, Crossref's stacked stripes.
+ */
+const OWN_MARKS: Record<string, { viewBox: string; body: string }> = {
+  openalex: {
+    viewBox: "90 95 260 245",
+    body: '<g fill="#111"><circle cx="220" cy="160" r="52"/><circle cx="150" cy="280" r="50"/><circle cx="290" cy="280" r="50"/><path d="M180 180 L260 180 L320 250 L250 262 L190 262 L120 250 Z"/></g><circle cx="220" cy="246" r="17" fill="#fff"/><rect x="203" y="246" width="34" height="90" fill="#fff"/>',
+  },
+  crossref: {
+    viewBox: "70 30 260 350",
+    body: '<path fill="#FFC72C" d="M90 118 310 42 310 118 232 166Z"/><path fill="#EF3340" d="M90 118 232 166 90 215Z"/><path fill="#D8D2C4" d="M90 215 232 166 310 193 168 243Z"/><path fill="#4F5858" d="M310 193 310 290 168 243Z"/><path fill="#3EB1C8" d="M90 265 168 243 310 290 90 365Z"/>',
+  },
+};
+
 export function SourceTile({ id, size = "md", className }: { id: SourceId; size?: "sm" | "md" | "lg" | "xl"; className?: string }) {
   const s = SOURCES[id];
-  const icon = BRAND_ICONS[MARK_OF[id] ?? id];
+  const icon = OWN_MARKS[MARK_OF[id] ?? id] ?? BRAND_ICONS[MARK_OF[id] ?? id];
   const box = cn(
     "grid shrink-0 place-items-center",
     size === "sm" && "size-5 rounded-[5px]",

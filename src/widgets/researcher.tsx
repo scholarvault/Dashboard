@@ -4,7 +4,7 @@
  * references sound, is my paper ready, what should I read next.
  * All figures here are sample data for layout review.
  */
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -22,6 +22,8 @@ import {
   ShieldCheck,
   Sparkles,
   Crown,
+  ChevronLeft,
+  ChevronRight,
   X,
 } from "lucide-react";
 import { ActivityHeatmap, type HeatmapDay } from "@/components/hairline/activity-heatmap";
@@ -110,20 +112,74 @@ const daysTo = (iso: string) => Math.ceil((new Date(`${iso}T23:59:59`).getTime()
  * site, so you see the verdict before you submit.
  */
 function PicksRail({ cards, top, field }: { cards: ComingPick[]; top: boolean; field: string }) {
+  // Desktop (17 Dec 2026): arrows on hover, the wheel moves the row sideways, and dots say where you are.
+  const row = useRef<HTMLUListElement>(null);
+  const [edge, setEdge] = useState({ start: true, end: false, page: 0, pages: 1 });
+  const measure = useCallback(() => {
+    const el = row.current;
+    if (!el) return;
+    const max = el.scrollWidth - el.clientWidth;
+    const pages = Math.max(1, Math.ceil(el.scrollWidth / el.clientWidth));
+    setEdge({ start: el.scrollLeft <= 4, end: el.scrollLeft >= max - 4, page: Math.round((el.scrollLeft / Math.max(1, max)) * (pages - 1)), pages });
+  }, []);
+  useLayoutEffect(() => {
+    measure();
+    const el = row.current;
+    if (!el) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    // A plain mouse wheel scrolls the row (trackpads already scroll sideways).
+    const wheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || el.scrollWidth <= el.clientWidth) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if ((e.deltaY < 0 && el.scrollLeft <= 0) || (e.deltaY > 0 && el.scrollLeft >= max)) return; // let the page scroll on at the ends
+      e.preventDefault();
+      el.scrollBy({ left: e.deltaY, behavior: "auto" });
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => (ro.disconnect(), el.removeEventListener("wheel", wheel));
+  }, [measure, cards.length]);
+  const go = (dir: 1 | -1) => row.current?.scrollBy({ left: dir * (row.current.clientWidth - 40), behavior: "smooth" });
   return (
-    <div className={cn(top && "mt-2 border-t border-line pt-3")}>
+    <div className={cn("group/rail", top && "mt-2 border-t border-line pt-3")}>
       <p className="mb-2 flex items-center gap-1.5 text-[11.5px] font-medium text-ink-3">
         <Sparkles className="size-3.5 text-brand" /> Picked for you{field ? ` · ${field}` : ""}
+        {edge.pages > 1 && (
+          <span className="ml-auto flex items-center gap-1" aria-hidden>
+            {Array.from({ length: edge.pages }, (_, i) => (
+              <span key={i} className={cn("h-1.5 rounded-full transition-all duration-300", i === edge.page ? "w-4 bg-ink-2" : "w-1.5 bg-line-strong")} />
+            ))}
+          </span>
+        )}
       </p>
       <div className="relative -mx-4">
-        <ul className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto scroll-px-4 px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <ul ref={row} onScroll={measure} className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto scroll-smooth scroll-px-4 px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {cards.map((c) => (
             <li key={c.id} className="snap-start">
               <PickCard c={c} />
             </li>
           ))}
         </ul>
-        <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface to-transparent" />
+        <span aria-hidden className={cn("pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-surface to-transparent transition-opacity", edge.start && "opacity-0")} />
+        <span aria-hidden className={cn("pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface to-transparent transition-opacity", edge.end && "opacity-0")} />
+        {(["prev", "next"] as const).map((k) => {
+          const hidden = k === "prev" ? edge.start : edge.end;
+          return (
+            <button
+              key={k}
+              type="button"
+              aria-label={k === "prev" ? "Earlier picks" : "More picks"}
+              onClick={() => go(k === "prev" ? -1 : 1)}
+              className={cn(
+                "absolute top-1/2 z-10 hidden size-8 -translate-y-1/2 place-items-center rounded-full border border-line bg-surface text-ink shadow-card transition-opacity duration-200 hover:bg-sunken pointer-fine:grid",
+                k === "prev" ? "left-2" : "right-2",
+                hidden ? "pointer-events-none opacity-0" : "opacity-0 group-hover/rail:opacity-100 focus-visible:opacity-100",
+              )}
+            >
+              {k === "prev" ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
