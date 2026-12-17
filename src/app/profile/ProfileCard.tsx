@@ -15,6 +15,7 @@
  *
  * Sample data with Demo data on, like the rest of the page; off, a new account's own numbers.
  */
+import { heatmapDays, useRealVault, useResearchActivity, useResearcherOverview } from "@/app/real/researcher";
 import { publicUrl, usePublicHandle } from "./PublicPageCard";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { toast } from "@/components/hairline/toast-stack";
@@ -25,7 +26,7 @@ import { Link } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
 import { BadgeCheck, BookOpen, Crown, ImageIcon, ImagePlus, RotateCcw, Share2, FileText, MapPin, PenLine, ScrollText, Stamp } from "lucide-react";
 import { GoldRing } from "@/components/brand/gold-ring";
-import { useMe } from "@/app/api";
+import { useMe, useMyCertificates, useReviewHome } from "@/app/api";
 import { ActivityHeatmap, type HeatmapDay } from "@/components/hairline/activity-heatmap";
 import { CopyButton } from "@/components/hairline/copy-button";
 import { Button } from "@/components/ui/button";
@@ -48,18 +49,24 @@ export function ProfileCard({ p, sample = true, onEdit }: { p: Profile; sample?:
   // A Gold member's card wears it: a gold ring round the photo and a "Gold member" mark by the name (17 Dec 2026).
   const gold = !sample && ["gold", "institution"].includes(String(me.data?.plan ?? "").toLowerCase());
   const records = useRecords();
-  const days = useMemo(() => (sample ? yearOfDays() : []), [sample]);
+  // Real accounts (17 Dec 2026): the same activity as Home's widget, and the tiles from the real records.
+  const act = useResearchActivity();
+  const ov = useResearcherOverview();
+  const myCerts = useMyCertificates();
+  const vault = useRealVault();
+  const reviewing = useReviewHome();
+  const days = useMemo(() => (sample ? yearOfDays() : heatmapDays(act.data?.days)), [sample, act.data]);
   const name = p.printName.trim() || "Your name";
   const role = [p.title, p.department].filter(Boolean).join(", ");
   const place = [p.institution, p.country].filter(Boolean).join(", ");
   const orcid = p.orcid.trim() && orcidOk(p.orcid.trim()) ? p.orcid.trim() : "";
-  const certs = sample ? SAMPLE_CREDENTIALS.filter((c) => c.recipient === "Shyam R").length : 0;
+  const certs = sample ? SAMPLE_CREDENTIALS.filter((c) => c.recipient === "Shyam R").length : (myCerts.data?.items.length ?? 0);
 
   const tiles = [
-    { label: "Papers", value: sample ? SAMPLE_REFERENCES.length : 0, icon: FileText, page: "papers" },
+    { label: "Papers", value: sample ? SAMPLE_REFERENCES.length : (ov.data?.submissions.length ?? 0), icon: FileText, page: "papers" },
     { label: "Certificates", value: certs, icon: Stamp, page: "certificates" },
-    { label: "In your library", value: sample ? records.length : 0, icon: BookOpen, page: "vault" },
-    { label: "Reviews", value: sample ? Object.keys(REVIEWS).length : 0, icon: ScrollText, space: "review", page: "assignments" },
+    { label: "In your library", value: sample ? records.length : (vault.data ? vault.data.documents.length + vault.data.items.length : 0), icon: BookOpen, page: "vault" },
+    { label: "Reviews", value: sample ? Object.keys(REVIEWS).length : (reviewing.data?.stats.completed ?? 0), icon: ScrollText, space: "review", page: "assignments" },
   ];
 
   return (
@@ -150,10 +157,10 @@ export function ProfileCard({ p, sample = true, onEdit }: { p: Profile; sample?:
           <ActivityHeatmap
             className="!rounded-none !bg-transparent !p-0 !shadow-none [&>div>div]:!p-0"
             title="Activity"
-            description="Reads, notes, checks and drafts, a square a day"
+            description={sample ? "Reads, notes, checks and drafts, a square a day" : "Checks, papers, drafts and saves, a square a day"}
             data={days}
-            end={TODAY}
-            weeks={53}
+            end={sample ? TODAY : new Date().toISOString().slice(0, 10)}
+            weeks={sample ? 53 : 26}
             weekStart={1}
             color="var(--ink)"
             unit={{ one: "action", other: "actions" }}

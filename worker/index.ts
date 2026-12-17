@@ -18,6 +18,7 @@
  * here, with the service-role key, and only SELECTs run: this project does
  * not write to the production database until a write is approved.
  */
+import { activityOf } from "./activity";
 import { createClerkClient } from "@clerk/backend";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mountConferenceWorkflow } from "./prod/mount";
@@ -678,6 +679,9 @@ const HANDLE = /^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$/;
 const RESERVED = new Set(["research", "review", "organize", "c", "s", "p", "q", "i", "v", "cv", "meet", "join", "sign-in", "sign-up", "signin", "login", "logout", "sso-callback", "team", "preview", "share", "api", "assets", "icons", "fonts", "admin", "help", "settings", "profile", "app", "www", "scholarvault", "offline", "credential", "credentials", "certificate", "certificates", "claim", "conference", "conferences", "verify", "pay", "about", "pricing", "plan", "gold", "support", "terms", "privacy", "legal", "status", "docs", "blog", "news", "new", "home", "inbox", "search", "official", "staff", "root", "null", "undefined"]);
 const slugify = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
 
+/** Your research activity by day (worker/activity.ts): Home's widget and the profile card. */
+app.get("/real/researcher/activity", async (c) => c.json(await activityOf(c.get("db"), c.get("userId"))));
+
 app.get("/real/profile/handle", async (c) => {
   const db = c.get("db");
   const userId = c.get("userId");
@@ -765,6 +769,7 @@ app.get("/public/profile/:handle", async (c) => {
     papers: (subs.data ?? []).map((r) => ({ reference: r.submission_number, title: r.title, edition: ed(r.edition) })),
     checks: checks.count ?? 0,
     reports: reports.count ?? 0,
+    activity: await activityOf(db, uid),
   });
 });
 

@@ -33,7 +33,7 @@ import { reportFor } from "@/app/research/venues";
 import { useAccount } from "@/app/account-state";
 import { useDemo } from "@/app/demo";
 import { liveState } from "@/app/api";
-import { useMyChecks, useResearcherOverview, type ResearcherOverview } from "@/app/real/researcher";
+import { heatmapDays, useMyChecks, useResearchActivity, useResearcherOverview, type ResearcherOverview } from "@/app/real/researcher";
 
 /* ── Deadlines ─────────────────────────────────────────────── */
 
@@ -414,39 +414,12 @@ function sampleDays(): HeatmapDay[] {
   return days;
 }
 
-/** Real data: one square per dated thing you did (checks, papers, drafts, registrations, saves), last 26 weeks. */
-function realDays(ov: ResearcherOverview | undefined, checks: { at: string }[]): { days: HeatmapDay[]; total: number } {
-  const count = new Map<string, number>();
-  const add = (iso: string | null | undefined) => {
-    if (!iso) return;
-    const k = iso.slice(0, 10);
-    count.set(k, (count.get(k) ?? 0) + 1);
-  };
-  checks.forEach((c) => add(c.at));
-  ov?.submissions.forEach((x) => add(x.updatedAt));
-  ov?.drafts.forEach((x) => add(x.updatedAt));
-  ov?.registrations.forEach((x) => add(x.at));
-  ov?.saved.forEach((x) => add(x.at));
-  ov?.savedItems.forEach((x) => add(x.at));
-  const end = new Date();
-  const days: HeatmapDay[] = [];
-  let total = 0;
-  for (let i = 181; i >= 0; i--) {
-    const d = new Date(end);
-    d.setDate(end.getDate() - i);
-    const k = d.toISOString().slice(0, 10);
-    const v = count.get(k) ?? 0;
-    total += v;
-    days.push({ date: k, value: v });
-  }
-  return { days, total };
-}
-
 export function ActivityWidget() {
   const [demo] = useDemo();
-  const ov = useResearcherOverview();
-  const mine = useMyChecks(50);
-  const real = useMemo(() => (demo ? null : realDays(ov.data, mine.data?.items ?? [])), [demo, ov.data, mine.data]);
+  // Every check, paper, draft, registration and save, counted on the server (17 Dec 2026: it read only the last 50 checks).
+  const act = useResearchActivity();
+  const ov = act;
+  const real = useMemo(() => (demo || !act.data ? (demo ? null : { days: heatmapDays(undefined), total: 0 }) : { days: heatmapDays(act.data.days), total: act.data.total }), [demo, act.data]);
   const [sample] = useState(sampleDays);
   const days = real ? real.days : sample;
   const today = real ? new Date().toISOString().slice(0, 10) : "2026-12-05";

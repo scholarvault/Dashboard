@@ -103,6 +103,24 @@ export async function lookupCheck(q: string, token: string | null) {
   return getJson<{ report: RealReport | null; domain?: string | null; reason?: "not-a-site" }>(`/real/researcher/checks/lookup?q=${encodeURIComponent(q)}`, token);
 }
 
+/* ── Activity ───────────────────────────────────────────── */
+
+/** Your research activity by day, last 26 weeks (worker/activity.ts): Home's widget and the profile card read it. */
+export const useResearchActivity = () => useRealRead<{ days: Record<string, number>; total: number }>(["activity"], "/real/researcher/activity");
+
+/** A day-count map as the heatmap's days, ending today. */
+export function heatmapDays(days: Record<string, number> | undefined, span = 182): { date: string; value: number }[] {
+  const out: { date: string; value: number }[] = [];
+  const end = new Date();
+  for (let i = span - 1; i >= 0; i--) {
+    const d = new Date(end);
+    d.setDate(end.getDate() - i);
+    const k = d.toISOString().slice(0, 10);
+    out.push({ date: k, value: days?.[k] ?? 0 });
+  }
+  return out;
+}
+
 /* ── Vault ───────────────────────────────────────────────── */
 
 export type RealVault = {

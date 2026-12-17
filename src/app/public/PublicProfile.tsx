@@ -5,12 +5,16 @@
  *   the card    their cover, their photo (a turning gold ring for Gold members), name, role, institution, ORCID, areas
  *   badges      earned from the record: Gold member, ORCID iD, conference checker, scam spotter, member since
  *   numbers     certificates, accepted papers, conferences checked, scams reported (NumberRoll)
+ *   activity    their research activity, the same count as their Home (Hairline ActivityHeatmap), when there is any
  *   the record  each certificate opens its own check page (/v/…), each accepted paper its passport (/p/…)
  *   empty       a new researcher still gets a good page: what they've done, and what will show here
  *
  * Pieces: own layout; Hairline NumberRoll and CopyButton; the profile's own cover (ProfileCover) and GoldRing;
  * Lucide icons; Motion for the entrance.
  */
+import { useMemo } from "react";
+import { ActivityHeatmap } from "@/components/hairline/activity-heatmap";
+import { heatmapDays } from "@/app/real/researcher";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
@@ -40,6 +44,7 @@ type Pub = {
   papers: { reference: string; title: string | null; edition: string | null }[];
   checks: number;
   reports: number;
+  activity?: { days: Record<string, number>; total: number };
 };
 
 const KIND: Record<string, string> = { presentation: "Presentation", participation: "Participation", reviewer: "Reviewer", keynote: "Keynote", chair: "Session chair", committee: "Committee", best_paper: "Best paper", attendance: "Attendance" };
@@ -88,6 +93,8 @@ export function PublicProfile({ handle: forced }: { handle?: string }) {
 
 function Profile({ p }: { p: Pub }) {
   const still = useReducedMotion();
+  // Built once: a new array every render restarts the heatmap (it showed 0 on the public page).
+  const activityDays = useMemo(() => heatmapDays(p.activity?.days), [p.activity]);
   const role = [p.title, p.department].filter(Boolean).join(", ");
   const place = [p.institution, p.country].filter(Boolean).join(", ");
   const year = p.since ? new Date(p.since).getFullYear() : null;
@@ -174,8 +181,25 @@ function Profile({ p }: { p: Pub }) {
         ))}
       </motion.section>
 
+      {/* Research activity, the same count as their Home (checks, papers, drafts and saves), last 26 weeks. */}
+      {(p.activity?.total ?? 0) > 0 && (
+        <motion.section {...rise(2)} className="overflow-hidden rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
+          <ActivityHeatmap
+            className="!rounded-none !bg-transparent !p-0 !shadow-none [&>div>div]:!p-0"
+            title="Research activity"
+            description="Checks, papers, drafts and saves, a square a day"
+            data={activityDays}
+            end={new Date().toISOString().slice(0, 10)}
+            weeks={26}
+            weekStart={1}
+            color="var(--ink)"
+            unit={{ one: "action", other: "actions" }}
+          />
+        </motion.section>
+      )}
+
       {/* The record */}
-      <motion.section {...rise(2)} className="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
+      <motion.section {...rise(3)} className="rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
         {/* One line, even on small phones (17 Dec 2026). */}
         <div className="flex min-w-0 items-center justify-between gap-2">
           <h2 className="shrink-0 whitespace-nowrap text-[16px] font-semibold text-ink">The record</h2>
