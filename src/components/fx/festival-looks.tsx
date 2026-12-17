@@ -21,6 +21,7 @@
  *   quiet / rakhi             a thin line only
  * Plus the greeting: a small pill at the top, once a day, with the local greeting when there is one.
  */
+import { whenCalm } from "@/lib/calm";
 import { MoonLoader } from "./winter";
 import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
@@ -235,13 +236,16 @@ function Corner({ kind, still }: { kind: "lanterns" | "crescent" | "pookalam" | 
 /** Once a day: the greeting, and the local one. */
 function Greeting({ f }: { f: Festival }) {
   const key = `sv:festival-greeted:${f.key}:${new Date().toISOString().slice(0, 10)}`;
-  const [open, setOpen] = useState(() => {
+  const [due] = useState(() => {
     try {
       return !localStorage.getItem(key);
     } catch {
       return true;
     }
   });
+  // Not the moment the app opens: it waits its turn (src/lib/calm.ts), after onboarding and other notices.
+  const [open, setOpen] = useState(false);
+  useEffect(() => (due ? whenCalm("festival-greeting", () => setOpen(true), { after: 25_000, holdFor: 7_000 }) : undefined), [due]);
   // It says hello and goes: after 7 seconds it closes by itself (and stays closed today).
   useEffect(() => {
     if (!open) return;

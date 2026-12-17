@@ -23,6 +23,8 @@
         var t = localStorage.getItem("sv:theme");
         if (t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
       } catch (e) {}
+      // Opened from the Home Screen: iOS 26 doesn't always match (display-mode: standalone), so we mark it here too.
+      if (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches) document.documentElement.classList.add("sv-installed");
     </script>
   </head>
   <body>

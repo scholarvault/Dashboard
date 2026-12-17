@@ -582,10 +582,13 @@ html:not(.dark) body[data-festive="christmas-old"] .sv-widget::before {
 @keyframes sv-sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
 @keyframes sv-flicker { 0%, 100% { transform: scale(1, 1); opacity: 1; } 40% { transform: scale(0.92, 1.08); opacity: 0.9; } 70% { transform: scale(1.05, 0.95); opacity: 0.95; } }
 
-/* Installed on an iPhone (17 Dec 2026): iOS blurs a band just below the status bar in a home-screen web app, which
-   smeared the header's small top line. The header grows a little so its words sit below that band. */
-@media (display-mode: standalone) and (max-width: 767px) {
-  /* Measured on an iPhone 11 (17 Dec 2026): iOS's blur band reaches about 70 px from the top; words start below it. */
-  .sv-app-header { height: auto; min-height: 3.5rem; padding-top: 3rem; padding-bottom: 0.375rem; }
-  .sv-app-sidebar { padding-top: 2.25rem; }
+/* Installed on an iPhone (17 Dec 2026): iOS 26 blurs and fades a band at the top of a home-screen web app, about
+   22 pt below the status bar, which smeared the header's small top line. On an iPhone 11 the header started right
+   under the status bar, so its top line sat in that band. In the installed app (the sv-installed class, set in
+   index.html) the header grows so its words start below it. Both headers carry sv-app-header: the app's
+   (router.tsx) and the boards' (BoardPage.tsx, Home), which had been missed before. */
+@media (max-width: 767px) {
+  /* 1.5rem taller, all of it on top: the words move down by exactly that (Research from about 61 to 85 pt). */
+  .sv-installed .sv-app-header { height: 5rem; padding-top: 1.5rem; }
+  .sv-installed .sv-under-header { top: 5rem; }
 }

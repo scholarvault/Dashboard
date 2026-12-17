@@ -518,9 +518,9 @@ export function ResearchChat({ className, compact = false, about }: { className?
       <div ref={scrollRef} className={cn("min-h-0 flex-1 overflow-y-auto", compact ? "px-4" : "px-1")}>
         {turns.length === 0 ? (
           // Calm and personal, like the briefing card on Home: the Scholar bot, one question, four ways in.
-          <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-end gap-5 pb-4 pt-8 sm:justify-center sm:py-10 [@media(max-height:700px)]:gap-3 [@media(max-height:700px)]:pt-3">
+          <div className={cn("mx-auto flex min-h-full w-full max-w-md flex-col justify-end gap-5 pb-4 pt-8 sm:justify-center sm:py-10 [@media(max-height:700px)]:gap-3 [@media(max-height:700px)]:pt-3", compact && "max-sm:gap-3 max-sm:pb-2 max-sm:pt-3")}>
             <div className="flex items-center gap-3 px-1">
-              <AiMark tile className="size-11 shrink-0" />
+              <AiMark tile className={cn("size-11 shrink-0", compact && "max-sm:size-9")} />
               <div className="min-w-0">
                 <p className="text-[17px] font-semibold leading-tight tracking-tight text-ink">What are you working on?</p>
                 <p className="mt-0.5 text-[12.5px] leading-snug text-ink-3">Papers, checks and verdicts you can act on.</p>
@@ -537,9 +537,9 @@ export function ResearchChat({ className, compact = false, about }: { className?
                       else if (r.send) submit(r.ask);
                       else setValue(r.ask);
                     }}
-                    className="group flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-sunken/50 pointer-coarse:min-h-14"
+                    className={cn("group flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-sunken/50 pointer-coarse:min-h-14", compact && "max-sm:py-2 max-sm:pointer-coarse:min-h-12")}
                   >
-                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-ink-2 transition-colors group-hover:bg-brand-wash group-hover:text-brand-ink">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sunken max-sm:size-7 text-ink-2 transition-colors group-hover:bg-brand-wash group-hover:text-brand-ink">
                       <r.icon className="size-4" />
                     </span>
                     <span className="min-w-0 flex-1">

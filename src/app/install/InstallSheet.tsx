@@ -9,6 +9,7 @@
  * Also: the reminder toast (at most three times, days apart) and the first-launch welcome in the installed app.
  * Pieces: coss Dialog and Button, Hairline toast, own layout; story images in public/install (scripts/gen-install-story.mjs).
  */
+import { whenCalm } from "@/lib/calm";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Copy, Download, EllipsisVertical, MonitorDown, Plus, Share, SquarePlus } from "lucide-react";
 import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
@@ -225,8 +226,12 @@ export function InstallLayer() {
     const t = window.setTimeout(() => void getToken().then((tok) => subscribePush(tok)), 6000);
     return () => window.clearTimeout(t);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const t = window.setTimeout(() => {
+  // The reminder and the welcome wait their turn with the other notices (src/lib/calm.ts).
+  useEffect(
+    () =>
+      whenCalm(
+        "install-reminder",
+        () => {
       if (!shouldNudge()) return;
       noteNudgeShown();
       const ios = getInstall().method === "ios-share";
@@ -235,9 +240,11 @@ export function InstallLayer() {
         action: { label: ios ? "Show me how" : "Install", onClick: openInstall },
         duration: 12_000,
       });
-    }, 9000);
-    return () => window.clearTimeout(t);
-  }, []);
+        },
+        { after: 60_000, holdFor: 12_000 },
+      ),
+    [],
+  );
   useEffect(() => {
     if (!s.installed) return;
     try {
@@ -247,14 +254,15 @@ export function InstallLayer() {
       return;
     }
     if (typeof Notification === "undefined" || Notification.permission !== "default") return;
-    window.setTimeout(
+    return whenCalm(
+      "installed-welcome",
       () =>
         toast("Welcome to the ScholarVault app", {
           description: "Get a quiet alert when a decision, a review or a payment needs you.",
           action: { label: "Turn on alerts", onClick: () => void getToken().then((t) => askNotifications(t)) },
           duration: 14_000,
         }),
-      2500,
+      { after: 8_000, holdFor: 14_000 },
     );
   }, [s.installed]);
   return <InstallSheet />;

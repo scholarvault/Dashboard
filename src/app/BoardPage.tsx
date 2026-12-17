@@ -115,7 +115,7 @@ export function BoardPage({
 
   return (
     <div className="relative flex h-full min-w-0 flex-1 flex-col">
-      <header className="relative z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-line bg-paper/90 px-3 backdrop-blur sm:gap-2 sm:px-5">
+      <header className="sv-app-header relative z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-line bg-paper/90 px-3 backdrop-blur sm:gap-2 sm:px-5">
         <SidebarTrigger className="-ml-1 shrink-0" />
         <div className="min-w-0 flex-1">
           {crumb ?? <p className="truncate text-[11px] text-ink-3">{eyebrow}</p>}
@@ -241,7 +241,7 @@ export function BoardPage({
       )}
 
       {ai && assistant && (
-        <aside className="absolute inset-x-0 bottom-0 top-14 z-50 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface pb-[calc(env(safe-area-inset-bottom,0px)+8.5rem)] shadow-float md:pb-0 lg:inset-x-auto lg:right-0 lg:w-[420px]">
+        <aside className="sv-under-header absolute inset-x-0 bottom-0 top-14 z-50 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface pb-[calc(max(env(safe-area-inset-bottom,0px),10px)+4.75rem)] shadow-float md:pb-0 lg:inset-x-auto lg:right-0 lg:w-[420px]">
           <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4">
             <AiMark className="size-5 text-ink-2" active={false} />
             <p className="text-sm font-semibold text-ink">Assistant</p>

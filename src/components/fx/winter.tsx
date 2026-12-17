@@ -10,6 +10,7 @@
  * All decoration: aria-hidden, no clicks, nothing when decorations are off or reduced motion asks for stillness
  * (the scenes then sit still).
  */
+import { whenCalm } from "@/lib/calm";
 import { useEffect, useState } from "react";
 import { useReducedMotion } from "motion/react";
 import { useFestiveSwitch, useSeason } from "./festive";
@@ -99,15 +100,19 @@ export function SleighFlight() {
       return;
     }
     // Marked as flown when it takes off, not before (a re-run of this effect must not cancel today's flight).
-    const t = window.setTimeout(() => {
-      try {
-        localStorage.setItem(FLIGHT_KEY(), "1");
-      } catch {
-        /* private mode */
-      }
-      setFly(true);
-    }, 1800);
-    return () => window.clearTimeout(t);
+    // It waits its turn with the other notices (src/lib/calm.ts): never over onboarding or a sheet.
+    return whenCalm(
+      "sleigh",
+      () => {
+        try {
+          localStorage.setItem(FLIGHT_KEY(), "1");
+        } catch {
+          /* private mode */
+        }
+        setFly(true);
+      },
+      { after: 3_000, holdFor: 9_000 },
+    );
   }, [on, reduce]);
   if (!fly) return null;
   return (
