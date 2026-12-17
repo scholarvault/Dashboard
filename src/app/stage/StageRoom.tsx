@@ -668,7 +668,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           <ReactionLayer items={reactions.items} />
           <RtkNotifications {...(phone ? { config: PHONE_NOTIFICATIONS as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end" />
         </div>
-        <div className={cn("min-h-0 bg-surface transition-[width] duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "sm:w-[360px] max-sm:w-auto max-sm:overflow-x-hidden" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[76px] max-sm:top-[49px] max-sm:z-20")}>
+        <div className={cn("min-h-0 bg-surface sm:transition-[width] sm:duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "sm:w-[360px] max-sm:w-auto max-sm:overflow-x-hidden" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[76px] max-sm:top-[49px] max-sm:z-20 max-sm:rounded-t-2xl max-sm:animate-[ui-sheet-up_380ms_cubic-bezier(0.32,0.72,0,1)] max-sm:[backface-visibility:hidden] motion-reduce:animate-none")}>
           {sidebar.open ? <RtkSidebar className="h-full" /> : hostOpen && canHost ? <HostPanel meeting={meeting} room={room} post={me.post} stage={stage} onClose={() => setHostOpen(false)} /> : null}
         </div>
       </div>
@@ -721,7 +721,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
             <MenuTrigger render={<button type="button" aria-label="More options" className={cn(dockBtn, "max-sm:hidden data-popup-open:bg-white/15")} />}>
               <EllipsisVertical className="size-6" />
             </MenuTrigger>
-            <MenuPopup side="top" align="end" sideOffset={12} portalProps={{ container: shell }} className="w-64 rounded-2xl border-white/15 bg-[#2E2B26]/95 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] backdrop-blur-xl">
+            <MenuPopup side="top" align="end" sideOffset={12} portalProps={{ container: shell }} className="w-64 rounded-2xl border-white/15 bg-[#2E2B26] sm:bg-[#2E2B26]/95 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] sm:backdrop-blur-xl">
               {full.can && (
                 <MenuItem onClick={full.toggle}>
                   {full.on ? <Minimize /> : <Maximize />} {full.on ? "Exit full screen" : "Full screen"}
@@ -751,7 +751,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
                   Adjust view
                   <span className="ml-auto text-xs text-ink-3">{VIEWS.find((v) => v.id === view)?.label}</span>
                 </MenuSubTrigger>
-                <MenuSubPopup portalProps={{ container: shell }} className="w-64 rounded-2xl border-white/15 bg-[#2E2B26]/95 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] backdrop-blur-xl">
+                <MenuSubPopup portalProps={{ container: shell }} className="w-64 rounded-2xl border-white/15 bg-[#2E2B26] sm:bg-[#2E2B26]/95 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] sm:backdrop-blur-xl">
                   <MenuRadioGroup value={view} onValueChange={(v) => setView(v as View)}>
                     {VIEWS.map((v) => (
                       <MenuRadioItem key={v.id} value={v.id} closeOnClick>
@@ -787,7 +787,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           this room, not <body>, so the buttons keep our tokens and the
           provider's meeting. */}
       <Drawer open={more} onOpenChange={setMore}>
-        <DrawerPopup showBar portalProps={{ container: shell }}>
+        <DrawerPopup showBar backdropClassName="backdrop-blur-none bg-black/45" portalProps={{ container: shell }}>
           <DrawerPanel className="grid gap-1 p-3 pb-[max(1rem,env(safe-area-inset-bottom))]" onClick={() => setMore(false)}>
             <div className="mb-1 grid grid-cols-4 gap-1 rounded-2xl bg-sunken p-1" role="radiogroup" aria-label="View">
               {VIEWS.map((v) => (
@@ -843,7 +843,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
       <PresentFileSheet meeting={meeting} open={presentFile} onOpenChange={setPresentFile} container={shell.current} />
 
       <Drawer open={pickBg} onOpenChange={setPickBg}>
-        <DrawerPopup showBar portalProps={{ container: shell }}>
+        <DrawerPopup showBar backdropClassName="backdrop-blur-none bg-black/45" portalProps={{ container: shell }}>
           <DrawerPanel className="mx-auto w-full max-w-lg space-y-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <h2 className="text-sm font-semibold">Background</h2>
             <BackgroundPicker bg={bg} />

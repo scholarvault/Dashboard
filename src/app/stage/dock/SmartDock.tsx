@@ -194,12 +194,12 @@ export function LiveIsland({ island, onOpen, onDismiss }: { island: Island | nul
         {island && (
           <motion.div
             key={island.id}
-            initial={still ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.85, filter: "blur(4px)" }}
-            animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+            initial={still ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.85 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
             // Tucks back down into the dock, where its slot is.
             exit={still ? { opacity: 0 } : { opacity: 0, y: 22, scale: 0.6 }}
             transition={{ type: "spring", stiffness: 420, damping: 30 }}
-            className="pointer-events-auto flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-[#151412]/85 p-1 pr-1 text-xs text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.8)] backdrop-blur-xl"
+            className="pointer-events-auto flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-[#1C1A17] p-1 pr-1 text-xs text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.8)]"
           >
             <button type="button" onClick={() => onOpen(island.kind)} className="flex min-w-0 items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2 text-left">
               <span className={cn("grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold", island.kind === "chat" ? "bg-[#3A3630] text-[#E0A145]" : "bg-[#E0A145] text-[#151412]")}>

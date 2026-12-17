@@ -98,7 +98,7 @@ export function DeviceCaret({ meeting, kind, container }: { meeting: Meeting; ki
       >
         <ChevronUp className="size-4" />
       </PopoverTrigger>
-      <PopoverPopup side="top" align="start" sideOffset={12} portalProps={{ container }} className="w-80 max-w-[calc(100vw-1rem)] rounded-2xl border-white/15 bg-[#2E2B26]/95 p-1.5 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] backdrop-blur-xl">
+      <PopoverPopup side="top" align="start" sideOffset={12} portalProps={{ container }} className="w-80 max-w-[calc(100vw-1rem)] rounded-2xl border-white/15 bg-[#2E2B26] sm:bg-[#2E2B26]/95 p-1.5 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] sm:backdrop-blur-xl">
         <div className="max-h-[60vh] space-y-1 overflow-y-auto" role="menu">
           {kinds.map((k, i) => (
             <div key={k} className={cn(i > 0 && "border-t border-white/10 pt-1")}>

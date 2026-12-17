@@ -182,7 +182,7 @@ export function ReactButton({ meeting, stage, onReact, container, withHand = fal
       >
         {handUp ? <Hand className="size-6 text-brand-ink" /> : <SmilePlus className="size-6" />}
       </PopoverTrigger>
-      <PopoverPopup side="top" sideOffset={12} portalProps={{ container }} className="w-auto rounded-full border-white/15 bg-[#2E2B26]/95 p-1.5 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] backdrop-blur-xl">
+      <PopoverPopup side="top" sideOffset={12} portalProps={{ container }} className="w-auto rounded-full border-white/15 bg-[#2E2B26] sm:bg-[#2E2B26]/95 p-1.5 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] sm:backdrop-blur-xl">
         <div className="flex items-center gap-1">
           {withHand && (
             <>

@@ -59,7 +59,7 @@ export function PresentFileSheet({ meeting, open, onOpenChange, container }: { m
   const busy = doc.status === "loading";
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerPopup showBar portalProps={{ container }}>
+      <DrawerPopup showBar backdropClassName="backdrop-blur-none bg-black/45" portalProps={{ container }}>
         <DrawerPanel className="mx-auto w-full max-w-md space-y-2.5 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <h2 className="text-sm font-semibold">{doc.status === "presenting" ? "Present another file" : "Present a file"}</h2>
           <button
