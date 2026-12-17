@@ -19,6 +19,7 @@
  * production's /api/audit (the SCVS engine) and its history table, and expert
  * reviews go through /api/submit-doubt.
  */
+import { openGold } from "@/app/billing/gold";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, ArrowRight, Bookmark, BookmarkCheck, Check, CircleDashed, Globe, Loader2, Quote, RotateCcw, Search, ShieldCheck, UserRoundCheck } from "lucide-react";
@@ -218,8 +219,8 @@ export function ConferenceCheck() {
                 <p className={cn("text-[14px] font-semibold", auditErr.limit ? "text-[#f1d27a]" : "text-ink")}>{auditErr.limit ? "That's this month's free audits" : "We couldn't audit that"}</p>
                 <p className={cn("mt-1 text-[13px] leading-relaxed", auditErr.limit ? "text-[#f4efe4]/85" : "text-ink-2")}>{auditErr.text}</p>
                 {auditErr.limit && (
-                  <Button size="sm" className="mt-3 bg-[#f1d27a] text-ink hover:bg-[#f1d27a]/90" onClick={() => void navigate({ to: "/$space/$page", params: { space: "research", page: "plan" } })}>
-                    See Gold
+                  <Button size="sm" className="mt-3 bg-[#f1d27a] text-ink hover:bg-[#f1d27a]/90" onClick={() => openGold("Unlimited audits")}>
+                    Get Gold
                   </Button>
                 )}
               </motion.section>

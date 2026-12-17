@@ -8,6 +8,7 @@
  * While the checkout tab is open the card waits: it re-reads the wallet when you come back to the tab and every few
  * seconds, and the moment the credits land it asks your question again (`onCredits`). Nothing here takes a payment.
  */
+import { openGold } from "@/app/billing/gold";
 import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { Check, Coins, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
@@ -201,6 +202,11 @@ export function TopUpInline({
             )}
             {error && <p className="text-[11.5px] text-bad">{error}</p>}
             {!paymentsReady && <p className="rounded-lg bg-warn-wash/60 px-3 py-2 text-[11.5px] text-warn">Payments are not switched on yet, so packs can't be bought here today.</p>}
+            {/* Gold instead of packs (17 Dec 2026): 1,000 credits every month, in one tap. Free accounts only reach this card. */}
+            <button type="button" onClick={() => openGold("1,000 credits a month")} className="flex items-center gap-2.5 rounded-xl bg-ink px-3 py-2.5 text-left text-[12.5px] text-[#f4efe4] transition-opacity hover:opacity-95">
+              <span className="min-w-0 flex-1"><b className="text-[#f1d27a]">Or get Gold</b> · 1,000 credits every month, unlimited audits and more</span>
+              <span className="shrink-0 rounded-full bg-[#f1d27a] px-2.5 py-1 text-[11.5px] font-semibold text-ink">See Gold</span>
+            </button>
           </>
         )}
       </div>

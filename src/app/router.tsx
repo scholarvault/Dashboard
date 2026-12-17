@@ -205,7 +205,7 @@ function Workspace() {
         onNav={go}
         onRole={(r) => navigate({ to: "/$space", params: { space: SLUG[r] } })}
         onUserMenu={(id) => (id === "theme" ? toggleTheme() : id === "keys" ? openShortcuts() : id === "out" ? signOut() : ["settings", "profile", "plan", "invite", "help"].includes(id) ? go(id) : undefined)}
-        user={{ name: me.data?.name ?? auth.name ?? "Your account", avatar: photo ?? undefined, detail: me.data?.plan ? `${me.data.plan[0].toUpperCase()}${me.data.plan.slice(1)} plan` : LOCAL_NO_SIGN_IN ? "Sign-in off" : CLERK_ON ? undefined : "Preview mode" }}
+        user={{ name: me.data?.name ?? auth.name ?? "Your account", avatar: photo ?? undefined, gold: ["gold", "institution"].includes(String(me.data?.plan ?? "").toLowerCase()), detail: me.data?.plan ? `${me.data.plan[0].toUpperCase()}${me.data.plan.slice(1)} plan` : LOCAL_NO_SIGN_IN ? "Sign-in off" : CLERK_ON ? undefined : "Preview mode" }}
         notice={<div className="flex flex-col gap-2"><SidebarScene /><SidebarCredits />{DEMO_ALLOWED && <DemoNotice on={demo} onChange={setDemo} />}</div>}
       >
         {role === "reviewer" && page === "assignments" && params.item ? (

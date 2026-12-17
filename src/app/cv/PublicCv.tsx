@@ -6,6 +6,7 @@
  * Sample: the CV lives in this browser. With real data on: a cv_versions row
  * with its share columns, and the view counted on the Worker.
  */
+import { publicProfile, useProfileSettings } from "@/app/profile/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { FileDown, FileType2, Link2Off, ShieldCheck } from "lucide-react";
@@ -22,7 +23,11 @@ import { cvDocx } from "./cv-export";
 export function PublicCv() {
   const { slug } = useParams({ strict: false }) as { slug: string };
   const cv = useCv();
-  const profile = useProfile();
+  // What the public sees: fields set to organizers-only or only-you are left out (profile settings, 17 Dec 2026).
+  const vis = useProfileSettings();
+  const ownProfile = useProfile();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const profile = useMemo(() => publicProfile(ownProfile, vis.seen), [ownProfile, vis.settings]);
   const v = cv.versions.find((x) => x.share?.slug === slug);
   const [handle, setHandle] = useState<PagedHandle | null>(null);
   const counted = useRef(false);

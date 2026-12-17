@@ -638,3 +638,12 @@ body:has([aria-modal="true"]) .sv-nudge { opacity: 0; pointer-events: none; }
 [data-nav-row][aria-current="page"] .sv-nav-icon > svg { animation: sv-ic-pop .55s cubic-bezier(.3, 1.4, .5, 1) both; transform-origin: 50% 60%; }
 [data-nav-row][aria-current="page"] .sv-nav-icon > .lucide-house { animation-name: sv-ic-hop; transform-origin: 50% 100%; }
 @media (prefers-reduced-motion: reduce) { .sv-live > svg, .sv-live > span > svg, [data-nav-row] .sv-nav-icon > svg { animation: none !important; } }
+
+/* The Gold member's ring (src/components/brand/gold-ring.tsx). */
+.sv-gold-ring { position: relative; display: inline-grid; place-items: center; flex-shrink: 0; padding: 2px; border-radius: 9999px; isolation: isolate; }
+.sv-gold-ring-thick { padding: 3.5px; }
+.sv-gold-ring::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: conic-gradient(from 0deg, #f6dc8c, #b9822a, #fff1c2, #c99a3e, #e8b85a, #f6dc8c); animation: sv-gold-spin 7s linear infinite; }
+.sv-gold-ring > * { box-shadow: 0 0 0 2px var(--surface); border-radius: 9999px; }
+.sv-gold-ring-thick > * { box-shadow: 0 0 0 3px var(--surface) !important; }
+@keyframes sv-gold-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .sv-gold-ring::before { animation: none; } }

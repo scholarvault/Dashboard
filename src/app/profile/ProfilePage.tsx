@@ -17,11 +17,13 @@
  * Data: profile.ts (sample, this device). With real data on:
  * user_profiles, as production's /api/profile reads it.
  */
+import { publicProfile, useProfileSettings, type Seen, type VisField } from "./settings";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
 import { CLERK_ON, usePhoto } from "@/app/clerk";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, Eye, Lock, Plus, Settings2, ShieldCheck, Trash2, UsersRound } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Eye, Lock, Plus, Settings2, ShieldCheck, Trash2, UsersRound } from "lucide-react";
 import { AvatarCropper } from "@/components/hairline/avatar-cropper";
 import { OnboardingChecklist } from "@/components/hairline/onboarding-checklist";
 import { EmptyState } from "@/components/hairline/empty-state";
@@ -38,7 +40,6 @@ import { useTokenGetter } from "@/app/api";
 import { blobToDataUrl, isSampleProfile, orcidOk, saveProfile, useProfile, years, type Entry, type Profile } from "./profile";
 import { ProfileCard } from "./ProfileCard";
 
-type Seen = "everyone" | "organizers" | "you";
 const SEEN: Record<Seen, { label: string; icon: typeof Eye; tone: string }> = {
   everyone: { label: "Everyone", icon: Eye, tone: "bg-ok-wash text-ok" },
   organizers: { label: "Organizers you submit to", icon: UsersRound, tone: "bg-info-wash text-info" },
@@ -144,27 +145,27 @@ export function ProfilePage() {
               </AnimatePresence>
             </Field>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="Title" seen="everyone">
+              <Field label="Title" seen="everyone" field="title">
                 <input id="profile-title" value={p.title} onChange={(e) => set("title", e.target.value)} className={INPUT} />
               </Field>
-              <Field label="Department" seen="everyone">
+              <Field label="Department" seen="everyone" field="department">
                 <input value={p.department} onChange={(e) => set("department", e.target.value)} className={INPUT} />
               </Field>
-              <Field label="Institution" seen="everyone">
+              <Field label="Institution" seen="everyone" field="institution">
                 <input value={p.institution} onChange={(e) => set("institution", e.target.value)} className={INPUT} />
               </Field>
-              <Field label="Country" seen="organizers">
+              <Field label="Country" seen="organizers" field="country">
                 <input value={p.country} onChange={(e) => set("country", e.target.value)} className={INPUT} />
               </Field>
             </div>
           </Card>
 
           <Card title="Your research identity" tip="Your ORCID iD is how OpenAlex and Crossref know which works are yours. Research areas help Conference check suggest calls, and organizers find reviewers.">
-            <Field label="ORCID iD" seen="everyone">
+            <Field label="ORCID iD" seen="everyone" field="orcid">
               <input id="profile-orcid" value={p.orcid} onChange={(e) => set("orcid", e.target.value)} placeholder="0000-0000-0000-0000" className={cn(INPUT, "font-mono", orcidBad && "border-bad")} aria-invalid={orcidBad} />
               {orcidBad ? <p className="mt-1 text-[11.5px] text-bad">That isn't a valid ORCID iD: its last digit doesn't match. Check it on your ORCID record.</p> : <p className="mt-1 text-[11.5px] text-ink-3">{demo ? "Sample iD. " : ""}Connect ORCID in Connectors to prove it's yours.</p>}
             </Field>
-            <Field id="profile-areas" label="Research areas" seen="everyone">
+            <Field id="profile-areas" label="Research areas" seen="everyone" field="areas">
               <TagInput value={p.areas.map((a) => ({ id: a, value: a }))} onValueChange={(t) => set("areas", t.map((x) => x.label ?? x.value))} max={8} label="Add a research area" />
             </Field>
           </Card>
@@ -226,15 +227,54 @@ function Card({ title, tip, children }: { title: string; tip?: string; children:
   );
 }
 
-function Field({ id, label, seen, children }: { id?: string; label: string; seen: Seen; children: React.ReactNode }) {
-  const S = SEEN[seen];
+/**
+ * A profile field with who sees it. With `field`, the chip is a menu (17 Dec 2026): Everyone, the organizers you
+ * submit to, or only you, saved to the account (settings.ts) and honoured by your Showcase and CV. Without it the chip
+ * only says (the name on certificates is what certificates print; a mobile number is always yours alone).
+ */
+function Field({ id, label, seen, field, children }: { id?: string; label: string; seen: Seen; field?: VisField; children: React.ReactNode }) {
+  const ps = useProfileSettings();
+  const now = field ? ps.seen(field) : seen;
+  const S = SEEN[now];
+  const chip = (
+    <>
+      <S.icon className="size-3" /> {S.label}
+    </>
+  );
   return (
     <div id={id} className="min-w-0">
       <div className="mb-1 flex items-center justify-between gap-2">
         <span className="text-[11.5px] font-medium text-ink-2">{label}</span>
-        <span className={cn("inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10px] font-medium", S.tone)}>
-          <S.icon className="size-3" /> {S.label}
-        </span>
+        {field ? (
+          <Menu>
+            <MenuTrigger aria-label={`Who sees ${label}: ${S.label}. Change`} className={cn("inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-px text-[10px] font-medium outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring/50 pointer-coarse:py-1", S.tone)}>
+              {chip}
+              <ChevronDown className="size-3 opacity-70" />
+            </MenuTrigger>
+            <MenuPopup align="end" className="w-60">
+              {(Object.keys(SEEN) as Seen[]).map((k) => {
+                const O = SEEN[k];
+                return (
+                  <MenuItem
+                    key={k}
+                    onClick={() =>
+                      void ps.save({ visibility: { [field]: k } }).then(
+                        () => toast.success(`${label}: ${O.label.toLowerCase()}`),
+                        () => toast.error("Not saved", { description: "Check your connection and try again." }),
+                      )
+                    }
+                    className="gap-2 !text-[13px]"
+                  >
+                    <O.icon className="size-3.5" /> {O.label}
+                    {k === now && <Check className="ml-auto size-3.5" />}
+                  </MenuItem>
+                );
+              })}
+            </MenuPopup>
+          </Menu>
+        ) : (
+          <span className={cn("inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10px] font-medium", S.tone)}>{chip}</span>
+        )}
       </div>
       {children}
     </div>
@@ -293,7 +333,9 @@ function Strength({ p, photo, goTo }: { p: Profile; photo: string | null; goTo: 
 
 function Landing({ p, email }: { p: Profile; email: string }) {
   const name = p.printName.trim() || "Your name";
-  const aff = [p.department, p.institution].filter(Boolean).join(", ");
+  // The Showcase and CV show only what's set to Everyone (profile settings).
+  const vis = useProfileSettings();
+  const pub = publicProfile(p, vis.seen);
   return (
     <aside className="flex min-w-0 flex-col gap-3">
       <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Where it lands, as you type</p>
@@ -326,15 +368,15 @@ function Landing({ p, email }: { p: Profile; email: string }) {
       <figure className="rounded-2xl border border-line bg-surface p-4 shadow-card">
         <p className="text-[10.5px] font-medium uppercase tracking-wide text-ink-3">Your Showcase and CV</p>
         <p className="mt-2 text-[14px] font-semibold text-ink">{name}</p>
-        <p className="text-[12px] text-ink-2">{[p.title, aff].filter(Boolean).join(", ")}</p>
-        {p.orcid && orcidOk(p.orcid) && (
+        <p className="text-[12px] text-ink-2">{[pub.title, [pub.department, pub.institution].filter(Boolean).join(", ")].filter(Boolean).join(", ")}</p>
+        {pub.orcid && orcidOk(pub.orcid) && (
           <p className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-ink-3">
-            <ShieldCheck className="size-3" /> ORCID {p.orcid}
+            <ShieldCheck className="size-3" /> ORCID {pub.orcid}
           </p>
         )}
-        {p.areas.length > 0 && (
+        {pub.areas.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1">
-            {p.areas.map((a) => (
+            {pub.areas.map((a) => (
               <span key={a} className="rounded-full bg-sunken px-2 py-0.5 text-[10.5px] text-ink-2">
                 {a}
               </span>

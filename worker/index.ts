@@ -629,6 +629,43 @@ app.get("/real/banners", async (c) => {
   });
 });
 
+/**
+ * Profile choices (17 Dec 2026), in profile_settings (a new table): who sees each profile field, and the profile cover.
+ *   visibility: { field: "everyone" | "organizers" | "you" } for printName, title, department, institution, country,
+ *               orcid, areas (the name on certificates stays visible: it is what certificates print).
+ *   cover:      { kind: "contours" | "dots" | "waves" | "plain" | "photo", tone?: string, image?: data URL ≤ 400 KB }
+ */
+const VIS_FIELDS = ["title", "department", "institution", "country", "orcid", "areas"] as const;
+const VIS_VALUES = ["everyone", "organizers", "you"] as const;
+const COVER_KINDS = ["contours", "dots", "waves", "plain", "photo"] as const;
+app.get("/real/profile/settings", async (c) => {
+  const r = await c.get("db").from("profile_settings").select("visibility,cover").eq("user_id", c.get("userId")).maybeSingle();
+  return c.json({ visibility: r.data?.visibility ?? {}, cover: r.data?.cover ?? null });
+});
+app.post("/real/profile/settings", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { visibility?: Record<string, string>; cover?: { kind?: string; tone?: string; image?: string } | null };
+  const db = c.get("db");
+  const userId = c.get("userId");
+  const now = await db.from("profile_settings").select("visibility,cover").eq("user_id", userId).maybeSingle();
+  const visibility: Record<string, string> = { ...((now.data?.visibility as Record<string, string>) ?? {}) };
+  for (const [k, v] of Object.entries(body.visibility ?? {})) {
+    if ((VIS_FIELDS as readonly string[]).includes(k) && (VIS_VALUES as readonly string[]).includes(v)) visibility[k] = v;
+  }
+  let cover = now.data?.cover ?? null;
+  if (body.cover !== undefined) {
+    const k = body.cover?.kind;
+    if (body.cover === null) cover = null;
+    else if (k && (COVER_KINDS as readonly string[]).includes(k)) {
+      const image = k === "photo" && typeof body.cover.image === "string" && body.cover.image.startsWith("data:image/") && body.cover.image.length <= 550_000 ? body.cover.image : undefined;
+      if (k === "photo" && !image) return c.json({ error: "That photo is too large. Pick one under 400 KB." }, 400);
+      cover = { kind: k, tone: typeof body.cover.tone === "string" ? body.cover.tone.slice(0, 16) : undefined, image };
+    } else return c.json({ error: "Unknown cover." }, 400);
+  }
+  const r = await db.from("profile_settings").upsert({ user_id: userId, visibility, cover, updated_at: new Date().toISOString() });
+  if (r.error) return c.json({ error: r.error.message }, 502);
+  return c.json({ visibility, cover });
+});
+
 app.post("/stage/rename", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const reply = await stageRename(c.env, body, c.get("userId"));

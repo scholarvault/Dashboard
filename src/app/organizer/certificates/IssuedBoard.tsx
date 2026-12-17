@@ -163,6 +163,8 @@ export function IssuedBoard() {
   const slug = useRealSlug();
   const q = useOrgQuery<{ recipients: ProdRecipient[]; setupRequired?: boolean; setupMessage?: string | null }>("org-credentials", (s) => `/conferences/organizer/${s}/credentials`);
   const api = useOrgApi();
+  // Certificate names: who set a different name for certificates on their own profile (17 Dec 2026).
+  const names = useOrgQuery<{ checked: number; differ: NameDiff[] }>("org-name-check", (s) => `/real/organizer/${s}/name-check`);
   const token = useTokenGetter();
   const refresh = useRefreshOrg();
   const [rows, setRows] = useState(real ? [] : ROWS);
@@ -209,6 +211,7 @@ export function IssuedBoard() {
     <RealCtx.Provider value={ops}>
     <div className="flex flex-col gap-4">
       {real && q.data?.setupRequired && <p className="rounded-xl bg-warn-wash px-3 py-2 text-xs text-warn">{q.data.setupMessage}</p>}
+      {real && (names.data?.differ.length ?? 0) > 0 && <NameCheck diffs={names.data!.differ} checked={names.data!.checked} />}
       {locked && (
         <div className="flex items-start gap-3 rounded-xl border border-line bg-paper p-3 text-xs text-ink-2">
           <Award className="mt-0.5 size-4 shrink-0 text-ink-3" />
@@ -717,5 +720,55 @@ function AddRecipient({ open, onOpenChange, onAdd }: { open: boolean; onOpenChan
         </DialogFooter>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+type NameDiff = { personId: string; roster: string; profile: string; kind: "order" | "different" };
+
+/**
+ * The name check (17 Dec 2026): people whose roster name differs from the name they set for certificates on their own
+ * ScholarVault profile. Certificates print what is on the PDF you upload, so match it before publishing. Folded to a
+ * line; open for the list. Read only: nothing here changes a roster or a profile.
+ */
+function NameCheck({ diffs, checked }: { diffs: NameDiff[]; checked: number }) {
+  const [open, setOpen] = useState(false);
+  const different = diffs.filter((d) => d.kind === "different").length;
+  return (
+    <section className="overflow-hidden rounded-2xl border border-warn/30 bg-warn-wash/40">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full items-start gap-3 px-4 py-3 text-left">
+        <ShieldX className="mt-0.5 size-4 shrink-0 text-warn" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-semibold text-ink">
+            {diffs.length} {diffs.length === 1 ? "name differs" : "names differ"} from the person's own certificate name
+          </span>
+          <span className="block text-[12px] leading-relaxed text-ink-2">
+            Of {checked} people with a ScholarVault account{different < diffs.length ? `, ${diffs.length - different} only in word order` : ""}. Certificates print what's on the PDF you upload: match it before publishing.
+          </span>
+        </span>
+        <span className="shrink-0 text-[12px] font-medium text-ink-2">{open ? "Hide" : "Show"}</span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.ul initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="divide-y divide-line overflow-hidden border-t border-line bg-surface">
+            {diffs.map((d) => (
+              <li key={d.personId} className="grid grid-cols-1 gap-1 px-4 py-2.5 text-[12.5px] sm:grid-cols-[1fr_auto_1fr] sm:items-center sm:gap-3">
+                <span className="min-w-0">
+                  <span className="block text-[10.5px] font-medium uppercase tracking-wide text-ink-3">On the roster</span>
+                  <span className="block truncate text-ink">{d.roster}</span>
+                </span>
+                <span aria-hidden className="hidden text-ink-3 sm:block">→</span>
+                <span className="min-w-0">
+                  <span className="block text-[10.5px] font-medium uppercase tracking-wide text-ink-3">Their certificate name</span>
+                  <span className="flex items-center gap-2 truncate font-medium text-ink">
+                    {d.profile}
+                    <span className={cn("shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold", d.kind === "order" ? "bg-sunken text-ink-3" : "bg-warn-wash text-warn")}>{d.kind === "order" ? "Word order" : "Different"}</span>
+                  </span>
+                </span>
+              </li>
+            ))}
+          </motion.ul>
+        )}
+      </AnimatePresence>
+    </section>
   );
 }

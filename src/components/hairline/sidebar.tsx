@@ -5,6 +5,7 @@ import { haptic } from "@/lib/haptics";
 import { ChevronRight, ChevronsUpDown, Search } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
 import { Avatar } from "./avatar";
+import { GoldRing } from "@/components/brand/gold-ring";
 import { DropdownMenu, type MenuEntry } from "./dropdown-menu";
 import { NumberRoll } from "./number-roll";
 import { TextMorph } from "./text-morph";
@@ -82,6 +83,8 @@ export interface SidebarUser {
   name: string;
   detail?: string;
   avatar?: string;
+  /** A Gold member: a gold ring round the photo. */
+  gold?: boolean;
 }
 
 export interface SidebarProps {
@@ -867,7 +870,9 @@ export function Sidebar({
                 aria-label={`Account: ${user.name}`}
                 className="flex h-11 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-[10px] pl-2 pr-2 text-left outline-none transition-colors duration-150 hover:bg-[color-mix(in_oklab,var(--accent)_65%,transparent)] focus-visible:ring-2 focus-visible:ring-ring/50"
               >
-                <Avatar name={user.name} src={user.avatar} size="sm" />
+                <GoldRing on={Boolean(user.gold)}>
+                  <Avatar name={user.name} src={user.avatar} size="sm" />
+                </GoldRing>
                 <span className="min-w-0 flex-1 overflow-clip whitespace-nowrap leading-tight" style={LABEL}>
                   <span className="block text-[13px] font-medium text-foreground">{user.name}</span>
                   {user.detail && <span className="block truncate text-[11.5px] text-muted-foreground">{user.detail}</span>}
@@ -879,7 +884,9 @@ export function Sidebar({
         </div>
       ) : (
         <div className="flex h-11 items-center gap-2.5 pl-2">
-          <Avatar name={user.name} src={user.avatar} size="sm" />
+          <GoldRing on={Boolean(user.gold)}>
+                  <Avatar name={user.name} src={user.avatar} size="sm" />
+                </GoldRing>
           <span className="min-w-0 flex-1 overflow-clip whitespace-nowrap leading-tight" style={LABEL}>
             <span className="block text-[13px] font-medium text-foreground">{user.name}</span>
             {user.detail && <span className="block truncate text-[11.5px] text-muted-foreground">{user.detail}</span>}

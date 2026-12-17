@@ -22,6 +22,7 @@
  *   out        PDF (exactly these pages), Word, LaTeX, BibTeX, plain text,
  *              and a backup of everything.
  */
+import { publicProfile, useProfileSettings } from "@/app/profile/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { takeHandoff } from "@/chat/handoff";
 import { Link } from "@tanstack/react-router";
@@ -130,7 +131,11 @@ export function AcademicCV() {
   const [demo] = useDemo();
   const viewer = useViewer();
   const flow = useFlow();
-  const profile = useProfile();
+  // What the public sees: fields set to organizers-only or only-you are left out (profile settings, 17 Dec 2026).
+  const vis = useProfileSettings();
+  const ownProfile = useProfile();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const profile = useMemo(() => publicProfile(ownProfile, vis.seen), [ownProfile, vis.settings]);
   const cv = useCv();
   // Demo off: your real certificates fill talks, reviewing and awards (records.ts holds them); re-read when they arrive.
   const realCerts = useMyCertificates();

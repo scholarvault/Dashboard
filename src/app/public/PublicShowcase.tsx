@@ -8,7 +8,8 @@
  * With real data on: a showcase_items table and the credentials, read on the
  * Worker by slug, with the owner's choice to publish.
  */
-import { useEffect } from "react";
+import { publicProfile, useProfileSettings } from "@/app/profile/settings";
+import { useEffect, useMemo } from "react";
 import { useParams } from "@tanstack/react-router";
 import { ArrowUpRight, ShieldCheck, UserRoundX } from "lucide-react";
 import { CopyButton } from "@/components/hairline/copy-button";
@@ -25,7 +26,11 @@ const OWNER = "shyam@example.edu";
 export function PublicShowcase() {
   const { slug } = useParams({ strict: false }) as { slug: string };
   const [demo] = useDemo();
-  const profile = useProfile();
+  // What the public sees: fields set to organizers-only or only-you are left out (profile settings, 17 Dec 2026).
+  const vis = useProfileSettings();
+  const ownProfile = useProfile();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const profile = useMemo(() => publicProfile(ownProfile, vis.seen), [ownProfile, vis.settings]);
   const priv = usePrivacy();
   // A private Showcase answers like a missing one, so nobody can tell it exists (Settings → Privacy and data).
   const found = demo && slug === SHOWCASE_SLUG && priv.showcase;

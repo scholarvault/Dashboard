@@ -39,7 +39,7 @@ const USER_MENU: MenuEntry[] = [
   { id: "out", label: "Sign out", destructive: true },
 ];
 
-export type ShellUser = { name: string; detail?: string; avatar?: string };
+export type ShellUser = { name: string; detail?: string; avatar?: string; gold?: boolean };
 
 export function AppShell({
   role,

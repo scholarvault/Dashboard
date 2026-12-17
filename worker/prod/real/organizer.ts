@@ -145,6 +145,36 @@ export function mountOrganizerReal(app: Hono<any>) {
     return c.json({ url: signed.data.signedUrl });
   });
 
+  /**
+   * Certificate names (17 Dec 2026). For everyone on this edition's roster who has a ScholarVault account (linked on
+   * the person or through an identity link), the name on the roster against the name they set for certificates on
+   * their profile (user_profiles.name, "Name on your certificates"). Only the ones that differ come back, so the
+   * organizer can match the PDF before publishing. Read only.
+   */
+  app.get("/real/organizer/:slug/name-check", async (c) => {
+    const a = await access(c, c.req.param("slug"));
+    if ("error" in a) return c.json({ error: a.error }, a.status);
+    const db = dbOf(c);
+    const people = await db.from("conference_people").select("id,display_name,user_id").eq("conference_edition_id", a.edition.id).limit(2000);
+    if (people.error) return c.json({ error: people.error.message }, 502);
+    const rows = (people.data ?? []) as { id: string; display_name: string | null; user_id: string | null }[];
+    const ids = rows.map((r) => r.id);
+    const links = ids.length ? await db.from("conference_identity_links").select("person_id,user_id").in("person_id", ids) : { data: [] };
+    const owner = new Map<string, string>();
+    for (const r of rows) if (r.user_id) owner.set(r.id, r.user_id);
+    for (const l of (links.data ?? []) as { person_id: string; user_id: string }[]) if (!owner.has(l.person_id)) owner.set(l.person_id, l.user_id);
+    const users = [...new Set(owner.values())];
+    const profiles = users.length ? await db.from("user_profiles").select("clerk_id,name").in("clerk_id", users) : { data: [] };
+    const nameOf = new Map(((profiles.data ?? []) as { clerk_id: string; name: string | null }[]).map((p) => [p.clerk_id, (p.name ?? "").trim()]));
+    const norm = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/\b(dr|prof|mr|mrs|ms)\.?\s+/gi, "").replace(/[^a-z0-9]+/gi, " ").trim().toLowerCase();
+    const differ = rows
+      .map((r) => ({ personId: r.id, roster: (r.display_name ?? "").trim(), profile: nameOf.get(owner.get(r.id) ?? "") ?? "" }))
+      .filter((x) => x.roster && x.profile && norm(x.roster) !== norm(x.profile))
+      // Same words in another order ("LONDHE ABHISHEK" / "Abhishek Londhe") is a softer case than a different name.
+      .map((x) => ({ ...x, kind: norm(x.roster).split(" ").sort().join(" ") === norm(x.profile).split(" ").sort().join(" ") ? ("order" as const) : ("different" as const) }));
+    return c.json({ checked: owner.size, differ });
+  });
+
   /* ── people and programme ─────────────────────────────── */
   app.get("/real/organizer/:slug/people", async (c) => {
     const a = await access(c, c.req.param("slug"));

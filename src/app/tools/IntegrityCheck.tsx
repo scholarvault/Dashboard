@@ -19,6 +19,7 @@
  * by integrity-run.ts (references on the Worker, sites against your conference checks, wording here). Production
  * never had an integrity route; this is the first real one.
  */
+import { openGold } from "@/app/billing/gold";
 import { useAccount } from "@/app/account-state";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
@@ -358,9 +359,9 @@ function RealIntegrity() {
             {result.partial && (
               <p className="rounded-2xl bg-brand-wash/70 px-4 py-3 text-[12.5px] leading-relaxed text-ink">
                 On Free, the check reads the first part of a paper. <b>Gold</b> checks the whole paper and every reference.{" "}
-                <Link to="/$space/$page" params={{ space: "research", page: "plan" }} className="font-medium underline-offset-2 hover:underline">
-                  See Gold
-                </Link>
+                <button type="button" onClick={() => openGold("The full-paper check")} className="font-medium underline underline-offset-2">
+                  Get Gold
+                </button>
               </p>
             )}
             <Result data={result} pick={pick} onPick={setPick} />

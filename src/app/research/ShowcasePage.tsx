@@ -21,6 +21,7 @@
  * this device. With real data on: credentials plus a showcase_items table
  * (kind, title, issuer, year, evidence_url, proof, hidden, position).
  */
+import { publicProfile, useProfileSettings } from "@/app/profile/settings";
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { ArrowDown, ArrowUp, Award, BookOpenCheck, Eye, EyeOff, FileCheck2, HandCoins, Lightbulb, Link2, Mic, Paperclip, Pin, Plus, ShieldCheck, Trophy, UsersRound, X } from "lucide-react";
@@ -400,7 +401,11 @@ export const SHOWCASE_SLUG = "shyam-r";
 /* ── How it reads to someone else ─────────────────────────── */
 
 function Preview({ name: account, shelf, shown }: { name: string; shelf: Item[]; shown: Item[] }) {
-  const profile = useProfile();
+  // What the public sees: fields set to organizers-only or only-you are left out (profile settings, 17 Dec 2026).
+  const vis = useProfileSettings();
+  const ownProfile = useProfile();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const profile = useMemo(() => publicProfile(ownProfile, vis.seen), [ownProfile, vis.settings]);
   const [demo] = useDemo();
   const name = profile.printName || account;
   const checkable = shown.filter((i) => i.check);

@@ -6,6 +6,7 @@
  * Every widget has the same seven states. The frame draws all of them except
  * Active, so a widget only supplies its content and what its Empty state says.
  */
+import { openGold } from "@/app/billing/gold";
 import { AiMark } from "@/components/brand/ai-mark";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { askAbout } from "@/chat/ask-about";
@@ -179,8 +180,9 @@ export function Widget({
     >
       {state === "working" && <span className="absolute inset-x-0 top-0 h-px animate-pulse bg-brand" />}
       {/* Narrow widgets stack the title over its meta line, so neither is cut short. */}
-      <header className="flex min-h-11 items-center gap-2 px-4 py-1.5">
-        {icon && <span className="grid size-5 shrink-0 place-items-center self-start text-ink-3 @sm:self-center [&_svg]:size-4">{icon}</span>}
+      {/* 17 Dec 2026: icon and title share one line on phones too (the icon used to sit above the centred title). */}
+      <header className="flex min-h-11 items-start gap-2 px-4 py-3 @sm:items-center @sm:py-1.5">
+        {icon && <span className="grid size-5 shrink-0 place-items-center text-ink-3 [&_svg]:size-4">{icon}</span>}
         <div className="flex min-w-0 flex-1 flex-col @sm:flex-row @sm:items-center @sm:gap-2">
           <h3 className="min-w-0 truncate text-[13px] font-semibold leading-5 tracking-[-0.005em] text-ink @sm:shrink-0">{title}</h3>
           {state === "working" ? (
@@ -376,7 +378,9 @@ function useActionGo(label: string | undefined, go: string | undefined): (() => 
 }
 
 function LockedBody({ reason, action, go }: { reason: string; action: string; go?: string }) {
-  const onGo = useActionGo(action, go ?? (action === "See plans" ? "plan" : undefined));
+  const toPage = useActionGo(action, go ?? (action === "See plans" ? "plan" : undefined));
+  // A Gold-only widget: the one-tap Gold sheet instead of the plan page (17 Dec 2026).
+  const onGo = action === "See plans" && !go ? () => openGold() : toPage;
   return (
     <div className="flex h-full min-h-36 flex-col items-start justify-center gap-3 py-2">
       <span className="grid size-9 place-items-center rounded-lg bg-brand-wash text-brand">
