@@ -25,7 +25,7 @@ export type DockLensOptions = {
   onHover: (index: number | null) => void;
 };
 
-type Targets = { pointer: number | null; focus: number | null; preview: number | null; selected: number; open: boolean; panelHeight: number; panelWidth: number };
+type Targets = { pointer: number | null; focus: number | null; preview: number | null; drag: boolean; selected: number; open: boolean; panelHeight: number; panelWidth: number };
 
 // Seconds to close ~63% of the gap. While the pointer sweeps the lens is all but attached to it (TRACK); entering and
 // leaving the dock, where the targets jump, ease more gently (LENS) so the tools swell and settle instead of snapping.
@@ -42,7 +42,7 @@ export function useDockLens({ count, size, gap, inset, magnification, reduced, o
   const panel = React.useRef<HTMLDivElement>(null);
   const row = React.useRef<HTMLDivElement>(null);
 
-  const target = React.useRef<Targets>({ pointer: null, focus: null, preview: null, selected: 0, open: false, panelHeight: 0, panelWidth: 0 });
+  const target = React.useRef<Targets>({ pointer: null, focus: null, preview: null, drag: false, selected: 0, open: false, panelHeight: 0, panelWidth: 0 });
   const sim = React.useRef({
     s: [] as number[],
     sV: [] as number[],
@@ -124,15 +124,30 @@ export function useDockLens({ count, size, gap, inset, magnification, reduced, o
     }
 
     // The pad snaps with a lively harmonic spring (hint of overshoot for magnetic tactile feel)
-    // A finger sliding along the dock carries the highlight with it (preview); lifting settles it on the choice.
-    const padGoal = rest(t.preview ?? t.selected);
+    // A finger sliding along the dock (17 Dec 2026): the highlight rides under the finger itself, continuously, not
+    // hopping icon to icon (each hop ran a soft spring, and a quick swipe stacked them into a stutter). Lifting
+    // settles it on the choice with the spring below.
+    const dragging = t.drag && t.pointer !== null;
+    const padGoal = dragging ? Math.max(rest(0), Math.min(rest(n - 1), t.pointer!)) : rest(t.preview ?? t.selected);
     if (still || Number.isNaN(st.pad)) {
       st.pad = padGoal;
       st.padV = 0;
+    } else if (dragging) {
+      // Nearly attached: closes ~63% of the gap every 14 ms, so it never lags behind a fast swipe and never shakes.
+      const next = st.pad + (padGoal - st.pad) * ease(0.014);
+      st.padV = (0.6 * (next - st.pad)) / Math.max(dt, 1 / 240); // part of it carried into the release spring: a seamless hand-over, no fling past the icon
+      st.pad = next;
+      if (Math.abs(st.pad - padGoal) > 0.25) moving = true;
     } else {
-      const kPad = 360, cPad = 28;
-      st.padV = (st.padV ?? 0) + (-kPad * (st.pad - padGoal) - cPad * (st.padV ?? 0)) * dt;
-      st.pad += st.padV * dt;
+      // Snappier than before (360/28) and critically damped: it lands crisply with no wobble. Stepped in
+      // halves of at most 1/120 s, so a slow frame can't make the spring overshoot.
+      const kPad = 560, cPad = 48;
+      const steps = Math.max(1, Math.ceil(dt * 120));
+      const h = dt / steps;
+      for (let k = 0; k < steps; k++) {
+        st.padV = (st.padV ?? 0) + (-kPad * (st.pad - padGoal) - cPad * (st.padV ?? 0)) * h;
+        st.pad += st.padV * h;
+      }
       if (Math.abs(st.pad - padGoal) < 0.25 && Math.abs(st.padV) < 4) {
         st.pad = padGoal;
         st.padV = 0;
