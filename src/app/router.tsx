@@ -15,7 +15,7 @@ import { SidebarScene } from "@/components/fx/winter";
 import { InviteLanding } from "./refer/InviteLanding";
 import { useApplyPendingInvite } from "./refer/pending-invite";
 import { usePhoto } from "@/app/clerk";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { HandleSSOCallback, useAuth, useUser } from "@clerk/react";
 import { openShortcuts, ShortcutsDialog } from "./shortcuts";
 import { FirstRun } from "./onboarding/FirstRun";
@@ -29,6 +29,7 @@ import type { Role } from "@/widgets/catalog";
 import { SidebarTrigger } from "@/components/hairline/sidebar";
 import { Toaster } from "@/components/hairline/toast-stack";
 import { Switch } from "@/components/ui/switch";
+import { Button } from "@/components/ui/button";
 import { WidgetStateProvider } from "@/widgets/kit";
 import { useMe, useReviewHome } from "./api";
 import { AppShell } from "./AppShell";
@@ -42,6 +43,7 @@ import { useProfileSync } from "./profile/ProfileSync";
 import { usePapersSync } from "./papers/usePapersSync";
 import { FestiveLayer } from "@/components/fx/festive";
 import { FestivalLayer, FestiveLoading } from "@/components/fx/festival-looks";
+import { isStaleBuild, reloadOnce } from "./stale-build";
 import { InstallLayer } from "@/app/install/InstallSheet";
 import { OfficialForm, RealEdition } from "./conference/real-edition";
 import { findPaper } from "./public/records";
@@ -361,7 +363,36 @@ const item = createRoute({ getParentRoute: () => page, path: "$item" });
 export const router = createRouter({
   routeTree: root.addChildren([index, preview, signIn, reviewSignIn, organizeSignIn, join, inviteLink, sso, conf, confSubmit, confRegister, confApply, legacyApply, passport, passportRegister, access, legacyAccess, legacyRecord, credential, legacyCredential, legacyCertificate, claim, legacyClaim, quickPay, sharedCv, showcase, team, meet, space.addChildren([page.addChildren([item])])]),
   defaultPreload: "intent",
+  defaultErrorComponent: RouteError,
 });
+
+/**
+ * When a screen fails to open (17 Dec 2026). Most often the app was left open through a deploy: then it reloads into
+ * the new build by itself (src/app/stale-build.ts). Anything else gets a plain message and Reload, not the raw error.
+ */
+function RouteError({ error }: { error: unknown }) {
+  const stale = isStaleBuild(error);
+  // Reloaded once in the last 30 s and still failing: show the message instead of reloading again.
+  const [gaveUp, setGaveUp] = useState(false);
+  useEffect(() => {
+    if (stale && !reloadOnce()) setGaveUp(true);
+  }, [stale]);
+  if (stale && !gaveUp)
+    return (
+      <div className="grid min-h-dvh place-items-center bg-paper" role="status" aria-busy="true" aria-label="Updating ScholarVault">
+        <FestiveLoading />
+      </div>
+    );
+  return (
+    <div className="grid min-h-dvh place-items-center bg-paper px-6">
+      <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+        <p className="text-[17px] font-semibold text-ink">{stale ? "ScholarVault was updated" : "This screen didn't open"}</p>
+        <p className="text-[13px] leading-relaxed text-ink-2">{stale ? "Reload to get the new version. Nothing you saved is lost." : "Reload to try again. If it keeps happening, tell us in Help and feedback."}</p>
+        <Button className="rounded-full" onClick={() => location.reload()}>Reload</Button>
+      </div>
+    </div>
+  );
+}
 
 declare module "@tanstack/react-router" {
   interface Register {

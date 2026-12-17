@@ -6,10 +6,10 @@
  * EditionContext. Submitting and registering hand over to the edition's live forms, which write through production
  * today: nothing here writes, so no test record can reach the real tables.
  */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
-import { ArrowRight, ArrowUpRight, Megaphone, Ticket, Upload, UserPlus } from "lucide-react";
+import { Link, useLocation, useParams } from "@tanstack/react-router";
+import { ArrowRight, ArrowUpRight, Megaphone, Ticket, Upload, UserPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EditionContext } from "./ConferencePage";
 import type { Edition, KeyDate } from "./edition";
@@ -137,8 +137,40 @@ export function RealEdition({ children, slug: forced }: { children: ReactNode; s
   const href = absolute(a?.action_url ?? null);
   return (
     <EditionContext.Provider value={e}>
-      {a && (
-        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-[#e8d5ad] bg-[#fbf3e2] px-4 py-2 dark:border-[#4a3b20] dark:bg-[#2a2317] text-center text-[13px] text-ink">
+      {a && <Announcement a={a} href={href} slug={slug ?? ""} />}
+      {children}
+    </EditionContext.Provider>
+  );
+}
+
+/**
+ * The organizers' announcement (17 Dec 2026): on the conference's main page only, not inside the submission,
+ * registration or application forms (it pointed back at the form you were already in), and it can be closed. Closed
+ * stays closed on this device until the organizers post a different announcement.
+ */
+function Announcement({ a, href, slug }: { a: NonNullable<PublicConference["announcement"]>; href: string | null; slug: string }) {
+  const path = useLocation({ select: (l) => l.pathname.replace(/\/+$/, "") });
+  const key = `sv:announcement-closed:${slug}:${a.title}`;
+  const [closed, setClosed] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  if (closed || path !== `/c/${slug}`) return null;
+  const close = () => {
+    try {
+      localStorage.setItem(key, "1");
+    } catch {
+      /* private mode: closed for this visit */
+    }
+    setClosed(true);
+  };
+  return (
+    <div className="relative">
+      {(
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-[#e8d5ad] bg-[#fbf3e2] px-10 py-2 dark:border-[#4a3b20] dark:bg-[#2a2317] text-center text-[13px] text-ink">
           <Megaphone className="size-4 shrink-0 text-brand" />
           <b className="font-semibold">{a.title}</b>
           {a.body && <span className="text-ink-2">{a.body}</span>}
@@ -149,8 +181,10 @@ export function RealEdition({ children, slug: forced }: { children: ReactNode; s
           )}
         </div>
       )}
-      {children}
-    </EditionContext.Provider>
+      <button type="button" aria-label="Close the announcement" onClick={close} className="absolute right-1.5 top-1.5 grid size-8 place-items-center rounded-full text-ink-3 hover:bg-black/5 hover:text-ink dark:hover:bg-white/10">
+        <X className="size-4" />
+      </button>
+    </div>
   );
 }
 

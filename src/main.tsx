@@ -10,6 +10,7 @@ import { applyTheme } from "./app/theme";
 import { installDragScroll } from "./lib/drag-scroll";
 import { installHaptics } from "./lib/haptics";
 import { startPwa } from "./app/install/pwa";
+import { watchStaleBuild } from "./app/stale-build";
 
 // Shared into the installed app (manifest share_target, GET /share?title&text&url): a link goes to Conference
 // check, anything else to Ask AI. Done before the router starts, so the address bar never shows /share.
@@ -26,6 +27,7 @@ applyTheme();
 
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1 } } });
 
+watchStaleBuild(); // after a deploy, a page left open reloads into the new build (src/app/stale-build.ts)
 installDragScroll();
 installHaptics(); // a tap under the finger on phones; see src/lib/haptics.ts
 startPwa(); // install prompt, installed state, the service worker (production), the app badge; src/app/install/pwa.ts

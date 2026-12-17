@@ -6,7 +6,7 @@
  *   push       shows the notification; a tap opens (or focuses) the page it points to
  * Registered by src/app/install/pwa.ts in production builds only.
  */
-const VERSION = "sv-2026-12-16c";
+const VERSION = "sv-2026-12-17a";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const PRECACHE = ["/offline.html", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/favicon-32.png"];
@@ -54,7 +54,11 @@ self.addEventListener("fetch", (e) => {
         (hit) =>
           hit ||
           fetch(req).then((res) => {
-            if (res.ok) {
+            // A file from an older build is gone after a deploy, and the host answers with the app's page (HTML)
+            // instead. Never keep that, and say "not found", so the app can reload into the new build (17 Dec 2026).
+            const html = (res.headers.get("Content-Type") || "").includes("text/html");
+            if (html && /\.(js|mjs|css)$/.test(url.pathname)) return new Response("Not found", { status: 404 });
+            if (res.ok && !html) {
               const copy = res.clone();
               caches.open(ASSETS).then((c) => c.put(req, copy));
             }
