@@ -126,6 +126,13 @@ export const ENTRIES: ChangelogEntry[] = [
     body: <p>Questions, bug reports and ideas now go to the team for real, and the answer comes by email. If a screen ever fails to open, you can tell us what happened right there.</p>,
   },
   {
+    id: "2026-12-17-voice-iphone",
+    date: "2026-12-17",
+    title: "Voice questions work from iPhones",
+    tags: ["fixed"],
+    body: <p>The microphone in Ask AI sent iPhone recordings in a form the speech service refused, and showed its long technical error. Recordings from any phone go through now, and if one ever fails you get a short, plain message.</p>,
+  },
+  {
     id: "2026-12-17-voice",
     date: "2026-12-17",
     title: "Asking by voice: Send and Stop do what they say",

@@ -49,8 +49,11 @@ export function VoiceButton({ onText }: { onText: (text: string) => void }) {
   const send = async (blob: Blob) => {
     setState("sending");
     try {
+      // iPhones record "audio/mp4;codecs=mp4a.40.2"; Sarvam takes the plain type only (17 Dec 2026).
+      const type = (blob.type || "audio/webm").split(";")[0].trim();
+      const ext = type.includes("mp4") || type.includes("m4a") || type.includes("aac") ? "m4a" : type.includes("ogg") ? "ogg" : type.includes("mpeg") ? "mp3" : type.includes("wav") ? "wav" : "webm";
       const form = new FormData();
-      form.append("file", blob, `question.${blob.type.includes("ogg") ? "ogg" : "webm"}`);
+      form.append("file", new Blob([blob], { type }), `question.${ext}`);
       const token = auth ? await auth.getToken() : null;
       const res = await fetch("/api/voice/transcribe", { method: "POST", body: form, headers: token ? { Authorization: `Bearer ${token}` } : {} });
       const j = (await res.json().catch(() => ({}))) as { text?: string; language?: string | null; error?: string };
@@ -59,7 +62,7 @@ export function VoiceButton({ onText }: { onText: (text: string) => void }) {
       haptic("success");
       if (j.language && LANG[j.language] && j.language !== "en-IN") toast.success(`Heard in ${LANG[j.language]}`, { description: "The answer comes back in the same language." });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Voice did not work.");
+      toast.error("Your voice question didn't go through", { description: e instanceof Error && e.message.length < 140 ? e.message : "Try again, or type your question." });
     } finally {
       setState("idle");
     }

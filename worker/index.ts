@@ -1590,15 +1590,22 @@ app.post("/voice/transcribe", async (c) => {
   const file = form?.get("file");
   if (!(file instanceof File) || !file.size) return c.json({ error: "No recording." }, 400);
   if (file.size > 5 * 1024 * 1024) return c.json({ error: "That recording is too long. Keep it under 30 seconds." }, 413);
+  // The plain audio type, without codec details ("audio/mp4;codecs=…" from iPhones is refused), and a matching name.
+  const type = (file.type || "audio/webm").split(";")[0].trim().toLowerCase();
+  const ext = type.includes("mp4") || type.includes("m4a") || type.includes("aac") ? "m4a" : type.includes("ogg") ? "ogg" : type.includes("mpeg") ? "mp3" : type.includes("wav") ? "wav" : "webm";
   const out = new FormData();
-  out.append("file", file, file.name || "question.webm");
+  out.append("file", new File([await file.arrayBuffer()], `question.${ext}`, { type: type === "audio/m4a" ? "audio/x-m4a" : type }));
   out.append("model", "saaras:v3");
   out.append("language_code", "unknown");
   out.append("mode", "transcribe");
   const res = await fetch("https://api.sarvam.ai/speech-to-text", { method: "POST", headers: { "api-subscription-key": c.env.SARVAM_API_KEY }, body: out }).catch(() => null);
   if (!res) return c.json({ error: "Could not reach Sarvam." }, 502);
   const j = (await res.json().catch(() => ({}))) as { transcript?: string; language_code?: string; error?: { message?: string } | string };
-  if (!res.ok) return c.json({ error: typeof j.error === "string" ? j.error : (j.error?.message ?? `Sarvam returned ${res.status}.`) }, 502);
+  if (!res.ok) {
+    // Sarvam's own words go to the log; people get a plain line.
+    console.error(JSON.stringify({ at: "voice.transcribe", status: res.status, type, error: typeof j.error === "string" ? j.error : j.error?.message }));
+    return c.json({ error: "We couldn't hear that recording. Try again, or type your question." }, 502);
+  }
   return c.json({ text: String(j.transcript ?? "").trim(), language: j.language_code ?? null });
 });
 

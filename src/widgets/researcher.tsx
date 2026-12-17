@@ -76,7 +76,7 @@ export function DeadlinesWidget() {
       title="Coming up"
       icon={<CalendarClock />}
       meta={list.length ? `${month} this month` : cards.length ? `${cards.length} for you` : undefined}
-      footer={demo ? <SampleNote /> : <Source>{cards.length ? "Your dates · the conference index, official pages confirmed" : "Your saved calls, papers and registrations"}</Source>}
+      footer={demo ? <SampleNote /> : undefined}
       source="Your calendar"
       state={liveState(ov, (d) => realDeadlines(d).length === 0 && cards.length === 0)}
       empty={{ icon: <CalendarClock />, title: "Nothing due yet", body: "Deadlines appear when you save a call for papers, submit, or register.", action: "Find a conference", go: "conferences" }}
