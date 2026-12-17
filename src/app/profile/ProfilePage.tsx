@@ -23,7 +23,7 @@ import { CLERK_ON, usePhoto } from "@/app/clerk";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, Check, ChevronDown, Eye, Lock, Plus, Settings2, ShieldCheck, Trash2, UsersRound } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Loader2, Eye, Lock, Plus, Settings2, ShieldCheck, Trash2, UsersRound } from "lucide-react";
 import { AvatarCropper } from "@/components/hairline/avatar-cropper";
 import { OnboardingChecklist } from "@/components/hairline/onboarding-checklist";
 import { EmptyState } from "@/components/hairline/empty-state";
@@ -51,11 +51,56 @@ export function ProfilePage() {
   const v = useViewer();
   const saved = useProfile();
   const [p, setP] = useState<Profile>(saved);
-  useEffect(() => setP(saved), [saved]);
+  // Autosave (17 Dec 2026, replacing the floating Save bar): what we sent last, so the saved copy coming back doesn't
+  // overwrite letters typed while it was on its way. A change from elsewhere (another tab, the welcome) still shows.
+  const sent = useRef<string | null>(null);
+  useEffect(() => {
+    if (sent.current !== JSON.stringify(saved)) setP(saved);
+  }, [saved]);
   const dirty = JSON.stringify(p) !== JSON.stringify(saved);
-  const nameChanged = p.printName.trim() !== saved.printName;
+  // The name as it was when the page opened: the "new certificates" warning and the inbox note compare with it.
+  const [startName, setStartName] = useState(saved.printName);
+  // Until we save anything ourselves, follow the account's copy (it arrives after a sample stand-in on first load).
+  useEffect(() => {
+    if (sent.current === null) setStartName(saved.printName);
+  }, [saved.printName]);
+  const nameChanged = p.printName.trim() !== startName;
   const orcidBad = p.orcid.trim() !== "" && !orcidOk(p.orcid.trim());
+  const nameShort = p.printName.trim().length < 2;
   const set = <K extends keyof Profile>(k: K, val: Profile[K]) => setP({ ...p, [k]: val });
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error" | "invalid">("idle");
+  const flush = useRef<() => Promise<void>>(async () => {});
+  flush.current = async () => {
+    if (!dirty) return;
+    if (orcidBad || nameShort) return setStatus("invalid");
+    const clean = { ...p, printName: p.printName.trim() };
+    sent.current = JSON.stringify(clean);
+    setStatus("saving");
+    try {
+      await Promise.resolve(saveProfile(clean));
+      setStatus("saved");
+    } catch {
+      setStatus("error");
+    }
+  };
+  // About a second after typing stops.
+  useEffect(() => {
+    if (!dirty) return;
+    if (orcidBad || nameShort) return setStatus("invalid");
+    const t = window.setTimeout(() => void flush.current(), 900);
+    return () => window.clearTimeout(t);
+  }, [p, dirty, orcidBad, nameShort]);
+  // Leaving the page with a change still waiting: save it then.
+  useEffect(() => () => void flush.current(), []);
+  /** Leaving the name field: save now, and if the certificate name changed, one note in the Inbox. */
+  const nameDone = async () => {
+    await flush.current();
+    const now = p.printName.trim();
+    if (now.length >= 2 && now !== startName) {
+      systemNote("platform", "Certificate name changed", `New certificates will say “${now}”. Ones already issued keep “${startName}” until their organizer corrects them.`, "/research/profile");
+      setStartName(now);
+    }
+  };
   const accountPhoto = usePhoto();
   const photo = accountPhoto.url;
   const ob = useOnboarding();
@@ -90,20 +135,10 @@ export function ProfilePage() {
       </div>
     );
 
-  const save = () => {
-    if (orcidBad || p.printName.trim().length < 2) return;
-    const clean = { ...p, printName: p.printName.trim() };
-    // Saved to the account with real data on; the toast waits for the server so a failure is never shown as saved.
-    void Promise.resolve(saveProfile(clean))
-      .then(() => {
-        systemNote("platform", "Profile saved", nameChanged ? `New certificates will say “${clean.printName}”. Ones already issued keep the old name until their organizer corrects them.` : "Your CV, Showcase and new submissions use it from now on.", "/research/profile");
-        toast.success("Profile saved");
-      })
-      .catch((e: unknown) => toast.error(e instanceof Error ? e.message : "Your profile wasn't saved"));
-  };
 
   return (
     <div className="flex min-w-0 flex-col gap-4 pb-20">
+      <SaveStatus status={status} orcidBad={orcidBad} nameShort={nameShort} />
       <ProfileCard p={saved} sample={demo} onEdit={() => goTo("profile-name")} />
 
       <div ref={form} className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -126,14 +161,14 @@ export function ProfilePage() {
               />
             </div>
             <Field label="Name on your certificates" seen="everyone">
-              <input id="profile-name" value={p.printName} onChange={(e) => set("printName", e.target.value)} className={INPUT} />
+              <input id="profile-name" value={p.printName} onChange={(e) => set("printName", e.target.value)} onBlur={() => void nameDone()} className={INPUT} />
               <AnimatePresence initial={false}>
                 {nameChanged && (
                   <motion.p initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
                     <span className="mt-2 flex items-start gap-1.5 rounded-lg bg-warn-wash px-2.5 py-2 text-[11.5px] text-warn">
                       <AlertTriangle className="mt-px size-3.5 shrink-0" />
                       <span>
-                        New certificates will use this. Ones already issued keep “{saved.printName}”;{" "}
+                        New certificates will use this. Ones already issued keep “{startName}”;{" "}
                         <Link to="/$space/$page" params={{ space: "research", page: "certificates" }} className="font-medium underline underline-offset-2">
                           ask for a corrected one
                         </Link>{" "}
@@ -195,20 +230,6 @@ export function ProfilePage() {
         </div>
       </div>
 
-      {/* Unsaved changes */}
-      <AnimatePresence>
-        {dirty && (
-          <motion.div initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 40, opacity: 0 }} className="sticky bottom-20 z-10 mx-auto flex w-full max-w-xl items-center gap-2 rounded-2xl border border-line bg-surface/95 p-2.5 pl-4 shadow-card backdrop-blur sm:bottom-4">
-            <p className="min-w-0 flex-1 text-[12.5px] text-ink">Unsaved changes</p>
-            <Button size="sm" variant="ghost" onClick={() => setP(saved)}>
-              Discard
-            </Button>
-            <Button size="sm" onClick={save} disabled={orcidBad || p.printName.trim().length < 2}>
-              Save
-            </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
@@ -423,5 +444,42 @@ function WhatsAppSwitch() {
       <span>Send important updates to this number on WhatsApp: decisions with the acceptance letter, revision requests, registration.</span>
       <input type="checkbox" checked={on} onChange={(e) => void flip(e.target.checked)} />
     </label>
+  );
+}
+
+/**
+ * The autosave's note (17 Dec 2026): pinned under the header, small, only while there is something to say. "Saved"
+ * fades after a moment; a field that can't be saved says which.
+ */
+function SaveStatus({ status, orcidBad, nameShort }: { status: "idle" | "saving" | "saved" | "error" | "invalid"; orcidBad: boolean; nameShort: boolean }) {
+  const [shown, setShown] = useState(status);
+  useEffect(() => {
+    setShown(status);
+    if (status !== "saved") return;
+    const t = window.setTimeout(() => setShown("idle"), 2200);
+    return () => window.clearTimeout(t);
+  }, [status]);
+  const text =
+    shown === "saving" ? "Saving…" : shown === "saved" ? "Saved" : shown === "error" ? "Not saved. Check your connection; it tries again on your next change." : shown === "invalid" ? (nameShort ? "Not saved yet: the name on your certificates needs at least two letters." : orcidBad ? "Not saved yet: that ORCID iD doesn't pass ORCID's check." : "Not saved yet.") : "";
+  return (
+    <div aria-live="polite" className="pointer-events-none sticky top-2 z-20 -mb-4 flex h-0 justify-center overflow-visible">
+      <AnimatePresence>
+        {text && (
+          <motion.span
+            key={shown}
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium shadow-card backdrop-blur",
+              shown === "saved" ? "border-ok/20 bg-ok-wash/95 text-ok" : shown === "saving" ? "border-line bg-surface/95 text-ink-2" : "border-warn/30 bg-warn-wash/95 text-warn",
+            )}
+          >
+            {shown === "saving" ? <Loader2 className="size-3.5 animate-spin" /> : shown === "saved" ? <Check className="size-3.5" /> : <AlertTriangle className="size-3.5" />}
+            {text}
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
