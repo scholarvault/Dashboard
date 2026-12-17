@@ -142,7 +142,7 @@ export function MyCertificates() {
         </div>
         <div className="flex items-center gap-1.5">
           <label className="relative min-w-0 flex-1 md:w-56 md:flex-none">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-3" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-ink-3" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search title, conference, number" aria-label="Search certificates" className="h-8 pl-8 text-xs" />
           </label>
           <HintGroup>

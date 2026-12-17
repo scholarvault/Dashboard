@@ -191,7 +191,7 @@ export function MoneyLedger() {
           ]}
         />
         <div className="relative min-w-0 basis-full sm:basis-auto sm:flex-1 sm:max-w-64">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-3" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-ink-3" />
           <Input value={q} onValueChange={setQ} placeholder="Search person, UTR or reference" className="pl-8" size="sm" />
         </div>
         <div className="ml-auto flex items-center gap-1">

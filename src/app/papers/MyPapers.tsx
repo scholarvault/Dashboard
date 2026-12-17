@@ -124,7 +124,7 @@ export function MyPapers() {
         <section className="flex min-w-0 flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full min-w-0 sm:w-auto sm:flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-3" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-ink-3" />
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by title, reference or conference" aria-label="Search your papers" className="pl-8" />
             </div>
             <Button size="sm" variant="outline" className="h-9 max-sm:flex-1" render={<Link to="/$space/$page" params={{ space: "research", page: "integrity" }} />}>

@@ -126,6 +126,20 @@ export const ENTRIES: ChangelogEntry[] = [
     body: <p>Questions, bug reports and ideas now go to the team for real, and the answer comes by email. If a screen ever fails to open, you can tell us what happened right there.</p>,
   },
   {
+    id: "2026-12-17-voice",
+    date: "2026-12-17",
+    title: "Asking by voice: Send and Stop do what they say",
+    tags: ["fixed"],
+    body: <p>While you speak to Ask AI from the dock, the right button now sends what you said, and the square button stops listening and leaves your words in the box to edit. Before, the × threw your words away and the microphone button did nothing.</p>,
+  },
+  {
+    id: "2026-12-17-icons-light",
+    date: "2026-12-17",
+    title: "Search icons show in light mode",
+    tags: ["fixed"],
+    body: <p>The globe in Conference check and the search icons in Certificates, Inbox, Papers and the organizer's lists were hidden behind their boxes in light mode. They show in both themes now.</p>,
+  },
+  {
     id: "2026-12-17-install-menu",
     date: "2026-12-17",
     title: "Install app from your account menu works",

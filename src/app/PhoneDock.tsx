@@ -287,6 +287,12 @@ function AskPanel({ role, demo, context, about, agent, onDone }: { role: Role; d
         onStateChange={voice.setState}
         onVoiceStart={voice.start}
         onCancel={voice.stop}
+        // 17 Dec 2026: while you speak, the right button sends what you said and the left stops, keeping it to edit.
+        dictation
+        onStopListening={(said) => {
+          voice.stop();
+          if (said) setText((t) => (t.trim() ? `${t.trim()} ${said}` : said));
+        }}
         muted={voice.muted}
         onMutedChange={voice.setMuted}
         transcript={voice.transcript}

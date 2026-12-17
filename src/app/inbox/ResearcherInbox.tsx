@@ -209,7 +209,7 @@ export function ResearcherInbox() {
               })}
             </div>
             <label className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-3" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-ink-3" />
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search notices" aria-label="Search notices" className="h-8 pl-8 text-xs" />
             </label>
           </div>

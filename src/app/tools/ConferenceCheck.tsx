@@ -187,7 +187,7 @@ export function ConferenceCheck() {
           </div>
           <form onSubmit={submit} className="mt-4 flex flex-col gap-2 sm:flex-row">
             <div className="relative min-w-0 flex-1">
-              <Globe className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
+              <Globe className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-ink-3" />
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paste its website, or type its name" aria-label="Conference website or name" className="h-10 pl-9" />
             </div>
             <Button type="submit" className="h-10" disabled={busy !== null || !q.trim()}>

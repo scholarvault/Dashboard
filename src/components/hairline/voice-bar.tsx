@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowUp, Mic, MicOff, Plus, X } from "lucide-react";
+import { ArrowUp, Mic, MicOff, Plus, Square, X } from "lucide-react";
 import {
   DitherHorizon,
   type DitherHorizonHandle,
@@ -86,6 +86,13 @@ export interface VoiceBarProps extends Omit<React.HTMLAttributes<HTMLDivElement>
   onVoiceStart?: () => void;
   /** Called when active mode is dismissed via X or Escape. */
   onCancel?: () => void;
+  /**
+   * Dictation (17 Dec 2026): while listening, the right button SENDS what was said (onSubmit with the transcript) and
+   * the left one STOPS listening, keeping the words in the box to edit (onStopListening). Escape still cancels. Off: the
+   * original voice-mode controls (End voice mode, Mute).
+   */
+  dictation?: boolean;
+  onStopListening?: (transcript: string) => void;
   /** Controlled muted state while listening. */
   muted?: boolean;
   defaultMuted?: boolean;
@@ -289,6 +296,8 @@ interface MitosisControlsProps {
   micBtnRef: React.RefObject<HTMLButtonElement | null>;
   onPrimaryClick: () => void;
   onMicClick: () => void;
+  dictation?: boolean;
+  hasWords?: boolean;
 }
 
 function MitosisControls({
@@ -302,6 +311,8 @@ function MitosisControls({
   micBtnRef,
   onPrimaryClick,
   onMicClick,
+  dictation = false,
+  hasWords = false,
 }: MitosisControlsProps) {
   const pathRef = React.useRef<SVGPathElement>(null);
   const micWrapRef = React.useRef<HTMLDivElement>(null);
@@ -342,9 +353,10 @@ function MitosisControls({
     else sp.set(target);
   }, [active, reduced]);
 
-  const sendVisual = !active && canSend;
-  const rightLabel = active ? labels.cancel : canSend ? labels.send : labels.startVoice;
-  const micLabel = muted ? labels.unmute : labels.mute;
+  // Dictating: the right button is Send (filled) as soon as there are words; the left is Stop listening.
+  const sendVisual = (!active && canSend) || (dictation && active && hasWords);
+  const rightLabel = dictation && active ? (hasWords ? "Send what you said" : "Cancel") : active ? labels.cancel : canSend ? labels.send : labels.startVoice;
+  const micLabel = dictation ? "Stop listening and edit" : muted ? labels.unmute : labels.mute;
 
   return (
     <div className="relative shrink-0 select-none" style={{ width: STAGE_W, height: STAGE_H }}>
@@ -376,18 +388,27 @@ function MitosisControls({
           inert={!active || undefined}
           disabled={disabled}
           aria-label={micLabel}
-          aria-pressed={muted}
+          title={micLabel}
+          aria-pressed={dictation ? undefined : muted}
           onClick={onMicClick}
           className={`relative flex size-full cursor-pointer items-center justify-center rounded-full hover:bg-foreground/[0.06] disabled:cursor-default disabled:opacity-45 ${
             muted ? "text-muted-foreground" : "text-foreground"
           } ${INTERACTION_PRESS} ${INTERACTION_FOCUS}`}
         >
-          <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center" style={interactionIcon(!muted, reduced)}>
-            <Mic className="size-[16px]" strokeWidth={1.9} />
-          </span>
-          <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center" style={interactionIcon(muted, reduced)}>
-            <MicOff className="size-[16px]" strokeWidth={1.9} />
-          </span>
+          {dictation ? (
+            <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
+              <Square className="size-[13px] fill-current" strokeWidth={0} />
+            </span>
+          ) : (
+            <>
+              <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center" style={interactionIcon(!muted, reduced)}>
+                <Mic className="size-[16px]" strokeWidth={1.9} />
+              </span>
+              <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center" style={interactionIcon(muted, reduced)}>
+                <MicOff className="size-[16px]" strokeWidth={1.9} />
+              </span>
+            </>
+          )}
         </button>
       </div>
 
@@ -412,8 +433,8 @@ function MitosisControls({
           aria-hidden="true"
           className="absolute inset-0 flex items-center justify-center"
           style={{
-            ...interactionIcon(active, reduced),
-            transform: active ? "rotate(0deg) scale(1)" : "rotate(-45deg) scale(0.6)",
+            ...interactionIcon(active && !sendVisual, reduced),
+            transform: active && !sendVisual ? "rotate(0deg) scale(1)" : "rotate(-45deg) scale(0.6)",
           }}
         >
           <X className="size-[16px]" strokeWidth={2.1} />
@@ -434,6 +455,8 @@ export function VoiceBar({
   onSubmit,
   onVoiceStart,
   onCancel,
+  dictation = false,
+  onStopListening,
   muted: controlledMuted,
   defaultMuted = false,
   onMutedChange,
@@ -543,9 +566,17 @@ export function VoiceBar({
     }
   }, [text, disabled, onSubmit, setText, setState, controlledState]);
 
+  const said = (transcript ?? "").trim();
   const handlePrimaryClick = React.useCallback(() => {
     if (disabled) return;
     setSubmitError(null);
+    // Dictating with words: send them (the caller stops the microphone in onSubmit).
+    if (active && dictation && said) {
+      setMuted(false);
+      setState("idle");
+      void onSubmit?.(said);
+      return;
+    }
     if (active) {
       setMuted(false);
       setState("idle");
@@ -559,10 +590,17 @@ export function VoiceBar({
     setMuted(false);
     setState("listening");
     onVoiceStart?.();
-  }, [disabled, active, canSend, setMuted, setState, onCancel, submitText, onVoiceStart]);
+  }, [disabled, active, canSend, setMuted, setState, onCancel, submitText, onVoiceStart, dictation, said, onSubmit]);
 
   const handleMicClick = React.useCallback(() => {
     if (disabled || !active) return;
+    // Dictating: stop listening and leave the words in the box to edit.
+    if (dictation) {
+      setMuted(false);
+      setState("idle");
+      onStopListening?.(said);
+      return;
+    }
     horizonRef.current?.pulse({ kind: "wipe", origin: micBtnRef.current, strength: 0.72 });
     if (state === "thinking" || state === "speaking") {
       setMuted(false);
@@ -570,7 +608,7 @@ export function VoiceBar({
       return;
     }
     setMuted(!muted);
-  }, [disabled, active, state, muted, setMuted, setState]);
+  }, [disabled, active, state, muted, setMuted, setState, dictation, said, onStopListening]);
 
   const handleAttachClick = React.useCallback(() => {
     if (disabled) return;
@@ -774,6 +812,8 @@ export function VoiceBar({
           micBtnRef={micBtnRef}
           onPrimaryClick={handlePrimaryClick}
           onMicClick={handleMicClick}
+          dictation={dictation}
+          hasWords={Boolean(said)}
         />
       </div>
 
