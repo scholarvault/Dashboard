@@ -18,6 +18,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { OnboardingChecklist } from "@/components/hairline/onboarding-checklist";
 import { TourLine, type TourStep } from "@/components/hairline/tour-line";
 import { busy } from "@/app/help/UpdateNotice";
+import { whenCalm } from "@/lib/calm";
 import { useProfile } from "@/app/profile/profile";
 import { onOpen, profileTasks, setOnboarding, snoozeNudge, useOnboarding } from "./onboarding";
 import { Welcome } from "./Welcome";
@@ -147,14 +148,22 @@ function ProfileNudge() {
   const due = Boolean(ob.welcome) && left > 0 && !snoozed;
   const [show, setShow] = useState(false);
 
-  // Waits for the page to be free, like the update card, and never sits on top of it.
+  // Waits for the page to be free, like the update card, and never sits on top of it. It also takes its turn with
+  // the other notices (src/lib/calm.ts), so opening the app isn't a pile of cards (17 Dec 2026).
   useEffect(() => {
     if (!due) return setShow(false);
-    let t = window.setTimeout(function wait() {
-      if (busy() || document.querySelector("[data-update-notice]")) t = window.setTimeout(wait, 1500);
-      else setShow(true);
-    }, 1200);
-    return () => window.clearTimeout(t);
+    let t = 0;
+    const cancel = whenCalm(
+      "profile-nudge",
+      () => {
+        t = window.setTimeout(function wait() {
+          if (busy() || document.querySelector("[data-update-notice]")) t = window.setTimeout(wait, 1500);
+          else setShow(true);
+        }, 0);
+      },
+      { after: 12_000, holdFor: 20_000 },
+    );
+    return () => (cancel(), window.clearTimeout(t));
   }, [due]);
 
   const open = (field: string) => navigate({ to: "/$space/$page", params: { space: "research", page: "profile" }, hash: field });

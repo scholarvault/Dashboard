@@ -386,7 +386,7 @@ app.use("/*", async (c, next) => {
   // Local only: with sign-in off on this computer, the stage and organizer
   // connector checks can still be tried. The hostname must be localhost, so a
   // deployed Worker never takes this path, in dev or in a local preview.
-  if ((c.req.path.startsWith("/api/stage/") || c.req.path.startsWith("/api/organizer/") || c.req.path.startsWith("/api/chat") || c.req.path.startsWith("/api/audit") || c.req.path.startsWith("/api/voice") || c.req.path.startsWith("/api/review/") || c.req.path.startsWith("/api/access/") || c.req.path.startsWith("/api/credits") || c.req.path.startsWith("/api/connectors") || c.req.path.startsWith("/api/billing/") || c.req.path.startsWith("/api/tools/") || c.req.path === "/api/me" || c.req.path.startsWith("/api/research") || c.req.path.startsWith("/api/conferences/") || c.req.path.startsWith("/api/me/") || c.req.path.startsWith("/api/credentials/") || c.req.path.startsWith("/api/referral/") || c.req.path.startsWith("/api/real/") || c.req.path.startsWith("/api/push/")) && LOCAL.has(new URL(c.req.url).hostname)) {
+  if ((c.req.path.startsWith("/api/stage/") || c.req.path.startsWith("/api/organizer/") || c.req.path.startsWith("/api/chat") || c.req.path.startsWith("/api/audit") || c.req.path.startsWith("/api/voice") || c.req.path.startsWith("/api/review/") || c.req.path.startsWith("/api/access/") || c.req.path.startsWith("/api/credits") || c.req.path.startsWith("/api/connectors") || c.req.path.startsWith("/api/billing/") || c.req.path.startsWith("/api/tools/") || c.req.path === "/api/me" || c.req.path.startsWith("/api/research") || c.req.path.startsWith("/api/conferences/") || c.req.path.startsWith("/api/me/") || c.req.path.startsWith("/api/credentials/") || c.req.path.startsWith("/api/referral/") || c.req.path.startsWith("/api/real/") || c.req.path.startsWith("/api/push/") || c.req.path.startsWith("/api/help/")) && LOCAL.has(new URL(c.req.url).hostname)) {
     // LOCAL_USER_ID lets a local run read one real account's rows, so the
     // organizer pages can be checked against the data they will show.
     c.set("userId", c.env.LOCAL_USER_ID || "local-dev");
@@ -538,6 +538,42 @@ app.post("/stage/feedback", async (c) => {
   const r = await c.get("db").from("stage_feedback").insert({ room, user_id: c.get("userId") ?? null, stars, issues, note: String(body.note ?? "").trim().slice(0, 500) || null, device });
   if (r.error) return c.json({ error: r.error.message }, 502);
   return c.json({ ok: true });
+});
+
+/**
+ * Help and feedback (17 Dec 2026): a question, a bug or an idea for the ScholarVault team. It goes into the same
+ * `feedback` table production's own feedback form writes, so the team reads it where it already reads feedback.
+ * Topics map to production's types: help → other, bug → bug, idea → feature. The reply comes by email.
+ */
+app.post("/help/request", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { topic?: string; subject?: string; body?: string; route?: string; portal?: string };
+  const type = ({ help: "other", bug: "bug", idea: "feature" } as Record<string, string>)[String(body.topic)];
+  const subject = String(body.subject ?? "").trim().slice(0, 160);
+  const text = String(body.body ?? "").trim().slice(0, 4000);
+  if (!type || subject.length < 4 || text.length < 10) return c.json({ error: "Choose a topic and write a subject and a few lines." }, 400);
+  const userId = c.get("userId");
+  const db = c.get("db");
+  const prof = await db.from("user_profiles").select("email").eq("clerk_id", userId).maybeSingle();
+  const portal = ["researcher", "reviewer", "organizer"].includes(String(body.portal)) ? String(body.portal) : "researcher";
+  const ua = c.req.header("user-agent") ?? "";
+  const device = /iPhone|iPad/.test(ua) ? "ios" : /Android/.test(ua) ? "android" : /Mobile/.test(ua) ? "phone" : "computer";
+  const r = await db
+    .from("feedback")
+    .insert({
+      clerk_id: userId,
+      email: prof.data?.email ?? null,
+      type,
+      message: `${subject}\n\n${text}`,
+      route: String(body.route ?? "/help").slice(0, 500),
+      portal_role: portal,
+      release: "dashboard-next",
+      metadata: { source: "dashboard-next help", topic: body.topic, subject, device },
+      status: "new",
+    })
+    .select("id")
+    .single();
+  if (r.error) return c.json({ error: "It couldn't be sent just now. Try again in a minute." }, 502);
+  return c.json({ ok: true, id: r.data.id });
 });
 
 app.post("/stage/rename", async (c) => {

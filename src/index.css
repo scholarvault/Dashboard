@@ -591,4 +591,9 @@ html:not(.dark) body[data-festive="christmas-old"] .sv-widget::before {
   /* 1.5rem taller, all of it on top: the words move down by exactly that (Research from about 61 to 85 pt). */
   .sv-installed .sv-app-header { height: 5rem; padding-top: 1.5rem; }
   .sv-installed .sv-under-header { top: 5rem; }
+  /* The phone sidebar's top row lines up with the header's: about 20 pt lower, out of the band (measured on an iPhone 11). */
+  .sv-installed .sv-app-sidebar { padding-top: 1.25rem; }
 }
+
+/* The profile card steps out of the way while the sidebar drawer or any sheet is open (17 Dec 2026). */
+body:has([aria-modal="true"]) .sv-nudge { opacity: 0; pointer-events: none; }

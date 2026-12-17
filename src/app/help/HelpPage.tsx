@@ -25,6 +25,7 @@ import { toast } from "@/components/hairline/toast-stack";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
+import { usePost } from "@/app/api";
 import { askTeam, TEAM_TOPIC, teamRequests, useFlow, type TeamTopic } from "@/app/flow/store";
 
 const TOPIC_ICON: Record<TeamTopic, typeof Bug> = { expert_review: Radar, evidence: ShieldCheck, help: CircleHelp, bug: Bug, idea: Lightbulb };
@@ -36,7 +37,7 @@ const ASKABLE: { id: TeamTopic; label: string; hint: string; placeholder: string
 ];
 
 const SAMPLE_ANSWER = { question: "What does “Sample” mean on a page?", answer: "With Demo data switched on (on this computer only), pages show invented examples, each marked Sample, so you can see how a busy account looks. Switch it off and every page shows your real account. Nothing marked Sample is ever saved." };
-const TEAM_ANSWER = { question: "How fast does the team answer?", answer: "Within two working days. The answer comes to your inbox here and by email." };
+const TEAM_ANSWER = { question: "How fast does the team answer?", answer: "Within two working days. The answer comes by email." };
 
 /** Quick answers for each workspace: what people in that role actually ask. */
 const ANSWERS: Record<"research" | "review" | "organize", { question: string; answer: string }[]> = {
@@ -82,10 +83,23 @@ export function HelpPage() {
   const ask = ASKABLE.find((a) => a.id === topic)!;
   const ok = subject.trim().length > 3 && body.trim().length > 10;
 
-  const send = () => {
-    if (!ok) return;
+  const post = usePost();
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    if (!ok || sending) return;
     if (!demo) {
-      toast.info("Sending opens with your account", { description: "Your request reaches the ScholarVault team once you are signed in." });
+      // The real account: to the team's feedback inbox (POST /api/help/request); the answer comes by email.
+      setSending(true);
+      try {
+        await post("/help/request", { topic, subject: subject.trim(), body: body.trim(), route: location.pathname, portal: params.space === "review" ? "reviewer" : params.space === "organize" ? "organizer" : "researcher" });
+        setSubject("");
+        setBody("");
+        toast.success("Sent to the ScholarVault team", { description: "People answer within two working days, by email." });
+      } catch {
+        toast.error("It couldn't be sent", { description: "Check your connection and try again." });
+      } finally {
+        setSending(false);
+      }
       return;
     }
     askTeam({ topic, subject: subject.trim(), body: body.trim() });
@@ -119,7 +133,7 @@ export function HelpPage() {
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="text-[11px] text-ink-3">Don't include passwords or card numbers.</p>
-            <Button size="sm" onClick={send} disabled={!ok}>
+            <Button size="sm" onClick={() => void send()} disabled={!ok || sending}>
               <Send /> Send
             </Button>
           </div>

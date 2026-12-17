@@ -13,8 +13,8 @@
  * finished video goes out, as with any camera. Our backgrounds are painted on
  * a canvas here, so there are no image files to host.
  *
- * Needs WebGL2 and WebAssembly (isSupported): current Chrome, Edge, Firefox,
- * Safari 16.4+ including iPhone. Elsewhere the picker says so.
+ * Needs WebGL2 and WebAssembly (isSupported): current Chrome, Edge, Firefox and
+ * Safari 17+ on a Mac. The library says no to every iPhone and iPad; the picker says so.
  */
 import { useEffect, useRef, useState } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
@@ -156,7 +156,7 @@ export function useBackground(meeting: Meeting | undefined) {
     } catch (e) {
       const unsupported = e instanceof Error && e.message === "unsupported";
       if (unsupported) setSupported(false);
-      setError(unsupported ? "This browser can't change backgrounds. Chrome, Edge, Firefox and Safari 16.4 or later can." : "The background didn't load. Try again.");
+      setError(unsupported ? "This browser can't change backgrounds. Chrome, Edge, Firefox and Safari 17 or later can." : "The background didn't load. Try again.");
       setChoice("none");
     } finally {
       setBusy(false);
@@ -273,6 +273,12 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
           </>
         ) : bg.error ? (
           <span className="text-bad">{bg.error}</span>
+        ) : bg.supported === false ? (
+          // RealtimeKit's background library turns itself off on iPhone and iPad (its isSupported() says no to iOS),
+          // so the tiles stay greyed; say why instead of leaving them silent (17 Dec 2026).
+          /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+            ? "Blur and backgrounds aren't available on iPhone and iPad yet. They work on a computer and on Android."
+            : "This browser can't change backgrounds. Chrome, Edge, Firefox and Safari 17 or later can."
         ) : (
           "Done on this device. Your photo isn't uploaded anywhere."
         )}

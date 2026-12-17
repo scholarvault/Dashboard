@@ -72,7 +72,8 @@ On behalf of the Programme Committee of {{conference_name}}, we are pleased to t
 has been accepted after {{review_process}} for presentation in the {{track}} track at {{conference_name}}, {{event_kind_article}} {{event_kind}} held on {{conference_date}}.
 
 We invite you and your co-authors to present your work. Details of your session will reach you before the conference day.`,
-  directives: "Please send the camera-ready version, complete your registration and check your slides (16:9) before the deadline, so your slot and your place in the proceedings are confirmed.",
+  // No "camera-ready" or manuscript (17 Dec 2026): ScholarVault's conferences publish abstracts, and a full-paper ask confused authors.
+  directives: "Please complete your registration, confirm who is presenting and check your slides (16:9) before the deadline, so your slot and your abstract's place in the proceedings are confirmed.",
   regimes: ["us", "uk", "schengen", "india"],
   clauses: [
     { id: "employment", title: "No employment or payment", on: true, text: "The participant will receive no salary, honorarium, allowance or payment of any kind from sources in the host country. The sole purpose of the visit is to attend the conference and present peer-reviewed research." },

@@ -62,7 +62,10 @@ export function AppShell({
   const theme = useTheme();
   const newDot = useNewDot();
   const footer = FOOTER.map((i) => (i.id === "new" ? { ...i, dot: newDot } : i));
-  const userMenu = USER_MENU.map((m) => ("id" in m && m.id === "theme" ? { ...m, label: theme.shown === "dark" ? "Light theme" : "Dark theme" } : m));
+  // Phones (17 Dec 2026): no keyboard, so no Keyboard shortcuts; already installed, so no Install app.
+  const touchOnly = typeof window !== "undefined" && window.matchMedia?.("(hover: none) and (pointer: coarse)").matches;
+  const installed = typeof document !== "undefined" && document.documentElement.classList.contains("sv-installed");
+  const userMenu = USER_MENU.filter((m) => !("id" in m) || !((m.id === "keys" && touchOnly) || (m.id === "install" && installed))).map((m) => ("id" in m && m.id === "theme" ? { ...m, label: theme.shown === "dark" ? "Light theme" : "Dark theme" } : m));
   const [askInstitution, setAskInstitution] = useState(false);
   // The Inbox row counts what's really unread for this side, the same number as the bell.
   const flow = useFlow();

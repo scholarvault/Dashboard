@@ -322,7 +322,7 @@ export function FestiveLayer() {
 
 /** A line for loading screens and greetings, by season. */
 export function seasonGreeting(s: Season): string | null {
-  if (s === "christmas") return "Season's greetings from ScholarVault";
+  if (s === "christmas") return "Merry Christmas from ScholarVault";
   if (s === "newyear") return `Happy New Year ${new Date().getMonth() === 0 ? new Date().getFullYear() : new Date().getFullYear() + 1} from ScholarVault`;
   return null;
 }

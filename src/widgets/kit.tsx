@@ -246,7 +246,8 @@ function WidgetMenu({ ai = true, onAsk, title, size, onSize, onRefresh, onHide, 
         <MoreHorizontal className="size-4" />
       </MenuTrigger>
       <MenuPopup align="end" className="w-52">
-        <div className="flex items-center gap-1 px-1.5 pb-1 pt-0.5">
+        {/* Sizes only matter where widgets sit side by side; on phones every widget is full width (17 Dec 2026). */}
+        <div className="flex items-center gap-1 px-1.5 pb-1 pt-0.5 max-md:hidden">
           <span className="mr-auto text-[11px] font-medium text-ink-3">Size</span>
           {SIZES.map((o) => (
             <MenuItem
@@ -260,7 +261,7 @@ function WidgetMenu({ ai = true, onAsk, title, size, onSize, onRefresh, onHide, 
             </MenuItem>
           ))}
         </div>
-        <div className="flex items-center justify-between border-t border-line px-1 pt-1">
+        <div className="flex items-center justify-between border-t border-line px-1 pt-1 max-md:border-t-0 max-md:pt-0">
           <MenuItem aria-label="Pin to top" title="Pin to top" disabled={!move || first} onClick={() => move?.("top")} className={tool}>
             <Pin />
           </MenuItem>
