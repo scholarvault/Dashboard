@@ -160,7 +160,7 @@ function ShareStack({ shares, meeting, onPick, control }: { shares: Peer[]; meet
   if (!shares.length) return null;
   const top = shares[0];
   return (
-    <div className="pointer-events-none absolute bottom-3 left-3 z-10">
+    <div className="pointer-events-none absolute bottom-3 left-3 max-sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-10">
       <div className="relative" style={{ paddingTop: Math.min(shares.length - 1, 2) * 8 }}>
         {shares
           .slice(0, 3)
@@ -239,10 +239,27 @@ function usePortraitPhone() {
   return on;
 }
 
+/** The visible screen as "W:H" while `on` (follows rotation and the address bar), else null. */
+function useScreenShape(on: boolean) {
+  const read = () => (typeof window === "undefined" ? null : `${Math.round(window.innerWidth)}:${Math.round(window.innerHeight)}`);
+  const [shape, setShape] = useState<string | null>(() => (on ? read() : null));
+  useEffect(() => {
+    if (!on) return setShape(null);
+    const sync = () => setShape(read());
+    sync();
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, [on]);
+  return shape;
+}
+
 export function Stage({ meeting, view, control }: { meeting: Meeting; view: View; control: ShareControl }) {
   const portrait = usePortraitPhone();
-  const shape = portrait ? "9:16" : "16:9";
   const { people, shares, speaker } = useStageRoster(meeting);
+  // An upright phone with one person on stage: the tile takes the screen's own shape, so the video fills it edge to
+  // edge (FaceTime-like). Two or more share the screen in tall 9:16 tiles.
+  const screen = useScreenShape(portrait && people.length <= 1);
+  const shape = portrait ? (screen ?? "9:16") : "16:9";
   const [picked, setPicked] = useState<string | null>(null);
   const newest = shares[0]?.id ?? null;
   const pinned = shares.find((s) => s.id === control.pinned) ? control.pinned : null;
@@ -265,7 +282,7 @@ export function Stage({ meeting, view, control }: { meeting: Meeting; view: View
   const waiting = useMemo(() => shares.filter((s) => !presenting || s.id !== front?.id), [shares, presenting, front]);
   const pick = (id: string) => setPicked(id);
   // While you present, your presenting bar (Presenting.tsx) sits at the top: these buttons go below it.
-  const top = shares.some((s) => s.id === meeting.self.id) ? "top-12 sm:top-16" : "top-3";
+  const top = shares.some((s) => s.id === meeting.self.id) ? "top-12 sm:top-16 max-sm:top-[calc(6.5rem+env(safe-area-inset-top))]" : "top-3 max-sm:top-[calc(3.75rem+env(safe-area-inset-top))]";
 
   if (sideBySide)
     return (

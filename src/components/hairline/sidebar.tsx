@@ -912,7 +912,7 @@ export function Sidebar({
           data-collapsed={rail ? "" : undefined}
           inert={drawer && !drawerOpen}
           className={`flex h-full shrink-0 flex-col bg-[var(--ui-sb-bg)] text-foreground ${
-            drawer ? "absolute inset-y-0 left-0 z-30 rounded-r-[20px] shadow-[0_0_0_1px_var(--border)] will-change-transform" : "relative z-[2] border-r border-border"
+            drawer ? "sv-app-sidebar absolute inset-y-0 left-0 z-30 rounded-r-[20px] shadow-[0_0_0_1px_var(--border)] will-change-transform" : "relative z-[2] border-r border-border"
           } ${measured ? "" : "@max-3xl:hidden"}`}
           style={{ width: initial.width, "--p": initial.p } as React.CSSProperties}
         >

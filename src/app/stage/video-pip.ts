@@ -42,25 +42,37 @@ function ensureVideo() {
   v.setAttribute("playsinline", "");
   v.setAttribute("autopictureinpicture", "");
   v.autoPictureInPicture = true;
-  Object.assign(v.style, { position: "fixed", width: "2px", height: "2px", opacity: "0", pointerEvents: "none", bottom: "0", left: "0" });
+  // Tiny and nearly clear, but not hidden: iOS won't float a video it considers invisible.
+  Object.assign(v.style, { position: "fixed", width: "48px", height: "27px", opacity: "0.01", pointerEvents: "none", bottom: "0", left: "0", zIndex: "-1" });
   document.body.appendChild(v);
   video = v;
   return v;
 }
 
-export async function floatVideo(meeting: MeetingLike): Promise<boolean> {
-  const stream = streamFor(meeting);
-  if (!stream) return false;
+/** Puts the current speaker's tracks on the video, only when they changed (a new stream restarts the picture). */
+function feedVideo(v: SafariVideo, meeting: MeetingLike) {
+  const s = streamFor(meeting);
+  if (!s) return false;
+  const now = v.srcObject instanceof MediaStream ? v.srcObject.getTracks().map((t) => t.id).join() : "";
+  if (now !== s.getTracks().map((t) => t.id).join()) v.srcObject = s;
+  if (v.paused) void v.play().catch(() => {});
+  return true;
+}
+
+/**
+ * Opens the floating window. iOS only allows it straight from a tap, so nothing here waits before asking: the video
+ * is already playing (useAutoFloat keeps it fed), and the request goes out in the same moment as the tap.
+ */
+export function floatVideo(meeting: MeetingLike): boolean {
   const v = ensureVideo();
-  v.srcObject = stream;
-  await v.play().catch(() => {});
+  if (!feedVideo(v, meeting)) return false;
   try {
     if (v.webkitSupportsPresentationMode?.("picture-in-picture")) {
       v.webkitSetPresentationMode?.("picture-in-picture");
       return true;
     }
     if (document.pictureInPictureEnabled) {
-      await v.requestPictureInPicture();
+      void v.requestPictureInPicture().catch(() => {});
       return true;
     }
   } catch {
@@ -74,13 +86,7 @@ export function useAutoFloat(meeting: MeetingLike | null, on: boolean) {
   useEffect(() => {
     if (!meeting || !on || !canFloatVideo()) return;
     const v = ensureVideo();
-    const feed = () => {
-      const s = streamFor(meeting);
-      if (s) {
-        v.srcObject = s;
-        void v.play().catch(() => {});
-      }
-    };
+    const feed = () => void feedVideo(v, meeting);
     feed();
     const t = window.setInterval(feed, 4000);
     return () => {

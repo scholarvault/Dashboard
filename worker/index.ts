@@ -526,6 +526,20 @@ app.post("/stage/presence", async (c) => {
   return c.json(reply.body, reply.status);
 });
 
+/** The stars at the end of a session (17 Dec 2026): one row in stage_feedback per rating. */
+app.post("/stage/feedback", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { room?: string; stars?: number; issues?: unknown; note?: string };
+  const room = String(body.room ?? "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 64);
+  const stars = Math.round(Number(body.stars));
+  if (!room || !(stars >= 1 && stars <= 5)) return c.json({ error: "Give the room and 1 to 5 stars." }, 400);
+  const issues = Array.isArray(body.issues) ? body.issues.map((x) => String(x).slice(0, 40)).slice(0, 8) : [];
+  const ua = c.req.header("user-agent") ?? "";
+  const device = /iPhone|iPad/.test(ua) ? "ios" : /Android/.test(ua) ? "android" : /Mobile/.test(ua) ? "phone" : "computer";
+  const r = await c.get("db").from("stage_feedback").insert({ room, user_id: c.get("userId") ?? null, stars, issues, note: String(body.note ?? "").trim().slice(0, 500) || null, device });
+  if (r.error) return c.json({ error: r.error.message }, 502);
+  return c.json({ ok: true });
+});
+
 app.post("/stage/rename", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const reply = await stageRename(c.env, body, c.get("userId"));

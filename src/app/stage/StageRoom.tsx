@@ -99,6 +99,8 @@ export function StageRoom() {
 
 function Room({ room, title, me }: { room: string; title: string; me: StageIdentity }) {
   const [meeting, initMeeting] = useRealtimeKitClient();
+  // Phones get the kit's own small layouts for its dialogs (Settings: a list, then one section at a time).
+  const phoneUi = usePhone();
   const [phase, setPhase] = useState<Phase>("loading");
   const [ending, setEnding] = useState<Ending>("left");
   const [role, setRole] = useState<Role>("audience");
@@ -230,7 +232,7 @@ function Room({ room, title, me }: { room: string; title: string; me: StageIdent
             </main>
           )}
           <RtkParticipantsAudio />
-          <RtkDialogManager />
+          <RtkDialogManager size={phoneUi ? "sm" : "lg"} />
           {/* In the call they sit in the room itself (dark, top right, clear of the dock). */}
           {phase !== "live" && <RtkNotifications />}
         </RtkUiProvider>
@@ -631,14 +633,37 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
     if (s === "present") setPresentFile(true);
     else side(s === "people" ? "participants" : s);
   };
+  // Phones, full screen (17 Dec 2026): the video runs edge to edge under a floating header and dock, which fade
+  // away after a few quiet seconds or on a tap on the video, and come back on the next tap.
+  const [calm, setCalm] = useState(false);
+  const [touched, setTouched] = useState(0);
+  const busy = panel || more || pickBg || presentFile;
+  useEffect(() => {
+    if (!phone || busy) return setCalm(false);
+    const t = window.setTimeout(() => setCalm(true), 5000);
+    return () => window.clearTimeout(t);
+  }, [phone, busy, touched]);
+  const onStageTap = (e: React.MouseEvent) => {
+    if (!phone || (e.target as HTMLElement).closest("button,a,input,[role=button],[role=menuitem]")) return;
+    setCalm((c) => !c);
+    setTouched((n) => n + 1);
+  };
+  const hideBars = phone && calm;
+
   // Something unread that has no button in the dock right now: a dot on More says it's in there.
   const moreDot = (signals.unread > 0 && !slots.includes("chat")) || (signals.pollHot && !slots.includes("polls"));
 
   return (
     // Pinned to the whole visible screen (not h-dvh, which leaves out the part a phone's
     // address bar can cover and showed the page's cream behind the dock).
-    <div ref={shell} className="dark fixed inset-0 z-0 flex min-h-0 flex-col overflow-hidden bg-[#0F0E0C] text-ink">
-      <header className="flex items-center gap-3 px-4 pb-1 pt-2.5">
+    <div ref={shell} onPointerDown={() => !calm && setTouched((n) => n + 1)} className="dark fixed inset-0 z-0 flex min-h-0 flex-col overflow-hidden bg-[#0F0E0C] text-ink">
+      <header
+        className={cn(
+          "flex items-center gap-3 px-4 pb-1 pt-[max(0.625rem,env(safe-area-inset-top))] transition-[opacity,transform] duration-300 ease-out",
+          "max-sm:absolute max-sm:inset-x-0 max-sm:top-0 max-sm:z-20 max-sm:bg-gradient-to-b max-sm:from-black/60 max-sm:to-transparent max-sm:pb-6",
+          hideBars && "pointer-events-none -translate-y-3 opacity-0",
+        )}
+      >
         <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-bad px-2.5 text-[11px] font-semibold uppercase tracking-wider text-white">
           <span className="size-1.5 animate-pulse rounded-full bg-white" /> Live
         </span>
@@ -652,7 +677,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <div className="relative min-w-0 flex-1 p-1.5 sm:px-3 sm:py-2">
+        <div className="relative min-w-0 flex-1 sm:px-3 sm:py-2" onClick={onStageTap}>
           <Stage
             meeting={meeting}
             view={view}
@@ -666,9 +691,9 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           {presenting && <PresentingBar meeting={meeting} pip={pip} onPresentFile={() => setPresentFile(true)} />}
           <HandsStrip hands={stage.hands} selfId={meeting.self.userId} onLower={canHost && stage.ready ? (ids) => void stage.del(ids.map((id) => `hand:${id}`)) : undefined} />
           <ReactionLayer items={reactions.items} />
-          <RtkNotifications {...(phone ? { config: PHONE_NOTIFICATIONS as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end" />
+          <RtkNotifications {...(phone ? { config: PHONE_NOTIFICATIONS as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end max-sm:!top-[calc(3.5rem+env(safe-area-inset-top))]" />
         </div>
-        <div className={cn("min-h-0 bg-surface sm:transition-[width] sm:duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "sm:w-[360px] max-sm:w-auto max-sm:overflow-x-hidden" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[76px] max-sm:top-[49px] max-sm:z-20 max-sm:rounded-t-2xl max-sm:animate-[ui-sheet-up_380ms_cubic-bezier(0.32,0.72,0,1)] max-sm:[backface-visibility:hidden] motion-reduce:animate-none")}>
+        <div className={cn("min-h-0 bg-surface sm:transition-[width] sm:duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "sm:w-[360px] max-sm:w-auto max-sm:overflow-x-hidden" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[calc(76px+env(safe-area-inset-bottom))] max-sm:top-[calc(49px+env(safe-area-inset-top))] max-sm:z-30 max-sm:rounded-t-2xl max-sm:animate-[ui-sheet-up_380ms_cubic-bezier(0.32,0.72,0,1)] max-sm:[backface-visibility:hidden] motion-reduce:animate-none")}>
           {sidebar.open ? <RtkSidebar className="h-full" /> : hostOpen && canHost ? <HostPanel meeting={meeting} room={room} post={me.post} stage={stage} onClose={() => setHostOpen(false)} /> : null}
         </div>
       </div>
@@ -677,7 +702,13 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           groups (your media · presenting · the room · you · hosting); the rest is in the ⋯ menu.
           No overflow scrolling: it would clip the device menus, which open upwards.
           Buttons are 44px (40px on phones), not the kit's 56px. */}
-      <footer className="relative flex justify-center px-1 pt-1 sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px]">
+      <footer
+        className={cn(
+          "relative flex justify-center px-1 pt-1 sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px] transition-[opacity,transform] duration-300 ease-out",
+          "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:bg-gradient-to-t max-sm:from-black/55 max-sm:to-transparent max-sm:pt-8",
+          hideBars && "pointer-events-none translate-y-3 opacity-0",
+        )}
+      >
         <div className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.07] px-1.5 py-1 shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl backdrop-saturate-150 sm:gap-1 sm:px-1.5 sm:py-1.5">
           <RtkMicToggle size="sm" hideDeviceSelectionMenu />
           <DeviceCaret meeting={meeting} kind="mic" container={shell} />
@@ -728,7 +759,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
                 </MenuItem>
               )}
               {videoPip && (
-                <MenuItem onClick={() => void floatVideo(meeting as never)}>
+                <MenuItem onClick={() => floatVideo(meeting as never)}>
                   <PictureInPicture2 /> Float the call
                 </MenuItem>
               )}
@@ -816,7 +847,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
             <RtkSettingsToggle variant="horizontal" />
             {pip && <RtkPipToggle variant="horizontal" />}
             {videoPip && (
-              <button type="button" onClick={() => void floatVideo(meeting as never)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
+              <button type="button" onClick={() => floatVideo(meeting as never)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
                 <PictureInPicture2 className="size-5" /> Float the call
               </button>
             )}
