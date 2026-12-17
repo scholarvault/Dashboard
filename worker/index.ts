@@ -21,6 +21,7 @@
 import * as Sentry from "@sentry/cloudflare";
 import { activityOf } from "./activity";
 import { comingUp } from "./coming-up";
+import { giftForCheckout, giftState, giftVisit } from "./gift";
 import { createClerkClient } from "@clerk/backend";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mountConferenceWorkflow } from "./prod/mount";
@@ -92,6 +93,8 @@ type Env = StageEnv &
     DODO_GOLD_YEARLY_PRODUCT_ID?: string;
     DODO_GOLD_MONTHLY_USD_PRODUCT_ID?: string;
     DODO_GOLD_YEARLY_USD_PRODUCT_ID?: string;
+    /** The festival gift's Dodo discount code (20% off Gold), made in Dodo's dashboard (worker/gift.ts). */
+    DODO_GIFT_DISCOUNT_CODE?: string;
     /** Optional, for testing a deployed copy: Clerk user ids (comma-separated) who join every room as host. */
     STAGE_HOSTS?: string;
     /** Local dev only: read this account's rows instead of "local-dev". */
@@ -689,6 +692,20 @@ const slugify = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "
 app.get("/real/researcher/activity", async (c) => c.json(await activityOf(c.get("db"), c.get("userId"))));
 /** Home's "Coming up" picks: matched to your research areas, with the team's featured conferences first (worker/coming-up.ts). */
 app.get("/real/researcher/coming-up", async (c) => c.json(await comingUp(c.get("db"), c.get("userId"))));
+
+/** The festival gift calendar (worker/gift.ts): ?region=IN and the admin's ?preview=<festival key>. */
+const giftArgs = (c: { req: { query: (k: string) => string | undefined } }) => ({
+  region: (c.req.query("region") ?? "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2) || "ALL",
+  preview: (c.req.query("preview") ?? "").replace(/[^a-z0-9-]/g, "").slice(0, 60) || undefined,
+});
+app.get("/real/gift", async (c) => {
+  const a = giftArgs(c);
+  return c.json(await giftState(c.get("db"), c.get("userId"), a.region, a.preview, Boolean(c.env.DODO_GIFT_DISCOUNT_CODE?.trim())));
+});
+app.post("/real/gift/visit", async (c) => {
+  const a = giftArgs(c);
+  return c.json(await giftVisit(c.get("db"), c.get("userId"), a.region, a.preview, Boolean(c.env.DODO_GIFT_DISCOUNT_CODE?.trim())));
+});
 
 /**
  * The crash log (17 Dec 2026), for when Sentry isn't switched on: a crashed screen or an uncaught error, and what the
@@ -2111,14 +2128,17 @@ app.post("/billing/dodo/gold", async (c) => {
   const origin = new URL(c.req.url).origin;
   // Back to where they were, on this app (a path only, never another site).
   const back = typeof body.back === "string" && body.back.startsWith("/") && !body.back.startsWith("//") ? body.back.split("#")[0] : "/research";
+  // The festival gift: 20% off with the team's Dodo code, for someone who unwrapped it and whose gift hasn't run out.
+  const gift = c.env.DODO_GIFT_DISCOUNT_CODE?.trim() ? await giftForCheckout(db, userId) : null;
   const res = await fetch(`${base}/checkouts`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": `sv-gold:${userId}:${plan}:${new Date().toISOString().slice(0, 13)}` },
+    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": `sv-gold:${userId}:${plan}:${gift ? "gift:" : ""}${new Date().toISOString().slice(0, 13)}` },
     body: JSON.stringify({
       product_cart: [{ product_id: productId, quantity: 1 }],
       customer: { email: profile.email, name: profile.name ?? "Researcher" },
       return_url: `${origin}${back}${back.includes("?") ? "&" : "?"}gold=return`,
-      metadata: { type: "scholarvault_gold", userId, plan, currency, expectedProductId: productId },
+      metadata: { type: "scholarvault_gold", userId, plan, currency, expectedProductId: productId, ...(gift ? { festivalGift: gift.key } : {}) },
+      ...(gift ? { discount_code: c.env.DODO_GIFT_DISCOUNT_CODE!.trim() } : {}),
       short_link: true,
     }),
   }).catch(() => null);
@@ -2128,7 +2148,7 @@ app.post("/billing/dodo/gold", async (c) => {
   }
   const data = (await res.json()) as { checkout_url?: string };
   if (!data.checkout_url) return c.json({ error: "Dodo didn't return a checkout page." }, 502);
-  return c.json({ url: data.checkout_url, plan, currency });
+  return c.json({ url: data.checkout_url, plan, currency, gift: Boolean(gift) });
 });
 
 /** Standard Webhooks: HMAC-SHA256 over "id.timestamp.body", base64, v1,<sig>. */

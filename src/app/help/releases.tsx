@@ -18,7 +18,7 @@
  */
 import { useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, BadgeCheck, CalendarClock, Crown, Eye, Globe, type LucideIcon } from "lucide-react";
+import { ArrowRight, BadgeCheck, CalendarClock, Crown, Eye, Gift, Globe, type LucideIcon } from "lucide-react";
 import { AiMark } from "@/components/brand/ai-mark";
 import type { ChangelogEntry } from "@/components/hairline/changelog-trace";
 
@@ -50,6 +50,7 @@ export const RELEASE = {
   name: "Your own page, Gold in one tap, and conferences picked for you",
   notify: true,
   highlights: [
+    { id: "festival-gift", space: "research", page: "home", icon: Gift, title: "A festival gift: 20% off Gold", line: "During Christmas, tap the gift on Home on any 7 days, not in a row. Each day ticks the calendar; the 7th unwraps 20% off Gold until the festival ends. Light mode gets its own festive touches too.", cta: "Open your gift", art: "credits" },
     { id: "public-profile", space: "research", page: "profile", icon: Globe, title: "Your public page, at your own address", line: "Share app.scholarvault.in/your-name: your cover, photo, research areas, verified certificates, accepted papers and research activity. Only what you set to Everyone; off until you switch it on.", cta: "Set up your page", art: "sources" },
     { id: "coming-up", space: "research", page: "home", icon: CalendarClock, title: "Conferences picked for your field", line: "Coming up on Home now suggests conferences in your research areas with open calls and confirmed official pages, nearest deadline first. Tap one to check it before you submit.", cta: "See Coming up", art: "ask" },
     { id: "gold", space: "research", page: "plan", icon: Crown, title: "Gold in one tap", line: "Anything Gold-only opens one sheet: what Gold adds, monthly or yearly, and straight to a secure checkout. Gold members get a gold ring on their photo.", cta: "See Gold", art: "credits" },
@@ -124,6 +125,13 @@ export const ENTRIES: ChangelogEntry[] = [
     title: "Help and feedback reaches the team",
     tags: ["fixed"],
     body: <p>Questions, bug reports and ideas now go to the team for real, and the answer comes by email. If a screen ever fails to open, you can tell us what happened right there.</p>,
+  },
+  {
+    id: "2026-12-17-festival-gift",
+    date: "2026-12-17",
+    title: "Festival gift and light-mode decorations",
+    tags: ["new"],
+    body: <p>A gift on Home during Christmas: open it on any 7 days of the festival and the 7th unwraps 20% off Gold. In light mode, a few widgets get small presents (or diyas, a kolam, lanterns, marigolds and confetti at other festivals), and the sidebar scene has presents under the tree.</p>,
   },
   {
     id: "2026-12-17-sounds-on",

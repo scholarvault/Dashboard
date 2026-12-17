@@ -21,6 +21,7 @@ import { AiMark } from "@/components/brand/ai-mark";
 import { clearAskAbout, useAskAbout } from "@/chat/ask-about";
 import { cn } from "@/lib/utils";
 import { CATALOG, type Role } from "@/widgets/catalog";
+import { FestivalGiftPill } from "@/app/gift/FestivalGift";
 import { useCurrentConference } from "@/app/organizer/conferences";
 import { useReviewHome } from "@/app/api";
 import { useDemo } from "@/app/demo";
@@ -123,6 +124,7 @@ export function BoardPage({
           <p className="truncate text-sm font-semibold text-ink">{title}</p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+          {role === "researcher" && <FestivalGiftPill />}
           <AddWidget entries={catalog} on={ids} onToggle={(id, on) => setIds((l) => (on ? [...l, id] : l.filter((x) => x !== id)))} />
           <Button size="sm" variant={editing ? "default" : "ghost"} onClick={() => setEditing((e) => !e)} aria-label={editing ? "Done" : "Edit layout"}>
             {editing ? <Check /> : <LayoutGrid />} <span className="hidden sm:inline">{editing ? "Done" : "Edit layout"}</span>

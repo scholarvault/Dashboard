@@ -188,6 +188,13 @@ export function SidebarScene() {
         {/* firs */}
         <path d="M24 66 l10 -26 l10 26 z M27 54 l7 -20 l7 20 z" fill="#2f6b3a" />
         <path d="M200 64 l7 -18 l7 18 z" fill="#3c7d46" />
+        {/* presents under the fir (17 Dec 2026) */}
+        <rect x="45" y="63" width="10" height="8" rx="1" fill="#c8302c" />
+        <rect x="49" y="63" width="2" height="8" fill="#f1d27a" />
+        <rect x="56" y="66" width="8" height="5" rx="1" fill="#2b5d9e" />
+        <rect x="59.2" y="66" width="1.6" height="5" fill="#ffffff" />
+        <rect x="47" y="57" width="7" height="6" rx="1" fill="#d8a23a" />
+        <rect x="49.8" y="57" width="1.4" height="6" fill="#c8302c" />
         {/* cabin */}
         <rect x="150" y="52" width="26" height="16" fill="#8a5a36" />
         <path d="M146 53 l17 -12 l17 12 z" fill="#ffffff" stroke="#c9d4e3" strokeWidth=".8" />

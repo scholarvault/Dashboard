@@ -8,11 +8,12 @@
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Crown, Loader2 } from "lucide-react";
+import { Check, Crown, Gift, Loader2 } from "lucide-react";
 import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/hairline/toast-stack";
 import { cn } from "@/lib/utils";
 import { useMe, usePost } from "@/app/api";
+import { useGift } from "@/app/gift/FestivalGift";
 
 export const GOLD_PRICES = { INR: { monthly: 599, yearly: 5999 }, USD: { monthly: 12, yearly: 99 } } as const;
 type Currency = keyof typeof GOLD_PRICES;
@@ -47,6 +48,10 @@ export function GoldSheet() {
   const currency: Currency = me.data?.currency === "USD" ? "USD" : "INR";
   const price = GOLD_PRICES[currency];
   const saving = Math.round((1 - price.yearly / (price.monthly * 12)) * 100);
+  // The festival gift (17 Dec 2026): its percentage off, when checkout can apply it (worker/gift.ts).
+  const gift = useGift().data?.gift;
+  const off = gift && !gift.used && gift.ready ? gift.percent : 0;
+  const pay = (n: number) => (off ? Math.round(n * (1 - off / 100)) : n);
 
   const buy = async () => {
     setBusy(true);
@@ -75,6 +80,11 @@ export function GoldSheet() {
           </div>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-4">
+          {off > 0 && (
+            <p className="flex items-center gap-2 rounded-xl bg-[#fbf3dc] px-3 py-2 text-[13px] font-medium text-[#6b4a0e] dark:bg-[#2a2317] dark:text-[#f1d27a]">
+              <Gift className="size-4 shrink-0" aria-hidden /> Your festival gift: {off}% off, applied at checkout until {new Date(`${gift!.until}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long" })}.
+            </p>
+          )}
           <ul className="flex flex-col gap-2">
             {PERKS.map((p) => (
               <li key={p} className="flex items-start gap-2.5 text-[13.5px] leading-snug text-ink">
@@ -96,7 +106,8 @@ export function GoldSheet() {
               >
                 <span className="text-[12px] font-medium text-ink-2">{p === "monthly" ? "Monthly" : "Yearly"}</span>
                 <span className="num text-[17px] font-semibold text-ink">
-                  {money(price[p], currency)}
+                  {off > 0 && <s className="mr-1 text-[12px] font-normal text-ink-3">{money(price[p], currency)}</s>}
+                  {money(pay(price[p]), currency)}
                   <span className="text-[12px] font-normal text-ink-3">{p === "monthly" ? " / month" : " / year"}</span>
                 </span>
                 {p === "yearly" && <span className="text-[11px] font-medium text-ok">{saving}% less than monthly</span>}
@@ -111,7 +122,7 @@ export function GoldSheet() {
             className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-ink text-[15px] font-semibold text-paper transition-opacity disabled:opacity-70"
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Crown className="size-4 text-[#f1d27a]" />}
-            {busy ? "Opening the secure checkout…" : `Get Gold · ${money(price[period], currency)}`}
+            {busy ? "Opening the secure checkout…" : `Get Gold · ${money(pay(price[period]), currency)}`}
           </button>
           <p className="text-center text-[11.5px] leading-relaxed text-ink-3">
             Paid on Dodo Payments' secure checkout (UPI, cards, net banking). Cancel any time; Gold stays until the end of the period you paid for.

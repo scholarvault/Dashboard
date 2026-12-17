@@ -362,6 +362,13 @@ export function FestivalLayer() {
   const reduce = Boolean(useReducedMotion());
   useFestivalChime(f, on);
   useFestivalFavicon(on && f ? f.theme : null);
+  // Light-mode widget decorations (17 Dec 2026, index.css): body[data-festival-theme] picks the look.
+  const theme = on && f ? f.theme : null;
+  useEffect(() => {
+    if (!theme) return;
+    document.body.dataset.festivalTheme = theme;
+    return () => void delete document.body.dataset.festivalTheme;
+  }, [theme]);
   const confettiDone = useRef(false);
   useEffect(() => {
     if (!on || !f || f.theme !== "confetti" || reduce || confettiDone.current) return;

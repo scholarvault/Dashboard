@@ -12,11 +12,13 @@
  *   chime     a notification for you          (bencho "Chime"; sleigh bells at Christmas, a sparkle at New Year)
  *   sent      something went to the other side
  *   error     something didn't work
+ *   gift      the festival gift rises and shakes (a little bell shimmer)
+ *   unwrap    the lid pops and today's day is ticked (a pop, then a bright two-note)
  */
 import { useSyncExternalStore } from "react";
 import { audio, playSound } from "@/components/hairline/ui-sounds";
 
-export type Cue = "paid" | "copied" | "card" | "chime" | "sent" | "error";
+export type Cue = "paid" | "copied" | "card" | "chime" | "sent" | "error" | "gift" | "unwrap";
 const KEY = "sv:sounds";
 const listeners = new Set<() => void>();
 
@@ -65,6 +67,11 @@ export function cue(name: Cue, force = false) {
       return playSound("error", 0.45);
     case "chime":
       return chime();
+    case "gift":
+      return notes(CHIMES.gift);
+    case "unwrap":
+      playSound("pop", 0.55);
+      return setTimeout(() => notes(CHIMES.unwrap), 120);
   }
 }
 
@@ -86,7 +93,19 @@ function season(): "christmas" | "newyear" | null {
 }
 
 /** The notes of each chime: frequency, when, loudness, how long it rings. */
-const CHIMES: Record<"normal" | "christmas" | "newyear", [number, number, number, number][]> = {
+const CHIMES: Record<"normal" | "christmas" | "newyear" | "gift" | "unwrap", [number, number, number, number][]> = {
+  // The festival gift (17 Dec 2026): bells shimmering as the box shakes, then a bright opening.
+  gift: [
+    [2349, 0, 0.04, 0.2],
+    [2637, 0.06, 0.04, 0.2],
+    [2349, 0.12, 0.04, 0.2],
+    [2637, 0.18, 0.04, 0.2],
+    [3136, 0.26, 0.05, 0.4],
+  ],
+  unwrap: [
+    [1318.5, 0, 0.12, 0.5],
+    [1975.5, 0.09, 0.12, 0.9],
+  ],
   normal: [
     [1046.5, 0, 0.16, 0.9],
     [1568, 0.11, 0.12, 0.9],
@@ -110,12 +129,15 @@ const CHIMES: Record<"normal" | "christmas" | "newyear", [number, number, number
 };
 
 function chime() {
+  notes(CHIMES[season() ?? "normal"]);
+}
+
+function notes(list: [number, number, number, number][]) {
   // The shared, already unlocked context (ui-sounds.ts): a second one would start locked on an iPhone.
   const ctx = audio();
   if (!ctx) return;
   const t = ctx.currentTime + 0.01;
-  const notes = CHIMES[season() ?? "normal"];
-  for (const [freq, at, level, ring] of notes) {
+  for (const [freq, at, level, ring] of list) {
     const osc = ctx.createOscillator();
     osc.type = "sine";
     osc.frequency.value = freq;
