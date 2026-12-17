@@ -388,6 +388,7 @@ app.use("/*", async (c, next) => {
     c.req.path === "/api/public/stats" ||
     c.req.path.startsWith("/api/public/conference/") ||
     c.req.path.startsWith("/api/public/profile/") ||
+    c.req.path === "/api/errors" ||
     c.req.path.startsWith("/api/public/credential/") ||
     c.req.path.startsWith("/api/public/paper/") ||
     c.req.path.startsWith("/api/public/invite/") ||
@@ -688,6 +689,38 @@ const slugify = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "
 app.get("/real/researcher/activity", async (c) => c.json(await activityOf(c.get("db"), c.get("userId"))));
 /** Home's "Coming up" picks: matched to your research areas, with the team's featured conferences first (worker/coming-up.ts). */
 app.get("/real/researcher/coming-up", async (c) => c.json(await comingUp(c.get("db"), c.get("userId"))));
+
+/**
+ * The crash log (17 Dec 2026), for when Sentry isn't switched on: a crashed screen or an uncaught error, and what the
+ * person wrote under it, go to client_errors. Open without sign-in (a crash can come first); every field is capped,
+ * and one isolate takes at most 30 a minute so a loop can't flood it. Rows are only ever added.
+ */
+let errorWindow = { at: 0, n: 0 };
+app.post("/errors", async (c) => {
+  const now = Date.now();
+  if (now - errorWindow.at > 60_000) errorWindow = { at: now, n: 0 };
+  if (++errorWindow.n > 30) return c.json({ ok: false }, 429);
+  const b = (await c.req.json().catch(() => ({}))) as { message?: string; stack?: string; route?: string; release?: string; note?: string; kind?: string; userId?: string };
+  const message = String(b.message ?? "").trim().slice(0, 500);
+  if (!message) return c.json({ ok: false }, 400);
+  const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ ok: false }, 503);
+  const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const ua = c.req.header("user-agent") ?? "";
+  const device = /iPhone|iPad/.test(ua) ? "ios" : /Android/.test(ua) ? "android" : /Mobile/.test(ua) ? "phone" : "computer";
+  const r = await db.from("client_errors").insert({
+    user_id: typeof b.userId === "string" && /^user_[A-Za-z0-9]{10,60}$/.test(b.userId) ? b.userId : null,
+    message,
+    stack: b.stack ? String(b.stack).slice(0, 4000) : null,
+    route: b.route ? String(b.route).slice(0, 300) : null,
+    release: b.release ? String(b.release).slice(0, 80) : null,
+    device,
+    user_agent: ua.slice(0, 300),
+    note: b.note ? String(b.note).slice(0, 2000) : null,
+    kind: b.kind === "report" ? "report" : "crash",
+  });
+  return c.json({ ok: !r.error });
+});
 
 app.get("/real/profile/handle", async (c) => {
   const db = c.get("db");

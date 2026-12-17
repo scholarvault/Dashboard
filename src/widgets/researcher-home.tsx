@@ -383,7 +383,14 @@ function LiveImpact({ q }: { q: ReturnType<typeof useOpenAlex> }) {
         <div>
           <p className="num text-3xl font-semibold tracking-tight text-ink">{total.toLocaleString("en-IN")}</p>
           <p className="text-xs text-ink-3">
-            {metric === "citations" ? "Citations" : "Papers"} · <span className="font-medium text-ok">h-index {d?.h ?? "—"} · i10 {d?.i10 ?? "—"}</span>
+            {metric === "citations" ? "Citations" : "Papers"}
+            {/* Only the numbers OpenAlex gave (17 Dec 2026): a missing one is left out, not shown as a dash. */}
+            {[typeof d?.h === "number" ? `h-index ${d.h}` : null, typeof d?.i10 === "number" ? `i10 ${d.i10}` : null].filter(Boolean).length > 0 && (
+              <>
+                {" · "}
+                <span className="font-medium text-ok">{[typeof d?.h === "number" ? `h-index ${d.h}` : null, typeof d?.i10 === "number" ? `i10 ${d.i10}` : null].filter(Boolean).join(" · ")}</span>
+              </>
+            )}
           </p>
         </div>
         <Seg value={metric} onChange={setMetric} options={[{ value: "citations", label: "Citations" }, { value: "works", label: "Papers" }]} />

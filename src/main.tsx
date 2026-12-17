@@ -11,7 +11,7 @@ import { installDragScroll } from "./lib/drag-scroll";
 import { installHaptics } from "./lib/haptics";
 import { startPwa } from "./app/install/pwa";
 import { watchStaleBuild } from "./app/stale-build";
-import { initSentry } from "./lib/sentry";
+import { initSentry, watchErrors } from "./lib/sentry";
 
 // Shared into the installed app (manifest share_target, GET /share?title&text&url): a link goes to Conference
 // check, anything else to Ask AI. Done before the router starts, so the address bar never shows /share.
@@ -29,6 +29,7 @@ applyTheme();
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1 } } });
 
 initSentry(); // only in a production build with VITE_SENTRY_DSN set (src/lib/sentry.ts)
+watchErrors(); // without Sentry: our own crash log (client_errors)
 watchStaleBuild(); // after a deploy, a page left open reloads into the new build (src/app/stale-build.ts)
 installDragScroll();
 installHaptics(); // a tap under the finger on phones; see src/lib/haptics.ts
