@@ -249,7 +249,13 @@ export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => vo
               >
                 {busy === b.id ? <Loader2 className="size-3.5 animate-spin" /> : <b.icon className="size-3.5" />}
                 {b.label}
-                {b.gold && <span className={cn("rounded-full px-1.5 py-px text-[10.5px] font-bold", b.primary ? "bg-[#f1d27a] text-ink" : "bg-brand-wash text-brand-ink")}>{gold ? "Gold" : <span className="inline-flex items-center gap-0.5"><Lock className="size-2.5" />Gold</span>}</span>}
+                {/* The badge is for people who don't have Gold yet (17 Dec 2026): a Gold member just uses the button. */}
+                {b.gold && !gold && (
+                  <span className={cn("inline-flex items-center gap-0.5 rounded-full px-1.5 py-px text-[10.5px] font-bold", b.primary ? "bg-[#f1d27a] text-ink" : "bg-brand-wash text-brand-ink")}>
+                    <Lock className="size-2.5" />
+                    Gold
+                  </span>
+                )}
               </button>
             ))}
           </div>

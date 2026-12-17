@@ -175,8 +175,8 @@ export function ConferenceCheck() {
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="flex min-w-0 flex-col gap-4">
         <section className="rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5">
-          <div className="flex items-center gap-2.5">
-            <span className="grid size-9 place-items-center rounded-xl bg-ink text-paper">
+          <div className="flex items-start gap-2.5 sm:items-center">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-ink text-paper">
               <ShieldCheck className="size-4.5" />
             </span>
             <div className="min-w-0">

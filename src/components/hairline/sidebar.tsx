@@ -72,6 +72,8 @@ export interface SidebarWorkspace {
   detail?: string;
   /** A logo image; otherwise initials on a tile. */
   logo?: string;
+  /** An icon for the row in the workspace menu. */
+  icon?: SidebarIcon;
   /** The tile's colour. Defaults to --chart-1…5 in turn. */
   color?: string;
 }
@@ -788,7 +790,7 @@ export function Sidebar({
           minWidth={232}
           items={[
             { type: "label", label: "Workspaces" },
-            ...(workspaces ?? []).map<MenuEntry>((w) => ({ type: "checkbox", id: w.id, label: w.name, checked: w.id === workspaceId, onCheckedChange: () => chooseWorkspace(w.id) })),
+            ...(workspaces ?? []).map<MenuEntry>((w) => ({ type: "checkbox", id: w.id, label: w.name, icon: w.icon ? <w.icon className="size-4" strokeWidth={1.75} /> : undefined, checked: w.id === workspaceId, onCheckedChange: () => chooseWorkspace(w.id) })),
             ...(workspaceActions.length ? [{ type: "separator" } as MenuEntry, ...workspaceActions] : []),
           ]}
           trigger={
@@ -835,7 +837,7 @@ export function Sidebar({
         className="relative flex h-9 w-full cursor-pointer items-center gap-2 overflow-clip rounded-[10px] bg-background pl-3 pr-2 text-[13px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <Search className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate" style={LABEL}>
+        <span className="min-w-0 flex-1 truncate text-left" style={LABEL}>
           {searchLabel}
         </span>
         {searchShortcut && (

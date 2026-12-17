@@ -997,6 +997,7 @@ const INDEXING_NAMES: Array<[string, RegExp]> = [
   ["esci", /\besci\b|\bemerging sources citation index\b/i],
 ];
 const INDEX_WORD = /\b(index(ed|ing)?|abstracted|covered by|listed in)\b/i;
+const NEGATION = /\b(never|not|no|without|cannot|can't|don't|doesn't|isn't|aren't|won't|nor)\b/i;
 
 function claimedIndexingBodies(html: string): string[] {
   const text = html
@@ -1009,6 +1010,12 @@ function claimedIndexingBodies(html: string): string[] {
     const g = new RegExp(re.source, "gi");
     for (const m of text.matchAll(g)) {
       const around = text.slice(Math.max(0, (m.index ?? 0) - 120), (m.index ?? 0) + m[0].length + 120);
+      // The sentence it sits in: a denial ("we never promise Scopus indexing", "not indexed in WoS") is honesty, not a
+      // claim, and must not count against the site.
+      const start = Math.max(text.lastIndexOf(".", m.index ?? 0), text.lastIndexOf("!", m.index ?? 0), text.lastIndexOf("?", m.index ?? 0)) + 1;
+      const endAt = text.slice(m.index ?? 0).search(/[.!?]/);
+      const sentence = text.slice(start, endAt < 0 ? undefined : (m.index ?? 0) + endAt);
+      if (NEGATION.test(sentence)) continue;
       if (INDEX_WORD.test(around)) {
         found.push(name);
         break;

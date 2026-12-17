@@ -147,10 +147,13 @@ export function MenuList({ items, onClose, autoFocus = "none", label }: MenuList
               row.disabled ? "cursor-default opacity-40" : "cursor-pointer"
             } ${destructive ? "text-red-600 dark:text-red-400" : active === row.id ? "text-foreground" : "text-foreground/85"}`}
           >
-            {check ? (
+            {check && !row.icon ? (
               <span className="flex size-4 items-center justify-center text-foreground">
                 <Tick on={row.checked} reduced={reduced} />
               </span>
+            ) : check ? (
+              // A checkbox row with an icon (17 Dec 2026: workspaces): the icon leads, the tick sits at the end.
+              <span className={`flex size-4 items-center justify-center [&_svg]:size-4 ${row.checked ? "text-foreground" : "text-muted-foreground"}`}>{row.icon}</span>
             ) : (
               row.icon && <span className={`flex size-4 items-center justify-center [&_svg]:size-3.5 ${destructive ? "" : "text-muted-foreground"}`}>{row.icon}</span>
             )}
@@ -161,6 +164,11 @@ export function MenuList({ items, onClose, autoFocus = "none", label }: MenuList
               </span>
             ) : (
               <span className="min-w-0 flex-1 truncate">{row.label}</span>
+            )}
+            {check && row.icon && (
+              <span className="flex size-4 shrink-0 items-center justify-center text-foreground">
+                <Tick on={row.checked} reduced={reduced} />
+              </span>
             )}
             {!check && "shortcut" in row && row.shortcut && <kbd className="font-mono text-[11px] text-muted-foreground">{row.shortcut}</kbd>}
           </div>

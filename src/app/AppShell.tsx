@@ -3,6 +3,7 @@
  * switcher, collapsible groups, search, plan card and user menu, around
  * whatever page is open. Shared by the app and the design preview.
  */
+import { BookOpen, ClipboardCheck, Presentation } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Building2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,9 @@ import { useTheme } from "@/app/theme";
 import { useNewDot } from "@/app/help/releases";
 import type { Role } from "@/widgets/catalog";
 import { useIsAdmin } from "@/app/api";
+
+/** The workspace menu's icons (17 Dec 2026): Research, Review, Organizer. */
+const WORKSPACE_ICON: Record<string, typeof BookOpen> = { researcher: BookOpen, reviewer: ClipboardCheck, organizer: Presentation };
 
 const USER_MENU: MenuEntry[] = [
   { id: "profile", label: "Profile" },
@@ -99,7 +103,7 @@ export function AppShell({
       footer={footer}
       value={value}
       onValueChange={pick}
-      workspaces={WORKSPACES.map((w) => ({ ...w, logo: "/icons/favicon-180.png" }))}
+      workspaces={WORKSPACES.map((w) => ({ ...w, logo: "/icons/favicon-180.png", icon: WORKSPACE_ICON[w.id] }))}
       workspace={workspace.id}
       onWorkspaceChange={(id) => onRole(id as Role)}
       workspaceActions={[

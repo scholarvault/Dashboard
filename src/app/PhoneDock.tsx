@@ -95,7 +95,7 @@ export function PhoneDock({ role, page, pageLabel, demo, onNav, agent }: { role:
       data-hidden={hidden ? "" : undefined}
       aria-hidden={hidden || undefined}
       inert={hidden}
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-2 pb-[max(env(safe-area-inset-bottom),10px)] transition-[translate,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] data-[hidden]:translate-y-[130%] data-[hidden]:opacity-0 motion-reduce:transition-none md:hidden"
+      className="sv-phone-dock pointer-events-none fixed inset-x-0 bottom-0 z-30 px-2 pb-[max(env(safe-area-inset-bottom),10px)] transition-[translate,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] data-[hidden]:translate-y-[130%] data-[hidden]:opacity-0 motion-reduce:transition-none md:hidden"
     >
       <MagnifyingDock
         label={`${pageLabel} · dock`}

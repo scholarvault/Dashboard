@@ -602,3 +602,10 @@ html:not(.dark) body[data-festive="christmas-old"] .sv-widget::before {
 
 /* The profile card steps out of the way while the sidebar drawer or any sheet is open (17 Dec 2026). */
 body:has([aria-modal="true"]) .sv-nudge { opacity: 0; pointer-events: none; }
+
+/* The phone's Ask AI panel keeps room for the dock only while the dock shows; when the dock steps aside (typing,
+   scrolling), the message box drops to the bottom instead of leaving a gap (17 Dec 2026). */
+.sv-assistant-pad { transition: padding-bottom .3s cubic-bezier(.16, 1, .3, 1); }
+@media (max-width: 767px) {
+  body:has(.sv-phone-dock[data-hidden]) .sv-assistant-pad { padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px); }
+}

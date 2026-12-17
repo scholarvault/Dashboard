@@ -16,6 +16,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { runAudit, type AuditResult } from "./engine";
 import { setAuditDb } from "./supabase";
+
+/** The checker's version, kept with each report. Change it whenever a check changes what it finds. */
+export const ENGINE = "2026-12-17b";
 import { setScraperKeys } from "./scraper";
 
 export type AuditEnv = { FIRECRAWL_API_KEY?: string };
@@ -221,12 +224,14 @@ export async function auditForUser(env: AuditEnv, db: SupabaseClient, userId: st
   const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
   const used = gold ? 0 : ((await db.from("verification_history").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("audit_type", "url").gte("checked_at", monthStart)).count ?? 0);
 
-  // A check of this site in the last 7 days is reused: no wait, and it doesn't count.
+  // A check of this site in the last 7 days is reused: no wait, and it doesn't count. Only one made by today's
+  // checker (ENGINE): a fix to the checks must not leave last week's wrong verdict standing (17 Dec 2026: the indexing
+  // check counted "Sciences" and logo links as claims, and those reports were being reused).
   if (!opts.fresh) {
     const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
     const recent = await db.from("verification_history").select("report_id,report_data,checked_at").in("url_domain", [domain, `www.${domain}`]).gte("checked_at", since).not("report_data", "is", null).order("checked_at", { ascending: false }).limit(1).maybeSingle();
     const rd = recent.data?.report_data as (AuditResult & Record<string, any>) | null;
-    if (rd?.categorySummaries) {
+    if (rd?.categorySummaries && rd.engine === ENGINE) {
       const view = await publicView(db, rd, target.found, target.title, typeof rd.domainAgeYears === "number" ? rd.domainAgeYears : null);
       return { ok: true, audit: { ...view, reportId: recent.data!.report_id as string | null, reused: true, plan: gold ? "gold" : "free", left: gold ? null : Math.max(0, FREE_AUDITS_A_MONTH - used) } };
     }
@@ -242,6 +247,7 @@ export async function auditForUser(env: AuditEnv, db: SupabaseClient, userId: st
   // The name people know it by (what they typed, or what we found), kept with the report for history and the PDF.
   (report as Record<string, unknown>).displayName = target.title ?? (goodTitle(r.targetTitle) ? r.targetTitle : r.domain);
   if (age !== null) (report as Record<string, unknown>).domainAgeYears = Math.round(age * 10) / 10;
+  (report as Record<string, unknown>).engine = ENGINE;
   const saved = await db
     .from("verification_history")
     .insert({ user_id: userId, url_checked: target.url, url_domain: r.domain, result: r.verdict, trust_score: Math.round(Number(r.totalScore) || 0), report_data: report, gtm_id: r.gtmId ?? null, ga_id: r.gaId ?? null, checked_at: r.checkedAt ?? new Date().toISOString(), audit_type: "url" })

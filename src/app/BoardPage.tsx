@@ -244,11 +244,12 @@ export function BoardPage({
       )}
 
       {ai && assistant && (
-        <aside className="sv-under-header absolute inset-x-0 bottom-0 top-14 z-50 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface pb-[calc(max(env(safe-area-inset-bottom,0px),10px)+4.75rem)] shadow-float md:pb-0 lg:inset-x-auto lg:right-0 lg:w-[420px]">
+        <aside className="sv-under-header sv-assistant-pad absolute inset-x-0 bottom-0 top-14 z-50 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface pb-[calc(max(env(safe-area-inset-bottom,0px),10px)+4.75rem)] shadow-float md:pb-0 lg:inset-x-auto lg:right-0 lg:w-[420px]">
           <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4">
             <AiMark className="size-5 text-ink-2" active={false} />
             <p className="text-sm font-semibold text-ink">Assistant</p>
-            <span className="min-w-0 truncate text-xs text-ink-3">{panelAbout ? `about ${panelAbout.title}` : "sees this board"}</span>
+            <span className="min-w-0 truncate text-xs text-ink-3">{/* What the assistant reads: this screen's widgets, so "what needs me here?" works (17 Dec 2026 wording). */}
+              {panelAbout ? `about ${panelAbout.title}` : `sees your ${title}`}</span>
             <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label="Close assistant" onClick={() => (setAssistant(false), clearAskAbout())}>
               <X />
             </Button>
