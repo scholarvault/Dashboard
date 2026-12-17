@@ -21,6 +21,16 @@ export function audio() {
  * starts the shared context and plays one silent sample, and every sound after that can play. iOS's silent switch
  * still mutes web audio; that is the phone's choice, not ours.
  */
+/** Events that count as a tap that may start sound, on a computer and on a phone. */
+export const TAP_EVENTS = ["pointerdown", "pointerup", "touchend", "click", "keydown"] as const;
+
+/** Stops every sound now (Settings' Stop): the shared context closes and a fresh one starts with the next sound. */
+export function stopSounds() {
+  const ctx = context;
+  context = null;
+  void ctx?.close().catch(() => {});
+}
+
 if (typeof window !== "undefined") {
   const unlock = () => {
     const ctx = audio();
@@ -34,9 +44,11 @@ if (typeof window !== "undefined") {
       /* nothing to unlock */
     }
   };
-  for (const type of ["pointerdown", "touchend", "keydown"]) window.addEventListener(type, unlock, { capture: true, passive: true });
+  // 17 Dec 2026: a finger's pointerdown does not count as a tap for sound (browsers wait for it to lift), so phones
+  // stayed silent. pointerup, touchend and click do; pointerdown still unlocks a mouse at once.
+  for (const type of TAP_EVENTS) window.addEventListener(type, unlock, { capture: true, passive: true });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && context?.state !== "running") for (const type of ["pointerdown", "touchend"]) window.addEventListener(type, unlock, { capture: true, passive: true, once: true });
+    if (document.visibilityState === "visible" && context?.state !== "running") for (const type of TAP_EVENTS) window.addEventListener(type, unlock, { capture: true, passive: true, once: true });
   });
 }
 

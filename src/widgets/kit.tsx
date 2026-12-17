@@ -313,7 +313,9 @@ function EmptyBody({ spec }: { spec: EmptySpec }) {
         <p className="mt-0.5 max-w-sm text-xs leading-relaxed text-ink-3">{spec.body}</p>
       </div>
       {(spec.action || spec.secondary) && (
-        <div className="flex flex-wrap gap-2">
+        // 17 Dec 2026: on a narrow widget (a phone) the two buttons stack full width, main one on top, so no widget
+        // shows one button left alone on a second line; a wider widget keeps them in a row.
+        <div className="flex w-full flex-col gap-2 @sm:w-auto @sm:flex-row @sm:flex-wrap">
           {spec.action && (
             <Button size="sm" onClick={onAction}>
               {spec.action}

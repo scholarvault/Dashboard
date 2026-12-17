@@ -22,6 +22,7 @@
  * Plus the greeting: a small pill at the top, once a day, with the local greeting when there is one.
  */
 import { whenCalm } from "@/lib/calm";
+import { audio, TAP_EVENTS } from "@/components/hairline/ui-sounds";
 import { MoonLoader } from "./winter";
 import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
@@ -288,41 +289,45 @@ function useFestivalChime(f: Festival | null | undefined, on: boolean) {
       if (localStorage.getItem("sv:sounds") === "off") return;
       const k = `sv:festival-chimed:${f.key}:${new Date().toISOString().slice(0, 10)}`;
       if (localStorage.getItem(k)) return;
+      let done = false;
       const play = () => {
-        window.removeEventListener("pointerdown", play);
-        window.removeEventListener("keydown", play);
-        localStorage.setItem(k, "1");
-        const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AC) return;
-        const ac = new AC();
-        const out = ac.createGain();
-        out.gain.value = 0.07; // quiet
-        out.connect(ac.destination);
-        // Bells: E6 G6 B6 E7, each a sine with a quick bright attack and a long fade, plus a soft octave partial.
-        const notes = f.sound === "sparkle" ? [1568, 2093, 2637, 3136, 2637] : [1318.5, 1568, 1975.5, 2637];
-        notes.forEach((hz, i) => {
-          const t = ac.currentTime + i * (f.sound === "sparkle" ? 0.07 : 0.16);
-          for (const [mult, amp] of [[1, 1], [2.01, 0.25]] as const) {
-            const o = ac.createOscillator();
-            const g = ac.createGain();
-            o.type = mult === 1 ? "sine" : "triangle";
-            o.frequency.value = hz * mult;
-            g.gain.setValueAtTime(0, t);
-            g.gain.linearRampToValueAtTime(amp, t + 0.008);
-            g.gain.exponentialRampToValueAtTime(0.0008, t + 1.1);
-            o.connect(g).connect(out);
-            o.start(t);
-            o.stop(t + 1.2);
-          }
-        });
-        window.setTimeout(() => void ac.close(), 2200);
+        if (done) return;
+        // The shared context (ui-sounds.ts), unlocked by this same tap. On a phone the first touch's pointerdown
+        // can't start sound, so this waits for an event that can, and counts the day only once it really played.
+        const ac = audio();
+        if (!ac) return;
+        const go = () => {
+          if (done || ac.state !== "running") return;
+          done = true;
+          stop();
+          localStorage.setItem(k, "1");
+          const out = ac.createGain();
+          out.gain.value = 0.07; // quiet
+          out.connect(ac.destination);
+          // Bells: E6 G6 B6 E7, each a sine with a quick bright attack and a long fade, plus a soft octave partial.
+          const notes = f.sound === "sparkle" ? [1568, 2093, 2637, 3136, 2637] : [1318.5, 1568, 1975.5, 2637];
+          notes.forEach((hz, i) => {
+            const t = ac.currentTime + 0.02 + i * (f.sound === "sparkle" ? 0.07 : 0.16);
+            for (const [mult, amp] of [[1, 1], [2.01, 0.25]] as const) {
+              const o = ac.createOscillator();
+              const g = ac.createGain();
+              o.type = mult === 1 ? "sine" : "triangle";
+              o.frequency.value = hz * mult;
+              g.gain.setValueAtTime(0, t);
+              g.gain.linearRampToValueAtTime(amp, t + 0.008);
+              g.gain.exponentialRampToValueAtTime(0.0008, t + 1.1);
+              o.connect(g).connect(out);
+              o.start(t);
+              o.stop(t + 1.2);
+            }
+          });
+        };
+        if (ac.state === "running") go();
+        else void ac.resume().then(go).catch(() => {});
       };
-      window.addEventListener("pointerdown", play, { once: true });
-      window.addEventListener("keydown", play, { once: true });
-      return () => {
-        window.removeEventListener("pointerdown", play);
-        window.removeEventListener("keydown", play);
-      };
+      const stop = () => TAP_EVENTS.forEach((t) => window.removeEventListener(t, play, true));
+      TAP_EVENTS.forEach((t) => window.addEventListener(t, play, true));
+      return stop;
     } catch {
       /* private mode or no audio */
     }

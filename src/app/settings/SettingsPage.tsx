@@ -39,6 +39,7 @@ import {
   Palette,
   PauseCircle,
   Play,
+  Square,
   Plug,
   RotateCcw,
   Sparkle,
@@ -64,6 +65,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { cue, useSounds, type Cue } from "@/app/flow/sound";
+import { stopSounds } from "@/components/hairline/ui-sounds";
 import { resetFlow } from "@/app/flow/store";
 import { resetCv } from "@/app/cv/cv";
 import { resetMs } from "@/app/ms/ms";
@@ -426,19 +428,35 @@ function Appearance() {
 
 /* ── Sounds ───────────────────────────────────────────────── */
 
-const CUES: { id: Cue; label: string; when: string }[] = [
-  { id: "chime", label: "Notification", when: "Something for you arrives" },
-  { id: "paid", label: "Paid", when: "A payment goes through" },
-  { id: "copied", label: "Copied", when: "A link or number is copied, a change ticked off" },
-  { id: "card", label: "Certificate", when: "A certificate arrives or is re-issued" },
-  { id: "sent", label: "Sent", when: "A file or request goes to the other side" },
-  { id: "error", label: "Didn't work", when: "A payment is declined" },
+/** How long each cue sounds, so its button shows Stop while it plays. */
+const CUES: { id: Cue; label: string; when: string; ms: number }[] = [
+  { id: "chime", label: "Notification", when: "Something for you arrives (bells at Christmas)", ms: 1700 },
+  { id: "gift", label: "Festival gift", when: "Your festival gift shakes", ms: 800 },
+  { id: "unwrap", label: "Gift opened", when: "Today's day is ticked, or the gift unwraps", ms: 1200 },
+  { id: "paid", label: "Paid", when: "A payment goes through", ms: 700 },
+  { id: "copied", label: "Copied", when: "A link or number is copied, a change ticked off", ms: 400 },
+  { id: "card", label: "Certificate", when: "A certificate arrives or is re-issued", ms: 600 },
+  { id: "sent", label: "Sent", when: "A file or request goes to the other side", ms: 400 },
+  { id: "error", label: "Didn't work", when: "A payment is declined", ms: 600 },
 ];
 
 function Sounds() {
   const [on, setOn] = useSounds();
+  // The cue playing now: its button reads Stop until it ends (17 Dec 2026: it used to stay on Play).
+  const [playing, setPlaying] = useState<Cue | null>(null);
+  useEffect(() => {
+    if (!playing) return;
+    const t = window.setTimeout(() => setPlaying(null), CUES.find((c) => c.id === playing)?.ms ?? 900);
+    return () => window.clearTimeout(t);
+  }, [playing]);
+  const toggle = (id: Cue) => {
+    stopSounds();
+    if (playing === id) return setPlaying(null);
+    cue(id, true);
+    setPlaying(id);
+  };
   return (
-    <Group foot="Off unless you turn them on. Everything they mark is also shown on screen.">
+    <Group foot="On unless you turn them off. Everything they mark is also shown on screen. On an iPhone, the silent switch mutes them.">
       <label className="flex cursor-pointer items-center gap-3 px-4 py-3">
         <Volume2 className="size-4 shrink-0 text-ink-3" />
         <span className="min-w-0 flex-1">
@@ -454,8 +472,8 @@ function Sounds() {
               <span className={cn("block text-[13px] font-medium", on ? "text-ink" : "text-ink-3")}>{c.label}</span>
               <span className="block text-[11px] text-ink-3">{c.when}</span>
             </span>
-            <Button size="xs" variant="ghost" onClick={() => cue(c.id, true)} aria-label={`Play the ${c.label} sound`}>
-              <Play /> Play
+            <Button size="xs" variant={playing === c.id ? "secondary" : "ghost"} onClick={() => toggle(c.id)} aria-pressed={playing === c.id} aria-label={playing === c.id ? `Stop the ${c.label} sound` : `Play the ${c.label} sound`}>
+              {playing === c.id ? <Square className="fill-current" /> : <Play />} {playing === c.id ? "Stop" : "Play"}
             </Button>
           </li>
         ))}
@@ -472,7 +490,7 @@ function Notifications() {
       <Row icon={Bell} label="In the app" hint="Papers, certificates, payments, reviews, deadlines and checks all arrive in your Inbox.">
         <PageButton page="inbox">Open Inbox</PageButton>
       </Row>
-      <Row icon={Volume2} label="A sound when one arrives" hint="Off by default. Turn it on in Sounds." />
+      <Row icon={Volume2} label="A sound when one arrives" hint="On by default. Turn it off in Sounds." />
     </Group>
   );
 }

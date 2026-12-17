@@ -137,9 +137,10 @@ function Explore({ role, list }: { role: Role; list: Connector[] }) {
           ]}
         />
       </div>
-      <div className="flex flex-wrap gap-1.5 pointer-coarse:gap-2">
+      {/* 17 Dec 2026: one row that scrolls sideways on phones (13 chips wrapped onto four lines); wraps on a computer. */}
+      <div className="-mx-1 flex min-w-0 max-w-full gap-1.5 overflow-x-auto overscroll-x-contain px-1 pb-1 [scrollbar-width:none] pointer-coarse:gap-2 sm:flex-wrap sm:overflow-visible">
         {["All", ...cats].map((c) => (
-          <button key={c} type="button" onClick={() => setCat(c)} className={cn("tap relative h-8 rounded-lg border px-3 text-[13px] font-medium pointer-coarse:h-9", cat === c ? "border-ink bg-ink text-primary-foreground" : "border-line bg-surface text-ink-2 hover:bg-sunken")}>
+          <button key={c} type="button" onClick={() => setCat(c)} aria-pressed={cat === c} className={cn("tap relative h-8 shrink-0 whitespace-nowrap rounded-lg border px-3 text-[13px] font-medium pointer-coarse:h-9", cat === c ? "border-ink bg-ink text-primary-foreground" : "border-line bg-surface text-ink-2 hover:bg-sunken")}>
             {c}
           </button>
         ))}

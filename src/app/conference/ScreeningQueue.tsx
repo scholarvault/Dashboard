@@ -341,7 +341,8 @@ function Row({ item, onDecide, onFile, live }: { item: Item; onDecide: (item: It
           </div>
         </div>
       ) : (
-        <div className="mt-3 flex flex-wrap gap-2">
+        // 17 Dec 2026: two tidy rows of two on a phone (they used to fall into a ragged column), one row on a computer.
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           <Button size="sm" onClick={() => setOpen("passed")}>
             <BadgeCheck /> Pass
           </Button>
@@ -351,7 +352,7 @@ function Row({ item, onDecide, onFile, live }: { item: Item; onDecide: (item: It
           <Button size="sm" variant="ghost" onClick={() => setOpen("failed")}>
             <CircleSlash /> Decline
           </Button>
-          <Button size="sm" variant="ghost" className="ml-auto" render={<Link to="/p/$reference" params={{ reference: item.reference }} target="_blank" />}>
+          <Button size="sm" variant="ghost" className="sm:ml-auto" render={<Link to="/p/$reference" params={{ reference: item.reference }} target="_blank" />}>
             Paper's page <ExternalLink />
           </Button>
         </div>

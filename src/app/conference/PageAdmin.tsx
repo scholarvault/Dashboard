@@ -194,12 +194,12 @@ function PageCard() {
               {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy"}
             </Button>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <Button size="sm" render={<Link to="/c/$slug" params={{ slug: e.slug }} target="_blank" />}>
               <ExternalLink /> Open page
             </Button>
             <Button size="sm" variant="outline" render={<Link to="/c/$slug/submit" params={{ slug: e.slug }} target="_blank" />}>
-              Try the submit form
+              Try submitting
             </Button>
           </div>
         </div>

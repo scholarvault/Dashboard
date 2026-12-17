@@ -111,14 +111,14 @@ function RealStages() {
                     {day(e.starts)} · host: {e.host ?? "not set"} · {e.sessions ? `${e.sessions} ${e.sessions === 1 ? "room" : "rooms"} planned` : "no rooms yet"}
                   </p>
                   <p className="rounded-lg bg-sunken/60 px-3 py-2 text-xs text-ink-2">Stage opens for speakers one hour before the first session. Delegates see a Live row in their menu then.</p>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                     <Button size="sm" variant="outline" onClick={() => open(`${e.slug}-rehearsal`)}>
                       <Mic /> Rehearse
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => copy(e)}>
                       <Copy /> Copy join link
                     </Button>
-                    <Button size="sm" className="ml-auto" disabled={!ready} onClick={() => open(roomOf(e))}>
+                    <Button size="sm" className="col-span-2 sm:ml-auto" disabled={!ready} onClick={() => open(roomOf(e))}>
                       {isLive ? "Rejoin stage" : ready ? "Start stage" : "Start stage · on the day"}
                     </Button>
                   </div>
@@ -185,14 +185,14 @@ function SampleStages() {
             <p className="text-[15px] font-semibold text-ink">International Conference on Data Systems 2027</p>
             <p className="text-xs text-ink-3">20 Feb 2027 · host: General chair · 3 rooms planned</p>
             <p className="rounded-lg bg-sunken/60 px-3 py-2 text-xs text-ink-2">Stage opens for speakers one hour before the first session. Delegates see a Live row in their menu then.</p>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
               <Button size="sm" variant="outline">
                 <Mic /> Rehearse
               </Button>
               <Button size="sm" variant="ghost">
                 <Copy /> Copy join link
               </Button>
-              <Button size="sm" className="ml-auto" disabled>
+              <Button size="sm" className="col-span-2 sm:ml-auto" disabled>
                 Start stage · on the day
               </Button>
             </div>

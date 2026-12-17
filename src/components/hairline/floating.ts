@@ -110,11 +110,28 @@ export function useFloating({
     if (floating.current) ro.observe(floating.current);
     window.addEventListener("scroll", schedule, { capture: true, passive: true });
     window.addEventListener("resize", schedule);
+    // iPhone (17 Dec 2026): tapping a trigger in a composer closes the keyboard, and the page slides back down. That
+    // changes only the visual viewport (no window resize or scroll), so the surface stayed where the trigger had
+    // been, floating loose. Follow the visual viewport, and follow the anchor every frame while the keyboard
+    // animates (the first 700 ms after opening).
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", schedule);
+    vv?.addEventListener("scroll", schedule);
+    let follow = 0;
+    const until = performance.now() + 700;
+    const track = () => {
+      measure();
+      if (performance.now() < until) follow = requestAnimationFrame(track);
+    };
+    follow = requestAnimationFrame(track);
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(follow);
       ro.disconnect();
       window.removeEventListener("scroll", schedule, { capture: true });
       window.removeEventListener("resize", schedule);
+      vv?.removeEventListener("resize", schedule);
+      vv?.removeEventListener("scroll", schedule);
     };
   }, [open, anchor, point, floating, side, align, offset, padding]);
 

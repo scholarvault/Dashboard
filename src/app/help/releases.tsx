@@ -127,6 +127,20 @@ export const ENTRIES: ChangelogEntry[] = [
     body: <p>Questions, bug reports and ideas now go to the team for real, and the answer comes by email. If a screen ever fails to open, you can tell us what happened right there.</p>,
   },
   {
+    id: "2026-12-17-phone-layout",
+    date: "2026-12-17",
+    title: "Tidier on phones: menus stay put, buttons sit in rows",
+    tags: ["fixed"],
+    body: <p>On an iPhone, the Ask mode menu (and other menus) no longer float loose when the keyboard closes. Screening's Pass, Ask for changes and Decline sit in two neat rows, as do the Stage and Conference page buttons; the Connections filters are one row you swipe; and a widget's two buttons stack full width instead of leaving one alone on a second line.</p>,
+  },
+  {
+    id: "2026-12-17-sounds-phone",
+    date: "2026-12-17",
+    title: "Sounds play on phones, and Play turns into Stop",
+    tags: ["fixed"],
+    body: <p>On phones the festival chime and other sounds tried to start before your finger lifted, which phones don't allow, so they stayed silent. They now start on the tap itself. In Settings, a sound's Play button shows Stop while it plays. On an iPhone, the silent switch still mutes them.</p>,
+  },
+  {
     id: "2026-12-17-scene-phone",
     date: "2026-12-17",
     title: "The winter scene in the sidebar shows on phones too",
