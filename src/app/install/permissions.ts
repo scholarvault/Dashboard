@@ -117,7 +117,7 @@ async function showSystem(title: string, body: string, url: string) {
 
 /* ── notification sound: its own switch ─────────────────── */
 const SOUND_KEY = "sv:notify-sound";
-/** On by default in the installed app, off in a browser tab, until the person chooses. */
+/** On by default everywhere (17 Dec 2026), until the person turns it off in Settings. */
 export function notifySoundOn(): boolean {
   try {
     const v = localStorage.getItem(SOUND_KEY);
@@ -125,7 +125,7 @@ export function notifySoundOn(): boolean {
   } catch {
     /* private mode */
   }
-  return getInstall().installed;
+  return true;
 }
 export function setNotifySound(on: boolean) {
   try {

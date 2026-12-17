@@ -1,5 +1,6 @@
 /**
- * Interface sounds: off until the person turns them on in Settings, and never
+ * Interface sounds: on unless the person turns them off in Settings (17 Dec 2026, the founder's call; they were
+ * opt-in before), and never
  * the only sign that something happened. Each cue maps a moment to a short
  * sound in the spirit of bencho.dev/sounds, made with Hairline's synth
  * (ui-sounds) plus a soft two-note chime for notifications, so there are no
@@ -19,7 +20,7 @@ export type Cue = "paid" | "copied" | "card" | "chime" | "sent" | "error";
 const KEY = "sv:sounds";
 const listeners = new Set<() => void>();
 
-export const soundsOn = () => typeof localStorage !== "undefined" && localStorage.getItem(KEY) === "on";
+export const soundsOn = () => typeof localStorage !== "undefined" && localStorage.getItem(KEY) !== "off";
 
 export function setSounds(on: boolean) {
   try {
@@ -42,7 +43,7 @@ export function useSounds(): [boolean, (on: boolean) => void] {
       };
     },
     soundsOn,
-    () => false,
+    () => true,
   );
   return [on, setSounds];
 }

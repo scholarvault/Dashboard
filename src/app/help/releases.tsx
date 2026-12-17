@@ -126,6 +126,13 @@ export const ENTRIES: ChangelogEntry[] = [
     body: <p>Questions, bug reports and ideas now go to the team for real, and the answer comes by email. If a screen ever fails to open, you can tell us what happened right there.</p>,
   },
   {
+    id: "2026-12-17-sounds-on",
+    date: "2026-12-17",
+    title: "Sounds are on by default",
+    tags: ["improved"],
+    body: <p>The small sounds (a payment, a certificate, a new notification, the festival chime) now play unless you turn them off in Settings. Before, you had to switch them on to hear them.</p>,
+  },
+  {
     id: "2026-12-17-voice-iphone",
     date: "2026-12-17",
     title: "Voice questions work from iPhones",
