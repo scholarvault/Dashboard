@@ -20,6 +20,8 @@ import {
   Quote,
   ScanSearch,
   ShieldCheck,
+  Sparkles,
+  Crown,
   X,
 } from "lucide-react";
 import { ActivityHeatmap, type HeatmapDay } from "@/components/hairline/activity-heatmap";
@@ -33,7 +35,7 @@ import { reportFor } from "@/app/research/venues";
 import { useAccount } from "@/app/account-state";
 import { useDemo } from "@/app/demo";
 import { liveState } from "@/app/api";
-import { heatmapDays, useMyChecks, useResearchActivity, useResearcherOverview, type ResearcherOverview } from "@/app/real/researcher";
+import { heatmapDays, useComingUp, useMyChecks, useResearchActivity, useResearcherOverview, type ComingPick, type ResearcherOverview } from "@/app/real/researcher";
 
 /* ── Deadlines ─────────────────────────────────────────────── */
 
@@ -60,31 +62,103 @@ function realDeadlines(ov: ResearcherOverview) {
 export function DeadlinesWidget() {
   const [demo] = useDemo();
   const ov = useResearcherOverview();
-  const list = demo || !ov.data ? DEADLINES : realDeadlines(ov.data);
+  // 17 Dec 2026: with nothing of your own due, it still shows what's coming in your field (worker/coming-up.ts).
+  const up = useComingUp();
+  const mine = demo || !ov.data ? DEADLINES : realDeadlines(ov.data);
+  const list = demo ? mine : mine.slice(0, 3);
+  const cards = demo ? [] : [...(up.data?.featured ?? []), ...(up.data?.picks ?? [])];
   const month = list.filter((d) => d.days <= 31).length;
+  const field = (up.data?.areas ?? []).slice(0, 2).join(", ");
   return (
-    <Widget title="Coming up" icon={<CalendarClock />} meta={`${month} this month`} footer={demo ? <SampleNote /> : <Source>Your saved calls, papers and registrations</Source>} source="Your calendar" state={liveState(ov, (d) => realDeadlines(d).length === 0)} empty={{ icon: <CalendarClock />, title: "Nothing due yet", body: "Deadlines appear when you save a call for papers, submit, or register.", action: "Find a conference", go: "conferences" }}>
-      <ol className="-mx-1 flex flex-col">
-        {list.map((d) => (
-          <li key={d.name + d.venue} className="flex items-center gap-3 rounded-lg px-1 py-2 hover:bg-sunken/60">
-            <div
-              className={cn(
-                "grid w-11 shrink-0 place-items-center rounded-lg py-1 text-center leading-none",
-                d.days <= 3 ? "bg-bad-wash text-bad" : d.days <= 10 ? "bg-warn-wash text-warn" : "bg-sunken text-ink-2",
-              )}
-            >
-              <span className="num text-[15px] font-semibold">{d.days}</span>
-              <span className="text-[10px] font-medium">days</span>
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[13px] font-medium text-ink">{d.name}</p>
-              <p className="truncate text-xs text-ink-3">{d.venue}</p>
-            </div>
-            <VerdictPill verdict={d.verdict} />
-          </li>
-        ))}
-      </ol>
+    <Widget
+      title="Coming up"
+      icon={<CalendarClock />}
+      meta={list.length ? `${month} this month` : cards.length ? `${cards.length} for you` : undefined}
+      footer={demo ? <SampleNote /> : <Source>{cards.length ? "Your dates · the conference index, official pages confirmed" : "Your saved calls, papers and registrations"}</Source>}
+      source="Your calendar"
+      state={liveState(ov, (d) => realDeadlines(d).length === 0 && cards.length === 0)}
+      empty={{ icon: <CalendarClock />, title: "Nothing due yet", body: "Deadlines appear when you save a call for papers, submit, or register.", action: "Find a conference", go: "conferences" }}
+    >
+      {list.length > 0 && (
+        <ol className="-mx-1 flex flex-col">
+          {list.map((d) => (
+            <li key={d.name + d.venue} className="flex items-center gap-3 rounded-lg px-1 py-2 hover:bg-sunken/60">
+              <div className={cn("grid w-11 shrink-0 place-items-center rounded-lg py-1 text-center leading-none", d.days <= 3 ? "bg-bad-wash text-bad" : d.days <= 10 ? "bg-warn-wash text-warn" : "bg-sunken text-ink-2")}>
+                <span className="num text-[15px] font-semibold">{d.days}</span>
+                <span className="text-[10px] font-medium">days</span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-medium text-ink">{d.name}</p>
+                <p className="truncate text-xs text-ink-3">{d.venue}</p>
+              </div>
+              <VerdictPill verdict={d.verdict} />
+            </li>
+          ))}
+        </ol>
+      )}
+      {cards.length > 0 && <PicksRail cards={cards} top={list.length > 0} field={field} />}
     </Widget>
+  );
+}
+
+const shortDay = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "");
+const daysTo = (iso: string) => Math.ceil((new Date(`${iso}T23:59:59`).getTime() - Date.now()) / 86_400_000);
+
+/**
+ * Picked for you: a row you swipe (snap scrolling, soft edges), featured ScholarVault conferences first in ink with a
+ * gold badge, then matches to your field. A card opens its ScholarVault page, or the Conference check on its official
+ * site, so you see the verdict before you submit.
+ */
+function PicksRail({ cards, top, field }: { cards: ComingPick[]; top: boolean; field: string }) {
+  return (
+    <div className={cn(top && "mt-2 border-t border-line pt-3")}>
+      <p className="mb-2 flex items-center gap-1.5 text-[11.5px] font-medium text-ink-3">
+        <Sparkles className="size-3.5 text-brand" /> Picked for you{field ? ` · ${field}` : ""}
+      </p>
+      <div className="relative -mx-4">
+        <ul className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto scroll-px-4 px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {cards.map((c) => (
+            <li key={c.id} className="snap-start">
+              <PickCard c={c} />
+            </li>
+          ))}
+        </ul>
+        <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface to-transparent" />
+      </div>
+    </div>
+  );
+}
+
+function PickCard({ c }: { c: ComingPick }) {
+  const featured = Boolean(c.badge);
+  const left = c.deadline ? daysTo(c.deadline) : null;
+  const body = (
+    <span className={cn("flex h-full w-[208px] flex-col gap-2 rounded-xl border p-3 text-left transition-colors", featured ? "border-[#2a2620] bg-[#1c1b18] text-[#f4efe4] hover:bg-[#24221e] dark:border-[#e0a145]/45 dark:bg-[#2a2317] dark:hover:bg-[#30281b]" : "border-line bg-paper hover:bg-sunken/60")}>
+      <span className="flex items-center justify-between gap-2">
+        {left !== null ? (
+          <span className={cn("rounded-full px-2 py-0.5 text-[10.5px] font-semibold", featured ? "bg-[#f1d27a] text-ink" : left <= 7 ? "bg-bad-wash text-bad" : left <= 21 ? "bg-warn-wash text-warn" : "bg-ok-wash text-ok")}>
+            {left <= 0 ? "Call closes today" : `Call closes in ${left} d`}
+          </span>
+        ) : (
+          <span className={cn("rounded-full px-2 py-0.5 text-[10.5px] font-medium", featured ? "bg-white/10 text-[#f4efe4]" : "bg-sunken text-ink-2")}>Starts {shortDay(c.startsOn)}</span>
+        )}
+        {featured && <Crown className="size-3.5 shrink-0 text-[#f1d27a]" />}
+      </span>
+      <span className={cn("line-clamp-2 min-h-[2.5em] text-[12.5px] font-semibold leading-snug", featured ? "text-[#f4efe4]" : "text-ink")}>{c.title}</span>
+      <span className={cn("mt-auto flex flex-col gap-0.5 text-[11px]", featured ? "text-[#f4efe4]/70" : "text-ink-3")}>
+        <span className="truncate">{[shortDay(c.startsOn), c.place].filter(Boolean).join(" · ")}</span>
+        <span className={cn("inline-flex items-center gap-1 truncate", featured ? "font-medium text-[#f1d27a]" : "")}>
+          <ShieldCheck className={cn("size-3 shrink-0", featured ? "" : "text-ok")} />
+          <span className="truncate">{featured ? c.badge : "Official page confirmed"}</span>
+        </span>
+      </span>
+    </span>
+  );
+  if (c.href) return <a href={c.href} className="block h-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50">{body}</a>;
+  return (
+    <Link to="/$space/$page" params={{ space: "research", page: "venue" }} search={{ url: c.url ?? c.title } as never} className="block h-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50" aria-label={`Check ${c.title}`}>
+      {body}
+    </Link>
   );
 }
 

@@ -19,6 +19,7 @@
  * not write to the production database until a write is approved.
  */
 import { activityOf } from "./activity";
+import { comingUp } from "./coming-up";
 import { createClerkClient } from "@clerk/backend";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mountConferenceWorkflow } from "./prod/mount";
@@ -681,6 +682,8 @@ const slugify = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "
 
 /** Your research activity by day (worker/activity.ts): Home's widget and the profile card. */
 app.get("/real/researcher/activity", async (c) => c.json(await activityOf(c.get("db"), c.get("userId"))));
+/** Home's "Coming up" picks: matched to your research areas, with the team's featured conferences first (worker/coming-up.ts). */
+app.get("/real/researcher/coming-up", async (c) => c.json(await comingUp(c.get("db"), c.get("userId"))));
 
 app.get("/real/profile/handle", async (c) => {
   const db = c.get("db");
