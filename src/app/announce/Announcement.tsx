@@ -40,6 +40,7 @@ const TONE = {
 /** Production's dashboard paths, opened here instead; anything else as production's or as given. */
 export function announceLink(url: string | null | undefined): { to: string; internal: boolean } | null {
   if (!url) return null;
+  if (/^\/(research|review|organize)(\/[a-z0-9-]+)*\/?$/i.test(url)) return {to:url,internal:true};
   const m = /^\/dashboard\/conferences\/([a-z0-9-]+)(\/(submit|register))?\/?$/i.exec(url);
   if (m) return { to: `/c/${m[1]}${m[3] ? `/${m[3].toLowerCase()}` : ""}`, internal: true };
   if (/^\/c\//.test(url)) return { to: url, internal: true };
@@ -57,11 +58,12 @@ function left(ends: string | null | undefined) {
 }
 
 export function AnnouncementCard({ a, onClose, className }: { a: Announce; onClose?: () => void; className?: string }) {
+  const [expanded,setExpanded] = useState(false);
   const tone = TONE[(a.tone as keyof typeof TONE) ?? "neutral"] ?? TONE.neutral;
   const link = announceLink(a.action_url);
   const time = left(a.ends_at);
   const action = link && a.action_label && (
-    <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-ink px-3.5 text-[12.5px] font-medium text-paper transition-transform group-hover/act:translate-x-0.5">
+    <span className="inline-flex min-h-9 max-w-full items-center break-words py-1 gap-1.5 rounded-full bg-ink px-3.5 text-[12.5px] font-medium text-paper transition-transform group-hover/act:translate-x-0.5">
       {a.action_label} <ArrowRight className="size-3.5" />
     </span>
   );
@@ -76,7 +78,7 @@ export function AnnouncementCard({ a, onClose, className }: { a: Announce; onClo
       {/* the tone: a stripe on the left and a soft glow behind the icon */}
       <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", tone.stripe)} />
       <span aria-hidden className="pointer-events-none absolute -left-10 -top-16 -z-10 size-56 rounded-full" style={{ background: `radial-gradient(circle, ${tone.glow}, transparent 70%)` }} />
-      <div className="flex items-start gap-3 py-3.5 pl-4 pr-11 sm:items-center sm:gap-4 sm:py-4 sm:pl-5">
+      <div className="flex items-start gap-3 [overflow-wrap:anywhere] py-3.5 pl-4 pr-11 sm:items-center sm:gap-4 sm:py-4 sm:pl-5">
         <span className={cn("relative grid size-10 shrink-0 place-items-center rounded-xl", tone.tile)}>
           <Megaphone className="size-[18px]" />
           <span aria-hidden className="absolute -right-0.5 -top-0.5 flex size-2.5">
@@ -92,11 +94,12 @@ export function AnnouncementCard({ a, onClose, className }: { a: Announce; onClo
               {time && <span className="num">{time}</span>}
             </p>
             <p className="mt-0.5 text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ink">{a.title}</p>
-            {a.body && <p className="mt-0.5 line-clamp-3 text-[12.5px] sm:line-clamp-2 leading-relaxed text-ink-2">{a.body}</p>}
+            {a.body && <><p className="mt-0.5 whitespace-pre-line text-[12.5px] leading-relaxed text-ink-2">{!expanded && a.body.length>125 ? a.body.slice(0,122).replace(/\s+\S*$/,"")+"…" : a.body}</p>
+            {a.body.length>125 && <button className="min-h-8 text-xs font-medium underline underline-offset-2" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?"Show less":"Read full announcement"}</button>}</>}
           </div>
           {action &&
             (link!.internal ? (
-              <Link to={link!.to} className="group/act shrink-0 self-start sm:self-center">
+              <Link to={link!.to} className="group/act shrink-0 self-start sm:self-center max-w-full">
                 {action}
               </Link>
             ) : (
@@ -138,7 +141,7 @@ export function HomeAnnouncement({ className }: { className?: string }) {
     }
     setClosed(a.id);
   };
-  return <AnnouncementCard a={a} onClose={close} className={className} />;
+  return <AnnouncementCard key={a.id} a={a} onClose={close} className={className} />;
 }
 
 /**

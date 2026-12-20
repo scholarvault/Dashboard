@@ -1,16 +1,6 @@
-/**
- * One sign-in screen per workspace (redesigned 11 Dec 2026).
- *
- * The workspaces are not equals, so the screens are not three tabs any more:
- *   Researcher  everyone. The paper collage stays; live counts from the database sit under the card.
- *   Reviewer    faculty a conference invites. The left side shows what a review becomes: a certificate anyone can
- *               verify, an entry on their ORCID record, a reviewer record; and what they can connect.
- *   Organizer   a few people who run conferences. The left side answers "why here", from features that are built,
- *               with live counts; the right side says how to start.
- * Switching is "special access" (AccessSwitch, coss Popover). All four share AuthCard (Clerk). Samples are marked.
- *
- * Pieces: Hairline `stamp`, `live-qr`, `number-roll`; Magic UI `border-beam`; coss Popover; Motion; own layouts.
- */
+/** Workspace portfolios share the existing Clerk card, role switch and festival decorations. */
+import type { ReactNode } from "react";
+import type { Space } from "./LoginParts";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useInView, useReducedMotion } from "motion/react";
 import {
@@ -20,7 +10,6 @@ import {
   Check,
   ClipboardCheck,
   FileCheck2,
-  GraduationCap,
   HandCoins,
   Link2,
   Mail,
@@ -37,10 +26,10 @@ import { Logo } from "@/components/brand/logo";
 import { Stamp } from "@/components/hairline/stamp";
 import { LiveQR } from "@/components/hairline/live-qr";
 import { CardDeck } from "@/components/hairline/card-deck";
-import { BorderBeam } from "@/components/magicui/border-beam";
+
 import { BRAND_ICONS } from "@/widgets/brand-icons.generated";
 import { AuthCard } from "./AuthCard";
-import { PaperCollage, PaperFan } from "./PaperCollage";
+import { LoginFolio } from "./LoginFolio";
 import { AccessSwitch, LiveStats, usePublicStats } from "./LoginParts";
 
 function Brand({ dark }: { dark?: boolean }) {
@@ -70,53 +59,49 @@ function Mark({ k, className }: { k: string; className?: string }) {
 /* Researcher                                                           */
 /* ------------------------------------------------------------------ */
 
-export function ResearcherLogin() {
-  const stats = usePublicStats();
+const introductions = {
+  researcher: ["Research you can stand behind.", "Check a conference before you pay. Keep your papers, reviews and certificates together. Ask questions grounded in the papers you read."],
+  reviewer: ["Review once. Keep the credit for good.", "Finish a review, earn a verifiable certificate and choose whether to add it to your ORCID record."],
+  organizer: ["Run the whole conference from one place.", "Manage calls, reviews, decisions, letters, payments, the stage and certificates for every edition."],
+};
+
+function WorkspaceLogin({role, children}: {role: Space; children: ReactNode}) {
+  const [title,description] = introductions[role];
   return (
-    <div className="@container relative h-full overflow-y-auto overflow-x-hidden bg-paper text-ink">
-      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_center,transparent_0%,transparent_45%,rgba(176,110,22,0.05)_100%)]" />
-      <div className="hidden @5xl:block">
-        <PaperCollage />
+    <div className="login-desk @container h-full overflow-auto bg-paper text-ink" data-workspace={role}>
+      <div className="login-page">
+        <header className="login-header">
+          <Brand />
+          <AccessSwitch here={role} />
+        </header>
+        <main className="login-main">
+          <section className="login-intro">
+            <h1>{title}</h1>
+            <p>{description}</p>
+            <LoginFolio role={role}/>
+          </section>
+          <section className="login-form">
+            <AuthCard role={role} />
+            {children}
+          </section>
+        </main>
       </div>
-      <header className="relative z-20 flex items-center justify-between gap-3 px-5 py-4 @md:px-6 @md:py-5">
-        <Brand />
-        <AccessSwitch here="researcher" />
-      </header>
-      <main className="pointer-events-none relative z-10 mx-auto flex max-w-[460px] flex-col items-center px-5 pb-10 text-center">
-        <PaperFan className="mb-4 mt-2 @5xl:hidden" />
-        <motion.p {...rise(0.1)} className="rounded-full border border-line bg-surface px-3 py-1 text-[11px] font-medium text-ink-2">
-          For researchers in India and everywhere else
-        </motion.p>
-        <motion.h1 {...rise(0.18)} className="mt-4 text-balance text-[32px] font-semibold leading-[1.08] tracking-[-0.02em] @5xl:text-[44px]">
-          Research you can stand behind.
-        </motion.h1>
-        <motion.p {...rise(0.26)} className="mt-3 text-balance text-[14.5px] leading-relaxed text-ink-2">
-          Check a conference before you pay. Keep every paper, review and certificate in one record. Ask questions answered from the papers themselves.
-        </motion.p>
-        <motion.div {...rise(0.36)} className="pointer-events-auto mt-5 w-full">
-          <AuthCard role="researcher" className="mx-auto text-left" />
-        </motion.div>
-        <motion.div {...rise(0.5)} className="pointer-events-auto mt-5 w-full">
-          <LiveStats stats={stats} keys={["conferences", "checks", "flagged"]} />
-        </motion.div>
-        <motion.p {...rise(0.6)} className="pointer-events-auto mt-4 text-xs text-ink-3">
-          <span className="hidden @5xl:inline">Hover a page to see what gets checked · </span>
-          <a href="https://www.scholarvault.in/legal/pricing-refund-policy" target="_blank" rel="noreferrer" className="underline hover:text-ink">
-            Pricing
-          </a>{" "}
-          ·{" "}
-          <a href="https://www.scholarvault.in/legal/privacy-policy" target="_blank" rel="noreferrer" className="underline hover:text-ink">
-            Privacy
-          </a>
-        </motion.p>
-      </main>
     </div>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Reviewer                                                             */
-/* ------------------------------------------------------------------ */
+export function ResearcherLogin() {
+  const stats = usePublicStats();
+  return (
+    <WorkspaceLogin role="researcher">
+      <LiveStats stats={stats} keys={["conferences","checks","flagged"]} className="mt-6 empty:hidden"/>
+      <div className="mt-5 flex justify-center gap-5 text-xs text-ink-3">
+        <a href="https://www.scholarvault.in/legal/pricing-refund-policy" target="_blank" rel="noreferrer" className="hover:underline">Pricing</a>
+        <a href="https://www.scholarvault.in/legal/privacy-policy" target="_blank" rel="noreferrer" className="hover:underline">Privacy</a>
+      </div>
+    </WorkspaceLogin>
+  );
+}
 
 /** A review certificate, drawn like the real one: verifiable, with its QR and a seal. Sample. */
 function ReviewCertificate({ className }: { className?: string }) {
@@ -183,24 +168,6 @@ const CONNECT: { k: string; name: string; gives: string }[] = [
   { k: "google", name: "Google", gives: "One-tap sign-in" },
 ];
 
-function ReviewerArtifacts() {
-  const reduce = useReducedMotion();
-  const card = (d: number, rotate: number) => ({ initial: reduce ? false : { opacity: 0, y: 24, rotate: 0 }, animate: { opacity: 1, y: 0, rotate }, transition: { delay: d, type: "spring" as const, stiffness: 160, damping: 20 } });
-  return (
-    <div className="relative mx-auto h-[330px] w-[520px]">
-      <motion.div {...card(0.15, -4)} whileHover={{ rotate: -1, y: -6, zIndex: 30 }} className="absolute left-0 top-8 z-10">
-        <ReviewCertificate />
-      </motion.div>
-      <motion.div {...card(0.3, 3)} whileHover={{ rotate: 0, y: -6, zIndex: 30 }} className="absolute right-0 top-0 z-20">
-        <OrcidEntry />
-      </motion.div>
-      <motion.div {...card(0.45, -2)} whileHover={{ rotate: 0, y: -6, zIndex: 30 }} className="absolute right-10 bottom-0 z-20">
-        <ReviewerRecord />
-      </motion.div>
-    </div>
-  );
-}
-
 /**
  * Phones (13 Dec 2026): the three artifacts as Hairline's swipeable `card-deck`. It turns over by itself every few
  * seconds until the reader touches it, then it's theirs to throw.
@@ -252,102 +219,19 @@ function ReviewerDeck() {
 
 export function ReviewerLogin() {
   return (
-    <div className="@container h-full">
-      <div className="relative grid h-full overflow-hidden bg-paper text-ink @5xl:grid-cols-[1.15fr_1fr]">
-        <section className="relative hidden flex-col justify-between gap-6 overflow-hidden border-r border-line bg-[#eef3ee] p-10 @5xl:flex dark:bg-[#18201b]">
-          <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(36,88,63,.06)_1px,transparent_1px),linear-gradient(to_bottom,rgba(36,88,63,.06)_1px,transparent_1px)] bg-[size:28px_28px]" />
-          <div className="relative">
-            <Brand />
-          </div>
-          <div className="relative">
-            <motion.p {...rise(0.05)} className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#2e6b4f] dark:text-[#8fc6a8]">
-              What your reviews become
-            </motion.p>
-            <motion.h1 {...rise(0.1)} className="mt-2 max-w-lg text-[30px] font-semibold leading-[1.1] tracking-[-0.02em]">
-              Review once. Keep the credit for good.
-            </motion.h1>
-            <motion.p {...rise(0.2)} className="mt-2 max-w-md text-sm leading-relaxed text-ink-2">
-              Every review you finish earns a certificate anyone can verify, and can go to your ORCID record when you choose.
-            </motion.p>
-          </div>
-          <div className="relative">
-            <ReviewerArtifacts />
-          </div>
-          <div className="relative">
-            <p className="text-[11px] font-medium text-ink-3">Connect when you sign in</p>
-            <ul className="mt-2 grid max-w-lg grid-cols-3 gap-2">
-              {CONNECT.map((c) => (
-                <li key={c.k} className="flex items-center gap-2 rounded-xl border border-line bg-surface/80 px-2.5 py-2 backdrop-blur">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-white">
-                    <Mark k={c.k} className="size-4" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[12px] font-medium text-ink">{c.name}</span>
-                    <span className="block truncate text-[10.5px] text-ink-3">{c.gives}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-
-        <section className="relative flex min-h-0 flex-col overflow-y-auto">
-          <header className="flex items-center justify-between gap-3 px-5 py-4 @md:px-6 @md:py-5">
-            <span className="@5xl:hidden">
-              <Brand />
-            </span>
-            <span className="hidden items-center gap-1.5 text-xs text-ink-3 @5xl:flex">
-              <GraduationCap className="size-3.5" /> For faculty invited to review
-            </span>
-            <AccessSwitch here="reviewer" />
-          </header>
-
-
-          <div className="flex flex-1 items-center justify-center px-5 pb-10">
-            <motion.div {...rise(0.15)} className="w-full max-w-[400px]">
-              <AuthCard role="reviewer" />
-              {/* Phones and tablets: sign-in first (13 Dec 2026); what a review becomes sits below, as a deck. */}
-              <div className="mt-7 @5xl:hidden">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#2e6b4f] dark:text-[#8fc6a8]">What your reviews become</p>
-                <h2 className="mt-1 text-[19px] font-semibold leading-tight tracking-[-0.02em]">Review once. Keep the credit for good.</h2>
-                <div className="mt-3">
-                  <ReviewerDeck />
-                </div>
-              </div>
-              <ol className="mt-5 grid gap-2">
-                {[
-                  [ShieldCheck, "Conflicts first", "Papers open only after you accept and declare conflicts."],
-                  [ClipboardCheck, "Write at your pace", "Drafts save as you write; submit when ready."],
-                  [BadgeCheck, "Credit that lasts", "A certificate when the edition closes, and ORCID if you choose."],
-                ].map(([I, t, d], i) => {
-                  const Icon = I as typeof ShieldCheck;
-                  return (
-                    <li key={t as string} className="flex items-start gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
-                      <span className="grid size-7 shrink-0 place-items-center rounded-full bg-sunken text-ink-2">
-                        <Icon className="size-3.5" />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block text-[12.5px] font-medium text-ink">
-                          <span className="num mr-1.5 text-ink-3">{i + 1}</span>
-                          {t as string}
-                        </span>
-                        <span className="block text-[11.5px] leading-snug text-ink-3">{d as string}</span>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ol>
-            </motion.div>
-          </div>
-        </section>
-      </div>
-    </div>
+    <WorkspaceLogin role="reviewer">
+      <details className="mt-4 rounded-2xl border border-line bg-surface px-4">
+        <summary className="cursor-pointer py-3 text-[13px] font-medium">How reviews and recognition work</summary>
+        <p className="mb-4 text-xs leading-relaxed text-ink-2">Accept your invitation and declare conflicts before opening a paper. Drafts save as you write. Submit when ready.</p>
+        <ReviewerDeck />
+        <p className="mt-2 text-xs text-ink-2">Connect when you sign in</p>
+        <ul className="my-3 grid gap-2">
+          {CONNECT.map(c=><li key={c.k} className="flex items-center gap-2 text-xs"><Mark k={c.k} className="size-4"/>{c.name}<span className="text-ink-3">{c.gives}</span></li>)}
+        </ul>
+      </details>
+    </WorkspaceLogin>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/* Organizer                                                            */
-/* ------------------------------------------------------------------ */
 
 const EVENTS = [
   { icon: HandCoins, text: "Bank wires matched to each delegate by UTR" },
@@ -588,119 +472,43 @@ function BenefitStory({ stats }: { stats: ReturnType<typeof usePublicStats> }) {
 
 export function OrganizerLogin() {
   const stats = usePublicStats();
-  // Light by default (13 Dec 2026); dark only when the reader chose dark mode (Settings, or the system with "System").
-  const dark = useTheme().shown === "dark";
   return (
-    <div className="@container h-full">
-      <div className="relative grid h-full overflow-hidden bg-paper dark:bg-[#121110] text-ink dark:text-[#f1ede5] @5xl:grid-cols-[1fr_460px]">
-        <section className="relative hidden min-h-0 flex-col gap-6 overflow-y-auto p-10 @5xl:flex">
-          <div className="pointer-events-none absolute -left-40 -top-40 size-[520px] rounded-full bg-[#b06e16]/10 dark:bg-[#b06e16]/20 blur-[120px]" />
-          <div className="relative flex items-center justify-between">
-            <Brand dark={dark} />
-          </div>
-          <div className="relative max-w-2xl">
-            <motion.p {...rise(0.05)} className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#9a5c0e] dark:text-[#e0a145]">
-              Why run it here
-            </motion.p>
-            <motion.h1 {...rise(0.1)} className="mt-2 text-[34px] font-semibold leading-[1.08] tracking-[-0.02em]">
-              Run the whole conference from one place.
-            </motion.h1>
-            <motion.p {...rise(0.18)} className="mt-2 text-sm leading-relaxed text-ink-2 dark:text-white/60">
-              Calls, reviews, decisions, letters, payments, the stage and certificates, for every edition of every series.
-            </motion.p>
-          </div>
-          <ul className="relative grid max-w-3xl grid-cols-2 gap-2.5 @7xl:grid-cols-3">
-            {BENEFITS.map((b, i) => (
-              <motion.li
-                key={b.title}
-                {...rise(0.2 + i * 0.05)}
-                whileHover={{ y: -3 }}
-                className="relative flex flex-col gap-2 overflow-hidden rounded-2xl border border-line dark:border-white/10 bg-surface dark:bg-white/[0.04] p-4"
-              >
-                {i === 0 && <BorderBeam size={90} duration={8} colorFrom={dark ? "#e0a145" : "#b06e16"} colorTo={dark ? "#f1ede5" : "#e0a145"} borderWidth={1.2} />}
-                <span className="grid size-8 place-items-center rounded-lg bg-[#b06e16]/10 dark:bg-[#f1ede5]/10 text-[#9a5c0e] dark:text-[#e0a145]">
-                  <b.icon className="size-4" />
-                </span>
-                <p className="text-[13.5px] font-semibold">{b.title}</p>
-                <p className="text-[12px] leading-relaxed text-ink-3 dark:text-white/55">{b.body}</p>
-                {b.stat && typeof stats?.[b.stat] === "number" && (
-                  <p className="mt-auto flex items-center gap-1.5 pt-1 text-[11px] text-ink-2 dark:text-white/70">
-                    <span className="size-1.5 rounded-full bg-ok" />
-                    <span className="num font-semibold text-ink dark:text-white">{(stats[b.stat] as number).toLocaleString("en-IN")}</span> {b.stat === "checks" ? "conference checks run so far" : "certificates issued so far"}
-                  </p>
-                )}
-              </motion.li>
-            ))}
-          </ul>
-          <div className="relative mt-auto max-w-3xl">
-            <OpsTicker />
-          </div>
-        </section>
-
-        <section className="relative flex min-h-0 flex-col overflow-y-auto border-l border-line dark:border-white/5 bg-surface/50 dark:bg-[#171614]">
-          <header className="flex items-center justify-between gap-3 px-5 py-4 @md:px-6 @md:py-5">
-            <span className="@5xl:hidden">
-              <Brand dark={dark} />
-            </span>
-            <span className="hidden items-center gap-1.5 text-xs text-ink-3 dark:text-white/45 @5xl:flex">
-              <Sparkles className="size-3.5" /> For people who run conferences
-            </span>
-            <AccessSwitch here="organizer" dark={dark} />
-          </header>
-          <div className="flex flex-1 flex-col items-center justify-center px-5 pb-10">
-            <div className="mb-5 w-full max-w-[400px] @5xl:hidden">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#9a5c0e] dark:text-[#e0a145]">Why run it here</p>
-              <h1 className="mt-1.5 text-[24px] font-semibold leading-tight tracking-[-0.02em]">Run the whole conference from one place.</h1>
-            </div>
-            <motion.div {...rise(0.15)} className="w-full max-w-[400px]">
-              <AuthCard role="organizer" tone={dark ? "dark" : "light"} />
-              <div className="mt-5 rounded-2xl border border-line dark:border-white/10 bg-surface dark:bg-white/[0.03] p-4">
-                <p className="text-[12px] font-semibold text-ink dark:text-white/85">New here? Three steps</p>
-                <StepRail />
-              </div>
-              {/* Phones: the reasons play as a story, one motion scene each. */}
-              <div className="@5xl:hidden">
-                <BenefitStory stats={stats} />
-              </div>
-              <p className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-ink-3 dark:text-white/40">
-                Researcher instead? <a href="/sign-in" className="inline-flex items-center gap-1 font-medium text-ink-2 dark:text-white/70 underline-offset-2 hover:underline">Sign in here <ArrowRight className="size-3" /></a>
-              </p>
-            </motion.div>
-          </div>
-        </section>
-      </div>
-    </div>
+    <WorkspaceLogin role="organizer">
+      <details className="mt-4 rounded-2xl border border-line bg-surface px-4">
+        <summary className="cursor-pointer py-3 text-[13px] font-medium">New here? Three steps to your first edition</summary>
+        <StepRail/>
+        <BenefitStory stats={stats}/>
+        <div className="my-3"><OpsTicker/></div>
+      </details>
+      <a href="/sign-in" className="mt-4 flex items-center justify-center gap-1.5 text-xs text-ink-2 hover:underline">Sign in as a researcher <ArrowRight size={14}/></a>
+    </WorkspaceLogin>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/* Meeting guest                                                        */
-/* ------------------------------------------------------------------ */
 
 export function GuestLogin() {
   return (
     <div className="@container h-full">
-    <div className="relative flex h-full flex-col overflow-hidden bg-[#0b0b0c] text-white">
-      <header className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+    <div className="relative flex h-full flex-col overflow-y-auto bg-[#0b0b0c] text-white">
+      <header className="flex items-center justify-between border-b shrink-0 border-white/10 px-5 py-2.5 @4xl:py-4">
         <Brand dark />
-        <span className="text-[11px] uppercase tracking-[0.16em] text-white/40">Virtual Stage</span>
+        <span className="text-[11px] uppercase tracking-[0.16em] text-white/70">Virtual Stage</span>
       </header>
-      <div className="flex flex-1 flex-col items-center justify-center gap-6 px-5 py-8 @4xl:flex-row @4xl:gap-12">
-        <motion.div {...rise(0.05)} className="w-full max-w-[340px] rounded-2xl border border-white/10 bg-white/[0.04] p-5">
-          <div className="relative grid h-40 place-items-center overflow-hidden rounded-xl bg-[#1c1b18]">
-            <motion.span animate={{ scale: [1, 1.25, 1], opacity: [0.5, 0, 0.5] }} transition={{ duration: 2.4, repeat: Infinity }} className="absolute size-24 rounded-full border border-[#e0a145]/50" />
-            <span className="grid size-14 place-items-center rounded-full bg-[#e0a145]/15 text-[#e0a145]">
+      <div className="flex flex-1 shrink-0 basis-auto flex-col items-center justify-center gap-3 px-4 py-3 @4xl:py-8 @4xl:flex-row @4xl:gap-12">
+        <motion.div {...rise(0.05)} className="grid w-full max-w-[400px] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 rounded-2xl border border-white/10 bg-white/[0.04] p-3 @4xl:block @4xl:max-w-[340px] @4xl:p-5">
+          <div className="relative row-span-2 grid size-12 place-items-center @4xl:h-40 @4xl:w-full overflow-hidden rounded-xl bg-[#1c1b18]">
+            <motion.span animate={{ scale: [1, 1.25, 1], opacity: [0.5, 0, 0.5] }} transition={{ duration: 2.4, repeat: Infinity }} className="absolute size-10 rounded-full motion-reduce:hidden @4xl:size-24 border border-[#e0a145]/50" />
+            <span className="grid size-9 place-items-center @4xl:size-14 rounded-full bg-[#e0a145]/15 text-[#e0a145]">
               <Video className="size-6" />
             </span>
           </div>
-          <p className="mt-4 text-[11px] uppercase tracking-wider text-white/40">You're invited to</p>
-          <p className="mt-1 text-lg font-semibold">A Virtual Stage session</p>
-          <ul className="mt-3 flex flex-col gap-1.5 text-[13px] text-white/65">
+          <p className="@4xl:mt-4 text-[11px] uppercase tracking-wider text-white/70">You're invited to</p>
+          <p className="text-base @4xl:mt-1 @4xl:text-lg font-semibold">A Virtual Stage session</p>
+          <ul className="col-span-2 mt-2 flex flex-col gap-1 text-xs @4xl:mt-3 @4xl:text-[13px] text-white/65">
             <li className="flex items-center gap-2">
-              <CalendarClock className="size-3.5" /> The time is in your invitation
+              <CalendarClock className="size-3.5 shrink-0" /> The time is in your invitation
             </li>
             <li className="flex items-center gap-2">
-              <Mic className="size-3.5" /> The host lets you in when it starts
+              <Mic className="size-3.5 shrink-0" /> The host lets you in when it starts
             </li>
           </ul>
         </motion.div>

@@ -33,7 +33,8 @@ import { AiMark } from "@/components/brand/ai-mark";
 import { useCredits, useCreditUsage, useMe, usePost, type CreditPack } from "@/app/api";
 import { REWARD } from "@/app/refer/refer";
 
-const PRICES = { INR: { monthly: 599, yearly: 5999 }, USD: { monthly: 12, yearly: 99 } } as const;
+import { packOrder, packPrice } from "./pack-price";
+const PRICES = { INR: { monthly: 599, yearly: 5990 }, USD: { monthly: 12, yearly: 99 } } as const;
 type Currency = keyof typeof PRICES;
 const money = (n: number, c: Currency) => new Intl.NumberFormat("en-IN", { style: "currency", currency: c, maximumFractionDigits: 0 }).format(n);
 
@@ -63,7 +64,7 @@ const plansFor = (c: Currency, current: string): PricingPlan[] => [
     name: "Free",
     description: "Core research tools, with standard usage.",
     price: { monthly: 0, yearly: 0 },
-    features: ["100 Ask AI credits a month", "3 conference audits a month", "Integrity check on the first part of a paper", "Research Vault, 200 MB"],
+    features: ["100 monthly credits + 150 in the sign-up month for new Free accounts", "3 conference audits a month", "Integrity check on the first part of a paper", "Research Vault, 200 MB"],
   },
   {
     id: "gold",
@@ -81,7 +82,8 @@ export function RealBillingPage() {
   const credits = useCredits();
   const usage = useCreditUsage();
   const post = usePost();
-  const [currency, setCurrency] = useState<Currency>("INR");
+  const [overrideCurrency, setCurrency] = useState<Currency>();
+  const currency = overrideCurrency ?? (me.data?.currency==="USD" ? "USD":"INR");
   const [buying, setBuying] = useState<string | null>(null);
   const [buyError, setBuyError] = useState<string | null>(null);
   const [pick, setPick] = useState<string | null>(null);
@@ -170,7 +172,7 @@ export function RealBillingPage() {
     setBuyError(null);
     setBuying(pack.id);
     try {
-      const res = await post<{ url?: string | null; error?: string }>("/billing/dodo/checkout", { pack: pack.id });
+      const res = await post<{ url?: string | null; error?: string }>("/billing/dodo/checkout", packOrder(pack));
       if (!res.url) throw new Error(res.error ?? "Checkout did not open.");
       window.location.href = res.url;
     } catch (e) {
@@ -205,7 +207,7 @@ export function RealBillingPage() {
             <div className="flex items-center justify-between gap-2 rounded-xl bg-sunken/70 px-3 py-2">
               <span className="min-w-0">
                 <span className="block text-[12.5px] font-medium text-ink">{planName} plan</span>
-                <span className="block truncate text-[11px] text-ink-3">{plan === "gold" ? `${money(PRICES.INR.monthly, "INR")} a month` : "No charge"}{since ? ` · member since ${monthYear(since)}` : ""}</span>
+                <span className="block truncate text-[11px] text-ink-3">{plan === "gold" ? "Gold membership" : "No charge"}{since ? ` · member since ${monthYear(since)}` : ""}</span>
               </span>
               <a href="#plans" className="tap relative shrink-0 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-2 hover:text-ink pointer-coarse:py-2">
                 Compare plans
@@ -294,31 +296,31 @@ export function RealBillingPage() {
         <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
           <div>
             <h2 className="text-[15px] font-semibold text-ink">Top up credits</h2>
-            <p className="text-[11.5px] text-ink-3">Bought credits never expire and are used after your included ones.</p>
+            <p className="text-[11.5px] text-ink-3">Purchased credits carry over and are used after monthly credits. Prices follow your account currency.</p>
           </div>
           <span className="text-[11px] text-ink-3">{credits.data?.paymentsReady ? "Paid on Dodo Payments' checkout" : "Payments are not switched on yet"}</span>
         </div>
         <PackPicker packs={credits.data?.packs ?? []} pick={pick} onPick={(id) => (haptic("select"), setPick(id))} />
         {(() => {
           const chosen = (credits.data?.packs ?? []).find((p) => p.id === pick);
-          if (!chosen) return <p className="mt-4 text-center text-[11.5px] text-ink-3">Pick a pack to continue.</p>;
+          if (!chosen) return <p className="mt-4 text-center text-[11.5px] text-ink-3">{credits.data?.paymentsReady ? "Pick a pack to continue." : "Top-ups are unavailable. Your monthly credits still work."}</p>;
           return (
             <div className="sv-ticket-in mt-4 flex flex-col items-center gap-3 rounded-xl border border-line bg-paper p-3 sm:flex-row sm:justify-between">
               <p className="text-center text-[12.5px] text-ink-2 sm:text-left">
                 <span className="font-medium text-ink">{chosen.label}</span> · <span className="num">{chosen.credits.toLocaleString("en-IN")}</span> credits ·{" "}
-                <span className="num font-semibold text-ink">{money(chosen.priceInr, "INR")}</span>
+                <span className="num font-semibold text-ink">{packPrice(chosen)}</span>
               </p>
               <div className="pointer-coarse:hidden">
                 <Button size="sm" disabled={!chosen.ready || buying !== null} onClick={() => buy(chosen)}>
                   <Coins />
-                  {buying === chosen.id ? "Opening checkout" : `Continue to checkout · ${money(chosen.priceInr, "INR")}`}
+                  {buying === chosen.id ? "Opening checkout" : `Continue to checkout · ${packPrice(chosen)}`}
                 </Button>
               </div>
               <div className="pointer-fine:hidden">
                 <SlideConfirm
                   key={chosen.id}
                   width={300}
-                  label={`Slide to pay ${money(chosen.priceInr, "INR")}`}
+                  label={`Slide to pay ${packPrice(chosen)}`}
                   doneLabel="Opening checkout"
                   disabled={!chosen.ready || buying !== null}
                   onConfirm={() => (haptic("success"), void buy(chosen))}
@@ -365,7 +367,7 @@ export function RealBillingPage() {
           currentPlanId={plan}
           currency={currency}
           locale="en-IN"
-          onCheckout={async () => openGold()}
+          onCheckout={async () => openGold(undefined,currency)}
         />
       </section>
     </div>
@@ -496,20 +498,20 @@ function CreditsPanel({ left, used, granted, purchased, total, reset }: { left: 
  *  from the live pack list, so they stay true if prices change. The best rate carries a border beam. */
 function PackPicker({ packs, pick, onPick }: { packs: CreditPack[]; pick: string | null; onPick: (id: string) => void }) {
   if (!packs.length) return <p className="text-[12px] text-ink-3">No packs are on sale right now.</p>;
-  const rate = (p: CreditPack) => p.priceInr / Math.max(1, p.credits);
+  const rate = (p: CreditPack) => (p.price ?? p.priceInr) / Math.max(1, p.credits);
   const base = Math.max(...packs.map(rate));
   const best = packs.reduce((a, b) => (rate(b) < rate(a) ? b : a));
   return (
     <div role="radiogroup" aria-label="Credit packs" className="grid gap-3 sm:grid-cols-3">
       {packs.map((p) => {
         const save = Math.round((1 - rate(p) / base) * 100);
-        return <PackCard key={p.id} pack={p} on={pick === p.id} best={p.id === best.id && packs.length > 1} save={save} perCredit={rate(p)} onPick={() => onPick(p.id)} />;
+        return <PackCard key={p.id} pack={p} on={pick === p.id} best={p.id === best.id && packs.length > 1} save={save} onPick={() => onPick(p.id)} />;
       })}
     </div>
   );
 }
 
-function PackCard({ pack: p, on, best, save, perCredit, onPick }: { pack: CreditPack; on: boolean; best: boolean; save: number; perCredit: number; onPick: () => void }) {
+function PackCard({ pack: p, on, best, save, onPick }: { pack: CreditPack; on: boolean; best: boolean; save: number; onPick: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
   const reduce = useReducedMotion();
   const [fine, setFine] = useState(false);
@@ -558,8 +560,8 @@ function PackCard({ pack: p, on, best, save, perCredit, onPick }: { pack: Credit
       <span className="mt-1 text-[11.5px] leading-relaxed text-ink-3">{p.note}</span>
       <span className="mt-4 flex items-end justify-between gap-2 border-t border-dashed border-line pt-3">
         <span>
-          <span className="num block text-[17px] font-semibold text-ink">{money(p.priceInr, "INR")}</span>
-          <span className="num block text-[10.5px] text-ink-3">₹{perCredit.toFixed(2)} a credit</span>
+          <span className="num block text-[17px] font-semibold text-ink">{packPrice(p)}</span>
+          <span className="num block text-[10.5px] text-ink-3">{packPrice(p,true)} a credit</span>
         </span>
         <span className={cn("grid size-6 place-items-center rounded-full border transition-colors", on ? "border-ink bg-ink text-paper" : "border-line-strong text-transparent")}>
           <Check className="size-3.5" />

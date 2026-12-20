@@ -36,18 +36,19 @@ export function useAccount(): Account {
   const r = research.data;
   const setup = {
     orcid: Boolean(m?.orcid),
-    papers: Boolean(r && r.submissions.length > 0),
+    papers: Boolean(r?.submissions?.length),
     check: Boolean(m && m.checks > 0),
-    vault: Boolean(r && r.vault.count > 0),
-    certificate: Boolean(r && r.credentials.length > 0),
+    vault: (r?.vault?.count ?? 0) > 0,
+    certificate: Boolean(r?.credentials?.length),
   };
   const did = Object.values(setup).filter(Boolean).length;
   let kind: AccountKind;
   if (demo || !me.live) kind = "preview";
   else if (me.isLoading || !m) kind = "loading";
-  // New: no profile yet, onboarding not finished, or a first week with nothing done.
-  else if (!m.hasProfile || !m.onboarded || (ageDays !== null && ageDays < 7 && did === 0)) kind = "new";
-  else kind = "returning";
+  // Older accounts can have existing work even if the previous onboarding flag was never set.
+  else if (did > 0 || (m.hasProfile && (m.onboarded || (ageDays !== null && ageDays >= 7)))) kind = "returning";
+  else if (research.isLoading) kind = "loading";
+  else kind = "new";
   return {
     kind,
     plan,

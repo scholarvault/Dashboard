@@ -40,13 +40,20 @@
       .sv-boot-bar { position: relative; width: 128px; height: 4px; overflow: hidden; border-radius: 9px; background: rgba(27, 26, 23, .08); }
       html.dark .sv-boot-bar { background: rgba(241, 237, 229, .1); }
       .sv-boot-bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 33%; border-radius: 9px; background: #d8a23a; animation: sv-boot-run 1.1s ease-in-out infinite; }
+      .sv-opening-play { position: fixed; z-index: 100; top: min(calc(50% + 125px), calc(100% - 64px)); left: 50%; transform: translateX(-50%); padding: 10px 17px; min-height: 44px; border-radius: 99px; background: #25231e; border: 1px solid #ffffff35; color: #fff9ec; cursor: pointer; font: 500 13px system-ui; white-space: nowrap; }
+      .sv-boot[data-winter] { background: radial-gradient(ellipse at center, #23424a, #102831 70%); color: #d4e7e7; }
+      .sv-boot[data-winter] b { color: #fff6dc; font: 500 28px/1.5 Georgia,serif; }
+      .sv-boot[data-winter] .sv-boot-bar { background: #ffffff24; }
+      .sv-boot[data-winter]::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(circle, #ffffff9e 1px, transparent 1.8px), radial-gradient(circle, #ffffff55 1.6px, transparent 2px), radial-gradient(circle,#ffda8b99 1px,transparent 1.8px); background-size: 91px 127px, 145px 191px, 179px 157px; animation: sv-flurry 18s linear infinite; mask-image: linear-gradient(black, transparent 46%, transparent 62%, black); }
+      @keyframes sv-flurry { to { background-position: 91px 254px, 0 191px, 0 157px; } }
+      @media (prefers-reduced-motion: reduce) { .sv-boot[data-opening]::before { animation: none; } }
       @keyframes sv-boot-run { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
       @keyframes sv-boot-in { from { opacity: 0; transform: translateY(4px); } }
       @media (prefers-reduced-motion: reduce) { .sv-boot-in, .sv-boot-bar::after { animation: none; } }
     </style>
   </head>
   <body>
-    <div id="root"><div class="sv-boot" role="status" aria-label="Opening ScholarVault"><div class="sv-boot-in"><img id="sv-boot-icon" src="/icons/favicon-180.png" alt="" /><div id="sv-boot-text">Getting your page ready…</div><span class="sv-boot-bar"></span></div></div></div>
+    <div id="root"><div class="sv-boot" data-opening="" role="status" aria-label="Opening ScholarVault"><div class="sv-boot-in"><img id="sv-boot-icon" src="/icons/favicon-180.png" alt="" /><div id="sv-boot-text">Getting your page ready…</div><span class="sv-boot-bar"></span></div></div></div>
     <script>
       // Today's festival, as the app last saw it (src/components/fx/festival-calendar.ts keeps it), unless
       // decorations are off: its app icon and greeting on the first paint too.
@@ -55,8 +62,23 @@
         var f = last && last.festival;
         var today = new Date().toISOString().slice(0, 10);
         var icons = { snow: "christmas", confetti: "confetti", kolam: "kolam", diyas: "diyas", tricolour: "tricolour", crescent: "crescent", lanterns: "lanterns", halloween: "halloween", autumn: "autumn", spring: "spring", stars: "stars", fireworks: "fireworks", "jalur-gemilang": "jalur-gemilang", "merah-putih": "merah-putih", calm: "calm", lotus: "lotus", colours: "colours", pookalam: "pookalam", flowers: "flowers", harvest: "harvest", bonfire: "bonfire", rakhi: "rakhi" };
+        var now = new Date(), dec = now.getMonth() === 11 && now.getDate() >= 10 && now.getDate() <= 30;
+        var newYear = (now.getMonth() === 11 && now.getDate() === 31) || (now.getMonth() === 0 && now.getDate() <= 6);
+        if ((!last || last.on !== today) && (!f || today > f.ends_on || today < f.starts_on) && (dec || newYear)) {
+          f = {theme:dec ? "snow" : "confetti", greeting:dec ? "Merry Christmas" : "Happy New Year", sound:dec ? "bells" : "sparkle", starts_on:today, ends_on:today};
+        }
         if (f && localStorage.getItem("sv:festive") !== "off" && f.starts_on <= today && today <= f.ends_on) {
-          if (icons[f.theme]) document.getElementById("sv-boot-icon").src = "/icons/seasonal/" + icons[f.theme] + "-180.png";
+          var variant = Object.prototype.hasOwnProperty.call(icons, f.theme) && icons[f.theme];
+          if (variant) {
+            var base = "/icons/seasonal/" + variant;
+            document.getElementById("sv-boot-icon").src = base + "-180.png";
+            document.querySelectorAll('link[rel="icon"]').forEach(function(l){ l.href = base + "-" + l.sizes.value.split("x")[0] + ".png"; });
+            document.querySelector('link[rel="apple-touch-icon"]').href = base + "-180.png";
+            document.querySelector('link[rel="manifest"]').href = base + ".webmanifest";
+          }
+          if (f.theme === "snow") document.querySelector(".sv-boot").dataset.winter = "true";
+          if ((f.sound || f.theme === "snow") && f.sound !== "none") document.querySelector(".sv-boot").dataset.opening = f.theme === "snow" ? "christmas" : f.sound;
+          else document.querySelector(".sv-boot").dataset.opening = "";
           if (f.greeting) {
             var t = document.getElementById("sv-boot-text");
             t.textContent = "";
@@ -68,6 +90,6 @@
         }
       } catch (e) {}
     </script>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/launch.ts"></script>
   </body>
 </html>

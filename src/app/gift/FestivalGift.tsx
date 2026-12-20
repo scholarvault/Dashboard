@@ -196,9 +196,9 @@ export function FestivalGiftPill() {
                   className="flex flex-col gap-1.5 rounded-2xl bg-gradient-to-br from-[#1c1b18] to-[#3a3328] p-5 text-[#f4efe4]"
                 >
                   <span className="w-fit rounded-full bg-[#f1d27a] px-2 py-0.5 text-[11px] font-bold text-[#1c1b18]">{s.justUnwrapped ? "Unwrapped" : "Your gift"}</span>
-                  <DialogTitle className="text-2xl font-extrabold tracking-tight text-[#f1d27a]">{s.gift.percent}% off Gold</DialogTitle>
+                  <DialogTitle className="text-2xl font-extrabold tracking-tight text-[#f1d27a]">{s.gift.percent}% off your first Gold payment</DialogTitle>
                   <DialogDescription className="text-[13px] leading-relaxed text-[#e6dfd2]">
-                    {s.gift.used ? "Used. Thank you for going Gold." : s.gift.ready ? `Saved to your account. It's applied by itself at checkout until ${fmt(s.gift.until)}.` : `Saved to your account until ${fmt(s.gift.until)}. We'll apply it at checkout as soon as festival discounts open.`}
+                    {s.gift.used ? "Used. Thank you for going Gold." : s.gift.ready ? `Applies once at checkout through ${fmt(s.gift.until)}.` : `Saved to your account until ${fmt(s.gift.until)}. We'll apply it at checkout as soon as festival discounts open.`}
                   </DialogDescription>
                 </motion.div>
               ) : (
@@ -250,7 +250,7 @@ export function FestivalGiftPill() {
                   Got it
                 </Button>
               )}
-              <p className="text-center text-[11px] leading-snug text-ink-3">One gift per account each festival. A day counts when you open your gift that day, signed in.</p>
+              <p className="text-center text-[11px] leading-snug text-ink-3">One gift per account each festival. Renewals are at the regular price. A day counts when you open your gift that day, signed in.</p>
             </div>
           )}
         </DialogPopup>

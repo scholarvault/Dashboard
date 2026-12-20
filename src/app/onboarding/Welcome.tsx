@@ -10,6 +10,7 @@
  * Every step but the name can be left empty. Skip for now (or ×, or Esc) keeps whatever is
  * typed out of the profile and lets the nudge on Home ask again later.
  */
+import { CountryNameField } from "@/app/public/fields";
 import { usePhoto } from "@/app/clerk";
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -108,10 +109,10 @@ export function Welcome({ open, onOpenChange, accountName }: { open: boolean; on
             Institution
             <Input className={INPUT} value={d.institution} onChange={(e) => set("institution", e.target.value)} placeholder="Your university or college" autoComplete="organization" />
           </label>
-          <label className={FIELD}>
+          <div className={FIELD}>
             Country
-            <Input className={INPUT} value={d.country} onChange={(e) => set("country", e.target.value)} placeholder="e.g. India" autoComplete="country-name" />
-          </label>
+            <CountryNameField value={d.country} onChange={(name) => set("country", name)} />
+          </div>
         </div>
       ),
     },

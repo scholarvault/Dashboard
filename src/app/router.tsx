@@ -20,6 +20,7 @@ import { usePhoto } from "@/app/clerk";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { HandleSSOCallback, useAuth, useUser } from "@clerk/react";
 import { openShortcuts, ShortcutsDialog } from "./shortcuts";
+import { ToolExample } from "./help/ToolExamples";
 import { FirstRun } from "./onboarding/FirstRun";
 import { signOut } from "./account";
 import { createRootRoute, createRoute, createRouter, Navigate, Outlet, redirect, useNavigate, useParams, lazyRouteComponent } from "@tanstack/react-router";
@@ -32,7 +33,7 @@ import { SidebarTrigger } from "@/components/hairline/sidebar";
 import { Toaster } from "@/components/hairline/toast-stack";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
-import { WidgetStateProvider } from "@/widgets/kit";
+import { WidgetAiProvider, WidgetStateProvider } from "@/widgets/kit";
 import { useMe, useReviewHome } from "./api";
 import { AppShell } from "./AppShell";
 import { BoardPage } from "./BoardPage";
@@ -50,6 +51,7 @@ import { InstallLayer, openInstall } from "@/app/install/InstallSheet";
 import { OfficialForm, RealEdition } from "./conference/real-edition";
 import { findPaper } from "./public/records";
 import { useFlow } from "./flow/store";
+import { BackToTop } from "./BackToTop";
 import { SidebarCredits } from "./SidebarCredits";
 import { PhoneDock } from "./PhoneDock";
 import { AccessLink, LegacyRecord } from "./public/AccessLink";
@@ -63,6 +65,7 @@ import { HOME, NotBuilt, pageFor, pageLabel, WidgetsPage } from "./pages";
 import { ORGANIZER_OVERVIEW, phaseScenario, SCENARIOS, RESEARCHER_RETURNING, REVIEWER_REVIEWING } from "./scenarios";
 import { useConferences, useCurrentConference } from "./organizer/conferences";
 import { ConferenceCrumb } from "./organizer/ui";
+const WorkspaceSearch = lazy(() => import("./WorkspaceSearch").then((m) => ({ default: m.WorkspaceSearch })));
 const OrganizerLayer = lazy(() => import("./organizer/OrganizerLayer").then((m) => ({ default: m.OrganizerLayer })));
 /** Organizer pages about one conference: their header names it, with the switcher. */
 const ORG_WIDE = new Set(["overview", "inbox", "messages", "money", "stage", "connectors", "settings", "plan", "invite", "help", "profile", "new", "series", "editions"]);
@@ -200,6 +203,7 @@ function Workspace() {
 
   return (
     <div className="h-app">
+      <WidgetAiProvider on={role === "researcher"}>
       <AppShell
         role={role}
         nav={page}
@@ -207,7 +211,7 @@ function Workspace() {
         onRole={(r) => navigate({ to: "/$space", params: { space: SLUG[r] } })}
         onUserMenu={(id) => (id === "theme" ? toggleTheme() : id === "keys" ? openShortcuts() : id === "install" ? openInstall() : id === "out" ? signOut() : ["settings", "profile", "plan", "invite", "help"].includes(id) ? go(id) : undefined)}
         user={{ name: me.data?.name ?? auth.name ?? "Your account", avatar: photo ?? undefined, gold: ["gold", "institution"].includes(String(me.data?.plan ?? "").toLowerCase()), detail: me.data?.plan ? `${me.data.plan[0].toUpperCase()}${me.data.plan.slice(1)} plan` : LOCAL_NO_SIGN_IN ? "Sign-in off" : CLERK_ON ? undefined : "Preview mode" }}
-        notice={<div className="flex flex-col gap-2"><SidebarScene /><SidebarCredits />{DEMO_ALLOWED && <DemoNotice on={demo} onChange={setDemo} />}</div>}
+        notice={<div className="flex flex-col gap-2"><SidebarScene />{role === "researcher" && <SidebarCredits />}{DEMO_ALLOWED && <DemoNotice on={demo} onChange={setDemo} />}</div>}
       >
         {role === "reviewer" && page === "assignments" && params.item ? (
           <div className="flex h-full min-w-0 flex-1 flex-col">
@@ -238,9 +242,10 @@ function Workspace() {
                 {organizer && !ORG_WIDE.has(page) ? <ConferenceCrumb fallback={ws.name} /> : <p className="truncate text-[11px] text-ink-3">{ws.name}</p>}
                 <h1 className="truncate text-sm font-semibold text-ink">{label}</h1>
               </div>
-              {role === "reviewer" ? !demo && <FlowBell side="author" reviewer className="ml-auto" /> : <FlowBell side={role === "organizer" ? "organizer" : "author"} className="ml-auto" />}
+              {role === "researcher" && <div className="ml-auto"><ToolExample key={page} page={page} /></div>}
+              {role === "reviewer" ? !demo && <FlowBell side="author" reviewer className="ml-auto" /> : <FlowBell side={role === "organizer" ? "organizer" : "author"} className={role === "researcher" ? "shrink-0" : "ml-auto"} />}
             </header>
-            <main className={p.kind === "full" ? "min-h-0 flex-1 pb-20 md:pb-0" : "min-h-0 flex-1 overflow-y-auto px-3 pb-28 pt-3 sm:px-5 sm:pt-5 md:pb-5"}>
+            <main data-workspace-scroll="" tabIndex={-1} className={p.kind === "full" ? "min-h-0 flex-1 pb-20 md:pb-0" : "min-h-0 flex-1 overflow-y-auto px-3 pb-28 pt-3 sm:px-5 sm:pt-5 md:pb-5"}>
               <WidgetStateProvider state={demo ? null : "empty"} strict={!demo}>
                 {p.kind === "full" || p.kind === "page" ? <p.C /> : p.kind === "widgets" ? <WidgetsPage role={role} ids={p.ids} /> : <NotBuilt label={label} />}
               </WidgetStateProvider>
@@ -248,8 +253,10 @@ function Workspace() {
           </div>
         )}
       </AppShell>
+      </WidgetAiProvider>
       {/* The reviewer side has no flow notices, but its buttons report through toasts, so it needs a toaster too. */}
       {role !== "reviewer" ? <FlowToasts side={role === "organizer" ? "organizer" : "author"} dock /> : <Toaster position="bottom-right" hotkey="" />}
+      <BackToTop key={`${role}/${page}/${params.item ?? ""}`} />
       <FestiveLayer />
       <FestivalLayer />
       <InstallLayer />
@@ -259,11 +266,9 @@ function Workspace() {
       <UpdateNotice space={SLUG[role]} page={page} />
       <ShortcutsDialog />
       <FirstRun role={role} page={page} accountName={me.data?.name ?? auth.name ?? ""} />
-      {organizer && (
-        <Suspense fallback={null}>
-          <OrganizerLayer />
-        </Suspense>
-      )}
+      <Suspense fallback={null}>
+        {organizer ? <OrganizerLayer /> : <WorkspaceSearch key={role} role={role} reviews={role === "reviewer" ? reviewHome.data : undefined} />}
+      </Suspense>
       {/* The review desk has its own scoring dock, so the phone dock steps aside there. */}
       {!(role === "reviewer" && page === "assignments" && params.item) && <PhoneDock role={role} page={page} pageLabel={label} demo={demo} onNav={go} agent={demo && !organizer ? SCENARIOS[role][Math.min(1, SCENARIOS[role].length - 1)].agent : null} />}
     </div>
@@ -315,6 +320,31 @@ const root = createRootRoute({
   ),
 });
 const index = createRoute({ getParentRoute: () => root, path: "/", beforeLoad: () => { throw redirect({ to: "/$space", params: { space: "research" } }); } });
+// Keep bookmarks from the previous dashboard out of public profile routing.
+const legacyDashboard = createRoute({
+  getParentRoute: () => root, path: "/dashboard/$",
+  beforeLoad: ({ params }) => {
+    const [key, slug, action] = (params._splat ?? "").split("/");
+    if (!key) throw redirect({ to: "/$space", params: { space: "research" }, replace: true });
+    const destinations: Record<string, string> = {
+      history: "venue", scvs: "venue", verify: "venue", submissions: "papers", certificates: "certificates",
+      profile: "profile", settings: "settings", ask: "ask", vault: "vault", integrity: "integrity",
+      alerts: "inbox", discover: "conferences", conferences: "conferences", registrations: "conferences",
+      citations: "cite", litmaps: "map", "tone-studio": "polish", "resume-maker": "cv",
+      billing: "plan", gold: "plan", organizer: "overview", reviewer: "overview", home: "home",
+    };
+    if (key === "conferences" && slug && /^[a-z0-9-]+$/i.test(slug)) {
+      const suffix = action === "submit" || action === "register" ? "/" + action : "";
+      throw redirect({ href: "/c/" + slug + suffix, replace: true });
+    }
+    if (key === "reviewer" && slug && /^\d+$/.test(slug)) {
+      throw redirect({ to: "/$space/$page/$item", params: { space: "review", page: "assignments", item: slug }, replace: true });
+    }
+    const space = key === "organizer" ? "organize" : key === "reviewer" ? "review" : "research";
+    const page = Object.hasOwn(destinations, key) ? destinations[key] : "help";
+    throw redirect({ to: "/$space/$page", params: { space, page }, replace: true });
+  },
+});
 const preview = createRoute({
   getParentRoute: () => root,
   path: "/preview",
@@ -374,7 +404,7 @@ const page = createRoute({ getParentRoute: () => space, path: "$page" });
 const item = createRoute({ getParentRoute: () => page, path: "$item" });
 
 export const router = createRouter({
-  routeTree: root.addChildren([index, preview, signIn, reviewSignIn, organizeSignIn, join, inviteLink, sso, conf, confSubmit, confRegister, confApply, legacyApply, passport, passportRegister, access, legacyAccess, legacyRecord, credential, legacyCredential, legacyCertificate, claim, legacyClaim, quickPay, sharedCv, showcase, team, meet, space.addChildren([page.addChildren([item])])]),
+  routeTree: root.addChildren([index, legacyDashboard, preview, signIn, reviewSignIn, organizeSignIn, join, inviteLink, sso, conf, confSubmit, confRegister, confApply, legacyApply, passport, passportRegister, access, legacyAccess, legacyRecord, credential, legacyCredential, legacyCertificate, claim, legacyClaim, quickPay, sharedCv, showcase, team, meet, space.addChildren([page.addChildren([item])])]),
   defaultPreload: "intent",
   defaultErrorComponent: RouteError,
 });

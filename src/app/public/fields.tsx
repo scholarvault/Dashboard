@@ -9,7 +9,8 @@
 import { useState } from "react";
 import { BadgeCheck, Pencil } from "lucide-react";
 import { Combobox, type ComboboxOption } from "@/components/hairline/combobox";
-import { PHONE_COUNTRIES, PhoneInput } from "@/components/hairline/phone-input";
+import { COUNTRY_OPTIONS, countryOption } from "@/app/countries";
+import { PhoneInput } from "@/components/hairline/phone-input";
 import { VerifyCode } from "@/components/hairline/verify-code";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -119,15 +120,23 @@ export function InstitutionField({ value, onChange }: { value: ComboboxOption | 
   );
 }
 
-export const COUNTRY_OPTIONS: ComboboxOption[] = PHONE_COUNTRIES.map((c) => ({ value: c.iso, label: c.name })).sort((a, b) => (a.value === "IN" ? -1 : b.value === "IN" ? 1 : a.label.localeCompare(b.label)));
-
 export function CountryField({ value, onChange }: { value: ComboboxOption | null; onChange: (o: ComboboxOption | null) => void }) {
-  return <Combobox label="Country" placeholder="Choose a country" value={value} onValueChange={onChange} options={COUNTRY_OPTIONS} onCreate={(q) => ({ value: `other:${q}`, label: q.trim() })} createLabel={(q) => `Use “${q}”`} />;
+  return <Combobox label="Country" placeholder="Choose a country" value={value} onValueChange={onChange} options={COUNTRY_OPTIONS} emptyMessage={() => "No matching country. Try a name or two-letter code."} />;
+}
+
+export function CountryNameField({ value, onChange }: { value: string; onChange: (name: string) => void }) {
+  const option = countryOption(value);
+  return (
+    <div className="min-w-0">
+      <CountryField value={option} onChange={(next) => onChange(next?.label ?? "")} />
+      {value && !option && <p className="mt-1 text-xs text-ink-2">Choose a country to replace the unrecognized entry.</p>}
+    </div>
+  );
 }
 
 /** Country from the browser's time zone, as production does: a guess the person can change. */
 export function guessCountry(): ComboboxOption | null {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const iso = /Asia\/(Kolkata|Calcutta)/.test(tz) ? "IN" : /Asia\/Singapore/.test(tz) ? "SG" : /Europe\/London/.test(tz) ? "GB" : /America\//.test(tz) ? "US" : null;
+  const iso = /Asia\/(Kolkata|Calcutta)/.test(tz) ? "IN" : /Asia\/Singapore/.test(tz) ? "SG" : /Europe\/London/.test(tz) ? "GB" : null;
   return COUNTRY_OPTIONS.find((c) => c.value === iso) ?? null;
 }

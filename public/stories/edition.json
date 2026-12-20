@@ -1,0 +1,20 @@
+[
+  {
+    "id": "audit-before-submission",
+    "category": "Integrity",
+    "region": "Global",
+    "topics": ["Academic writing", "Citations", "Research"],
+    "title": "A reference matched. Does it support your claim?",
+    "source": "ScholarVault guide",
+    "url": "/research/cite",
+    "cover": "library",
+    "intro": "A reference can be perfectly formatted and still point to the wrong evidence. Try this three-step check on the most important sentence in your abstract.",
+    "points": [
+      "Underline the specific claim. Is it about a measured effect, a proposed mechanism or an association?",
+      "Open the cited work. Compare its participants, methods and results with the sentence you wrote. Record the page or table that supports it.",
+      "If the evidence only supports a narrower statement, revise the sentence. Run Citation audit separately to check the bibliographic details."
+    ],
+    "action": "Open Citation audit",
+    "page": "cite"
+  }
+]

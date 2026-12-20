@@ -1,12 +1,15 @@
+import { Link } from "@tanstack/react-router";
+import { useResearchJobs } from "./research-jobs";
 /**
  * The board: the home page of every workspace. Widgets in a container-query
  * grid, auto-arranged by the scenario, with edit mode, add widget, the
  * notification bell, the assistant panel and the agents island.
  * Shared by the app and the design preview.
  */
+import { ReturnGuide } from "./onboarding/ReturnGuide";
 import { HomeAnnouncement } from "@/app/announce/Announcement";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
-import { BellRing, Check, GripVertical, LayoutGrid, MoveDown, MoveUp, PanelRightOpen, Plus, Wand2, X } from "lucide-react";
+import { BellRing, Check, GripVertical, LayoutGrid, MoveDown, MoveUp, PanelRightOpen, Wand2, X } from "lucide-react";
 import { AnnouncementPill } from "@/components/hairline/announcement-pill";
 import { LiveActivity } from "@/components/hairline/live-activity";
 import { NotificationBell } from "@/components/hairline/notification-bell";
@@ -14,7 +17,9 @@ import { FlowBell } from "./flow/FlowLayer";
 import { SidebarTrigger } from "@/components/hairline/sidebar";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetDescription, SheetHeader, SheetPanel, SheetPopup, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { WidgetLibrary } from "./WidgetLibrary";
+import { useQuery, skipToken } from "@tanstack/react-query";
+import type { ResearcherOverview } from "./real/researcher";
 import { Switch } from "@/components/ui/switch";
 import { ResearchChat } from "@/chat/ResearchChat";
 import { AiMark } from "@/components/brand/ai-mark";
@@ -22,11 +27,12 @@ import { clearAskAbout, useAskAbout } from "@/chat/ask-about";
 import { cn } from "@/lib/utils";
 import { CATALOG, type Role } from "@/widgets/catalog";
 import { FestivalGiftPill } from "@/app/gift/FestivalGift";
+import { useLocalChoice } from "./use-local-choice";
 import { useBoardLayout } from "@/app/board-layout";
 import { useCurrentConference } from "@/app/organizer/conferences";
 import { useReviewHome } from "@/app/api";
 import { useDemo } from "@/app/demo";
-import { WidgetAiProvider, WidgetLayoutProvider, WidgetStateProvider, type Span, type WidgetState } from "@/widgets/kit";
+import { WidgetLayoutProvider, WidgetStateProvider, type Span, type WidgetState } from "@/widgets/kit";
 import { columnsFor, pack, type Placed } from "./pack";
 import type { Scenario } from "./scenarios";
 
@@ -58,14 +64,15 @@ export function BoardPage({
   const reviews = useReviewHome();
   const reviewBell = demoOn ? 3 : (reviews.data?.items.filter((x) => x.status !== "done").length ?? 0);
   const isLive = (l: true | "edition" | undefined) => l === true || (l === "edition" && Boolean(conf?.live));
-  // Organizers have no AI chat: no assistant panel, no "Ask AI" on widgets. Ctrl+K answers their questions.
-  const ai = role !== "organizer";
+  const ai = role === "researcher";
   // Kept per account and board (board-layout.ts): it used to reset on every reload and release.
   const { ids, setIds, spans, setSpans, auto, setAuto } = useBoardLayout(
     role + (level ? `:${level}` : ""),
     scenario.order,
     catalog.map((c) => c.id),
   );
+  const [pin, setPin] = useLocalChoice("pin:" + role + ":" + (level ?? "home"), "");
+  const [showIdle, setShowIdle] = useLocalChoice("show-idle-tasks",false);
   const [editing, setEditing] = useState(false);
   const [assistant, setAssistant] = useState(false);
   // "Ask AI about this" from a widget, on a wide screen: open the assistant with that widget attached.
@@ -82,9 +89,39 @@ export function BoardPage({
   }, [assistant]);
   const [banner, setBanner] = useState(Boolean(scenario.banner));
 
-  const order = useMemo(() => (auto ? scenario.order.filter((id) => ids.includes(id)).concat(ids.filter((id) => !scenario.order.includes(id))) : ids), [auto, ids, scenario.order]);
+  const library = <WidgetLibrary entries={catalog} defaults={scenario.order} ids={ids} spans={spans} auto={auto}
+    demo={!empty} available={e => !empty || isLive(e.live)}
+    apply={v => { if (role === "researcher" && ids.includes("agents") !== v.ids.includes("agents")) setShowIdle(v.ids.includes("agents")); setIds(v.ids); setSpans(v.spans); setAuto(v.auto); }} />;
 
-  // Columns follow the board's width; heights come from each widget as it renders.
+  // Observe the widgets' existing result only. No requests or changes to saved layouts.
+  const overview = useQuery<ResearcherOverview>({queryKey:["real-researcher","overview"],queryFn:skipToken}).data;
+  const urgentReview = reviews.data?.items.some(r => r.status !== "done" && (r.overdue || r.status === "draft" || (r.dueAt && Date.parse(r.dueAt) <= Date.now()+3*86400000)));
+  const jobs = useResearchJobs();
+  const ordered = useMemo(() => {
+    if (!auto) return ids;
+    const base = [...scenario.order.filter(id=>ids.includes(id)), ...ids.filter(id=>!scenario.order.includes(id))];
+    if (!empty) return base;
+    let priority:string[]=[];
+    if (role==="reviewer" && urgentReview) priority=["assigned","coi","rubric"];
+    if (role==="organizer" && level==="one" && conf?.phase==="live") priority=["needs","stage","programme"];
+    if (role==="researcher") {
+      if (overview?.submissions.some(s=>s.screening==="revision_required" || /revision/.test(s.decision??"") || !s.decision || s.decision==="pending")) priority=["next","drafts"];
+      else if (overview?.drafts.length) priority=["drafts","next"];
+      else if (scenario.id!=="returning") priority=["setup","venue"];
+    }
+    return [...priority.filter(id=>base.includes(id)),...base.filter(id=>!priority.includes(id))];
+  },[auto,ids,scenario.order,scenario.id,role,empty,urgentReview,level,conf?.phase,overview]);
+  const order = useMemo(() => {
+    // Hide unavailable prototypes without discarding an existing layout.
+    const shown = ordered.filter(id => !empty || catalog.some(e => e.id === id && (e.live === true || (e.live === "edition" && conf?.live))));
+    if (role === "researcher" && shown.includes("agents")) {
+      if (!showIdle && !jobs.length && pin !== "agents" && !editing && auto && empty) shown.splice(shown.indexOf("agents"),1);
+      else if (jobs.length && auto) { shown.splice(shown.indexOf("agents"),1); shown.unshift("agents"); }
+    }
+    return shown.includes(pin) ? [pin, ...shown.filter(id => id !== pin)] : shown;
+  }, [ordered, empty, catalog, conf?.live, pin, role, jobs.length, editing, auto, showIdle]);
+
+
   const gridRef = useRef<HTMLDivElement>(null);
   const [cols, setCols] = useState(2);
   const [heights, setHeights] = useState<Record<string, number>>({});
@@ -102,17 +139,19 @@ export function BoardPage({
       const e = catalog.find((c) => c.id === id);
       return e ? [{ id, w: spans[id] ?? e.span, h: heights[id] ?? 60 }] : [];
     });
-    return new Map(pack(items, cols, { lookahead: auto ? 6 : 0 }).map((p) => [p.id, p]));
+    return new Map(pack(items, cols, { lookahead: auto ? 10 : 0, maxStretch: 6 }).map((p) => [p.id, p]));
   }, [order, catalog, spans, heights, cols, auto]);
 
   const moveRef = useRef(move);
   moveRef.current = move;
   function move(id: string, by: number | "top") {
+    if (by === "top") { setPin(pin === id ? "" : id); return; }
+    if (id === pin || (order[0] === pin && order[1] === id && by === -1)) setPin("");
     setAuto(false);
     setIds((list) => {
       const base = order.slice();
       const i = base.indexOf(id);
-      const j = by === "top" ? 0 : Math.max(0, Math.min(base.length - 1, i + by));
+      const j = Math.max(0, Math.min(base.length - 1, i + by));
       base.splice(i, 1);
       base.splice(j, 0, id);
       return base.concat(list.filter((x) => !base.includes(x)));
@@ -129,7 +168,7 @@ export function BoardPage({
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5">
           {role === "researcher" && <FestivalGiftPill />}
-          <AddWidget entries={catalog} on={ids} onToggle={(id, on) => setIds((l) => (on ? [...l, id] : l.filter((x) => x !== id)))} />
+          {library}
           <Button size="sm" variant={editing ? "default" : "ghost"} onClick={() => setEditing((e) => !e)} aria-label={editing ? "Done" : "Edit layout"}>
             {editing ? <Check /> : <LayoutGrid />} <span className="hidden sm:inline">{editing ? "Done" : "Edit layout"}</span>
           </Button>
@@ -148,19 +187,18 @@ export function BoardPage({
             <Switch checked={auto} onCheckedChange={setAuto} /> Auto-arrange
           </label>
           {auto && <AnnouncementPill badge="Why" card={<p className="p-4 text-sm leading-relaxed text-ink-2">{scenario.whyLong}</p>}>{scenario.why}</AnnouncementPill>}
-          <span className="ml-auto hidden text-[11px] text-ink-3 sm:inline">Drag a widget by its handle, or use its menu.</span>
+          <span className="ml-auto hidden text-[11px] text-ink-3 sm:inline">Use the arrows to move a widget or its menu to resize it.</span>
         </div>
       )}
 
-      <WidgetAiProvider on={ai}>
-      <div className="@container min-h-0 flex-1 overflow-y-auto px-3 pb-44 pt-3 sm:px-5 sm:pt-5 md:pb-24">
+      <div data-workspace-scroll="" tabIndex={-1} className="@container min-h-0 flex-1 overflow-y-auto px-3 pb-44 pt-3 sm:px-5 sm:pt-5 md:pb-24">
         {banner && scenario.banner && (
           <Alert variant={scenario.banner.tone} className="mb-4">
             <BellRing />
             <AlertTitle>{scenario.banner.title}</AlertTitle>
             <AlertDescription>{scenario.banner.body}</AlertDescription>
             <AlertAction>
-              <Button size="xs">{scenario.banner.action}</Button>
+              <Link className="inline-flex min-h-7 items-center rounded-lg bg-ink px-2 text-xs font-medium text-paper" to="/$space/$page" params={role==="organizer"?{space:"organize",page:"screening"}:{space:"research",page:scenario.banner.action==="Upload slides"?"conferences":"cite"}}>{scenario.banner.action==="Upload slides"?"My conferences":scenario.banner.action}</Link>
               <Button size="icon-xs" variant="ghost" aria-label="Dismiss" onClick={() => setBanner(false)}>
                 <X />
               </Button>
@@ -168,7 +206,7 @@ export function BoardPage({
           </Alert>
         )}
         {/* A conference announcement from the team, on the Research Home only (src/app/announce). */}
-        {empty && role === "researcher" && <HomeAnnouncement className="mb-4" />}
+        {empty && role === "researcher" && <div className="space-y-3 [&:has(>section)]:mb-4"><HomeAnnouncement /><ReturnGuide /></div>}
         {/* Every widget hidden: never a blank page. Say so, and offer the way back (12 Dec 2026 fix). */}
         {order.length === 0 && (
           <div className="mx-auto mt-6 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed border-line-strong bg-surface px-6 py-10 text-center">
@@ -181,7 +219,6 @@ export function BoardPage({
               <Button size="sm" onClick={() => setIds(scenario.order)}>
                 <Wand2 /> Restore the suggested board
               </Button>
-              <AddWidget entries={catalog} on={ids} onToggle={(id, on) => setIds((l) => (on ? [...l, id] : l.filter((x) => x !== id)))} />
             </div>
           </div>
         )}
@@ -206,6 +243,7 @@ export function BoardPage({
                   id={id}
                   C={C}
                   span={span}
+                  pinned={id === pin}
                   first={i === 0}
                   last={i === order.length - 1}
                   state={empty ? (isLive(e.live) ? null : "empty") : (scenario.states?.[id] ?? "active")}
@@ -216,8 +254,8 @@ export function BoardPage({
                 />
                 {editing && (
                   <div className="absolute inset-x-0 top-0 bottom-4 z-10 flex items-start justify-between rounded-xl bg-paper/40 p-2 backdrop-blur-[1px]">
-                    <span className="inline-flex h-7 items-center gap-1 rounded-md bg-ink px-2 text-xs font-medium text-primary-foreground">
-                      <GripVertical className="size-3.5" /> {e.name}
+                    <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-ink px-2 text-xs font-medium text-primary-foreground">
+                      <GripVertical className="size-3.5 shrink-0" /><span className="truncate">{e.name}</span>
                     </span>
                     <span className="flex gap-1">
                       <Button size="icon-xs" variant="outline" aria-label="Move earlier" disabled={i === 0} onClick={() => move(id, -1)}>
@@ -238,10 +276,9 @@ export function BoardPage({
         </div>
       </div>
 
-      </WidgetAiProvider>
 
       {/* Only while an agent is actually working. On phones it lives in the dock's Ask panel instead. */}
-      {scenario.agent && !empty && (
+      {ai && scenario.agent && !empty && (
         <div className="pointer-events-none absolute inset-x-0 bottom-5 hidden justify-center md:flex">
           <div className="pointer-events-auto">
             <LiveActivity activity={scenario.agent} />
@@ -277,6 +314,7 @@ const WidgetCell = memo(function WidgetCell({
   C,
   span,
   first,
+  pinned,
   last,
   state,
   strict,
@@ -288,6 +326,7 @@ const WidgetCell = memo(function WidgetCell({
   C: ComponentType;
   span: Span;
   first: boolean;
+  pinned: boolean;
   last: boolean;
   state: WidgetState | null;
   strict: boolean;
@@ -296,8 +335,8 @@ const WidgetCell = memo(function WidgetCell({
   moveRef: RefObject<(id: string, by: number | "top") => void>;
 }) {
   const layout = useMemo(
-    () => ({ span, setSpan: (s: Span) => setSpans((m) => ({ ...m, [id]: s })), hide: () => setIds((l) => l.filter((x) => x !== id)), move: (to: number | "top") => moveRef.current(id, to), first, last }),
-    [id, span, first, last, setSpans, setIds, moveRef],
+    () => ({ span, setSpan: (s: Span) => setSpans((m) => ({ ...m, [id]: s })), hide: () => setIds((l) => l.filter((x) => x !== id)), move: (to: number | "top") => moveRef.current(id, to), pinned, first, last }),
+    [id, span, pinned, first, last, setSpans, setIds, moveRef],
   );
   return (
     <WidgetLayoutProvider value={layout}>
@@ -362,34 +401,5 @@ function Packed({ at, onHeight, innerClassName, children }: { at: Placed; onHeig
         {children}
       </div>
     </div>
-  );
-}
-
-function AddWidget({ entries, on, onToggle }: { entries: typeof CATALOG[Role]; on: string[]; onToggle: (id: string, on: boolean) => void }) {
-  return (
-    <Sheet>
-      <SheetTrigger render={<Button size="sm" variant="ghost" aria-label="Add widget" />}>
-        <Plus /> <span className="hidden sm:inline">Add widget</span>
-      </SheetTrigger>
-      <SheetPopup side="right">
-        <SheetHeader>
-          <SheetTitle>Widgets</SheetTitle>
-          <SheetDescription>Turn widgets on or off. Auto-arrange places new ones by what they show.</SheetDescription>
-        </SheetHeader>
-        <SheetPanel>
-          <ul className="flex flex-col divide-y divide-line">
-            {entries.map((e) => (
-              <li key={e.id} className="flex items-center gap-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-ink">{e.name}</p>
-                  <p className="truncate font-mono text-[10px] text-ink-3">{e.from.join(" · ")}</p>
-                </div>
-                <Switch checked={on.includes(e.id)} onCheckedChange={(v) => onToggle(e.id, Boolean(v))} />
-              </li>
-            ))}
-          </ul>
-        </SheetPanel>
-      </SheetPopup>
-    </Sheet>
   );
 }

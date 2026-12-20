@@ -1,3 +1,4 @@
+import { useResearchJob } from "../research-jobs";
 /**
  * Integrity check (/research/integrity): read your draft the way a careful
  * screener would, before you send it. Same job as production's submission
@@ -296,19 +297,23 @@ function RealIntegrity() {
   const token = useTokenGetter();
   const [running, setRunning] = useState<string | null>(null);
   const [step, setStep] = useState("");
-  const [result, setResult] = useState<IntegrityResult | null>(null);
+  const job = useResearchJob("integrity");
+  const [result, setResult] = useState<IntegrityResult | null>(job.result ?? null);
   const [pick, setPick] = useState<string | null>(null);
   const docs = (vault.data?.documents ?? []).filter((d) => /\.(pdf|docx|txt|md|tex)$/i.test(d.name));
   const run = async (d: { id: string; name: string }) => {
     setRunning(d.id);
     setResult(null);
     setPick(null);
+    const task = job.start(d.name,"Opening document");
     try {
-      const r = await runIntegrity(d, await token(), setStep, account.gold);
+      const r = await runIntegrity(d, await token(), (stage,progress)=>{setStep(stage);task.stage(stage,progress)}, account.gold);
+      task.finish(r, "Review findings");
       setResult(r);
       const n = Object.values(r.findings).filter((f) => f.severity !== "fine").length;
       toast.success("Integrity check finished", { description: `${d.name}: ${n ? `${n} things to look at` : "nothing stands out"}.` });
     } catch (e) {
+      task.fail();
       toast.error("The check didn't finish", { description: e instanceof Error ? e.message : undefined });
     } finally {
       setRunning(null);

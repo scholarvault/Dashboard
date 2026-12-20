@@ -9,8 +9,8 @@ import { Bell, BellRing, Camera, Check, Download, Mic, Smartphone, Vibrate, Volu
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/hairline/toast-stack";
-import { getDisplay, setDisplay } from "@/app/display";
-import { haptic, iosHapticsBlocked } from "@/lib/haptics";
+import { useDisplay, setDisplay } from "@/app/display";
+import { haptic, hapticSupport } from "@/lib/haptics";
 import { cue } from "@/app/flow/sound";
 import { openInstall } from "./InstallSheet";
 import { useInstall } from "./pwa";
@@ -57,7 +57,8 @@ export function AppSettings() {
     return () => window.removeEventListener("sv:push-changed", refreshPush);
   }, [p.notifications]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sound, setSound] = useState(notifySoundOn);
-  const [buzz, setBuzz] = useState(() => !getDisplay().noHaptics);
+  const buzz = !useDisplay().noHaptics;
+  const support = hapticSupport();
   const where = DEVICE[s.os] ?? "this device";
   return (
     <>
@@ -170,26 +171,23 @@ export function AppSettings() {
         <Row
           icon={<Vibrate />}
           title="Haptics"
-          line={
-            iosHapticsBlocked()
-              ? "Not available on this iPhone: since iOS 26.5, Apple doesn't let websites and web apps tick under your finger. Android phones still vibrate."
-              : s.os === "ios"
-                ? "A light tick under your finger (iPhone, iOS 17.4 to 26.4)."
-                : "A short vibration when you tap or something lands."
-          }
+          line={support === "unavailable"
+            ? "Vibration is unavailable here. Visual feedback stays on."
+            : support === "switch"
+              ? "Some taps may feel different depending on iPhone settings. Visual feedback stays on."
+              : "Light taps when supported by your phone. Visual feedback stays on."}
         >
-          {!iosHapticsBlocked() && <Switch
-            checked={buzz}
-            onCheckedChange={(v) => {
-              setBuzz(v);
-              setDisplay({ noHaptics: !v });
-              if (v) {
-                haptic("success");
-                toast.success("Haptics on");
-              }
-            }}
-            aria-label="Haptics"
-          />}
+          {support === "unavailable" ? <span className="text-xs font-medium text-ink-2">Visual only</span> : (
+            <Switch
+              checked={buzz}
+              onCheckedChange={(v) => {
+                setDisplay({ noHaptics: !v });
+                if (v) haptic("success");
+                toast.success(v ? "Haptics enabled" : "Haptics off");
+              }}
+              aria-label="Haptics"
+            />
+          )}
         </Row>
       </Group>
     </>

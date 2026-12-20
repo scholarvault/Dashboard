@@ -27,6 +27,7 @@ import {
   FileText,
   Fingerprint,
   FolderLock,
+  LockKeyhole,
   GitBranch,
   Inbox,
   Layers,
@@ -565,9 +566,12 @@ export function ToolsWidget() {
             <span className="font-mono text-[10px] text-ink-3">{t.hint}</span>
           </Link>
         ))}
-        <Link to="/$space/$page" params={{ space: "research", page: "venue" }} className="grid place-items-center rounded-lg border border-dashed border-line-strong p-2.5 text-xs text-ink-3 hover:text-ink">
-          All tools
-        </Link>
+        {["Literature evidence matrix","Research funding radar"].map(name=>
+          <div key={name} className="flex min-w-0 flex-col items-start gap-2 rounded-lg border border-dashed border-line-strong p-2.5 text-ink-2">
+            <LockKeyhole className="size-4" /><span className="text-xs font-medium leading-tight">{name}</span>
+            <span className="text-[11px] font-medium text-brand-ink">Coming soon</span>
+          </div>)}
+
       </div>
     </Widget>
   );
@@ -594,7 +598,19 @@ export function JournalMatchesWidget() {
       footer={<Source>Fit from your abstract and references · OpenAlex · DOAJ · sample</Source>}
       empty={{ icon: <BookMarked />, title: "Match a journal to a draft", body: "Pick a draft and we rank journals by topic fit, check each one, and show real review times.", action: "Pick a draft" }}
     >
-      <table className="w-full text-left text-xs">
+      <ul className="divide-y divide-line @2xl:hidden">
+        {JOURNALS.map(j => (
+          <li key={j.name} className="py-2.5">
+            <p className="text-[13px] font-semibold leading-snug text-ink">{j.name}</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+              <span className="num flex items-center gap-1.5"><Meter value={j.fit} tone={j.fit > 75 ? "ok" : "brand"} className="w-10" />Fit {j.fit}</span>
+              <VerdictPill verdict={j.verdict} className="min-h-5 whitespace-nowrap px-2 text-[11px]" />
+              <span className="num ml-auto text-ink-2"><span className="text-[11px] text-ink-3">Decision </span>{j.weeks}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <table className="hidden w-full text-left text-xs @2xl:table">
         <thead className="text-ink-3">
           <tr className="border-b border-line">
             <th className="py-2 font-medium">Journal</th>
@@ -606,7 +622,7 @@ export function JournalMatchesWidget() {
         <tbody>
           {JOURNALS.map((j) => (
             <tr key={j.name} className="border-b border-line last:border-0 hover:bg-sunken/50">
-              <td className="max-w-0 truncate py-2.5 pr-3 text-[13px] font-medium text-ink">{j.name}</td>
+              <td className="break-words py-2.5 pr-3 text-[13px] font-medium text-ink">{j.name}</td>
               <td className="py-2.5 pr-3">
                 <div className="flex items-center gap-2">
                   <Meter value={j.fit} tone={j.fit > 75 ? "ok" : "brand"} className="w-20" />
@@ -614,7 +630,7 @@ export function JournalMatchesWidget() {
                 </div>
               </td>
               <td className="py-2.5 pr-3">
-                <VerdictPill verdict={j.verdict} className="h-5 px-2 text-[11px]" />
+                <VerdictPill verdict={j.verdict} className="min-h-5 whitespace-nowrap px-2 text-[11px]" />
               </td>
               <td className={cn("num py-2.5 text-right", j.verdict === "risk" ? "font-medium text-bad" : "text-ink-2")}>{j.weeks}</td>
             </tr>

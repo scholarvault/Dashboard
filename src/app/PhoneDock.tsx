@@ -18,7 +18,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { aboutQuestion, askAbout, clearAskAbout, useAskAbout, type AskAbout } from "@/chat/ask-about";
 import { useResearcherOverview } from "@/app/real/researcher";
-import { ArrowRight, BookOpenCheck, ClipboardCheck, FileText, Home, Inbox, LayoutDashboard, MailOpen, Search, Telescope, Trophy } from "lucide-react";
+import { ArrowRight, BookOpenCheck, ClipboardCheck, FileText, Home, Inbox, LayoutDashboard, LoaderCircle, MailOpen, Search, Telescope, Trophy } from "lucide-react";
 import type { LiveActivityData } from "@/components/hairline/live-activity";
 import { MagnifyingDock, type DockItem } from "@/components/hairline/magnifying-dock";
 import { useVoiceAudio, VoiceBar, type VoiceBarState } from "@/components/hairline/voice-bar";
@@ -69,20 +69,19 @@ export function PhoneDock({ role, page, pageLabel, demo, onNav, agent }: { role:
     return () => document.body.removeAttribute("data-ask-open");
   }, [askOpen]);
   const wrap = useRef<HTMLDivElement>(null);
-  const hidden = useStepAside(wrap, askOpen, page);
+  const { hidden, activity } = useStepAside(wrap, askOpen, page);
   // Things that sit above the dock (the reading pill) drop down while it's away.
   useEffect(() => {
     document.documentElement.toggleAttribute("data-dock-hidden", hidden);
     return () => document.documentElement.removeAttribute("data-dock-hidden");
   }, [hidden]);
   const places = PLACES[role];
-  const here = places.some((p) => p.id === page) ? page : places[0].id;
 
   const items: DockItem[] = [
     ...places.map((p) => ({ id: p.id, label: p.label, icon: <p.icon className="size-5" strokeWidth={1.9} />, badge: demo ? p.badge : 0 })),
     // Only researchers have the AI. Organizers and reviewers get Search, which also answers questions about their data.
     ...(role !== "researcher"
-      ? [{ id: "search", label: "Search", title: "Search or ask", icon: <Search className="size-5" strokeWidth={1.9} /> }]
+      ? [{ id: "search", label: "Search", title: "Search workspace and help", icon: <Search className="size-5" strokeWidth={1.9} /> }]
       : [
     // A running agent shows as a count on Ask; its progress is the first thing in the panel.
     { id: "ask", label: "Ask", title: "Ask ScholarVault AI", badge: agent?.status === "running" ? 1 : 0, icon: <AiMark className="size-5 text-ink-2" active={agent?.status === "running"} />, content: <AskPanel key={dockAbout?.at ?? "page"} role={role} demo={demo} context={pageLabel} about={dockAbout} agent={agent} onDone={() => setAskOpen(false)} /> },
@@ -97,10 +96,24 @@ export function PhoneDock({ role, page, pageLabel, demo, onNav, agent }: { role:
       inert={hidden}
       className="sv-phone-dock pointer-events-none fixed inset-x-0 bottom-0 z-30 px-2 pb-[max(env(safe-area-inset-bottom),10px)] transition-[translate,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] data-[hidden]:translate-y-[130%] data-[hidden]:opacity-0 motion-reduce:transition-none md:hidden"
     >
+      {activity && !askOpen && (
+        <button
+          type="button"
+          className="pointer-events-auto mx-auto mb-1 flex min-h-9 items-center gap-2 rounded-full border border-line bg-surface px-3 text-xs font-medium text-ink shadow-card"
+          onClick={() => {
+            activity.focus({ preventScroll: true });
+            activity.scrollIntoView({ block: "center" });
+          }}
+        >
+          <LoaderCircle className="size-4 text-brand-ink motion-safe:animate-spin" />
+          {activity.dataset.svActivity}
+          <ArrowRight className="size-3.5 -rotate-90" />
+        </button>
+      )}
       <MagnifyingDock
         label={`${pageLabel} · dock`}
         items={items}
-        value={askOpen ? "ask" : here}
+        value={askOpen ? "ask" : page}
         onValueChange={(id) => (id === "search" ? openSearch() : id !== "ask" && onNav(id))}
         open={askOpen}
         onOpenChange={(o) => {
@@ -126,6 +139,7 @@ function useStepAside(dock: RefObject<HTMLElement | null>, askOpen: boolean, pag
   const [overlay, setOverlay] = useState(false);
   const [typing, setTyping] = useState(false);
   const [scrolledAway, setScrolledAway] = useState(false);
+  const [activity, setActivity] = useState<HTMLElement | null>(null);
 
   // Overlays: watch the DOM, since drawers, sheets and menus portal to <body>.
   useEffect(() => {
@@ -134,6 +148,8 @@ function useStepAside(dock: RefObject<HTMLElement | null>, askOpen: boolean, pag
       frame = 0;
       const open = [...document.querySelectorAll<HTMLElement>(OVERLAY)].some((el) => !dock.current?.contains(el) && !el.closest("[inert]") && el.getClientRects().length > 0);
       setOverlay(open);
+      // Only advertise work while its progress view is mounted and reachable.
+      setActivity(document.querySelector<HTMLElement>("[data-sv-activity]"));
     };
     const queue = () => (frame ||= requestAnimationFrame(check));
     const mo = new MutationObserver(queue);
@@ -195,7 +211,7 @@ function useStepAside(dock: RefObject<HTMLElement | null>, askOpen: boolean, pag
   // A new page starts with the dock showing.
   useEffect(() => setScrolledAway(false), [page]);
 
-  return !askOpen && (overlay || typing || scrolledAway);
+  return { hidden: !askOpen && (overlay || typing || scrolledAway), activity };
 }
 
 /** What's on the screen right now (the page's main region), for "Explain this screen". */

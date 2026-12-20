@@ -17,6 +17,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, CalendarPlus, CircleHelp, FileText, LayoutDashboard, Plus, Repeat2 } from "lucide-react";
+import { WorkspaceSearch } from "../WorkspaceSearch";
+import { useOrgQuery } from "../real/organizer";
 import { CommandPalette, type CommandItem } from "@/components/hairline/command-palette";
 import { DatePicker } from "@/components/hairline/date-picker";
 import { Input } from "@/components/hairline/input";
@@ -64,9 +66,10 @@ export function OrganizerLayer() {
     const row = (c: Conference, group: string): CommandItem => ({
       id: `conf-${c.id}`,
       label: c.short,
+      wrapDetails: true,
       group,
       icon: <ConferenceTile c={c} />,
-      description: `${PHASE_LABEL[c.phase]} · ${countdown(c)}${c.id === current?.id ? " · open now" : ""}`,
+      description: `${c.name && c.name !== c.short ? c.name + " · " : ""}${PHASE_LABEL[c.phase]} · ${countdown(c)}${c.id === current?.id ? " · open now" : ""}`,
       keywords: [c.name, c.seriesName, c.series],
       onSelect: () => enter(c),
     });
@@ -80,23 +83,31 @@ export function OrganizerLayer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all, current?.id]);
 
+  // Read the same permitted, current-edition list as Abstracts, only while searching.
+  const records = useOrgQuery<{ submissions: { id: string; title?: string; submission_number?: string; withdrawn_at?: string }[] }>(
+    "org-submissions", state.search ? (slug) => `/conferences/organizer/${slug}/submissions` : null,
+  );
   const searchItems = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [];
     const active = all.filter((c) => c.phase !== "completed" && c.phase !== "draft");
     // Answers: counted from the organizer's data, never written by a model.
     if (current) {
       const n = current.numbers;
+      if (current.phase !== "completed") {
+        items.push(
+          { id: "a-screen", group: "Answers", icon: <CircleHelp className="size-4" />, label: `${current.needs.toScreen} papers wait for screening in ${current.short}`, description: "Open Screening", keywords: ["how many papers are waiting", "papers to screen", "pending screening", "new papers"], onSelect: () => go("screening") },
+          { id: "a-review", group: "Answers", icon: <CircleHelp className="size-4" />, label: `${n.inReview} in review, ${current.needs.overdueReviews} reviews overdue`, description: `${current.short} · open Reviewers`, keywords: ["how many in review", "overdue reviews", "late reviewers"], onSelect: () => go("reviewers") },
+        );
+      }
       items.push(
-        { id: "a-screen", group: "Answers", icon: <CircleHelp className="size-4" />, label: `${current.needs.toScreen} papers wait for screening in ${current.short}`, description: "Open Screening", keywords: ["how many papers are waiting", "papers to screen", "pending screening", "new papers"], onSelect: () => go("screening") },
         { id: "a-paid", group: "Answers", icon: <CircleHelp className="size-4" />, label: `${n.registered - n.paid} registered but not paid in ${current.short}`, description: `${n.paid} of ${n.registered} paid · open Registrations`, keywords: ["who hasn't paid", "unpaid registrations", "payments pending", "who has not paid yet"], onSelect: () => go("registrations") },
-        { id: "a-review", group: "Answers", icon: <CircleHelp className="size-4" />, label: `${n.inReview} in review, ${current.needs.overdueReviews} reviews overdue`, description: `${current.short} · open Reviewers`, keywords: ["how many in review", "overdue reviews", "late reviewers"], onSelect: () => go("reviewers") },
       );
     }
     const counts = { active: active.length, drafts: all.filter((c) => c.phase === "draft").length, done: all.filter((c) => c.phase === "completed").length };
     items.push({ id: "a-confs", group: "Answers", icon: <CircleHelp className="size-4" />, label: `${all.length} conferences: ${counts.active} active, ${counts.drafts} draft, ${counts.done} completed`, description: "Open Overview", keywords: ["how many conferences", "my conferences", "all conferences"], onSelect: () => go("overview") });
     const last = demo ? flow.inbox.filter((x) => x.side === "organizer").sort((a, b) => +new Date(b.at) - +new Date(a.at))[0] : undefined;
     if (last) items.push({ id: "a-last", group: "Answers", icon: <CircleHelp className="size-4" />, label: `Latest: ${last.title}`, description: `${new Date(last.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}${last.from ? ` · ${last.from}` : ""}`, keywords: ["what is the last request", "latest request", "newest", "last message"], onSelect: () => (last.href ? navigate({ to: last.href }) : go("inbox")) });
-    const next = all
+    const next = active
       .flatMap((c) => c.dates.map((d) => ({ c, d, in: daysUntil(d.at) })))
       .filter((x) => x.in >= 0)
       .sort((a, b) => a.in - b.in)[0];
@@ -110,6 +121,15 @@ export function OrganizerLayer() {
       .flatMap((s) => s.items)
       .flatMap((i) => (i.items?.length ? i.items : [i]))
       .forEach((i) => items.push({ id: `p-${i.id}`, group: current ? `Go to · ${current.short}` : "Go to", label: i.label, icon: i.icon ? <i.icon className="size-4" /> : <ArrowRight className="size-4" />, onSelect: () => (i.id === "new-conference" ? openNewConference() : go(i.id)) }));
+    if (state.search && !demo && current?.live) {
+      for (const paper of records.data?.submissions ?? []) {
+        const reference = paper.submission_number;
+        if (!reference || paper.withdrawn_at) continue;
+        items.push({ id: "submission-" + paper.id, group: "Paper trackers", label: paper.title || reference,
+          icon: <FileText className="size-4" />, description: reference, keywords: [reference, "abstract document paper tracker"],
+          onSelect: () => { void navigate({ to: "/p/$reference", params: { reference } }); } });
+      }
+    }
     if (demo)
       SAMPLE_REFERENCES.map((r) => findPaper(r, true))
         .filter((p): p is NonNullable<typeof p> => Boolean(p))
@@ -117,12 +137,12 @@ export function OrganizerLayer() {
     items.push({ id: "new", group: "Actions", label: "New conference", icon: <CalendarPlus className="size-4" />, onSelect: () => openNewConference() });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, current, flow.inbox, demo, admin]);
+  }, [all, current, flow.inbox, demo, admin, state.search, records.data]);
 
   return (
     <>
       <CommandPalette items={switcherItems} open={state.switcher} onOpenChange={(o) => set({ switcher: o })} hotkey="" showTrigger={false} placeholder="Find a conference…" />
-      <CommandPalette items={searchItems} open={state.search} onOpenChange={(o) => set({ search: o })} hotkey="k" showTrigger={false} placeholder="Search, or ask: how many papers are waiting?" />
+      <WorkspaceSearch role="organizer" extra={searchItems} />
       <NewConference open={state.create !== false} prefill={state.create || null} onClose={() => set({ create: false })} onMade={() => go("home")} />
     </>
   );

@@ -5,8 +5,9 @@
  * the AI SDK's UIMessage parts (type "tool-<name>", state, input, output),
  * so the live model can replace the scripted preview without new components.
  */
+import { PaperExplorer } from "./paper-explorer";
 import { useState } from "react";
-import { AlertTriangle, BookmarkPlus, Check, CircleDashed, Copy, ExternalLink, FileText, Quote, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, CircleDashed, Copy, ExternalLink, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Ring, STANCE, Source, SplitBar, VerdictPill, type Stance, type Verdict } from "@/widgets/kit";
@@ -56,55 +57,13 @@ export type ToolState = "input-streaming" | "input-available" | "output-availabl
 /* ── Paper results ────────────────────────────────────────── */
 
 export function PaperResults({ papers, total, query }: { papers: Paper[]; total: number; query: string }) {
-  const [saved, setSaved] = useState<Record<string, boolean>>({});
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-surface">
-      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-        <FileText className="size-4 text-ink-3" />
-        <p className="text-[13px] font-semibold text-ink">Papers</p>
-        <p className="truncate text-xs text-ink-3">
-          {papers.length} of {total} for “{query}”
-        </p>
-        <Button size="xs" variant="ghost" className="ml-auto">
-          Open as table
-        </Button>
-      </div>
-      <ul className="divide-y divide-line">
-        {papers.map((p, i) => {
-          const s = p.stance ? STANCE[p.stance] : null;
-          return (
-            <li key={p.title} className="group flex gap-3 px-4 py-3">
-              <span className="num mt-0.5 w-4 shrink-0 text-xs font-medium text-ink-3">{i + 1}</span>
-              <div className="min-w-0 flex-1">
-                <p className="text-[13px] font-medium leading-snug text-ink">{p.title}</p>
-                <p className="mt-0.5 text-xs text-ink-3">
-                  {p.authors} · {p.venue} · {p.year}
-                  {p.openAccess && <span className="text-ok"> · open access</span>}
-                </p>
-                <p className="mt-1.5 text-xs leading-relaxed text-ink-2">{p.finding}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {s && <span className={cn("inline-flex h-5 items-center rounded-md px-1.5 text-[11px] font-medium", s.wash, s.text)}>{s.label}</span>}
-                  {p.doi && <Source>doi:{p.doi}</Source>}
-                </div>
-              </div>
-              <div className="flex shrink-0 flex-col gap-1 opacity-60 transition-opacity group-hover:opacity-100">
-                <button
-                  type="button"
-                  onClick={() => setSaved((v) => ({ ...v, [p.title]: !v[p.title] }))}
-                  aria-label="Save to library"
-                  className={cn("grid size-7 place-items-center rounded-md hover:bg-sunken", saved[p.title] ? "text-brand" : "text-ink-3")}
-                >
-                  {saved[p.title] ? <Check className="size-4" /> : <BookmarkPlus className="size-4" />}
-                </button>
-                <button type="button" aria-label="Copy citation" className="grid size-7 place-items-center rounded-md text-ink-3 hover:bg-sunken">
-                  <Quote className="size-4" />
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+    <PaperExplorer
+      sample={"Example · " + papers.length + " of " + total + " results for “" + query + "”"}
+      list={papers.map(p => ({
+        ...p, authors: [p.authors], snippet: p.finding, label: p.stance ? STANCE[p.stance].label : undefined,
+      }))}
+    />
   );
 }
 

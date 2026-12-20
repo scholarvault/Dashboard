@@ -38,7 +38,7 @@ const SECTIONS = [
   { id: "dates", title: "Important dates", icon: <CalendarDays /> },
   { id: "fees", title: "Fees", icon: <IndianRupee /> },
   { id: "format", title: "Format and venue", icon: <Video /> },
-  { id: "trust", title: "Why you can trust it", icon: <ShieldCheck /> },
+  { id: "trust", title: "Conference setup", icon: <ShieldCheck /> },
   { id: "help", title: "Help run it", icon: <HandHeart /> },
   { id: "faq", title: "Questions", icon: <MessageCircleQuestion /> },
 ];
@@ -46,6 +46,9 @@ const SECTIONS = [
 export function ConferencePage() {
   const e = useEdition();
   const viewer = useViewer();
+  const ended = e.ends && new Date(e.ends+"T23:59:59.999").getTime() < Date.now();
+  const canSubmit = !ended && e.open.abstracts;
+  const canRegister = !ended && e.open.registration;
   const close = e.dates.find((d) => d.id === "abs");
   const left = close ? daysTo(close.date) : null;
   return (
@@ -76,24 +79,25 @@ export function ConferencePage() {
               {e.venue !== e.mode && <Meta icon={<MapPin />}>{e.venue}</Meta>}
             </div>
             <div className="mt-6 flex flex-wrap items-center gap-2">
-              {e.open.abstracts && (
+              {ended && <Tag>Conference concluded</Tag>}
+              {canSubmit && (
                 <Button render={<Link to="/c/$slug/submit" params={{ slug: e.slug }} />} size="lg">
                   <Upload /> Submit an abstract
                 </Button>
               )}
-              {e.open.registration && (
+              {canRegister && (
                 <Button render={<Link to="/c/$slug/register" params={{ slug: e.slug }} />} size="lg" variant="outline">
                   <Ticket /> Register
                 </Button>
               )}
-              {left !== null && left >= 0 && (
+              {canSubmit && left !== null && left >= 0 && (
                 <span className="inline-flex items-center gap-1.5 text-xs text-ink-2">
                   <Clock3 className="size-3.5 text-brand" />
                   Abstracts close in <b className="font-semibold text-ink">{left === 0 ? "less than a day" : `${left} day${left === 1 ? "" : "s"}`}</b>
                 </span>
               )}
             </div>
-            {viewer.signedIn && (
+            {viewer.signedIn && (canSubmit || canRegister) && (
               <p className="mt-4 text-xs text-ink-3">
                 Signed in as <b className="font-medium text-ink-2">{viewer.name}</b>. Your details are filled in for you when you submit or register.
               </p>
@@ -145,7 +149,7 @@ export function ConferencePage() {
               </ol>
             </Section>
 
-            <Section id="fees" icon={<IndianRupee />} title="Fees" line="Pay once you are accepted. Listeners can register any time.">
+            <Section id="fees" icon={<IndianRupee />} title="Fees" line={ended ? "Fees for this edition." : "Check the registration category that applies to you."}>
               <Fees edition={e} />
             </Section>
 
@@ -168,7 +172,7 @@ export function ConferencePage() {
               </ul>
             </Section>
 
-            <Section id="trust" icon={<ShieldCheck />} title="Why you can trust it" line="ScholarVault checks hosted conferences before they open.">
+            <Section id="trust" icon={<ShieldCheck />} title="Conference setup" line="Details recorded for this edition.">
               <div className="grid gap-3 sm:grid-cols-2">
                 <ul className="flex flex-col gap-2">
                   {e.health.checks.map((c) => (
@@ -205,14 +209,14 @@ export function ConferencePage() {
       </div>
 
       {/* Phones: the two actions stay in reach. */}
-      <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-line bg-paper/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
-        <Button render={<Link to="/c/$slug/submit" params={{ slug: e.slug }} />} className="flex-1">
+      {(canSubmit || canRegister) && <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-line bg-paper/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
+        {canSubmit && <Button render={<Link to="/c/$slug/submit" params={{ slug: e.slug }} />} className="flex-1">
           <Upload /> Submit
-        </Button>
-        <Button render={<Link to="/c/$slug/register" params={{ slug: e.slug }} />} variant="outline" className="flex-1">
+        </Button>}
+        {canRegister && <Button render={<Link to="/c/$slug/register" params={{ slug: e.slug }} />} variant="outline" className="flex-1">
           <Ticket /> Register
-        </Button>
-      </div>
+        </Button>}
+      </div>}
       <footer className="border-t border-line px-4 pb-24 pt-6 text-center text-xs text-ink-3 md:pb-6">
         {e.name} · {e.host}
       </footer>
@@ -275,10 +279,10 @@ function TrustCard({ edition: e }: { edition: Edition }) {
             {e.health.score}
             <span className="text-sm font-normal text-ink-3">/100</span>
           </p>
-          <p className="text-xs text-ink-3">ScholarVault trust check{"live" in e && e.live ? " · from the record" : " · sample"}</p>
+          <p className="text-xs text-ink-3">Setup completeness{"live" in e && e.live ? " · from the record" : " · sample"}</p>
         </div>
       </div>
-      <p className="mt-3 text-xs leading-relaxed text-ink-2">Organizers are verified, dates and fees are public, and every certificate can be checked by anyone.</p>
+      <p className="mt-3 text-xs leading-relaxed text-ink-2">This measures how much of the conference setup is complete. SCVS assesses conference evidence separately.</p>
       <a href="#trust" className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-brand-ink">
         See the checks <ArrowRight className="size-3" />
       </a>

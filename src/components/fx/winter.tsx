@@ -10,8 +10,9 @@
  * All decoration: aria-hidden, no clicks, nothing when decorations are off or reduced motion asks for stillness
  * (the scenes then sit still).
  */
+import { cue, useSounds } from "@/app/flow/sound";
 import { whenCalm } from "@/lib/calm";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 import { useFestiveSwitch, useSeason } from "./festive";
 
@@ -173,11 +174,20 @@ export function MoonLoader() {
  * 780 px, so phones never showed it), hidden only under 600 px.
  */
 export function SidebarScene() {
+  const [sounds] = useSounds();
+  const nextPlay = useRef(0);
   const on = useChristmasOn();
   const reduce = Boolean(useReducedMotion());
   if (!on) return null;
   return (
-    <div aria-hidden className="relative h-[88px] shrink-0 overflow-hidden rounded-xl [@media(max-height:780px)]:h-16 [@media(max-height:600px)]:hidden bg-gradient-to-b from-[#e9eff7] to-[#f7f4ee] ring-1 ring-line dark:from-[#1c2740] dark:to-[#253252]">
+    <button type="button" aria-label="Play Jingle Bells" title={sounds ? "Play Jingle Bells" : "Sounds are off"} disabled={!sounds}
+      onClick={() => {
+        const now = performance.now();
+        if (now < nextPlay.current) return;
+        nextPlay.current = now + 2600;
+        cue("christmas");
+      }}
+      className="relative enabled:cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 h-[88px] shrink-0 overflow-hidden rounded-xl [@media(max-height:780px)]:h-16 [@media(max-height:600px)]:hidden bg-gradient-to-b from-[#e9eff7] to-[#f7f4ee] ring-1 ring-line dark:from-[#1c2740] dark:to-[#253252]">
       <span className="absolute right-4 top-3 size-7 rounded-full bg-[#fff7e4] shadow-[0_0_18px_4px_rgba(255,236,190,.55)] dark:bg-[#f3e7cf]" />
       {!reduce &&
         Array.from({ length: 8 }, (_, i) => (
@@ -206,6 +216,6 @@ export function SidebarScene() {
       <svg viewBox="0 0 40 36" className={`absolute bottom-[12px] left-[78px] h-9 w-10 ${reduce ? "" : "origin-bottom animate-[sv-graze_5s_ease-in-out_infinite]"}`}>
         <Reindeer x={0} nose still />
       </svg>
-    </div>
+    </button>
   );
 }

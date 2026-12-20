@@ -40,3 +40,12 @@ export function takeHandoff(tool: HandoffTool): Handoff | null {
     return null;
   }
 }
+
+// Keep unpublished text out of URLs and take it once during in-app navigation.
+let pendingAbstract: {text:string; at:number} | undefined;
+export function prepareAbstract(text:string) {pendingAbstract = {text,at:Date.now()}}
+export function takeAbstract() {
+  const draft = pendingAbstract;
+  pendingAbstract = undefined;
+  return draft && Date.now()-draft.at<120000 ? draft.text : undefined;
+}

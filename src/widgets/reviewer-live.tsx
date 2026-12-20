@@ -32,6 +32,7 @@ export function AssignmentsLive() {
   const confs = [...new Set(all.map((a) => a.conference))];
   return (
     <Widget
+      onRetry={q.retry}
       title="Assigned to you"
       icon={<ClipboardCheck />}
       meta={`${all.length} ${all.length === 1 ? "paper" : "papers"}${confs.length === 1 ? ` · ${confs[0]}` : ""}`}
@@ -40,7 +41,7 @@ export function AssignmentsLive() {
       state={liveState(q, (d) => d.items.length === 0)}
       footer={SRC}
       actions={<Seg className="hidden @md:inline-flex" value={tab} onChange={setTab} options={[{ value: "open", label: "Open" }, { value: "done", label: "Completed" }]} />}
-      empty={{ icon: <ClipboardCheck />, title: "Nothing assigned", body: "You will get an email and a card here when a chair assigns you a paper.", secondary: "Set my availability" }}
+      empty={{ icon: <ClipboardCheck />, title: "Nothing assigned", body: "You will get an email and a card here when a chair assigns you a paper.", action: "Set my availability" }}
     >
       <Seg className="mb-1 @md:hidden" value={tab} onChange={setTab} options={[{ value: "open", label: "Open" }, { value: "done", label: "Completed" }]} />
       {list.length === 0 ? (
@@ -147,6 +148,7 @@ export function RubricLive() {
   };
   return (
     <Widget
+      onRetry={q.retry}
       title="Review"
       icon={<Gauge />}
       meta={item ? `${item.number ?? "Paper"} · ${r?.updated_at ? `draft saved ${shortDate(r.updated_at)}` : "no draft yet"}` : undefined}
@@ -257,7 +259,7 @@ export function ConflictLive() {
   };
   const flagged = desk.checks.data?.overlap;
   return (
-    <Widget title="Conflict of interest" icon={<ShieldQuestion />} meta={item ? `${item.number ?? "Paper"} · before you read` : undefined} state={liveState(q, () => !item)} empty={{ icon: <ShieldQuestion />, title: "No declarations pending", body: "Each new paper asks once, before the PDF opens." }}>
+    <Widget onRetry={q.retry} title="Conflict of interest" icon={<ShieldQuestion />} meta={item ? `${item.number ?? "Paper"} · before you read` : undefined} state={liveState(q, () => !item)} empty={{ icon: <ShieldQuestion />, title: "No declarations pending", body: "Each new paper asks once, before the PDF opens." }}>
       <p className="text-[13px] text-ink">Do you have a personal, institutional, financial or recent collaborative tie to the authors of {item?.number ?? "this paper"}?</p>
       <p className="mt-0.5 truncate text-xs text-ink-2">{item?.title}</p>
       <p className={cn("mt-1 text-xs", flagged ? "text-warn" : "text-ink-3")}>{desk.checks.isLoading ? "Checking authors and affiliations…" : flagged ? `We flagged something: ${flagged.charAt(0).toLowerCase()}${flagged.slice(1)}` : desk.checks.error ? "The automatic check didn't answer. Judge from what you know." : "Our check found no shared paper or affiliation."}</p>
@@ -279,7 +281,7 @@ export function ReviewerDueLive() {
   const q = useReviewerOverview();
   const r = q.data?.record;
   return (
-    <Widget title="This month" icon={<CalendarClock />} skeleton="metric" state={liveState(q, (d) => d.record.assigned === 0)} footer={SRC} empty={{ icon: <CalendarClock />, title: "Nothing due this month", body: "Completed reviews still count toward your reviewer certificate." }}>
+    <Widget onRetry={q.retry} title="This month" icon={<CalendarClock />} skeleton="metric" state={liveState(q, (d) => d.record.assigned === 0)} footer={SRC} empty={{ icon: <CalendarClock />, title: "Nothing due this month", body: "Completed reviews still count toward your reviewer certificate." }}>
       <div className="flex items-baseline gap-2">
         <span className="num text-3xl font-semibold tracking-tight text-ink">{r?.dueThisMonth ?? 0}</span>
         <span className="text-sm text-ink-2">{r?.dueThisMonth === 1 ? "review due" : "reviews due"}</span>
@@ -327,7 +329,7 @@ export function InvitationsLive() {
     }
   };
   return (
-    <Widget title="Invitations" icon={<MailOpen />} meta={`${waiting.length} waiting`} state={liveState(q, () => waiting.length === 0)} footer={<Source>ScholarVault · invitations to your email</Source>} empty={{ icon: <MailOpen />, title: "No invitations", body: "Chairs can invite you from any edition. Accepting adds the paper to your list." }}>
+    <Widget onRetry={q.retry} title="Invitations" icon={<MailOpen />} meta={`${waiting.length} waiting`} state={liveState(q, () => waiting.length === 0)} footer={<Source>ScholarVault · invitations to your email</Source>} empty={{ icon: <MailOpen />, title: "No invitations", body: "Chairs can invite you from any edition. Accepting adds the paper to your list." }}>
       <ul className="-mx-1 flex flex-col">
         {waiting.map((x) => (
           <Row
@@ -383,7 +385,7 @@ export function ReviewerRecordLive() {
   const pdf = useCertificatePdf(q.data);
   const issued = q.data?.certificates.filter((c) => c.status === "issued").length ?? 0;
   return (
-    <Widget title="Reviewer record" icon={<Award />} meta="verifiable" state={liveState(q, (d) => d.record.completed === 0)} empty={{ icon: <Award />, title: "Your first review earns a certificate", body: "Each completed review adds to a reviewer record you can share or add to your CV." }}>
+    <Widget onRetry={q.retry} title="Reviewer record" icon={<Award />} meta="verifiable" state={liveState(q, (d) => d.record.completed === 0)} empty={{ icon: <Award />, title: "Your first review earns a certificate", body: "Each completed review adds to a reviewer record you can share or add to your CV." }}>
       <div className="flex items-center gap-3">
         <Ring value={r?.onTime ?? 0} tone="ok" size={52}>
           <span className="num text-sm font-semibold text-ink">{r?.completed ?? 0}</span>
@@ -415,7 +417,7 @@ export function GuidelinesLive() {
   const q = useReviewerOverview();
   const own = q.data?.rubrics.filter((x) => x.criteria.length) ?? [];
   return (
-    <Widget title="Rubric anchors" icon={<BookOpenCheck />} meta="what a 1, 3 and 5 mean" state={liveState(q, () => false)}>
+    <Widget onRetry={q.retry} title="Rubric anchors" icon={<BookOpenCheck />} meta="what a 1, 3 and 5 mean" state={liveState(q, () => false)}>
       <dl className="flex flex-col gap-2 text-xs">
         {[
           ["5", "Clear new contribution, sound method, would cite it"],
@@ -470,6 +472,7 @@ export function RecognitionLive() {
   ];
   return (
     <Widget
+      onRetry={q.retry}
       title="Recognition"
       icon={<Award />}
       meta="verifiable · identities of authors never shown"
@@ -557,7 +560,7 @@ export function AvailabilityLive() {
   const base = liveState(q, () => false);
   const state = base === "active" && q.data && q.data.record.accepted === 0 && q.data.record.assigned === 0 ? "locked" : base;
   return (
-    <Widget title="Availability" icon={<CalendarOff />} meta="kept on your profile" state={state} locked={{ reason: "Set after your first accepted invitation", action: "See invitations", go: "invitations" }}>
+    <Widget onRetry={q.retry} title="Availability" icon={<CalendarOff />} meta="kept on your profile" state={state} locked={{ reason: "Set after your first accepted invitation", action: "See invitations", go: "invitations" }}>
       <label className="flex items-center justify-between gap-2 text-[13px] font-medium text-ink">
         Taking new reviews
         <Switch checked={av.taking} onCheckedChange={(taking) => void put({ ...av, taking })} />
@@ -644,7 +647,7 @@ export function ExpertiseLive() {
     }
   };
   return (
-    <Widget title="Expertise" icon={<Tags />} meta="how papers are matched to you" source="Your profile" state={liveState(q, () => false)}>
+    <Widget onRetry={q.retry} title="Expertise" icon={<Tags />} meta="how papers are matched to you" source="Your profile" state={liveState(q, () => false)}>
       <div className="flex flex-wrap gap-1.5">
         {mine.map((k) => (
           <span key={k} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs text-ink">

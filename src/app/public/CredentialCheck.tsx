@@ -48,6 +48,19 @@ const STATES = {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const when = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
 
+function useCredential(number: string, demo: boolean) {
+  return useQuery({
+    queryKey: ["public-credential", number],
+    enabled: !demo && Boolean(number) && number !== "check",
+    queryFn: async () => {
+      const r = await fetch(`/api/public/credential/${encodeURIComponent(number)}`);
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(String(r.status));
+      return (await r.json()) as RealCredential;
+    },
+  });
+}
+
 export function CredentialCheck() {
   const { number } = useParams({ strict: false }) as { number: string };
   const [demo] = useDemo();
@@ -62,23 +75,14 @@ export function CredentialCheck() {
 
   // Demo data: the samples. Otherwise the real record (GET /api/public/credential/:number), the same one production
   // shows at /credentials/:number, so every QR code already printed keeps working.
-  const real = useQuery({
-    queryKey: ["public-credential", number],
-    enabled: !demo && Boolean(number) && number !== "check",
-    queryFn: async () => {
-      const r = await fetch(`/api/public/credential/${encodeURIComponent(number)}`);
-      if (r.status === 404) return null;
-      if (!r.ok) throw new Error(String(r.status));
-      return (await r.json()) as RealCredential;
-    },
-  });
+  const real = useCredential(number, demo);
   const cred: RealCredential | null = demo ? findCredential(number ?? "", demo) : (real.data ?? null);
   let body: ReactNode;
-  if (!number || number === "check") body = <Lookup demo={demo} />;
+  if (!number || number === "check") body = <Lookup key={String(demo)} demo={demo} />;
   else if (view === "loading" || booting || (!demo && real.isLoading)) body = <CredentialSkeleton />;
   else if (view === "error" || (!demo && real.error)) body = <ErrorState reference="ERR-CERT01" onRetry={() => location.reload()} title="We couldn't check this certificate" line="This is a problem on our side, not with the certificate. Try again in a moment." />;
   else if (!cred) body = <Missing number={number} demo={demo} />;
-  else body = <Record cred={cred} />;
+  else body = <Record key={`${demo}-${cred.number}`} cred={cred} demo={demo} />;
 
   return (
     <PublicFrame width={cred && number !== "check" ? "lg" : "md"} states={number && number !== "check" ? STATES : undefined}>
@@ -92,6 +96,9 @@ export function CredentialCheck() {
 function Lookup({ demo }: { demo: boolean }) {
   const navigate = useNavigate();
   const [q, setQ] = useState("");
+  const [hasFile, setHasFile] = useState(false);
+  const [target, setTarget] = useState("");
+  const lookup = useCredential(target, demo);
   const go = (n: string) => navigate({ to: "/v/$number", params: { number: n.trim().toUpperCase() } });
   return (
     <div className="mx-auto flex max-w-md flex-col gap-6">
@@ -100,15 +107,19 @@ function Lookup({ demo }: { demo: boolean }) {
           <ScanSearch className="size-5" />
         </span>
         <h1 className="mt-4 text-2xl font-semibold tracking-tight">Check a certificate</h1>
-        <p className="mt-1 text-[13px] text-ink-2">Every ScholarVault certificate has its own number, starting SV-, printed under the QR code.</p>
+        <p className="mt-1 text-[13px] text-ink-2">Enter the certificate number printed under the QR code.</p>
         <form
           className="mt-5 flex gap-2"
           onSubmit={(x) => {
             x.preventDefault();
-            if (q.trim()) go(q);
+            if (!q.trim()) return;
+            if (!hasFile || demo) return void go(q);
+            const number = q.trim().toUpperCase();
+            if (number === target) void lookup.refetch();
+            else setTarget(number);
           }}
         >
-          <Input value={q} onChange={(x) => setQ(x.target.value)} placeholder="SV-…" className="num uppercase" aria-label="Certificate number" />
+          <Input required value={q} onChange={(x) => { setQ(x.target.value); setTarget(""); }} placeholder="SV-…" className="num uppercase" aria-label="Certificate number" />
           <Button type="submit">Check</Button>
         </form>
         {demo ? (
@@ -119,56 +130,80 @@ function Lookup({ demo }: { demo: boolean }) {
               </button>
             ))}
           </div>
-        ) : (
-          <p className="mt-4 text-[11px] text-ink-3">No certificates are listed for this address yet.</p>
+        ) : hasFile && (
+          <p className="mt-3 text-xs text-ink-2" role="status">
+            {!target ? "Enter the number above and press Check to compare the PDF."
+              : lookup.isFetching ? "Looking up the certificate…"
+              : lookup.isError ? "We couldn't reach the record. Press Check to retry."
+              : !lookup.data ? "No record found. Check the number and try again."
+              : <button type="button" className="font-medium text-brand-ink underline" onClick={() => go(target)}>Open record {target}</button>}
+          </p>
         )}
       </div>
-      <div className="flex items-center gap-3 text-[11px] text-ink-3">
+      {!hasFile && <div className="flex items-center gap-3 text-[11px] text-ink-3">
         <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
-      </div>
-      <FileCheck demo={demo} />
+      </div>}
+      <FileCheck demo={demo} expected={target && !lookup.isError && !lookup.isFetching ? lookup.data ?? undefined : undefined}
+        onFileChange={(present) => { setHasFile(present); if (!present) setTarget(""); }} />
     </div>
   );
 }
 
-/** Drop a certificate PDF: its fingerprint is compared with every issued file, on this device. */
-function FileCheck({ demo, expected }: { demo: boolean; expected?: RealCredential }) {
-  const [result, setResult] = useState<{ match: Credential | null; hash: string; name: string } | null>(null);
+/** Only compare against a known issued fingerprint or the local demo files. */
+function FileCheck({ demo, expected, onFileChange }: { demo: boolean; expected?: RealCredential; onFileChange?: (present: boolean) => void }) {
+  const [fileHash, setFileHash] = useState<string | null>(null);
+  const [sampleMatch, setSampleMatch] = useState<Credential | null>(null);
   const navigate = useNavigate();
+  const sums = expected?.checksums?.filter((sum) => /^[a-f0-9]{64}$/i.test(sum)) ?? [];
+  const unavailable = !demo && expected && !sums.length;
+  const result = fileHash && (demo || sums.length) ? {
+    hash: fileHash,
+    match: demo ? sampleMatch : sums.some((sum) => sum.toLowerCase() === fileHash) ? expected : null,
+  } : null;
   return (
     <section className="flex flex-col gap-3">
       <div>
         <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
-          <Fingerprint className="size-4 text-ink-3" /> {expected ? "Is the PDF you were sent this one?" : "Check the PDF itself"}
+          <Fingerprint className="size-4 text-ink-3" /> {expected && !onFileChange ? "Is the PDF you were sent this one?" : "Check the PDF itself"}
         </p>
-        <p className="mt-0.5 text-[11px] text-ink-3">A changed name or date changes the file's fingerprint. The check runs in your browser; the file is not uploaded.</p>
+        <p className="mt-0.5 text-xs text-ink-2">
+          {onFileChange && !demo && !fileHash && "Drop a PDF, then enter its certificate number above. "}Your file stays in this browser.
+        </p>
       </div>
-      <DropZoneMembrane
+      {unavailable && <p role="status" className="text-xs text-ink-2">PDF comparison is unavailable for this record. Check the name, event and date against your certificate.</p>}
+      {(!unavailable || onFileChange) && <DropZoneMembrane
+        localOnly
+        onFilesChange={(files) => {
+          onFileChange?.(files.length > 0);
+          if (!files.length) setFileHash(null);
+        }}
         accept=".pdf,application/pdf"
         maxSize={10 * 1024 * 1024}
         multiple={false}
         title="Drop the certificate PDF"
         hint="PDF, up to 10 MB"
-        onUpload={async (file, { progress }) => {
+        onUpload={async (file, { progress, signal }) => {
+          setFileHash(null);
           progress(0.3);
           const hash = await sha256(new Uint8Array(await file.arrayBuffer()));
           progress(0.7);
-          const pool = expected ? [expected] : demo ? SAMPLE_CREDENTIALS.map((c) => findCredential(c.number, demo)!).filter(Boolean) : [];
-          let match: Credential | null = null;
-          // A real certificate: the issued file's own SHA-256, as stored when it was issued.
-          if (expected?.checksums) match = expected.checksums.includes(hash.toLowerCase()) ? expected : null;
-          else for (const c of pool) if ((await sha256(samplePdf(c))) === hash) match = c;
+          if (demo) {
+            const pool = expected ? [expected] : SAMPLE_CREDENTIALS.map((c) => findCredential(c.number, demo)!).filter(Boolean);
+            let match: Credential | null = null;
+            for (const c of pool) if ((await sha256(samplePdf(c))) === hash) match = c;
+            if (!signal.aborted) setSampleMatch(match);
+          }
+          if (signal.aborted) return;
           progress(1);
-          await wait(250);
-          setResult({ match, hash, name: file.name });
+          setFileHash(hash);
         }}
-      />
-      {result &&
-        (result.match ? (
+      />}
+      {result && <div role="status" className="order-first">
+        {result.match ? (
           <div className="flex items-start gap-3 rounded-xl border border-ok/30 bg-ok-wash/50 p-3">
             <FileCheck2 className="mt-0.5 size-4 shrink-0 text-ok" />
             <div className="min-w-0 flex-1 text-xs">
-              <p className="text-[13px] font-semibold text-ink">This file is the one we issued</p>
+              <p className="text-[13px] font-semibold text-ink">{demo ? "This file matches a sample" : "This file matches the issued PDF"}</p>
               <p className="mt-0.5 text-ink-2">
                 {result.match.kind} for {result.match.recipient}, {result.match.number}.{result.match.status !== "issued" && " But the certificate itself is no longer valid; see its record."}
               </p>
@@ -183,12 +218,12 @@ function FileCheck({ demo, expected }: { demo: boolean; expected?: RealCredentia
           <div className="flex items-start gap-3 rounded-xl border border-bad/30 bg-bad-wash/50 p-3">
             <FileWarning className="mt-0.5 size-4 shrink-0 text-bad" />
             <div className="min-w-0 flex-1 text-xs">
-              <p className="text-[13px] font-semibold text-ink">This file doesn't match {expected ? "this certificate" : "any certificate we issued"}</p>
+              <p className="text-[13px] font-semibold text-ink">This file doesn't match {expected ? "this certificate" : "any sample certificate"}</p>
               <p className="mt-0.5 text-ink-2">It may have been edited, re-saved or printed to a new PDF. Check the details against the record by number instead.</p>
               <p className="num mt-1 truncate text-[10px] text-ink-3">SHA-256 {result.hash.slice(0, 32)}…</p>
             </div>
           </div>
-        ))}
+        )}</div>}
     </section>
   );
 }
@@ -229,7 +264,7 @@ const LOOK = {
   superseded: { mark: "Replaced", tone: "warning", line: "A corrected certificate replaced this one.", icon: <Replace /> },
 } as const;
 
-function Record({ cred }: { cred: RealCredential }) {
+function Record({ cred, demo }: { cred: RealCredential; demo: boolean }) {
   const look = LOOK[cred.status];
   const url = typeof window === "undefined" ? credentialUrl(cred.number) : `${location.origin}${credentialUrl(cred.number)}`;
   const [stamped, setStamped] = useState(false);
@@ -279,12 +314,12 @@ function Record({ cred }: { cred: RealCredential }) {
                 <dd className="text-[11px] text-ink-3">{cred.status === "issued" ? "Valid today" : "See below"}</dd>
               </div>
             </dl>
-            {cred.paper && !cred.checksums && (
+            {cred.paper && demo && (
               <Link to="/p/$reference" params={{ reference: cred.paper }} className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-brand-ink hover:underline print:hidden">
                 The paper behind it <ArrowRight className="size-3" />
               </Link>
             )}
-            {!cred.checksums && <p className="mt-4 text-[10px] text-ink-3">Sample record. Names and numbers are made up.</p>}
+            {demo && <p className="mt-4 text-[10px] text-ink-3">Sample record. Names and numbers are made up.</p>}
           </article>
         </Stamp>
 
@@ -312,7 +347,7 @@ function Record({ cred }: { cred: RealCredential }) {
             <Button size="sm" variant="outline" render={<a href={linkedIn} target="_blank" rel="noreferrer" />}>
               <BriefcaseBusiness /> Add to LinkedIn
             </Button>
-            {!cred.checksums && (
+            {demo && (
               <Button size="sm" variant="outline" onClick={() => download(cred)}>
                 <Download /> PDF (sample)
               </Button>
@@ -321,11 +356,11 @@ function Record({ cred }: { cred: RealCredential }) {
         )}
       {cred.status === "issued" && (
         <div className="print:hidden">
-          <FileCheck demo expected={cred} />
+          <FileCheck demo={demo} expected={cred} />
         </div>
       )}
 
-      {!cred.checksums && (
+      {demo && (
         <div className="print:hidden">
           <Correction cred={cred} />
         </div>

@@ -1,3 +1,4 @@
+import { useDemo } from "./demo";
 /**
  * What opens for each row of the sidebar. Home is the board; designed pages
  * open as themselves; pages that are a set of approved widgets show those
@@ -197,7 +198,8 @@ export function pageFor(role: Role, id: string): Page {
 }
 
 export function WidgetsPage({ role, ids }: { role: Role; ids: string[] }) {
-  const entries = ids.map((id) => CATALOG[role].find((c) => c.id === id)).filter((e): e is NonNullable<typeof e> => Boolean(e));
+  const [demo] = useDemo();
+  const entries = ids.map((id) => CATALOG[role].find((c) => c.id === id && (demo || c.live))).filter((e): e is NonNullable<typeof e> => Boolean(e));
   return (
     <div className="@container">
       <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">

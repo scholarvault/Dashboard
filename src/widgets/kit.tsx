@@ -1,3 +1,4 @@
+import { ToolExample } from "@/app/help/ToolExamples";
 /**
  * Shared parts every widget is built from: the frame, its states and its
  * menu, plus the verdict pill, meter, ring and source line. Widgets compose
@@ -9,6 +10,7 @@
 import { openGold } from "@/app/billing/gold";
 import { AiMark } from "@/components/brand/ai-mark";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { openNewConference } from "@/app/organizer/ui";
 import { askAbout } from "@/chat/ask-about";
 import {
   ArrowDown,
@@ -19,6 +21,7 @@ import {
   Lock,
   MoreHorizontal,
   Pin,
+  PinOff,
   RefreshCw,
   WifiOff,
 } from "lucide-react";
@@ -62,14 +65,14 @@ export function WidgetStateProvider({ state, strict = false, children }: { state
 
 const NOTHING_YET: EmptySpec = { title: "Nothing here yet", body: "This fills in as you use ScholarVault." };
 
-/** Whether widgets offer "Ask AI about this". Off in the organizer workspace, which has Ctrl+K answers instead of a chat. */
-const AiContext = createContext(true);
+/** Only Research opts in, including on standalone pages. */
+const AiContext = createContext(false);
 export function WidgetAiProvider({ on, children }: { on: boolean; children: ReactNode }) {
   return <AiContext.Provider value={on}>{children}</AiContext.Provider>;
 }
 
 /** When a board owns the layout, it passes size and hide through this. */
-export type LayoutHandle = { span: Span; setSpan: (s: Span) => void; hide: () => void; move?: (to: "top" | -1 | 1) => void; first?: boolean; last?: boolean };
+export type LayoutHandle = { span: Span; setSpan: (s: Span) => void; hide: () => void; move?: (to: "top" | -1 | 1) => void; first?: boolean; last?: boolean; pinned?: boolean };
 const LayoutContext = createContext<LayoutHandle | null>(null);
 export function WidgetLayoutProvider({ value, children }: { value: LayoutHandle; children: ReactNode }) {
   return <LayoutContext.Provider value={value}>{children}</LayoutContext.Provider>;
@@ -105,6 +108,7 @@ export function Widget({
   empty,
   skeleton = "list",
   source = "The data source",
+  onRetry,
   locked = { reason: "Part of the Gold plan", action: "See plans" },
   working = "Refreshing",
   staleAt = "09:40",
@@ -123,6 +127,7 @@ export function Widget({
   skeleton?: SkeletonShape;
   /** Named in the error state: "OpenAlex did not answer". */
   source?: string;
+  onRetry?: () => void;
   locked?: { reason: string; action: string; go?: string };
   /** What the working capsule says. */
   working?: string;
@@ -136,13 +141,7 @@ export function Widget({
   const size = layout?.span ?? ownSize;
   const setSize = layout?.setSpan ?? setOwnSize;
   const hidden = layout ? false : ownHidden;
-  const [refreshing, setRefreshing] = useState(false);
   useEffect(() => setOwnSize(span), [span]);
-  useEffect(() => {
-    if (!refreshing) return;
-    const t = window.setTimeout(() => setRefreshing(false), 1400);
-    return () => clearTimeout(t);
-  }, [refreshing]);
 
   // The page this widget belongs to: its empty state's page (or the page its action label names).
   const openPage = useActionGo(empty?.action, empty?.go);
@@ -150,7 +149,7 @@ export function Widget({
   const strictEmpty = useContext(AlwaysEmpty);
   if (state === "empty" && !empty && !strictEmpty) state = "active";
   const emptySpec = empty ?? (strictEmpty ? NOTHING_YET : undefined);
-  if (refreshing && state === "active") state = "working";
+
 
   if (hidden) {
     return (
@@ -182,7 +181,11 @@ export function Widget({
       {/* Narrow widgets stack the title over its meta line, so neither is cut short. */}
       {/* 17 Dec 2026: icon and title share one line on phones too (the icon used to sit above the centred title). */}
       <header className="flex min-h-11 items-start gap-2 px-4 py-3 @sm:items-center @sm:py-1.5">
-        {icon && <span className="grid size-5 shrink-0 place-items-center text-ink-3 [&_svg]:size-4">{icon}</span>}
+        {layout?.pinned ? (
+          <span role="img" aria-label="Pinned to top" title="Pinned to top" className="grid size-5 shrink-0 place-items-center rounded-md bg-brand-wash text-brand-ink">
+            <Pin aria-hidden className="size-3.5 rotate-45 fill-current" />
+          </span>
+        ) : icon && <span className="grid size-5 shrink-0 place-items-center text-ink-3 [&_svg]:size-4">{icon}</span>}
         <div className="flex min-w-0 flex-1 flex-col @sm:flex-row @sm:items-center @sm:gap-2">
           <h3 className="min-w-0 truncate text-[13px] font-semibold leading-5 tracking-[-0.005em] text-ink @sm:shrink-0">{title}</h3>
           {state === "working" ? (
@@ -198,7 +201,7 @@ export function Widget({
         <div className="flex shrink-0 items-center gap-0.5 self-start opacity-70 transition-opacity group-hover/widget:opacity-100 pointer-coarse:gap-2 pointer-coarse:opacity-100 @sm:self-center">
           {state === "active" && actions}
           {/* Ask AI about this lives in the menu (13 Dec 2026): a bot on every header was too much. */}
-          <WidgetMenu ai={ai} onAsk={ask} onOpen={openPage} title={title} size={size} onSize={setSize} onRefresh={() => setRefreshing(true)} onHide={() => (layout ? layout.hide() : setHidden(true))} move={layout?.move} first={layout?.first} last={layout?.last} />
+          <WidgetMenu ai={ai} onAsk={ask} onOpen={openPage} title={title} size={size} onSize={setSize} onHide={() => (layout ? layout.hide() : setHidden(true))} move={layout?.move} pinned={layout?.pinned} first={layout?.first} last={layout?.last} />
         </div>
       </header>
 
@@ -206,16 +209,13 @@ export function Widget({
         <div className="mx-4 mb-3 flex items-center gap-2 rounded-lg bg-warn-wash px-2.5 py-1.5 text-xs text-warn">
           <WifiOff className="size-3.5 shrink-0" />
           <span className="flex-1">Offline. Showing what we had at {staleAt}.</span>
-          <button type="button" className="font-medium underline-offset-2 hover:underline">
-            Retry
-          </button>
         </div>
       )}
 
       <div data-widget-body className={cn("min-h-0 flex-1 px-4 pb-4", state === "active" || state === "working" || state === "stale" ? bodyClassName : "", state === "stale" && "opacity-75")}>
         {state === "loading" && <WidgetSkeleton shape={skeleton} />}
         {state === "empty" && emptySpec && <EmptyBody spec={emptySpec} />}
-        {state === "error" && <ErrorBody title={title} source={source} />}
+        {state === "error" && <ErrorBody title={title} source={source} onRetry={onRetry} />}
         {state === "locked" && <LockedBody {...locked} />}
         {(state === "active" || state === "working" || state === "stale") && children}
       </div>
@@ -240,7 +240,7 @@ const SIZES: { value: Span; label: string; short: string }[] = [
 ];
 
 /** Compact: size and order as one row of small controls, then three actions. */
-function WidgetMenu({ ai = true, onAsk, onOpen, title, size, onSize, onRefresh, onHide, move, first, last }: { ai?: boolean; onAsk?: () => void; onOpen?: () => void; title: string; size: Span; onSize: (s: Span) => void; onRefresh: () => void; onHide: () => void; move?: (to: "top" | -1 | 1) => void; first?: boolean; last?: boolean }) {
+function WidgetMenu({ ai = true, onAsk, onOpen, title, size, onSize, onHide, move, first, last, pinned }: { ai?: boolean; onAsk?: () => void; onOpen?: () => void; title: string; size: Span; onSize: (s: Span) => void; onHide: () => void; move?: (to: "top" | -1 | 1) => void; first?: boolean; last?: boolean; pinned?: boolean }) {
   const tool = "grid size-8 min-h-0 place-items-center rounded-md p-0 text-ink-2 [&_svg]:!size-4";
   const row = "!min-h-8 gap-2 py-1 !text-[13px]";
   return (
@@ -264,28 +264,16 @@ function WidgetMenu({ ai = true, onAsk, onOpen, title, size, onSize, onRefresh, 
             </MenuItem>
           ))}
         </div>
-        <div className="flex items-center justify-between border-t border-line px-1 pt-1 max-md:border-t-0 max-md:pt-0">
-          {/* 17 Dec 2026: only what works. Pin hides when the widget is already first; "Open full page" shows only when
-              the widget has a page (its empty state's page), and "Widget settings", which had nothing behind it, is gone. */}
-          {move && !first && (
-            <MenuItem aria-label="Pin to top" title="Pin to top" onClick={() => move("top")} className={tool}>
-              <Pin />
-            </MenuItem>
-          )}
-          <MenuItem aria-label="Move earlier" title="Move earlier" disabled={!move || first} onClick={() => move?.(-1)} className={tool}>
-            <ArrowUp />
+        {move && (
+          <MenuItem onClick={() => move("top")} className={row}>
+            {pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+            {pinned ? "Unpin from top" : "Pin to top"}
           </MenuItem>
-          <MenuItem aria-label="Move later" title="Move later" disabled={!move || last} onClick={() => move?.(1)} className={tool}>
-            <ArrowDown />
-          </MenuItem>
-          <MenuItem aria-label="Refresh" title="Refresh" onClick={onRefresh} className={tool}>
-            <RefreshCw />
-          </MenuItem>
-          {onOpen && (
-            <MenuItem aria-label="Open full page" title="Open full page" onClick={onOpen} className={tool}>
-              <ExternalLink />
-            </MenuItem>
-          )}
+        )}
+        <div className="flex flex-col">
+          {move && !first && <MenuItem onClick={() => move(-1)} className={row}><ArrowUp className="size-4" />Move earlier</MenuItem>}
+          {move && !last && <MenuItem onClick={() => move(1)} className={row}><ArrowDown className="size-4" />Move later</MenuItem>}
+          {onOpen && <MenuItem onClick={onOpen} className={row}><ExternalLink className="size-4" />Open full page</MenuItem>}
         </div>
         <MenuSeparator />
         {ai && (
@@ -306,22 +294,22 @@ function EmptyBody({ spec }: { spec: EmptySpec }) {
   const onSecondary = useActionGo(spec.secondary, undefined);
   if (spec.custom) return <>{spec.custom}</>;
   return (
-    <div className="flex h-full min-h-36 flex-col items-start justify-center gap-3 py-2">
+    <div className={cn("flex flex-col items-start justify-center gap-3", spec.icon && "py-1")}>
       {spec.icon && <span className="grid size-9 place-items-center rounded-lg border border-line bg-paper text-ink-3 [&_svg]:size-[18px]">{spec.icon}</span>}
       <div>
         <p className="text-[13px] font-medium text-ink">{spec.title}</p>
-        <p className="mt-0.5 max-w-sm text-xs leading-relaxed text-ink-3">{spec.body}</p>
+        {spec.body && <p className="mt-0.5 max-w-sm text-xs leading-relaxed text-ink-2">{spec.body}</p>}
       </div>
-      {(spec.action || spec.secondary) && (
+      {(onAction || onSecondary) && (
         // 17 Dec 2026: on a narrow widget (a phone) the two buttons stack full width, main one on top, so no widget
         // shows one button left alone on a second line; a wider widget keeps them in a row.
         <div className="flex w-full flex-col gap-2 @sm:w-auto @sm:flex-row @sm:flex-wrap">
-          {spec.action && (
+          {spec.action && onAction && (
             <Button size="sm" onClick={onAction}>
               {spec.action}
             </Button>
           )}
-          {spec.secondary && (
+          {spec.secondary === "See an example" ? <ToolExample page="studio" /> : spec.secondary && onSecondary && (
             <Button size="sm" variant="ghost" onClick={onSecondary}>
               {spec.secondary}
             </Button>
@@ -332,24 +320,17 @@ function EmptyBody({ spec }: { spec: EmptySpec }) {
   );
 }
 
-function ErrorBody({ title, source }: { title: string; source: string }) {
+function ErrorBody({ title, source, onRetry }: { title: string; source: string; onRetry?: () => void }) {
   return (
     <div className="flex h-full min-h-36 flex-col items-start justify-center gap-3 py-2">
       <span className="grid size-9 place-items-center rounded-lg bg-bad-wash text-bad">
         <CloudOff className="size-[18px]" />
       </span>
       <div>
-        <p className="text-[13px] font-medium text-ink">Couldn't load {title.toLowerCase()}</p>
-        <p className="mt-0.5 max-w-sm text-xs leading-relaxed text-ink-3">{source} did not answer. Nothing was lost or changed.</p>
+        <p className="text-[13px] font-medium text-ink">Couldn’t load {title === "Assigned to you" ? "your assignments" : title.toLowerCase()}</p>
+        <p className="mt-0.5 max-w-sm text-xs leading-relaxed text-ink-3">{source} did not answer. Check your connection.</p>
       </div>
-      <div className="flex gap-2">
-        <Button size="sm" variant="outline">
-          <RefreshCw /> Retry
-        </Button>
-        <Button size="sm" variant="ghost">
-          Service status
-        </Button>
-      </div>
+      {onRetry && <Button size="sm" variant="outline" onClick={onRetry}><RefreshCw />Try again</Button>}
     </div>
   );
 }
@@ -360,14 +341,17 @@ function ErrorBody({ title, source }: { title: string; source: string }) {
  */
 const ACTION_PAGES: Record<string, Record<string, string>> = {
   research: {
+    "check references": "cite", "paste a list": "cite", "check a draft": "integrity", "choose a draft": "vault", "new draft": "polish", "new manuscript": "studio",
+    "open the library": "vault", upload: "vault", "find a conference": "conferences", "add orcid": "profile", "choose fields": "profile",
     "see plans": "plan", "add credits": "plan", upgrade: "plan", "connect orcid": "connectors", "sign in with orcid": "connectors", "import publications": "vault",
     "upload one paper": "vault", "track a submission": "papers", verify: "venue", "check a conference first": "venue", "run a check": "venue", "add draft": "polish", "open vault": "vault",
   },
   organize: {
+    "open letterhead": "letter", "review waivers": "abstracts", "preview the page": "conference-page", "open the conference page": "conference-page", "open requests": "requests",
     "see plans": "plan", "connect email": "connectors", "connect ga4": "connectors", "run checks": "connectors", "invite reviewers": "reviewers", "open the call": "edition-settings",
     "set dates": "edition-settings", "set up registration": "registrations", "new message": "messages", rehearse: "stage", "open virtual stage": "stage", "add speaker": "people", "go to decisions": "abstracts", "see the schedule": "edition-settings", "new series": "series",
   },
-  review: { "see plans": "plan", "sign in with orcid": "connectors", "connect orcid": "connectors", "see invitations": "invitations", declare: "conflicts" },
+  review: { "read the guidelines": "guidelines", "set my availability": "invitations", "open assignments": "assignments", "suggest from orcid": "profile", "see plans": "plan", "sign in with orcid": "connectors", "connect orcid": "connectors", "see invitations": "invitations", declare: "conflicts" },
 };
 
 function useActionGo(label: string | undefined, go: string | undefined): (() => void) | undefined {
@@ -375,6 +359,7 @@ function useActionGo(label: string | undefined, go: string | undefined): (() => 
   const params = useParams({ strict: false }) as { space?: string };
   const space = params.space ?? "research";
   const page = go ?? (label ? ACTION_PAGES[space]?.[label.toLowerCase()] : undefined);
+  if (space === "organize" && label === "New conference") return () => openNewConference();
   if (!page) return undefined;
   return () => void navigate({ to: "/$space/$page", params: { space, page } });
 }

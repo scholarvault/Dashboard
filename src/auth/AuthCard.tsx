@@ -42,7 +42,7 @@ const RETURNING: Partial<Record<AuthRole, { initials: string; masked: string; vi
 };
 
 const COPY: Record<AuthRole, { eyebrow: string; title: string; order: SourceId[] }> = {
-  researcher: { eyebrow: "Researcher", title: "Sign in or create your vault", order: ["google", "orcid", "linkedin"] },
+  researcher: { eyebrow: "Researcher", title: "Sign in or create your account", order: ["google", "orcid", "linkedin"] },
   reviewer: { eyebrow: "Reviewer", title: "Sign in to review", order: ["orcid", "google", "linkedin"] },
   organizer: { eyebrow: "Organizer", title: "Sign in to your events", order: ["google", "linkedin", "orcid"] },
   guest: { eyebrow: "Guest", title: "Sign in to join the meeting", order: ["google", "orcid", "linkedin"] },
@@ -125,7 +125,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
     setBack(driver.live || !demo ? null : (RETURNING[role] ?? null));
   }
 
-  const muted = dark ? "text-white/55" : "text-ink-3";
+  const muted = dark ? "text-white/70" : "text-ink-3";
   const surface = dark ? "border-white/12 bg-white/[0.04]" : "border-line bg-paper";
 
   return (
@@ -236,7 +236,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
             <ArrowRight className="size-4 transition group-hover:translate-x-0.5" />
           </button>
         )}
-        <p className={cn("flex items-center justify-center gap-1.5 pb-3 text-[10px]", view === "start" && (role === "reviewer" || role === "organizer") && !sent ? "pt-0" : "", dark ? "text-white/35" : "text-ink-3/80")}>
+        <p className={cn("flex items-center justify-center gap-1.5 pb-3 text-[10px]", view === "start" && (role === "reviewer" || role === "organizer") && !sent ? "pt-0" : "", dark ? "text-white/60" : "text-ink-3")}>
           <ShieldCheck className="size-3" /> Secured by Clerk · codes sent with Resend
         </p>
       </div>
@@ -250,7 +250,7 @@ function SmartField({ dark, value, onChange, r, sent, onEdit, onSubmit, busy, id
   const ready = r.kind === "orcid" || r.kind === "google" || r.kind === "campus" || r.kind === "email";
   const lead: SourceId | null = r.kind === "orcid" || r.kind === "orcid-partial" ? "orcid" : r.kind === "google" ? "google" : null;
   const label = r.kind === "orcid" ? "Continue with ORCID" : r.kind === "google" ? "Continue with Google" : "Email me a code";
-  const muted = dark ? "text-white/55" : "text-ink-3";
+  const muted = dark ? "text-white/70" : "text-ink-3";
 
   if (sent)
     return (
@@ -293,8 +293,9 @@ function SmartField({ dark, value, onChange, r, sent, onEdit, onSubmit, busy, id
           onChange={(e) => onChange(e.target.value)}
           autoComplete="username"
           spellCheck={false}
+          aria-label="Email or ORCID iD"
           placeholder="Email or ORCID iD"
-          className={cn("h-full min-w-0 flex-1 bg-transparent text-sm outline-none", dark ? "placeholder:text-white/40" : "placeholder:text-ink-3")}
+          className={cn("h-full min-w-0 flex-1 bg-transparent text-sm outline-none", dark ? "placeholder:text-white/65" : "placeholder:text-ink-3")}
         />
         {value && (
           <button type="button" aria-label="Clear" onClick={() => (onChange(""), ref.current?.focus())} className="opacity-40 hover:opacity-80">
@@ -344,7 +345,7 @@ function CodeStep({ email, isNew, dark, onDone }: { email: string; isNew: boolea
   const [state, setState] = useState<"typing" | "checking" | "ok">("typing");
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const muted = dark ? "text-white/55" : "text-ink-3";
+  const muted = dark ? "text-white/70" : "text-ink-3";
   async function check(code: string) {
     setState("checking");
     setError(null);
@@ -441,7 +442,7 @@ function Resend({ dark, email }: { dark: boolean; email: string }) {
     return () => clearTimeout(id);
   }, [t]);
   return t > 0 ? (
-    <span className={cn("num text-[11px]", dark ? "text-white/45" : "text-ink-3")}>Resend in {t}s</span>
+    <span className={cn("num text-[11px]", dark ? "text-white/70" : "text-ink-3")}>Resend in {t}s</span>
   ) : (
     <button type="button" className="text-[11px] font-semibold underline" onClick={() => (setT(30), void driver.sendCode(email))}>
       Send again
@@ -483,7 +484,7 @@ function Ready({ role, isNew, dark, onReplay }: { role: AuthRole; isNew: boolean
         ))}
       </ol>
       {!done && (
-        <button type="button" onClick={onReplay} className={cn("mt-5 text-[11px] underline", dark ? "text-white/45" : "text-ink-3")}>
+        <button type="button" onClick={onReplay} className={cn("mt-5 text-[11px] underline", dark ? "text-white/70" : "text-ink-3")}>
           Replay the preview
         </button>
       )}

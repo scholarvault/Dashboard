@@ -1,3 +1,4 @@
+import { useResearchJob } from "../research-jobs";
 /**
  * Conference check (/research/venue): "is this conference real?" before you
  * pay or submit. Designed fresh from what production's SCVS workspace does
@@ -50,64 +51,80 @@ const STATE_WORD: Record<CheckState, string> = { pass: "Passed", warn: "Needs a 
 const STEPS = ["Finding the official website", "Reading its pages and terms", "Running 11 checks", "Weighing the evidence"];
 type Run = { q: string; report?: Report; at: string };
 
+import { useSearch } from "@tanstack/react-router";
 export function ConferenceCheck() {
   const [demo] = useDemo();
   // A link shared into the app (or ?url= from elsewhere) is waiting in the box; nothing runs until they press Check.
   const [q, setQ] = useState(() => (typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("url") ?? ""));
   const [busy, setBusy] = useState<number | null>(null);
-  const [run, setRun] = useState<Run | null>(null);
+  const job = useResearchJob("venue");
+  const [run, setRun] = useState<Run | null>(job.result ? {q:job.previous!.title,at:job.result.checkedAt}:null);
   // Real data (16 Dec 2026): the upgraded audit, as the same card Ask AI shows.
-  const [audit, setAudit] = useState<Audit | null>(null);
+  const [audit, setAudit] = useState<Audit | null>(job.result ?? null);
   const [auditErr, setAuditErr] = useState<{ text: string; limit: boolean } | null>(null);
   const navigate = useNavigate();
   const token = useTokenGetter();
-  const mine = useMyChecks(20);
-  const [ownRuns] = useState<Run[]>([]);
+  const [offset, setOffset] = useState(0);
+  const mine = useMyChecks(20, offset);
   const qc = useQueryClient();
   const [sample, setSample] = useState<Run[]>(() => [
     { q: "globalsummit-eng.example", report: REPORTS[1], at: "2026-11-20T09:40:00+05:30" },
     { q: "scholarvault.in/c/icds-2027", report: REPORTS[0], at: "2026-11-18T12:05:00+05:30" },
   ]);
 
-  // Demo off: your real checks (verification_history), newest first, plus any opened this visit.
+  // Demo off: your real checks (verification_history), newest first.
   const realRuns: Run[] = (mine.data?.items ?? []).map((r) => ({ q: r.url ?? r.domain, report: r, at: r.at }));
-  const history = demo ? sample : [...ownRuns, ...realRuns.filter((r) => !ownRuns.some((o) => o.report?.id === r.report?.id))];
+  const history = demo ? sample : realRuns;
   const setHistory = setSample;
 
   /** Demo off: the latest stored check of that site. A site never checked goes to Ask AI, which reads it now. */
   const goReal = async (t: string) => {
+    const task = job.start(t,"Checking conference evidence");
     setBusy(0);
     setAudit(null);
     setAuditErr(null);
-    const steps = STEPS.map((_, i) => setTimeout(() => setBusy((b) => (b === null ? b : Math.max(b, i + 1))), 2400 * (i + 1)));
     try {
       const tok = await token();
       const r = await fetch("/api/audit", { method: "POST", headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: JSON.stringify({ query: t }) });
       const j = (await r.json().catch(() => ({}))) as { audit?: Audit; error?: string; code?: string };
       if (j.audit) {
+        setOffset(0);
+        task.finish(j.audit,"Report ready");
         setAudit(j.audit);
         setRun({ q: t, at: j.audit.checkedAt });
-        void qc.invalidateQueries({ queryKey: ["checks"] });
-      } else setAuditErr({ text: j.error ?? "The audit didn't finish. Try again in a minute.", limit: j.code === "limit" });
+        void qc.invalidateQueries({ queryKey: ["real-researcher", "checks"] });
+      } else { task.fail(); setAuditErr({ text: j.error ?? "The audit didn't finish. Try again in a minute.", limit: j.code === "limit" }); }
     } catch (e) {
+      task.fail();
       setAuditErr({ text: e instanceof Error ? e.message : "The audit didn't finish.", limit: false });
     } finally {
-      steps.forEach(clearTimeout);
       setBusy(null);
     }
   };
 
   /** A past audit from history, reopened as the card: no new audit, nothing counted. */
   const openReal = async (r: Run) => {
+    if (busy !== null) return;
     setQ(r.q);
     setAuditErr(null);
+    setAudit(null);
     const id = r.report?.id;
     if (!id || !/^SCH-/i.test(id)) return setRun(r);
-    const tok = await token();
-    const res = await fetch(`/api/audit/view/${encodeURIComponent(id)}`, { headers: tok ? { Authorization: `Bearer ${tok}` } : {} });
-    const j = (await res.json().catch(() => ({}))) as { audit?: Audit };
-    if (j.audit) (setAudit(j.audit), setRun({ q: r.q, at: j.audit.checkedAt }));
-    else (setAudit(null), setRun(r));
+    setRun(null);
+    setBusy(0);
+    try {
+      const tok = await token();
+      const res = await fetch(`/api/audit/view/${encodeURIComponent(id)}`, { headers: tok ? { Authorization: `Bearer ${tok}` } : {} });
+      if (!res.ok) throw new Error("Unavailable");
+      const j = (await res.json()) as { audit?: Audit };
+      if (!j.audit) throw new Error("Missing report");
+      setAudit(j.audit);
+      setRun({ q: r.q, at: j.audit.checkedAt });
+    } catch {
+      setAuditErr({ text: "Select the saved report again to retry. No new check was run.", limit: false });
+    } finally {
+      setBusy(null);
+    }
   };
 
   const go = (text: string) => {
@@ -125,6 +142,15 @@ export function ConferenceCheck() {
       if (r.report) setHistory((h) => [r, ...h.filter((x) => x.report?.id !== r.report?.id)]);
     }, 550 * (STEPS.length + 1));
   };
+
+  const {savedCheck} = useSearch({strict:false}) as {savedCheck?:string};
+  const openedCheck = useRef("");
+  useEffect(()=>{
+    if (!savedCheck || demo || openedCheck.current===savedCheck || busy!==null) return;
+    if (offset) { setOffset(0); return; }
+    const hit = realRuns.find(r=>r.report?.id===savedCheck);
+    if(hit){ openedCheck.current=savedCheck; void openReal(hit); }
+  },[savedCheck,mine.data,busy,demo,offset]);
 
   // A shared report link opens that report; My conferences hands over what you typed. Once, even in StrictMode.
   const handled = useRef(false);
@@ -188,7 +214,7 @@ export function ConferenceCheck() {
           <form onSubmit={submit} className="mt-4 flex flex-col gap-2 sm:flex-row">
             <div className="relative min-w-0 flex-1">
               <Globe className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-ink-3" />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paste its website, or type its name" aria-label="Conference website or name" className="h-10 pl-9" />
+              <Input readOnly={busy !== null} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Paste its website, or type its name" aria-label="Conference website or name" className="h-10 pl-9" />
             </div>
             <Button type="submit" className="h-10" disabled={busy !== null || !q.trim()}>
               {busy !== null ? <Loader2 className="animate-spin" /> : <Search />} Check it
@@ -209,7 +235,7 @@ export function ConferenceCheck() {
         {
           <AnimatePresence mode="wait">
             {busy !== null ? (
-              <Working key="working" step={busy} q={q} />
+              <Working key="working" step={demo ? busy : null} q={q} />
             ) : !demo && audit ? (
               <motion.div key={`audit-${audit.reportId}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
                 <AuditCard a={audit} onAsk={(text) => void navigate({ to: "/$space/$page", params: { space: "research", page: "ask" }, search: { q: text } as never })} />
@@ -251,7 +277,7 @@ export function ConferenceCheck() {
         }
       </div>
       <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:self-start">
-        <History runs={history} onOpen={(r) => (demo ? (setQ(r.q), setRun(r)) : void openReal(r))} sample={demo} total={demo ? undefined : mine.data?.total} loading={!demo && mine.isLoading} />
+        <History offset={offset} onPage={setOffset} runs={history} onOpen={(r) => (demo ? (setQ(r.q), setRun(r)) : void openReal(r))} sample={demo} total={demo ? undefined : mine.data?.total} loading={!demo && mine.isLoading} unavailable={!demo && Boolean(mine.error)} />
         <ExpertReviews />
       </aside>
     </div>
@@ -281,13 +307,17 @@ function Explainer() {
 
 /* ── while it runs ─────────────────────────────────────── */
 
-function Working({ step, q }: { step: number; q: string }) {
+function Working({ step, q }: { step: number | null; q: string }) {
   return (
-    <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.3, ease: EASE }} className="rounded-2xl border border-line bg-surface p-5 shadow-card" aria-live="polite">
+    <motion.section data-sv-activity="Checking conference" tabIndex={-1} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.3, ease: EASE }} className="rounded-2xl border border-line bg-surface p-5 shadow-card" aria-live="polite">
       <p className="text-xs text-ink-3">
-        Checking <span className="num text-ink">{q}</span>
+        Checking <span className="num text-ink [overflow-wrap:anywhere]">{q}</span>
       </p>
-      <ol className="mt-3 flex flex-col gap-2.5">
+      {step === null ? (
+        <p className="mt-2 flex items-center gap-2 text-[13px] font-medium text-ink">
+          <Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" /> Waiting for the conference report…
+        </p>
+      ) : <ol className="mt-3 flex flex-col gap-2.5">
         {STEPS.map((s, i) => (
           <li key={s} className={cn("flex items-center gap-2.5 text-[13px] transition-colors", i < step ? "text-ink" : i === step ? "text-ink" : "text-ink-3")}>
             <span className="grid size-5 place-items-center">
@@ -304,7 +334,7 @@ function Working({ step, q }: { step: number; q: string }) {
             {s}
           </li>
         ))}
-      </ol>
+      </ol>}
     </motion.section>
   );
 }
@@ -538,17 +568,25 @@ function ExpertAsk({ r }: { r: Report }) {
 
 /* ── beside it ──────────────────────────────────────────── */
 
-function History({ runs, onOpen, sample = true, total, loading = false }: { runs: Run[]; onOpen: (r: Run) => void; sample?: boolean; total?: number; loading?: boolean }) {
+function History({ offset, onPage, runs, onOpen, sample = true, total, loading = false, unavailable = false }: { offset: number; onPage: (offset: number) => void; unavailable?: boolean; runs: Run[]; onOpen: (r: Run) => void; sample?: boolean; total?: number; loading?: boolean }) {
   return (
     <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
       <div className="flex items-center gap-1.5">
         <h2 className="text-[13px] font-semibold text-ink">Your checks</h2>
         {sample ? <span className="ml-auto rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample</span> : total ? <span className="num ml-auto text-[11px] text-ink-3">{total} in all</span> : null}
       </div>
-      {!sample && !loading && runs.length === 0 && <p className="mt-2 text-xs text-ink-3">None yet. Each site you check is kept here.</p>}
+      {!sample && (offset > 0 || (total ?? 0) > 20) && (
+        <nav aria-label="Check history pages" className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-1 text-xs">
+          <button type="button" className="min-h-10 disabled:opacity-40" disabled={!offset || loading} onClick={() => onPage(Math.max(0, offset - 20))}>Newer</button>
+          <span aria-live="polite" className="text-ink-2">{loading ? "Loading…" : "Page " + (offset / 20 + 1)}</span>
+          <button type="button" className="min-h-10 disabled:opacity-40" disabled={loading || offset + 20 >= (total ?? 0)} onClick={() => onPage(offset + 20)}>Older checks</button>
+        </nav>
+      )}
+      {unavailable && <p role="status" className="mt-2 text-xs text-ink-2">Couldn’t refresh your saved checks.</p>}
+      {!sample && !loading && !unavailable && runs.length === 0 && <p className="mt-2 text-xs text-ink-3">None yet. Each site you check is kept here.</p>}
       <ul className="mt-2.5 flex flex-col">
         <AnimatePresence initial={false}>
-          {runs.slice(0, 10).map((h) => (
+          {runs.map((h) => (
             <motion.li key={h.report?.id ?? h.q} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }}>
               <button type="button" onClick={() => onOpen(h)} className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-2 text-left transition-colors hover:bg-paper">
                 <span className={cn("size-2 shrink-0 rounded-full", h.report?.verdict === "verified" ? "bg-ok" : h.report?.verdict === "caution" ? "bg-warn" : "bg-bad")} />

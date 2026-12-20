@@ -1,3 +1,4 @@
+import { useResearchJob } from "../research-jobs";
 /**
  * Citation audit (/research/cite): check a whole reference list before you
  * submit. Production's citation studio turns one DOI into BibTeX and the
@@ -37,12 +38,13 @@ const EASE = [0.16, 1, 0.3, 1] as const;
 
 type Status = "ok" | "differs" | "retracted" | "missing";
 const STATUS: Record<Status, { label: string; bar: string; chip: string; note: string }> = {
-  ok: { label: "Resolved", bar: "bg-ok", chip: "bg-ok-wash text-ok", note: "Found, and your details match the record." },
+  ok: { label: "Resolved", bar: "bg-ok", chip: "bg-ok-wash text-ok", note: "A Crossref record was found. Check the details before citing it." },
   differs: { label: "Details differ", bar: "bg-warn", chip: "bg-warn-wash text-warn", note: "Found, but the year, title or venue you wrote isn't what the record says." },
   retracted: { label: "Retracted", bar: "bg-bad", chip: "bg-bad-wash text-bad", note: "The paper was retracted. Remove it, or cite the retraction notice if you discuss it." },
-  missing: { label: "Not found", bar: "bg-ink-3", chip: "bg-sunken text-ink-2", note: "No record anywhere. Check it exists, or add a DOI or URL." },
+  missing: { label: "Unresolved", bar: "bg-ink-3", chip: "bg-sunken text-ink-2", note: "No matching Crossref record was returned. Check the title or add a DOI." },
 };
 
+export type CitationRun = { refs: Ref[]; coverage: ReturnType<typeof referenceCoverage> };
 type Ref = {
   n: number;
   wrote: string;
@@ -82,6 +84,19 @@ function format(refs: Ref[], style: Style) {
     .join(style === "bibtex" ? "\n\n" : "\n");
 }
 
+// Mirrors the existing Worker limit and line eligibility in worker/tools.ts.
+const MAX_REFERENCES = 30;
+function referenceCoverage(text: string) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const eligible = lines.filter(line => line.length > 12);
+  return {
+    total: lines.length,
+    count: Math.min(MAX_REFERENCES, eligible.length),
+    short: lines.length - eligible.length,
+    excess: Math.max(0, eligible.length - MAX_REFERENCES),
+  };
+}
+
 export function CitationAudit() {
   const [demo] = useDemo();
   const post = usePost();
@@ -89,16 +104,24 @@ export function CitationAudit() {
   // References carried over from Ask AI land in the box, ready to check.
   useEffect(() => {
     const h = takeHandoff("cite");
-    if (h?.text) setText(h.text);
+    if (h?.text) { setText(h.text); setRefs(null); setReturned(null); setPreviousCoverage(null); }
   }, []);
   const [busy, setBusy] = useState(false);
-  const [refs, setRefs] = useState<Ref[] | null>(null);
+  const job = useResearchJob("cite");
+  // A completed check belongs to its original list, even if a newer draft is in the editor.
+  const [previousCoverage, setPreviousCoverage] = useState(job.result?.coverage ?? null);
+  const coverage = previousCoverage ?? referenceCoverage(text);
+  const [refs, setRefs] = useState<Ref[] | null>(job.result?.refs ?? null);
   const [only, setOnly] = useState<Status | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  const [sampleResult, setSampleResult] = useState(false);
   const [unknown, setUnknown] = useState(false);
+  const [returned, setReturned] = useState<number | null>(job.result?.refs.length ?? null);
 
   /** The sample list is a design reference: it never leaves this page. */
   const runSample = (t: string) => {
+    setSampleResult(true);
+    setOnly(null);
     setText(t);
     setBusy(true);
     setRefs(null);
@@ -112,16 +135,28 @@ export function CitationAudit() {
 
   /** A real list: each line is looked up in Crossref by the Worker. */
   const run = async (t: string) => {
-    if (demo) return runSample(t);
+    if (busy || demo || !coverage.count) return;
+    setReturned(null);
+    setSampleResult(false);
+    setOnly(null);
     setText(t);
     setBusy(true);
     setRefs(null);
     setUnknown(false);
+    const task = job.start("Citation audit","Checking references");
     try {
       const answer = await post<{ refs: Ref[] }>("/tools/citations", { text: t });
+      if (!Array.isArray(answer.refs) || answer.refs.length === 0) {
+        task.fail();
+        setUnknown(true);
+        return;
+      }
+      setReturned(answer.refs.length);
       setRefs(answer.refs);
+      task.finish({ refs: answer.refs, coverage }, answer.refs.length + (answer.refs.length === 1 ? " result returned" : " results returned"));
       setOpen(answer.refs.find((r) => r.status === "retracted")?.n ?? null);
     } catch {
+      task.fail();
       setUnknown(true);
     } finally {
       setBusy(false);
@@ -145,26 +180,54 @@ export function CitationAudit() {
     <div className="flex flex-col gap-4">
       <section className="rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-[15px] font-semibold tracking-tight text-ink">Check your reference list</h2>
-          <InfoTip>Each reference is looked up in Crossref, the registry every DOI resolves through, and checked for a retraction notice. Your text isn't stored or shared.</InfoTip>
+          <h2 className="text-[15px] font-semibold tracking-tight text-ink">{previousCoverage ? "Previous citation check" : "Check your reference list"}</h2>
+          <InfoTip>The checker uses Crossref metadata and available retraction notices. A DOI match alone does not verify every detail. Some publications have no Crossref record.</InfoTip>
         </div>
-        <Textarea rows={refs ? 3 : 6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste your references, one per line, in any style" aria-label="Your reference list" className={cn("mt-3 font-mono text-[12px]", refs && "max-h-24 overflow-y-auto")} />
+        {!previousCoverage && <Textarea rows={refs ? 3 : 6} value={text} readOnly={busy} onChange={(e) => {
+          setText(e.target.value);
+          setRefs(null);
+          setOpen(null);
+          setUnknown(false);
+          setReturned(null);
+          setOnly(null);
+          setSampleResult(false);
+        }} placeholder="Paste your references, one per line, in any style" aria-label="Your reference list" className={cn("mt-3 font-mono text-[12px]", refs && "max-h-24 overflow-y-auto")} />}
+        <div className="mt-2 text-xs leading-relaxed text-ink-2" role="status">
+          {demo ? <p>Demo mode uses a sample list. Turn off Demo data to check your own references.</p>
+            : !coverage.total ? <p>One reference per line. Up to {MAX_REFERENCES} lines per check, at least 13 characters each.</p>
+            : <>
+              <p>{coverage.count} of {coverage.total} non-empty {coverage.total === 1 ? "line" : "lines"} eligible for Crossref lookup.</p>
+              {!!coverage.short && <p className="font-medium text-brand-ink">{coverage.short} too short. Each reference needs at least 13 characters.</p>}
+              {!!coverage.excess && <p className="font-medium text-brand-ink">Only the first {MAX_REFERENCES} eligible lines {returned === null ? "will be" : "were"} submitted. Check the remaining {coverage.excess} separately.</p>}
+              {returned !== null && returned !== coverage.count && <p className="font-medium text-brand-ink">Partial results. Crossref returned {returned} of {coverage.count} requested references.</p>}
+            </>}
+        </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => run(text)} disabled={busy || !text.trim()}>
-            {busy ? <Loader2 className="animate-spin" /> : <Check />} Check {text.trim() ? text.trim().split("\n").filter(Boolean).length : ""} references
-          </Button>
-          {demo && (
-            <Button size="sm" variant="outline" onClick={() => runSample(SAMPLE_TEXT)} disabled={busy}>
+          {previousCoverage ? (
+            <Button size="sm" variant="outline" onClick={() => {
+              setPreviousCoverage(null);
+              setRefs(null);
+              setReturned(null);
+              setOnly(null);
+              setOpen(null);
+            }}>Return to editor</Button>
+          ) : !demo ? (
+            <Button size="sm" onClick={() => run(text)} disabled={busy || !coverage.count}>
+              {busy ? <Loader2 className="animate-spin" /> : <Check />} Check {coverage.count || ""} {coverage.count === 1 ? "reference" : "references"}
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => runSample(SAMPLE_TEXT)} disabled={busy || (!!text.trim() && text !== SAMPLE_TEXT)}>
               Use the sample list
             </Button>
           )}
-          {refs && (
+          {!previousCoverage && (refs || (demo && !!text && !busy)) && (
             <Button
               size="sm"
               variant="ghost"
               onClick={() => {
                 setRefs(null);
                 setText("");
+                setReturned(null);
                 setOnly(null);
               }}
             >
@@ -176,14 +239,14 @@ export function CitationAudit() {
 
       <AnimatePresence mode="wait">
         {busy && (
-          <motion.div key="busy" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2.5 rounded-2xl border border-line bg-surface p-4 text-[13px] text-ink-2 shadow-card" aria-live="polite">
-            <Loader2 className="size-4 animate-spin" /> Looking up each reference in Crossref
+          <motion.div key="busy" data-sv-activity="Checking references" tabIndex={-1} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2.5 rounded-2xl border border-line bg-surface p-4 text-[13px] text-ink-2 shadow-card" aria-live="polite">
+            <Loader2 className="size-4 animate-spin" /> {sampleResult ? "Loading sample references" : "Looking up references in Crossref"}
           </motion.div>
         )}
         {unknown && !busy && (
           <motion.div key="unknown" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-line bg-surface p-4 shadow-card">
             <p className="text-[13px] font-semibold text-ink">The lookup didn't answer</p>
-            <p className="mt-1 text-[12.5px] text-ink-2">Crossref, the registry every DOI resolves through, is not reachable from here right now. Your list is still in the box; try again in a moment.</p>
+            <p className="mt-1 text-[12.5px] text-ink-2">No usable result was returned. Your list is still here. Check the entries or try again.</p>
             <Button size="sm" variant="outline" className="mt-2.5" onClick={() => run(text)}>
               Try again
             </Button>
@@ -191,9 +254,9 @@ export function CitationAudit() {
         )}
       </AnimatePresence>
 
-      {refs && !busy && (
+      {refs && refs.length > 0 && !busy && (
         <>
-          <Summary refs={refs} only={only} onOnly={setOnly} />
+          <Summary sample={sampleResult} refs={refs} only={only} onOnly={setOnly} />
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]">
             <section className="flex min-w-0 flex-col gap-1.5">
               {shown.map((r, i) => (
@@ -232,7 +295,7 @@ export function CitationAudit() {
                   </motion.div>
                 )}
               </AnimatePresence>
-              <Export refs={refs} />
+              {refs.some(r => r.record && r.status !== "retracted") && <Export refs={refs} />}
             </aside>
           </div>
         </>
@@ -241,7 +304,7 @@ export function CitationAudit() {
   );
 }
 
-function Summary({ refs, only, onOnly }: { refs: Ref[]; only: Status | null; onOnly: (s: Status | null) => void }) {
+function Summary({ refs, only, onOnly, sample }: { sample:boolean; refs: Ref[]; only: Status | null; onOnly: (s: Status | null) => void }) {
   const order: Status[] = ["ok", "differs", "retracted", "missing"];
   const counts = order.map((s) => ({ s, n: refs.filter((r) => r.status === s).length }));
   const ok = counts[0].n;
@@ -250,9 +313,9 @@ function Summary({ refs, only, onOnly }: { refs: Ref[]; only: Status | null; onO
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <p className="flex items-baseline gap-1.5">
           <NumberRoll value={ok} from={0} className="num text-3xl font-semibold tracking-tight text-ink" />
-          <span className="text-[13px] text-ink-2">of {refs.length} references are clean</span>
+          <span className="text-[13px] text-ink-2">of {refs.length} resolved without a flag</span>
         </p>
-        <span className="rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">Sample list</span>
+        <span className="rounded bg-sunken px-1.5 py-0.5 text-[10px] text-ink-3">{sample ? "Sample list" : "Your references"}</span>
         {only && (
           <Button size="xs" variant="ghost" className="ml-auto" onClick={() => onOnly(null)}>
             <X /> Show all
@@ -390,7 +453,7 @@ function Export({ refs }: { refs: Ref[] }) {
   return (
     <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
       <div className="flex items-center gap-1.5">
-        <h3 className="text-[13px] font-semibold text-ink">The clean list</h3>
+        <h3 className="text-[13px] font-semibold text-ink">Export records</h3>
         <InfoTip>Built from the records, not from what you typed. Retracted papers and ones we couldn't find are left out.</InfoTip>
       </div>
       <div className="mt-2.5 flex gap-1 rounded-lg bg-sunken p-0.5" role="tablist">

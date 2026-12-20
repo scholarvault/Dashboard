@@ -1,0 +1,11 @@
+Editorial stock photos for ScholarVault Stories. Images illustrate topics and do not depict the specific programmes, researchers or facilities discussed.
+Source and license: https://unsplash.com/license
+compute.webp   https://images.unsplash.com/photo-1518770660439-4636190af475
+library.webp   https://images.unsplash.com/photo-1521587760476-6c12a4b040da
+lab.webp   https://images.unsplash.com/photo-1576086213369-97a306d36557
+venture.webp   https://images.unsplash.com/photo-1451187580459-43490279c0fa
+models.webp   https://images.unsplash.com/photo-1558494949-ef010cbdcc31
+campus.webp   https://images.unsplash.com/photo-1562774053-701939374585
+
+research.webp   https://images.unsplash.com/photo-1532094349884-543bc11b234d
+code.webp   https://images.unsplash.com/photo-1555949963-ff9fe0c870eb

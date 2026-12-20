@@ -47,6 +47,9 @@ const PAPER_LIGHT: LightPalette = {
   strength: 0.5,
 };
 import { Steps } from "@/components/hairline/steps";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetHeader, SheetTitle, SheetDescription, SheetPanel, SheetPopup, SheetTrigger } from "@/components/ui/sheet";
+import { Ellipsis } from "lucide-react";
 import { toast } from "@/components/hairline/toast-stack";
 import { cn } from "@/lib/utils";
 import { AsyncButton, wait } from "../kit";
@@ -110,9 +113,9 @@ export function PaperBar({
           .then(() => toast.success("Tracker link copied", { description: "The public page for this paper: its status, never the reviews." }))
           .catch(() => toast.error("Couldn't copy", { description: tracker })),
     },
-    { id: "pdf", label: "Abstract PDF", icon: <FileDown />, onClick: () => (ops ? (ops.pdf ? ops.pdf() : toast("No file yet", { description: "The author sent the abstract only." })) : toast.success("Abstract PDF", { description: "Sample papers have no file. With real data this downloads the author's PDF." })) },
-    { id: "page", label: "Paper's page", icon: <ExternalLink />, onClick: () => window.open(`/p/${paper.id}`, "_blank", "noopener") },
-    { id: "emails", label: "Emails", icon: <Mail />, onClick: () => navigate({ href: `/organize/messages?log=${encodeURIComponent(paper.id)}` }) },
+    { id: "pdf", label: "Download abstract PDF", icon: <FileDown />, onClick: () => (ops ? (ops.pdf ? ops.pdf() : toast("No file yet", { description: "The author sent the abstract only." })) : toast.success("Abstract PDF", { description: "Sample papers have no file. With real data this downloads the author's PDF." })) },
+    { id: "page", label: "Open paper page", icon: <ExternalLink />, onClick: () => window.open(`/p/${paper.id}`, "_blank", "noopener") },
+    { id: "emails", label: "Email history", icon: <Mail />, onClick: () => navigate({ href: `/organize/messages?log=${encodeURIComponent(paper.id)}` }) },
     {
       id: "confirm",
       label: "Resend confirmation",
@@ -122,7 +125,7 @@ export function PaperBar({
       onClick: () => (ops ? void act(ops.resendConfirmation(), "Confirmation sent again", paper.email) : toast.success("Confirmation ready to resend", { description: "Submission received, with the author portal link. Sample: nothing was sent." })),
     },
     ...(ops
-      ? [{ id: "wa", label: "WhatsApp", icon: <Send />, confirm: "Send on WhatsApp?", confirmLabel: "Sent", onClick: () => void act(ops.whatsapp(), "Sent on WhatsApp", decided === "accepted" ? "With the acceptance letter." : undefined) }]
+      ? [{ id: "wa", label: "Send on WhatsApp", icon: <Send />, confirm: "Send on WhatsApp?", confirmLabel: "Sent", onClick: () => void act(ops.whatsapp(), "Sent on WhatsApp", decided === "accepted" ? "With the acceptance letter." : undefined) }]
       : []),
     ...(decided
       ? [
@@ -140,9 +143,9 @@ export function PaperBar({
   ];
 
   return (
-    <section className="flex min-w-0 flex-col gap-3 rounded-2xl border border-line bg-surface p-3">
+    <section className="@container flex min-w-0 flex-col gap-3 rounded-2xl border border-line bg-surface p-3">
       {/* Where the paper is, with the quick tools beside it. */}
-      <div className="flex min-w-0 flex-col gap-3 md:flex-row md:items-center">
+      <div className="flex min-w-0 flex-col gap-3 @min-[850px]:flex-row @min-[850px]:items-center">
         <Steps
           className="min-w-0 flex-1"
           current={at}
@@ -153,7 +156,10 @@ export function PaperBar({
             { label: "Accepted", description: stage === "accepted" ? "Letter sent" : "Next" },
           ]}
         />
-        <ExpandingButtonGroup className="self-start md:self-auto" size="md" defaultExpandedId="tracker" label={`Tools for ${paper.id}`} items={tools} />
+        <div className="hidden @min-[580px]:block pointer-coarse:!hidden">
+          <ExpandingButtonGroup size="md" defaultExpandedId="tracker" label={`Tools for ${paper.id}`} items={tools} />
+        </div>
+        <PaperActions key={paper.id} paper={paper} tools={tools} />
       </div>
 
       {/* The waiver and, once accepted, the letter. */}
@@ -230,7 +236,7 @@ function WaiverTile({ paper, waiver, onWaiver, ops }: { paper: PaperFacts; waive
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-medium tracking-[-0.01em] text-ink">{waiverLabel(waiver, g)}</span>
           <span className="block truncate text-[13px] text-ink-3">
-            {active ? (waiver.redeemedBy ? `Redeemed with ${waiver.redeemedBy}` : "Not redeemed yet") : waiver.status === "dismissed" ? "Standard fee" : g.applied ? "Asked on the form" : g.candidate ? "From the ROR record" : "Nothing suggests one"}
+            {active ? (waiver.redeemedBy ? `Redeemed with ${waiver.redeemedBy}` : "Not redeemed yet") : waiver.status === "dismissed" ? "Standard fee" : g.applied ? "Asked on the form" : g.income === "Unknown" ? "Check the country" : g.candidate ? "Check eligibility" : "Nothing suggests one"}
           </span>
         </span>
         {!ops && <span className="shrink-0 rounded-full border border-dashed border-line-strong px-1.5 text-[10px] text-ink-3">Sample</span>}
@@ -240,8 +246,8 @@ function WaiverTile({ paper, waiver, onWaiver, ops }: { paper: PaperFacts; waive
       <ul className="flex flex-wrap gap-1.5" aria-label="Why">
         <Proof on={g.applied} label={g.applied ? "Applied" : "Didn't apply"} />
         <Proof on={g.student} label="Student" />
-        <Proof on={g.country !== "Unknown"} label={paper.ror ? `ROR · ${g.country}` : g.country} />
-        <Proof on={developing} label={g.income} />
+        <Proof on={g.country !== "Unknown"} label={g.country === "Unknown" ? "Country unconfirmed" : paper.ror ? `ROR · ${g.country}` : g.country} />
+        {g.income !== "Unknown" && <Proof on={developing} label={g.income} />}
       </ul>
 
       {active ? (
@@ -290,5 +296,47 @@ function Proof({ on, label }: { on: boolean; label: string }) {
       {on ? <Check className="size-3 text-ok" /> : <Minus className="size-3" />}
       {label}
     </li>
+  );
+}
+
+function PaperActions({ paper, tools }: { paper: PaperFacts; tools: ExpandingButtonItem[] }) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const [tracker, ...others] = tools;
+  const action = others.find((t) => t.id === pending);
+  const close = () => { setOpen(false); setPending(null); };
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-1 @min-[580px]:hidden pointer-coarse:!flex">
+      <Button variant="outline" className="min-h-10 rounded-full px-3 text-xs" onClick={tracker.onClick}>{tracker.icon} Copy tracker</Button>
+      <Sheet open={open} onOpenChange={(next) => { setOpen(next); setPending(null); }}>
+        <SheetTrigger render={<Button className="min-h-10 rounded-full px-3 text-xs" aria-label={`Paper actions for ${paper.id}`} />}>
+          <Ellipsis /> Actions ({others.length})
+        </SheetTrigger>
+        <SheetPopup side="bottom" className="mx-auto max-h-[85dvh] max-w-lg rounded-t-3xl">
+          <SheetHeader>
+            <SheetTitle>{action?.confirm ?? "Paper actions"}</SheetTitle>
+            <SheetDescription className="break-words pr-5">{paper.id} · {paper.author}</SheetDescription>
+          </SheetHeader>
+          <SheetPanel className="pb-[max(20px,env(safe-area-inset-bottom))]">
+            {action ? (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => setPending(null)}>Cancel</Button>
+                <Button onClick={() => { close(); action.onClick?.(); }}>{action.label}</Button>
+              </div>
+            ) : (
+              <div className="divide-y divide-line">
+                {others.map((t) => (
+                  <button type="button" key={t.id} disabled={t.disabled}
+                    onClick={() => { if (t.confirm) setPending(t.id); else { close(); t.onClick?.(); } }}
+                    className="flex min-h-12 w-full items-center gap-3 px-1 py-2 text-left text-sm hover:bg-sunken [&_svg]:size-4">
+                    {t.icon} {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </SheetPanel>
+        </SheetPopup>
+      </Sheet>
+    </div>
   );
 }

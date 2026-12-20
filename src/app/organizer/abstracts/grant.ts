@@ -8,6 +8,8 @@
  * real data the Worker looks it up (api.ror.org, organizations?query=…).
  */
 
+import { countryOption } from "@/app/countries";
+
 const LIC = ["Afghanistan", "Burkina Faso", "Burundi", "Central African Republic", "Chad", "Congo (DRC)", "Eritrea", "Ethiopia", "Gambia", "Guinea", "Guinea-Bissau", "Liberia", "Madagascar", "Malawi", "Mali", "Mozambique", "Niger", "North Korea", "Rwanda", "Sierra Leone", "Somalia", "South Sudan", "Sudan", "Syria", "Togo", "Uganda", "Yemen", "Zambia"];
 const LMIC = ["Angola", "Bangladesh", "Benin", "Bhutan", "Bolivia", "Cambodia", "Cameroon", "Comoros", "Congo (Republic)", "Ivory Coast", "Djibouti", "Egypt", "El Salvador", "Eswatini", "Ghana", "Haiti", "Honduras", "India", "Indonesia", "Iran", "Jordan", "Kenya", "Kiribati", "Kyrgyzstan", "Laos", "Lebanon", "Lesotho", "Mauritania", "Micronesia", "Mongolia", "Morocco", "Myanmar", "Nepal", "Nicaragua", "Nigeria", "Pakistan", "Papua New Guinea", "Philippines", "Samoa", "Sao Tome and Principe", "Senegal", "Solomon Islands", "Sri Lanka", "Tajikistan", "Tanzania", "Timor-Leste", "Tunisia", "Ukraine", "Uzbekistan", "Vanuatu", "Vietnam", "Palestine", "Zimbabwe"];
 
@@ -19,8 +21,8 @@ export type GrantFacts = { inst: string; country?: string; applied?: boolean; st
 export type GrantCheck = { applied: boolean; student: boolean; studentWhy: string; country: string; income: Income; candidate: boolean; reason: string };
 
 export function incomeOf(country?: string): Income {
-  if (!country) return "Unknown";
-  const c = country.trim().toLowerCase();
+  const c = countryOption(country)?.label.toLowerCase();
+  if (!c) return "Unknown";
   if (LIC.some((n) => n.toLowerCase() === c)) return "Low income";
   if (LMIC.some((n) => n.toLowerCase() === c)) return "Lower-middle income";
   return "Upper-middle or high income";
@@ -32,12 +34,13 @@ export function checkGrant(f: GrantFacts): GrantCheck {
   const fromInst = /student|scholar|ph\.?d|undergraduate|postgraduate|university|institute|college|campus|academy|polytechnic/.test(inst);
   const student = applied || !!f.student || fromInst;
   const studentWhy = applied ? "Applied for the student grant" : f.student ? "Declared a student" : fromInst ? "Studies or works at a university, institute or college" : "Not shown as a student";
-  const country = f.country ?? "Unknown";
+  const country = countryOption(f.country)?.label ?? "Unknown";
   const income = incomeOf(f.country);
   const developing = income === "Low income" || income === "Lower-middle income";
   const candidate = student && developing;
-  const reason =
-    applied && candidate
+  const reason = income === "Unknown"
+    ? "Confirm the country before assessing the income group for this waiver."
+    : applied && candidate
       ? `Applied for a 100% student fee waiver, and qualifies: a student in ${country} (${income.toLowerCase()}).`
       : applied
         ? `Applied for a 100% student fee waiver, but ${country} is outside the automatic rule. The committee decides.`

@@ -76,7 +76,7 @@ export function DeleteAccount({ open, onOpenChange, email, onDownload }: { open:
             <Trash2 className="size-4" />
           </span>
           <DialogTitle>Delete your account?</DialogTitle>
-          <DialogDescription>{request ? "Your request is with the team." : "It's done by our team within 30 days, and can't be undone after that. Download your data first if you want a copy."}</DialogDescription>
+          <DialogDescription>{request ? "Your request is with the team." : "It's done by our team within 30 days, and can't be undone after that. For a full export, contact Help before requesting deletion."}</DialogDescription>
         </DialogHeader>
         {request ? (
           <>
@@ -88,7 +88,7 @@ export function DeleteAccount({ open, onOpenChange, email, onDownload }: { open:
                 </p>
               </div>
               <Button variant="outline" size="sm" className="self-start" onClick={onDownload}>
-                <Download /> Download my data
+                <Download /> Download account summary
               </Button>
             </DialogPanel>
             <DialogFooter>
@@ -120,7 +120,7 @@ export function DeleteAccount({ open, onOpenChange, email, onDownload }: { open:
             </ul>
           </div>
           <Button variant="outline" size="sm" className="self-start" onClick={onDownload}>
-            <Download /> Download my data first
+            <Download /> Download account summary
           </Button>
           <label className="flex flex-col gap-1 text-[12.5px] text-ink-2">
             <span>

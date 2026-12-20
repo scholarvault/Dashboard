@@ -13,7 +13,7 @@ export const SCENARIOS: Record<Role, Scenario[]> = {
     {
       id: "new",
       label: "New account",
-      order: ["ai", "numbers", "setup", "connectors", "venue", "calls", "tools", "pipeline", "showcase", "vault", "record"],
+      order: ["ai", "stories", "agents", "pulse", "read", "numbers", "setup", "connectors", "venue", "calls", "tools", "pipeline", "showcase", "vault", "record"],
       states: { ai: "empty", numbers: "empty", venue: "empty", pipeline: "empty", showcase: "empty", vault: "empty", record: "empty" },
       why: "Arranged for a new account",
       whyLong: "Setup and the hero come first. Widgets that need your data sit in their Empty state, each offering one next step. Calls for papers are public, so they show from day one.",
@@ -22,7 +22,7 @@ export const SCENARIOS: Record<Role, Scenario[]> = {
     {
       id: "active",
       label: "Active researcher",
-      order: ["ai", "next", "ready", "agenda", "numbers", "pipeline", "cites", "agents", "showcase", "impact", "journals", "feed", "integrity-check", "studio", "read", "drafts", "pbas", "citers", "connectors", "pulse", "activity"],
+      order: ["ai", "next", "stories", "ready", "agenda", "numbers", "pipeline", "cites", "agents", "showcase", "impact", "journals", "feed", "integrity-check", "studio", "read", "drafts", "pbas", "citers", "connectors", "pulse", "activity"],
       why: "Arranged by what is due",
       whyLong: "Two items block your Edge caching paper, so Next actions and Readiness lead. Then deadlines in date order, then what changed since your last visit. Impact and activity sit lower: they change slowly.",
       banner: { tone: "error", title: "A reference in Chapter 2 was retracted", body: "Ref [17] was retracted in 2024. Replace it before you submit to ICDS 2027.", action: "Open citation audit" },
@@ -31,7 +31,7 @@ export const SCENARIOS: Record<Role, Scenario[]> = {
     {
       id: "week",
       label: "Conference week",
-      order: ["ai", "stage", "agenda", "certs", "next", "record", "feed", "tools"],
+      order: ["ai", "stage", "agenda", "stories", "agents", "certs", "next", "record", "feed", "tools"],
       states: { ai: "working" },
       why: "Arranged for conference week",
       whyLong: "You present at ICDS 2027 on Thursday. The stage, your schedule and certificates move up; writing tools move down until the event ends.",
@@ -122,7 +122,7 @@ export const RESEARCHER_RETURNING: Scenario = {
   id: "returning",
   label: "Returning",
   // The same widgets, in the same order, as the designed board (SCENARIOS.researcher "active"), on real records (1:1 rule, 13 Dec 2026).
-  order: ["ai", "next", "ready", "agenda", "numbers", "pipeline", "cites", "agents", "showcase", "impact", "journals", "feed", "integrity-check", "studio", "read", "drafts", "pbas", "citers", "connectors", "pulse", "activity"],
+  order: ["ai", "next", "stories", "ready", "agenda", "numbers", "pipeline", "cites", "agents", "showcase", "impact", "journals", "feed", "integrity-check", "studio", "read", "drafts", "pbas", "citers", "connectors", "pulse", "activity"],
   why: "Arranged from your account",
   whyLong: "What needs you leads: next actions, readiness and what is coming up. Then your papers, checks and impact. Widgets without a record yet say how they fill.",
   agent: null,

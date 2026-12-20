@@ -16,7 +16,7 @@
     --sunken: #f3f0ea;
     --ink: #1b1a17;
     --ink-2: #5e5a51;
-    --ink-3: #8e897e;
+    --ink-3: #716c62;
     --line: #e9e5dd;
     --line-strong: #d9d3c7;
 
@@ -79,7 +79,7 @@
     --sunken: #23211d;
     --ink: #f1ede5;
     --ink-2: #b4ada0;
-    --ink-3: #847e72;
+    --ink-3: #aaa397;
     --line: #2e2b26;
     --line-strong: #3b3832;
     --brand: #e0a145;
@@ -680,3 +680,11 @@ body[data-festival-theme="flowers"] { --sv-fest-decor: url("data:image/svg+xml,%
 body[data-festival-theme="crescent"] { --sv-fest-decor: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 56 30%22%3E%3Cpath d=%22M40 0V5%22 stroke=%22%238a857b%22/%3E%3Cpath d=%22M34 9H46L44 27H36Z%22 fill=%22%23e0a145%22/%3E%3Cpath d=%22M36 5H44L46 9H34Z%22 fill=%22%238a5a12%22/%3E%3Ccircle cx=%2240%22 cy=%2218%22 r=%223.2%22 fill=%22%23fff4c9%22/%3E%3Cpath d=%22M20 0V9%22 stroke=%22%238a857b%22/%3E%3Cpath d=%22M15 13H25L23.5 27H16.5Z%22 fill=%22%232f6b3a%22/%3E%3Cpath d=%22M17 9H23L25 13H15Z%22 fill=%22%231f4a28%22/%3E%3Ccircle cx=%2220%22 cy=%2220%22 r=%222.6%22 fill=%22%23fff4c9%22/%3E%3Cpath d=%22M6 10A5 5 0 1 0 11 18A4 4 0 1 1 6 10Z%22 fill=%22%23d8a23a%22/%3E%3C/svg%3E"); }
 body[data-festival-theme="lanterns"] { --sv-fest-decor: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 56 30%22%3E%3Cpath d=%22M24 0V4M44 0V6%22 stroke=%22%238a857b%22/%3E%3Cellipse cx=%2224%22 cy=%2214%22 rx=%229%22 ry=%229%22 fill=%22%23c8302c%22/%3E%3Crect x=%2220%22 y=%224%22 width=%228%22 height=%222.5%22 fill=%22%23d8a23a%22/%3E%3Crect x=%2220%22 y=%2222%22 width=%228%22 height=%222.5%22 fill=%22%23d8a23a%22/%3E%3Cpath d=%22M24 24.5V29%22 stroke=%22%23d8a23a%22/%3E%3Cellipse cx=%2244%22 cy=%2215%22 rx=%227%22 ry=%227%22 fill=%22%23d93a33%22/%3E%3Crect x=%2241%22 y=%227%22 width=%226%22 height=%222%22 fill=%22%23d8a23a%22/%3E%3Crect x=%2241%22 y=%2221%22 width=%226%22 height=%222%22 fill=%22%23d8a23a%22/%3E%3C/svg%3E"); }
 body[data-festival-theme="confetti"], body[data-festival-theme="fireworks"] { --sv-fest-decor: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 56 30%22%3E%3Cpath d=%22M30 29L40 9L50 29Z%22 fill=%22%231b1a17%22/%3E%3Cpath d=%22M33 23L47 23%22 stroke=%22%23d8a23a%22 stroke-width=%222%22/%3E%3Cg%3E%3Crect x=%228%22 y=%226%22 width=%224%22 height=%227%22 rx=%221%22 fill=%22%23d8a23a%22 transform=%22rotate(-20 10 9)%22/%3E%3Crect x=%2220%22 y=%2214%22 width=%224%22 height=%227%22 rx=%221%22 fill=%22%23c8302c%22 transform=%22rotate(25 22 17)%22/%3E%3Crect x=%2214%22 y=%2222%22 width=%224%22 height=%226%22 rx=%221%22 fill=%22%232b5d9e%22 transform=%22rotate(-35 16 25)%22/%3E%3Ccircle cx=%2228%22 cy=%225%22 r=%222%22 fill=%22%23f1d27a%22/%3E%3Ccircle cx=%2252%22 cy=%226%22 r=%222%22 fill=%22%23c8302c%22/%3E%3Ccircle cx=%224%22 cy=%2220%22 r=%221.8%22 fill=%22%232f6b3a%22/%3E%3C/g%3E%3C/svg%3E"); }
+.sv-phone-dock [data-dock-index][aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+@container (height < 340px) or (width < 250px) {
+  .sv-audio-spotlight { display: none; }
+}
+body:has([aria-modal="true"], [role="menu"], [role="listbox"], input:focus, textarea:focus) .sv-back-top { display: none; }

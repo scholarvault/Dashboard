@@ -28,6 +28,7 @@ import { useTokenGetter } from "@/app/api";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PublicConference } from "./real-edition";
 import { Tag } from "@/widgets/kit";
+import { countryOption } from "@/app/countries";
 import { CountryField, EmailWithCode, guessCountry, InstitutionField, PhoneField, phoneProblem, type PhoneState } from "@/app/public/fields";
 import { PublicFrame, type PreviewStates } from "@/app/public/PublicFrame";
 import { usePageState } from "@/app/public/preview";
@@ -176,7 +177,7 @@ export function SubmitFlow() {
             <CountryField value={country} onChange={setCountry} />
           </Field>
           <Field label="WhatsApp" hint="Only for conference-day updates. Never shared.">
-            <PhoneField key={country?.value ?? "x"} value={phone} onChange={setPhone} country={country && !country.value.includes(":") ? country.value : "IN"} />
+            <PhoneField key={country?.value ?? "x"} value={phone} onChange={setPhone} country={country?.value ?? "IN"} />
           </Field>
           <Field label="Institution" hint="Searches universities and companies. Not listed? Add it as you type it.">
             <InstitutionField value={institution} onChange={setInstitution} />
@@ -191,7 +192,7 @@ export function SubmitFlow() {
         if (!v.signedIn && !emailOk) return "Confirm your email with the 6-digit code first.";
         if (v.signedIn && isYou === "ask") return `Tell us if you are ${v.name}.`;
         if (name.trim().length < 2) return "Add the author's full name.";
-        if (!country) return "Choose your country.";
+        if (!countryOption(country?.value)) return "Choose your country from the list.";
         const bad = phoneProblem(phone);
         if (bad) return bad;
         if (!institution) return "Add your institution.";
@@ -374,7 +375,7 @@ export function SubmitFlow() {
           form.set("coauthors", JSON.stringify(coauthors.map((a) => ({ name: a.name.trim(), email: a.email.trim(), institution: a.affiliation.trim(), presenting: a.presenting }))));
           form.set(
             "custom_answers",
-            JSON.stringify({ ethics_confirmed: original, ai_use: ai, ai_note: ai === "disclosed" ? aiNote.trim() : null, early_career: early === "yes" ? { mentor_name: mentor.name.trim(), mentor_email: mentor.email.trim() } : null, presenting_author: youPresent ? "submitter" : "co-author", institution: institution?.label ?? null, department: department || null, country: country?.label ?? null, phone: phone?.e164 ?? null, submitted_from: "dashboard" }),
+            JSON.stringify({ ethics_confirmed: original, ai_use: ai, ai_note: ai === "disclosed" ? aiNote.trim() : null, early_career: early === "yes" ? { mentor_name: mentor.name.trim(), mentor_email: mentor.email.trim() } : null, presenting_author: youPresent ? "submitter" : "co-author", institution: institution?.label ?? null, department: department || null, country: countryOption(country?.value)?.label ?? null, phone: phone?.e164 ?? null, submitted_from: "dashboard" }),
           );
           form.set("paper", file!);
           const t = await token();

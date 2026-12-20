@@ -10,6 +10,7 @@
  *     Hidden (kept off the site). These are production's three states.
  * Sample: the ORCID lookup fills sample details; nothing is fetched or saved.
  */
+import { CountryNameField } from "@/app/public/fields";
 import { useState } from "react";
 import { BadgeCheck, Camera, Sparkles } from "lucide-react";
 import { Input } from "@/components/hairline/input";
@@ -212,7 +213,7 @@ function Body({ kind, editing, onDone, real }: { kind: Kind; editing: Person | n
                           <span aria-hidden className="px-3 text-[13px] font-medium text-ink">Years of experience</span>
                           <StepperInput label="Years of experience" value={p.years ?? 10} onValueChange={(years) => set({ years })} min={0} max={60} variant="field" />
                         </div>
-                        <Input label="Country" value={p.country ?? ""} onValueChange={(country) => set({ country })} placeholder="India" />
+                        <CountryNameField value={p.country ?? ""} onChange={(country) => set({ country })} />
                       </div>
                     </>
                   )}

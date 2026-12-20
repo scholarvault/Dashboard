@@ -109,7 +109,7 @@ function locate(p: string, phrase: string): { from: number; to: number } | null 
 /** Free reads the first part of a paper (agreed 16 Dec 2026): about 12,000 characters and 20 references. Gold reads it all. */
 export const FREE_INTEGRITY = { chars: 12000, refs: 20 };
 
-export async function runIntegrity(doc: { id: string; name: string }, token: string | null, onStep: (s: string) => void, full = true): Promise<IntegrityResult> {
+export async function runIntegrity(doc: { id: string; name: string }, token: string | null, onStep: (s: string, progress?: {completed:number;total:number}) => void, full = true): Promise<IntegrityResult> {
   onStep(`Opening ${doc.name} from your Vault`);
   const res = await fetch(`/api/real/researcher/vault/${encodeURIComponent(doc.id)}/file`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   if (!res.ok) throw new Error(`Couldn't open it (the server answered ${res.status}).`);
@@ -130,7 +130,7 @@ export async function runIntegrity(doc: { id: string; name: string }, token: str
   // References, 30 at a time.
   const checked: Ref[] = [];
   for (let i = 0; i < refs.length; i += 30) {
-    onStep(`Resolving references ${i + 1}–${Math.min(refs.length, i + 30)} of ${refs.length}`);
+    onStep(`Resolving references ${i + 1}–${Math.min(refs.length, i + 30)} of ${refs.length}`, {completed:i,total:refs.length});
     const r = await fetch("/api/tools/citations", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ text: refs.slice(i, i + 30).join("\n") }) });
     const j = (await r.json().catch(() => ({}))) as { refs?: Ref[]; error?: string };
     if (!r.ok) throw new Error(j.error ?? `The reference check answered ${r.status}`);

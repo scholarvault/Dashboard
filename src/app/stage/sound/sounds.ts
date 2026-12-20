@@ -18,9 +18,10 @@
  *   recording  recording started (everyone hears it: people should know)
  *
  * On by default inside a call, as in any call app; the room's menu turns them off for this
- * browser. Separate from the app's interface sounds (Settings), which are off by default.
+ * browser. Separate from the app's interface sounds (Settings), which are on by default.
  * Never the only sign: each sound sits beside something you can see.
  */
+import { TAP_EVENTS, whenAudible } from "@/components/hairline/ui-sounds";
 import { useSyncExternalStore } from "react";
 
 export type CallSound = "admitted" | "joined" | "left" | "knock" | "hand" | "message" | "shareOn" | "shareOff" | "warn" | "final" | "timeUp" | "ended" | "recording";
@@ -55,9 +56,19 @@ function audio() {
   if (typeof window === "undefined") return null;
   const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctx) return null;
-  ctx ??= new Ctx();
-  if (ctx.state === "suspended") void ctx.resume().catch(() => {});
-  return ctx;
+  try {
+    if (!ctx || ctx.state === "closed") ctx = new Ctx();
+    if (ctx.state !== "running") void ctx.resume().catch(() => {});
+    return ctx;
+  } catch { return null; }
+}
+
+// Stage has a separate output device. Prime it in the room's first interaction.
+if (typeof window !== "undefined") {
+  const unlockRoom = () => {
+    if (ctx?.state !== "running" && callSoundsOn() && (ctx || location.pathname.includes("stage"))) audio();
+  };
+  for (const event of TAP_EVENTS) window.addEventListener(event, unlockRoom, { capture: true, passive: true });
 }
 
 /** One bell note at `at` seconds from now. */
@@ -108,8 +119,10 @@ const C5 = 523.25, D5 = 587.33, E5 = 659.25, G5 = 783.99, A5 = 880, C6 = 1046.5,
 /** Plays a meeting sound if they are on. `force`: the menu's preview. */
 export function play(name: CallSound, force = false) {
   if (!force && !callSoundsOn()) return;
-  const c = audio();
-  if (!c) return;
+  whenAudible(audio(), c => playInRoom(c, name));
+}
+
+function playInRoom(c: AudioContext, name: CallSound) {
   const out = c.createGain();
   out.gain.value = 0.7;
   out.connect(c.destination);

@@ -22,7 +22,7 @@
  * Plus the greeting: a small pill at the top, once a day, with the local greeting when there is one.
  */
 import { whenCalm } from "@/lib/calm";
-import { audio, TAP_EVENTS } from "@/components/hairline/ui-sounds";
+import { setAppIcon } from "@/components/brand/seasonal-icon";
 import { MoonLoader } from "./winter";
 import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
@@ -277,68 +277,6 @@ function Greeting({ f }: { f: Festival }) {
   );
 }
 
-/**
- * The festival's chime (13 Dec 2026): soft bells at Christmas, a short sparkle at New Year, made with WebAudio (no
- * file). Browsers block sound until the page is touched, so it plays on the first tap or key press, once a day, and
- * never if the person turned sounds off in Settings (sv:sounds = "off").
- */
-function useFestivalChime(f: Festival | null | undefined, on: boolean) {
-  useEffect(() => {
-    if (!on || !f || !f.sound || f.sound === "none") return;
-    try {
-      if (localStorage.getItem("sv:sounds") === "off") return;
-      const k = `sv:festival-chimed:${f.key}:${new Date().toISOString().slice(0, 10)}`;
-      if (localStorage.getItem(k)) return;
-      let done = false;
-      const play = () => {
-        if (done) return;
-        // The shared context (ui-sounds.ts), unlocked by this same tap. On a phone the first touch's pointerdown
-        // can't start sound, so this waits for an event that can, and counts the day only once it really played.
-        const ac = audio();
-        if (!ac) return;
-        const go = () => {
-          if (done || ac.state !== "running") return;
-          done = true;
-          stop();
-          localStorage.setItem(k, "1");
-          const out = ac.createGain();
-          out.gain.value = 0.07; // quiet
-          out.connect(ac.destination);
-          // Bells: E6 G6 B6 E7, each a sine with a quick bright attack and a long fade, plus a soft octave partial.
-          const notes = f.sound === "sparkle" ? [1568, 2093, 2637, 3136, 2637] : [1318.5, 1568, 1975.5, 2637];
-          notes.forEach((hz, i) => {
-            const t = ac.currentTime + 0.02 + i * (f.sound === "sparkle" ? 0.07 : 0.16);
-            for (const [mult, amp] of [[1, 1], [2.01, 0.25]] as const) {
-              const o = ac.createOscillator();
-              const g = ac.createGain();
-              o.type = mult === 1 ? "sine" : "triangle";
-              o.frequency.value = hz * mult;
-              g.gain.setValueAtTime(0, t);
-              g.gain.linearRampToValueAtTime(amp, t + 0.008);
-              g.gain.exponentialRampToValueAtTime(0.0008, t + 1.1);
-              o.connect(g).connect(out);
-              o.start(t);
-              o.stop(t + 1.2);
-            }
-          });
-        };
-        if (ac.state === "running") go();
-        else void ac.resume().then(go).catch(() => {});
-      };
-      const stop = () => TAP_EVENTS.forEach((t) => window.removeEventListener(t, play, true));
-      TAP_EVENTS.forEach((t) => window.addEventListener(t, play, true));
-      return stop;
-    } catch {
-      /* private mode or no audio */
-    }
-  }, [f, on]);
-}
-
-/**
- * The browser tab's icon, by festival (16 Dec 2026): public/icons/seasonal/<theme>-<size>.png, made from the real icon
- * by scripts/gen-seasonal-icons.mjs. The installed home-screen icon can't change from the web (phones keep the one they
- * saved), so only the tab icon follows the festival. Decorations off or no festival: the classic icon comes back.
- */
 // Every theme has an icon except "quiet" (Gandhi Jayanti keeps the classic icon).
 const ICON_THEME: Record<string, string> = {
   snow: "christmas", confetti: "confetti", kolam: "kolam", diyas: "diyas", tricolour: "tricolour", crescent: "crescent", lanterns: "lanterns",
@@ -346,27 +284,15 @@ const ICON_THEME: Record<string, string> = {
   "merah-putih": "merah-putih", calm: "calm", lotus: "lotus", colours: "colours", pookalam: "pookalam", flowers: "flowers", harvest: "harvest",
   bonfire: "bonfire", rakhi: "rakhi",
 };
-function useFestivalFavicon(theme: string | null) {
-  useEffect(() => {
-    const variant = theme ? ICON_THEME[theme] : undefined;
-    if (!variant) return;
-    const links = [...document.querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="shortcut icon"]')];
-    const before = links.map((l) => l.href);
-    for (const l of links) {
-      const size = /(\d+)\.png/.exec(l.href)?.[1] ?? "32";
-      l.href = `/icons/seasonal/${variant}-${["32", "48"].includes(size) ? size : "48"}.png`;
-    }
-    return () => links.forEach((l, i) => (l.href = before[i]));
-  }, [theme]);
-}
-
 /** The festival layer: mounted once in the app shell, beside festive.tsx's FestiveLayer. */
 export function FestivalLayer() {
   const on = useFestiveSwitch();
   const f = useFestival();
   const reduce = Boolean(useReducedMotion());
-  useFestivalChime(f, on);
-  useFestivalFavicon(on && f ? f.theme : null);
+  useEffect(() => {
+    if (on && f === undefined) return;
+    setAppIcon(on && f && Object.hasOwn(ICON_THEME, f.theme) ? ICON_THEME[f.theme] : undefined);
+  }, [on, f]);
   // Light-mode widget decorations (17 Dec 2026, index.css): body[data-festival-theme] picks the look.
   const theme = on && f ? f.theme : null;
   useEffect(() => {
@@ -430,7 +356,7 @@ export function FestiveLoading() {
   const variant = fest ? ICON_THEME[fest.theme] : guess === "newyear" ? "confetti" : undefined;
   const tint = fest ? (LINE[fest.theme]?.[0] ?? FALL[fest.theme]?.colors[0] ?? "#d8a23a") : "#d8a23a";
   return (
-    <div className="flex flex-col items-center gap-4 text-center">
+    <div data-opening={fest ? ((fest.sound || snow) && fest.sound !== "none" ? (snow ? "christmas" : fest.sound) : "") : snow ? "christmas" : guess === "newyear" ? "sparkle" : ""} className="flex flex-col items-center gap-4 text-center">
       {snow ? (
         <MoonLoader />
       ) : (

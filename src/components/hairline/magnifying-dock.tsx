@@ -108,7 +108,9 @@ export function MagnifyingDock({
 
   const [ownValue, setOwnValue] = React.useState(defaultValue ?? items.find((item) => !item.disabled)?.id);
   const selectedId = value ?? ownValue;
-  const selected = Math.max(0, items.findIndex((item) => item.id === selectedId));
+  // Keep the first tab keyboard-reachable on secondary pages without marking it active.
+  const match = items.findIndex((item) => item.id === selectedId);
+  const selected = Math.max(0, match);
   const [ownOpen, setOwnOpen] = React.useState(defaultOpen);
   const open = (openProp ?? ownOpen) && Boolean(items[selected]?.content);
 
@@ -129,11 +131,11 @@ export function MagnifyingDock({
     if (hovered !== null && !reduced) bump(hovered);
   }, [hovered, reduced, bump]);
   React.useEffect(() => {
-    if (reduced) return;
+    if (reduced || match < 0) return;
     bump(selected);
     const t = window.setInterval(() => document.visibilityState === "visible" && bump(selected), 12_000);
     return () => window.clearInterval(t);
-  }, [selected, reduced, bump]);
+  }, [selected, match, reduced, bump]);
 
   // The panel shows the open tool; while folding away it keeps the last one.
   const [shown, setShown] = React.useState(selected);
@@ -299,10 +301,10 @@ export function MagnifyingDock({
         className="absolute bottom-0 left-1/2 z-10 flex -translate-x-1/2 items-end select-none [-webkit-touch-callout:none]"
         style={{ padding: INSET, paddingTop: INSET + (open ? 0 : Math.ceil(S * (M - 1))), gap: GAP, touchAction: "none" }}
       >
-        <div ref={(el) => { lens.attachPad(el); }} aria-hidden="true" className="absolute left-0 origin-bottom rounded-[12px] bg-muted" style={{ bottom: INSET, width: S, height: S }} />
+        <div ref={(el) => { lens.attachPad(el); }} hidden={match < 0} aria-hidden="true" className="absolute left-0 origin-bottom rounded-[12px] bg-muted" style={{ bottom: INSET, width: S, height: S }} />
 
         {items.map((item, index) => {
-          const isSelected = index === selected;
+          const isSelected = index === match;
           const badge = Math.max(0, Math.round(item.badge ?? 0));
           return (
             <div key={item.id} className="relative shrink-0" style={{ width: S, height: S }}>
@@ -315,7 +317,7 @@ export function MagnifyingDock({
                 aria-label={item.label}
                 {...(item.content ? { 'aria-expanded': open && isSelected, 'aria-controls': `${id}-panel` } : { 'aria-pressed': isSelected })}
                 disabled={item.disabled}
-                tabIndex={isSelected ? 0 : -1}
+                tabIndex={index === selected ? 0 : -1}
                 onClick={() => choose(index)}
                 // Keyboard focus only: a tap also focuses the button, and that used to leave its label stuck on phones.
                 onFocus={(e) => e.currentTarget.matches(":focus-visible") && lens.set({ focus: index })}

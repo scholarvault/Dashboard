@@ -68,12 +68,12 @@ export type ReviewerOverview = {
 
 const OFF = { live: false, data: undefined, isLoading: false, error: null } as const;
 
-export function useReviewerOverview(): Live<ReviewerOverview> {
+export function useReviewerOverview(): Live<ReviewerOverview> & { retry?: () => void } {
   const live = useReviewerLive();
   const api = useApi();
   const q = useQuery({ queryKey: ["reviewer-overview"], enabled: live, queryFn: () => api<ReviewerOverview>("/real/reviewer/overview") });
   if (!live) return OFF;
-  return { live: true, data: q.data, isLoading: q.isLoading, error: q.error };
+  return { live: true, data: q.data, isLoading: q.isLoading, error: q.error, retry: () => void q.refetch() };
 }
 
 /** After a write: the widgets, the assigned list and the open desk read again. */

@@ -1,3 +1,7 @@
+import { Pulse, Reading, Updates, JournalFinder } from "./discovery";
+import { useDemo } from "@/app/demo";
+import { RunningWidget } from "./running";
+import { ResearchStories } from "./research-stories";
 /**
  * Every widget, by role, with where its parts come from. The preview reads
  * this for the galleries, the board and the Add widget sheet. Every widget
@@ -14,6 +18,11 @@ import { ReviewerRateWidget } from "./reviewer-rate";
 import * as M from "./organizer-more";
 import * as P from "./organizer-portfolio";
 import { ConnectorsWidgetFor } from "./connectors";
+
+function JournalWidget(){
+  const [demo]=useDemo();
+  return demo ? <H.JournalMatchesWidget/> : <JournalFinder/>;
+}
 
 const ResearcherConnectors = ConnectorsWidgetFor("researcher");
 const ReviewerConnectors = ConnectorsWidgetFor("reviewer");
@@ -41,37 +50,38 @@ export type CatalogEntry = {
 
 export const CATALOG: Record<Role, CatalogEntry[]> = {
   researcher: [
+    { id: "stories", name: "Research Stories", C: ResearchStories, span: 2, from: ["Hairline", "Sheet"], origin: "new", live: true },
     { id: "ai", name: "Academic Intelligence", C: H.AiHeroWidget, span: 1, from: ["Briefing card (own; cycling hint after Aceternity placeholders-and-vanish input, Motion)"], origin: "prototype", live: true },
-    { id: "numbers", name: "Your research in numbers", C: S.ResearchNumbersWidget, span: 3, from: ["coss Dialog (share)", "coss Checkbox", "Hairline LiveQR", "kit Meter"], origin: "live app" },
+    { id: "numbers", name: "Your research in numbers", C: S.ResearchNumbersWidget, span: 3, from: ["coss Dialog (share)", "coss Checkbox", "Hairline LiveQR", "kit Meter"], origin: "live app", live: true },
     { id: "showcase", name: "Showcase", C: S.ShowcaseWidget, span: 2, from: ["coss Dialog (share)", "coss SegmentedControl"], origin: "new", live: true },
     { id: "connectors", name: "Connectors", C: ResearcherConnectors, span: 1, from: ["kit Row"], origin: "new", live: true },
     { id: "setup", name: "Get set up", C: H.SetupWidget, span: 1, from: ["Hairline OnboardingChecklist"], origin: "prototype", live: true },
     { id: "next", name: "Next actions", C: H.NextActionsWidget, span: 1, from: ["coss Button"], origin: "live app", live: true },
     { id: "agenda", name: "Coming up", C: R.DeadlinesWidget, span: 1, from: ["kit VerdictPill"], origin: "prototype", live: true },
-    { id: "impact", name: "Impact", C: H.ImpactWidget, span: 2, from: ["Hairline TrendChart", "coss SegmentedControl"], origin: "prototype" },
-    { id: "agents", name: "Agents at work", C: H.AgentsWidget, span: 1, from: ["kit Meter"], origin: "prototype" },
+    { id: "impact", name: "Impact", C: H.ImpactWidget, span: 2, from: ["Hairline TrendChart", "coss SegmentedControl"], origin: "prototype", live: true },
+    { id: "agents", name: "Running for you", C: RunningWidget, span: 1, from: ["kit Meter"], origin: "prototype", live: true },
     { id: "venue", name: "Conference check", C: R.VenueCheckWidget, span: 1, from: ["coss Input", "coss Button"], origin: "prototype", live: true },
-    { id: "ready", name: "Submission readiness", C: R.ReadinessWidget, span: 1, from: ["kit Ring"], origin: "new" },
-    { id: "pipeline", name: "Submission pipeline", C: H.PipelineWidget, span: 2, from: ["kit SplitBar"], origin: "prototype" },
-    { id: "cites", name: "Citation health", C: R.CitationHealthWidget, span: 1, from: ["kit SplitBar"], origin: "new" },
-    { id: "integrity-check", name: "Integrity check", C: R.IntegrityWidget, span: 1, from: ["kit Ring"], origin: "live app" },
-    { id: "studio", name: "Manuscript Studio", C: R.ManuscriptWidget, span: 1, from: ["coss Button"], origin: "new" },
+    { id: "ready", name: "Submission readiness", C: R.ReadinessWidget, span: 1, from: ["kit Ring"], origin: "new", live: true },
+    { id: "pipeline", name: "Submission pipeline", C: H.PipelineWidget, span: 2, from: ["kit SplitBar"], origin: "prototype", live: true },
+    { id: "cites", name: "Citation health", C: R.CitationHealthWidget, span: 1, from: ["kit SplitBar"], origin: "new", live: true },
+    { id: "integrity-check", name: "Integrity check", C: R.IntegrityWidget, span: 1, from: ["kit Ring"], origin: "live app", live: true },
+    { id: "studio", name: "Manuscript Studio", C: R.ManuscriptWidget, span: 1, from: ["coss Button"], origin: "new", live: true },
     { id: "tools", name: "Research tools", C: H.ToolsWidget, span: 1, from: ["kit tiles"], origin: "prototype", live: true },
-    { id: "journals", name: "Journal matches", C: H.JournalMatchesWidget, span: 2, from: ["kit Meter", "kit VerdictPill"], origin: "prototype" },
-    { id: "feed", name: "Research journal", C: H.FeedWidget, span: 1, from: ["kit Tag"], origin: "prototype" },
+    { id: "journals", name: "Journal matches", C: JournalWidget, span: 2, from: ["kit Meter", "kit VerdictPill"], origin: "prototype", live: true },
+    { id: "feed", name: "Research updates", C: Updates, span: 1, from: ["kit Tag"], origin: "prototype", live: true },
     { id: "record", name: "Your research record", C: H.RecordWidget, span: 1, from: ["coss Button"], origin: "prototype", live: true },
     // The same reviewing numbers as the reviewer workspace, so a researcher who reviews sees them here too.
     { id: "reviewing", name: "Your reviewing", C: V.ReviewStatsWidget, span: 3, from: ["Hairline StatsBand"], origin: "new", live: true },
     { id: "citers", name: "Who cites you", C: H.CitesYouWidget, span: 1, from: ["coss SegmentedControl"], origin: "prototype" },
-    { id: "certs", name: "Certificates", C: H.CertificatesWidget, span: 1, from: ["Hairline LiveQR"], origin: "prototype" },
-    { id: "vault", name: "Research Vault", C: H.VaultWidget, span: 1, from: ["Hairline UsageMeter"], origin: "prototype" },
+    { id: "certs", name: "Certificates", C: H.CertificatesWidget, span: 1, from: ["Hairline LiveQR"], origin: "prototype", live: true },
+    { id: "vault", name: "Research Vault", C: H.VaultWidget, span: 1, from: ["Hairline UsageMeter"], origin: "prototype", live: true },
     { id: "stage", name: "Virtual Stage", C: H.StageWidget, span: 1, from: ["coss Avatar"], origin: "prototype" },
     { id: "calls", name: "Calls for papers", C: H.CallsWidget, span: 1, from: ["kit VerdictPill"], origin: "live app", live: true },
     { id: "drafts", name: "Draft shelf", C: H.DraftShelfWidget, span: 1, from: ["kit Ring"], origin: "live app", live: true },
-    { id: "read", name: "Read next", C: R.ReadingQueueWidget, span: 1, from: ["kit Row"], origin: "new" },
+    { id: "read", name: "Read next", C: Reading, span: 1, from: ["kit Row"], origin: "new", live: true },
     { id: "pbas", name: "UGC CAS portfolio", C: R.PbasWidget, span: 1, from: ["kit Meter"], origin: "live app", live: true },
-    { id: "pulse", name: "Topic pulse", C: R.TopicPulseWidget, span: 1, from: ["Hairline Sparkline"], origin: "new" },
-    { id: "activity", name: "Research activity", C: R.ActivityWidget, span: 2, from: ["Hairline ActivityHeatmap"], origin: "new" },
+    { id: "pulse", name: "Topic pulse", C: Pulse, span: 1, from: ["Hairline Sparkline"], origin: "new", live: true },
+    { id: "activity", name: "Research activity", C: R.ActivityWidget, span: 2, from: ["Hairline ActivityHeatmap"], origin: "new", live: true },
   ],
   organizer: [
     { id: "conferences", name: "Your conferences", C: P.ConferencesWidget, span: 3, from: ["kit Seg", "kit Meter", "coss Button"], origin: "new", level: "all", live: true },
@@ -94,12 +104,12 @@ export const CATALOG: Record<Role, CatalogEntry[]> = {
     { id: "trust", name: "Trust score", C: O.TrustScoreWidget, span: 1, from: ["kit Ring"], origin: "live app", level: "all" },
     { id: "outbox", name: "Email outbox", C: O.OutboxWidget, span: 1, from: ["coss SegmentedControl"], origin: "live app", level: "one", live: "edition" },
     { id: "timeline", name: "Edition timeline", C: O.EditionTimelineWidget, span: 2, from: ["kit"], origin: "new", level: "one", live: "edition" },
-    { id: "wires", name: "Payments to approve", C: M.WiresWidget, span: 1, from: ["Hairline HoldToConfirm"], origin: "live app", level: "one" },
-    { id: "grants", name: "Travel grants and waivers", C: M.GrantsWidget, span: 1, from: ["kit Ring", "kit SplitBar"], origin: "live app", level: "one" },
-    { id: "letters", name: "Acceptance letters", C: M.LettersWidget, span: 1, from: ["kit Meter"], origin: "live app", level: "one" },
+    { id: "wires", name: "Payments to approve", C: M.WiresWidget, span: 1, from: ["Hairline HoldToConfirm"], origin: "live app", level: "one", live: "edition" },
+    { id: "grants", name: "Travel grants and waivers", C: M.GrantsWidget, span: 1, from: ["kit Ring", "kit SplitBar"], origin: "live app", level: "one", live: "edition" },
+    { id: "letters", name: "Acceptance letters", C: M.LettersWidget, span: 1, from: ["kit Meter"], origin: "live app", level: "one", live: "edition" },
     { id: "speakers", name: "Speakers and committee", C: M.SpeakersWidget, span: 1, from: ["kit Row"], origin: "live app", level: "one", live: "edition" },
     { id: "invites", name: "Reviewer invitations", C: M.ReviewerInvitesWidget, span: 1, from: ["kit SplitBar"], origin: "live app", level: "one", live: "edition" },
-    { id: "messages", name: "Messages", C: M.MessagesWidget, span: 1, from: ["coss SegmentedControl"], origin: "live app", level: "one" },
+    { id: "messages", name: "Messages", C: M.MessagesWidget, span: 1, from: ["coss SegmentedControl"], origin: "live app", level: "one", live: "edition" },
     { id: "series", name: "Conference series", C: M.SeriesWidget, span: 2, from: ["kit Meter"], origin: "live app", level: "all", live: true },
     { id: "stage", name: "Virtual Stage (conference day)", C: M.StageDayWidget, span: 1, from: ["coss Button"], origin: "live app", level: "one", live: "edition" },
     { id: "connections", name: "Connections", C: OrganizerConnections, span: 1, from: ["kit Row"], origin: "live app", level: "all", live: true },

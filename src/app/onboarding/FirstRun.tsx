@@ -11,6 +11,7 @@
  *
  * Research workspace only for now: Review and Organize have their own first steps.
  */
+import { useAccount } from "../account-state";
 import { usePhoto } from "@/app/clerk";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -76,6 +77,7 @@ const STEPS_FOR: Record<string, TourStep[]> = { researcher: STEPS, reviewer: REV
 
 export function FirstRun({ role, page, accountName }: { role: string; page: string; accountName: string }) {
   const ob = useOnboarding();
+  const account = useAccount();
   const researcher = role === "researcher";
   const [welcome, setWelcome] = useState(false);
   const [tour, setTour] = useState(false);
@@ -84,10 +86,10 @@ export function FirstRun({ role, page, accountName }: { role: string; page: stri
 
   // First visit to Research: the welcome, once the page has had a moment to settle.
   useEffect(() => {
-    if (!researcher || ob.welcome) return;
+    if (!researcher || ob.welcome || page !== "home" || (account.kind !== "new" && account.kind !== "preview")) return;
     const t = window.setTimeout(() => setWelcome(true), 600);
     return () => window.clearTimeout(t);
-  }, [researcher, ob.welcome]);
+  }, [researcher, page, ob.welcome, account.kind]);
 
   // Opened from the menu, Settings or the nudge.
   useEffect(
@@ -131,7 +133,7 @@ export function FirstRun({ role, page, accountName }: { role: string; page: stri
         color="var(--ink)"
         doneLabel="Done"
       />
-      {researcher && page === "home" && !welcome && !tour && <ProfileNudge />}
+      {researcher && account.kind !== "returning" && page === "home" && !welcome && !tour && <ProfileNudge />}
     </>
   );
 }

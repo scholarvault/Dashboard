@@ -1,3 +1,4 @@
+import { useAppIcon } from "@/components/brand/seasonal-icon";
 /**
  * Layout A, chosen on 5 Dec 2026: the Hairline Sidebar with the workspace
  * switcher, collapsible groups, search, plan card and user menu, around
@@ -47,7 +48,7 @@ export function AppShell({
   onNav,
   onRole,
   onUserMenu,
-  user = { name: "Shyam R", detail: "Gold · 1,200 credits" },
+  user = { name: "Shyam R", detail: role === "researcher" ? "Gold · 1,200 credits" : "Gold plan" },
   notice,
   children,
 }: {
@@ -64,12 +65,13 @@ export function AppShell({
   const workspace = WORKSPACES.find((w) => w.id === role)!;
   // The theme row says where it goes: "Dark theme" in light, "Light theme" in dark.
   const theme = useTheme();
+  const appIcon = useAppIcon();
   const newDot = useNewDot();
   const footer = FOOTER.map((i) => (i.id === "new" ? { ...i, dot: newDot } : i));
   // Phones (17 Dec 2026): no keyboard, so no Keyboard shortcuts; already installed, so no Install app.
   const touchOnly = typeof window !== "undefined" && window.matchMedia?.("(hover: none) and (pointer: coarse)").matches;
   const installed = typeof document !== "undefined" && document.documentElement.classList.contains("sv-installed");
-  const userMenu = USER_MENU.filter((m) => !("id" in m) || !((m.id === "keys" && touchOnly) || (m.id === "install" && installed))).map((m) => ("id" in m && m.id === "theme" ? { ...m, label: theme.shown === "dark" ? "Light theme" : "Dark theme" } : m));
+  const userMenu = USER_MENU.filter((m) => !("id" in m) || !((m.id === "plan" && role !== "researcher") || (m.id === "keys" && touchOnly) || (m.id === "install" && installed))).map((m) => ("id" in m && m.id === "theme" ? { ...m, label: theme.shown === "dark" ? "Light theme" : "Dark theme" } : m));
   const [askInstitution, setAskInstitution] = useState(false);
   // The Inbox row counts what's really unread for this side, the same number as the bell.
   const flow = useFlow();
@@ -84,7 +86,7 @@ export function AppShell({
   const review = useReviewHome();
   const realBadge: Record<string, number | undefined> = demo
     ? {}
-    : { papers: undefined, invitations: undefined, assignments: review.data ? review.data.items.filter((x) => x.status !== "done").length || undefined : undefined };
+    : { papers: undefined, invitations: undefined, assignments: review.data?.items?.filter((x) => x.status !== "done").length || undefined };
   const fix = (items: typeof base[number]["items"]): typeof items =>
     items.map((i) => {
       let next = i.id === "inbox" && role !== "reviewer" ? { ...i, badge: unread || undefined } : i;
@@ -103,7 +105,7 @@ export function AppShell({
       footer={footer}
       value={value}
       onValueChange={pick}
-      workspaces={WORKSPACES.map((w) => ({ ...w, logo: "/icons/favicon-180.png", icon: WORKSPACE_ICON[w.id] }))}
+      workspaces={WORKSPACES.map((w) => ({ ...w, logo: appIcon, icon: WORKSPACE_ICON[w.id] }))}
       workspace={workspace.id}
       onWorkspaceChange={(id) => onRole(id as Role)}
       workspaceActions={[
@@ -112,11 +114,11 @@ export function AppShell({
       ]}
       user={user}
       userMenu={userMenu.map((m) => ("id" in m && m.type !== "checkbox" ? { ...m, onSelect: () => onUserMenu?.(m.id) } : m))}
-      onSearch={organizer ? openSearch : () => {}}
-      searchLabel={organizer ? "Search or ask a question" : "Search or ask"}
+      onSearch={openSearch}
+      searchLabel={role === "researcher" ? "Search or ask" : "Search workspace and help"}
       searchShortcut="Ctrl K"
       notice={
-        notice === false ? undefined : notice ?? (
+        notice === false ? undefined : notice ?? (role !== "researcher" ? undefined :
           <div className="rounded-lg border border-line bg-paper p-2.5 text-xs">
             <p className="font-medium text-ink">Gold plan</p>
             <p className="mt-0.5 text-ink-3">1,200 of 2,000 credits left · renews 1 Jan</p>

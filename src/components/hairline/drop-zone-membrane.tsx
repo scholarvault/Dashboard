@@ -60,6 +60,8 @@ export interface DropZoneMembraneHandle {
 export interface DropZoneMembraneProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'onDrop' | 'title'> {
   /** Uploads one file: report progress, honour the signal, resolve when done or throw to show an error with Retry. */
   onUpload?: DropZoneMembraneUpload;
+  /** Use local processing announcements for files that stay in the browser. */
+  localOnly?: boolean;
   /** The files currently in the list, after every add and remove. */
   onFilesChange?: (files: File[]) => void;
   /** Like an input's accept: MIME types, wildcards and extensions, e.g. "image/*,.pdf". */
@@ -115,6 +117,7 @@ let counter = 0;
 
 export function DropZoneMembrane({
   onUpload,
+  localOnly = false,
   onFilesChange,
   accept,
   maxSize,
@@ -212,17 +215,17 @@ export function DropZoneMembrane({
         () => {
           if (controller.signal.aborted) return;
           patch({ status: 'done', progress: 1 });
-          setSaid(`${file.name} uploaded`);
+          setSaid(localOnly ? `${file.name} processed on this device` : `${file.name} uploaded`);
         },
         (error: unknown) => {
           if (controller.signal.aborted) return;
-          const message = error instanceof Error && error.message ? error.message : 'Upload failed';
+          const message = error instanceof Error && error.message ? error.message : localOnly ? 'Processing failed' : 'Upload failed';
           patch({ status: 'error', error: message });
-          setSaid(`${file.name} failed to upload. ${message}`);
+          setSaid(localOnly ? `Could not process ${file.name}. ${message}` : `${file.name} failed to upload. ${message}`);
         },
       )
       .finally(() => controllers.current.delete(id));
-  }, []);
+  }, [localOnly]);
 
   const remove = React.useCallback((id: string) => {
     controllers.current.get(id)?.abort();

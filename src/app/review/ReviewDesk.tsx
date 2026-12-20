@@ -158,7 +158,7 @@ function LiveDesk({ id, onBack }: { id: string; onBack: () => void }) {
   const sectionOf = (t: string) => (t.toLowerCase().startsWith("abstract") ? "abstract" : "paper");
 
   if (asg.isLoading) return <DeskLoading onBack={onBack} />;
-  if (asg.error || !a) return <NoPaper onBack={onBack} reason={(asg.error as Error | null)?.message} />;
+  if (asg.error || !a) return <NoPaper onBack={onBack} reason={(asg.error as Error | null)?.message} onRetry={asg.error ? () => void asg.refetch() : undefined} />;
 
   const open = async () => {
     setOpening(true);
@@ -235,7 +235,7 @@ function PaperFile({ opened, busy, onOpen }: { opened: string | null; busy: bool
 function DeskLoading({ onBack }: { onBack: () => void }) {
   return (
     <div className="flex h-full min-h-0 flex-col" aria-busy="true">
-      <header className="flex shrink-0 items-center gap-2 border-b border-line bg-paper/90 px-3 py-2.5 sm:gap-3 sm:px-5">
+      <header className="flex max-h-[32dvh] shrink-0 items-center gap-2 overflow-y-auto border-b border-line bg-paper/90 px-3 py-2.5 sm:gap-3 sm:px-5">
         <SidebarTrigger className="-ml-1 shrink-0 md:hidden" />
         <Button size="icon-sm" variant="ghost" onClick={onBack} aria-label="Back to assignments">
           <ArrowLeft />
@@ -280,22 +280,30 @@ function Desk({ paper, onBack, live, storeKey }: { paper: Paper; onBack: () => v
           <ArrowLeft />
         </Button>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[11px] text-ink-3">
+          <p className="text-[11px] text-ink-3 [overflow-wrap:anywhere]">
             {paper.conference} · {paper.track} · <span className="font-mono">#{paper.id}</span>
           </p>
-          <h1 className="truncate text-sm font-semibold text-ink">{paper.title}</h1>
+          <h1 className="text-pretty text-sm font-semibold text-ink [overflow-wrap:anywhere]">{paper.title}</h1>
         </div>
-        <div className="hidden items-center gap-1.5 md:flex">
+        <div className="hidden flex-wrap items-center gap-1.5 lg:flex">
           <Tag className="gap-1">
             <EyeOff className="size-3" /> Authors hidden
           </Tag>
           {!live && <Tag className="bg-warn-wash text-warn">Sample paper</Tag>}
+          {fair === null && <Tag className="bg-brand-wash text-brand-ink">Conflict check needed</Tag>}
           {live && fair === "yes" && (live.opened ? <Tag className="bg-ok-wash text-ok">Paper opened</Tag> : <Tag className="bg-warn-wash text-warn">Paper not opened</Tag>)}
         </div>
         {paper.dueDays !== null && !locked && (
-          <span className={cn("num shrink-0 text-xs font-medium", paper.dueDays <= 3 ? "text-bad" : "text-ink-2")}>{paper.dueDays < 0 ? `${-paper.dueDays} ${paper.dueDays === -1 ? "day" : "days"} late` : `Due in ${paper.dueDays} ${paper.dueDays === 1 ? "day" : "days"}`}</span>
+          <span className={cn("num shrink-0 text-xs font-medium", paper.dueDays <= 3 ? "text-bad" : "text-ink-2")}>{paper.dueDays === 0 ? "Due today" : paper.dueDays < 0 ? `${-paper.dueDays} ${paper.dueDays === -1 ? "day" : "days"} late` : `Due in ${paper.dueDays} ${paper.dueDays === 1 ? "day" : "days"}`}</span>
         )}
       </header>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-surface px-4 py-1.5 text-[11px] text-ink-2 lg:hidden">
+        <span className="inline-flex items-center gap-1 font-medium"><EyeOff className="size-3.5" /> Authors hidden</span>
+        <span>·</span>
+        <span>{fair === null ? "Conflict check needed" : fair === "conflict" ? "Conflict declared" : locked ? "Review submitted" : "Conflict check complete"}</span>
+        {!live && <span className="ml-auto">Sample paper</span>}
+        {live && fair === "yes" && !locked && <SaveState state={saved} verdict={draft.verdict !== null} />}
+      </div>
 
       {fair === null ? (
         <FairnessGate paper={paper} busy={busy} onFair={() => answer(false)} onConflict={() => answer(true)} />
@@ -310,7 +318,7 @@ function Desk({ paper, onBack, live, storeKey }: { paper: Paper; onBack: () => v
           <Dock
             draft={draft}
             locked={locked}
-            status={live && !locked ? <SaveState state={saved} verdict={draft.verdict !== null} /> : null}
+            status={live && !locked ? <span className="hidden lg:inline"><SaveState state={saved} verdict={draft.verdict !== null} /></span> : null}
             onScore={(c, n) => setDraft((d) => ({ ...d, scores: { ...d.scores, [c]: n } }))}
             onVerdict={(verdict) => set({ verdict })}
             onSend={() => setSendOpen(true)}
@@ -325,7 +333,7 @@ function Desk({ paper, onBack, live, storeKey }: { paper: Paper; onBack: () => v
 /** The dock's quiet line about the real draft. */
 function SaveState({ state, verdict }: { state: ReturnType<typeof useAutosave>; verdict: boolean }) {
   const text = state.kind === "saving" ? "Saving draft…" : state.kind === "saved" ? `Draft saved ${new Date(state.at!).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : state.kind === "error" ? state.error : verdict ? "Draft saves as you go" : "Pick a verdict to save a draft";
-  return <span className={cn("hidden shrink-0 text-[11px] lg:inline", state.kind === "error" ? "text-bad" : "text-ink-3")}>{text}</span>;
+  return <span role="status" className={cn("text-[11px] [overflow-wrap:anywhere]", state.kind === "error" ? "text-bad" : "text-ink-3")}>{text}</span>;
 }
 
 /* ── 1. fairness gate ────────────────────────────────────── */
@@ -333,7 +341,7 @@ function SaveState({ state, verdict }: { state: ReturnType<typeof useAutosave>; 
 function FairnessGate({ paper, busy = false, onFair, onConflict }: { paper: Paper; busy?: boolean; onFair: () => void; onConflict: () => void }) {
   const clear = paper.overlap === null;
   return (
-    <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-5 py-10">
+    <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-5 py-4 sm:py-10">
       <div className="w-full max-w-md">
         <span className={cn("grid size-11 place-items-center rounded-xl", clear ? "bg-ok-wash text-ok" : "bg-warn-wash text-warn")}>{clear ? <ShieldCheck className="size-5" /> : <ShieldQuestion className="size-5" />}</span>
         <h2 className="mt-4 text-lg font-semibold tracking-tight text-ink">Can you judge this paper fairly?</h2>
@@ -799,15 +807,16 @@ function SendSheet({ open, onOpenChange, paper, draft, opened, onSend, onSent }:
 
 /* ── empty ───────────────────────────────────────────────── */
 
-export function NoPaper({ onBack, reason }: { onBack: () => void; reason?: string }) {
+export function NoPaper({ onBack, reason, onRetry }: { onBack: () => void; reason?: string; onRetry?: () => void }) {
   return (
     <div className="grid h-full place-items-center px-5 text-center">
       <div className="max-w-sm">
         <span className="mx-auto grid size-11 place-items-center rounded-xl bg-sunken text-ink-3">
           <ClipboardCheck className="size-5" />
         </span>
-        <h2 className="mt-4 text-base font-semibold text-ink">No paper open</h2>
-        <p className="mt-1 text-sm text-ink-2">{reason ? `${reason}. ` : ""}Papers a chair assigns to you appear in Assigned to you.</p>
+        <h2 className="mt-4 text-base font-semibold text-ink">{onRetry ? "Couldn’t load this paper" : "No paper open"}</h2>
+        <p className="mt-1 text-sm text-ink-2">{onRetry ? "Check your connection and try again." : reason || "Papers a chair assigns to you appear in Assigned to you."}</p>
+        {onRetry && <Button className="mt-5 mr-2" onClick={onRetry}>Try again</Button>}
         <Button className="mt-5" variant="outline" onClick={onBack}>
           Back to assignments
         </Button>

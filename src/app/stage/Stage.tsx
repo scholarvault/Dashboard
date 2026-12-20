@@ -19,7 +19,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Columns2, LayoutGrid, MonitorUp, Pin, PinOff, Presentation, ScreenShareOff, UserRound } from "lucide-react";
+import { Columns2, LayoutGrid, MicOff, MonitorUp, Pin, PinOff, Presentation, ScreenShareOff, UserRound } from "lucide-react";
+import { roleOf, TimerPill, type StageTimer } from "./host/HostPanel";
 import { askToStop } from "./host/stop-share";
 import { PresentTools } from "./present/Presenting";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
@@ -61,17 +62,21 @@ function useStageRoster(meeting: Meeting) {
   useEffect(() => {
     const tick = () => bump((n) => n + 1);
     const maps = [meeting.participants.joined, meeting.participants.active] as unknown as { on(e: string, f: () => void): void; removeListener(e: string, f: () => void): void }[];
-    const events = ["participantJoined", "participantLeft", "participantsUpdate", "screenShareUpdate", "stageStatusUpdate", "videoUpdate"];
+    const events = ["participantJoined", "participantLeft", "participantsUpdate", "screenShareUpdate", "stageStatusUpdate", "videoUpdate", "audioUpdate"];
     maps.forEach((m) => events.forEach((e) => m.on(e, tick)));
     const parts = meeting.participants as unknown as { on(e: string, f: () => void): void; removeListener(e: string, f: () => void): void };
     parts.on("activeSpeaker", tick);
     meeting.self.on("screenShareUpdate", tick);
+    meeting.self.on("videoUpdate", tick);
+    meeting.self.on("audioUpdate", tick);
     const stage = meeting.stage as unknown as { on(e: string, f: () => void): void; removeListener(e: string, f: () => void): void } | undefined;
     stage?.on("stageStatusUpdate", tick);
     return () => {
       maps.forEach((m) => events.forEach((e) => m.removeListener(e, tick)));
       parts.removeListener("activeSpeaker", tick);
       meeting.self.removeListener("screenShareUpdate", tick);
+      meeting.self.removeListener("videoUpdate", tick);
+      meeting.self.removeListener("audioUpdate", tick);
       stage?.removeListener("stageStatusUpdate", tick);
     };
   }, [meeting]);
@@ -253,7 +258,33 @@ function useScreenShape(on: boolean) {
   return shape;
 }
 
-export function Stage({ meeting, view, control }: { meeting: Meeting; view: View; control: ShareControl }) {
+/** Leave the kit's participant tile mounted. The linework is decorative.
+ * Only the audio visualizer responds to sound from the current participant. */
+function AudioSpotlight({ person, title, timer }: { person: Peer; title: string; timer: StageTimer }) {
+  const role = roleOf(person);
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl [container-type:size]">
+      <div className="sv-audio-spotlight absolute inset-0 flex flex-col items-center justify-center bg-[radial-gradient(ellipse_at_center,#21352f,#111513_70%)] text-center text-[#f9f5e9]">
+        <svg viewBox="0 0 400 400" aria-hidden className="absolute size-[min(112cqw,86cqh)]" fill="none" stroke="#e7c589">
+          {Array.from({ length: 30 }, (_, i) => (
+            <ellipse key={i} cx="200" cy="200" rx={134 + i * 1.65} ry={112 + i * 0.88} transform={`rotate(${i * 5.8} 200 200)`} opacity={0.12 + i / 140} strokeWidth=".65" />
+          ))}
+        </svg>
+        <div className="relative flex w-[min(70cqw,43cqh)] flex-col items-center">
+          <div className="mb-[2cqh] flex items-center gap-2 text-[#f1d298]">
+            {person.audioEnabled ? <RtkAudioVisualizer participant={person} size="sm" /> : <MicOff className="size-4" aria-label="Muted" />}
+            <span className="text-[11px] font-semibold uppercase tracking-[.15em]">{role ?? "On stage"}</span>
+          </div>
+          <p className="line-clamp-2 text-balance text-[clamp(18px,4cqh,36px)] font-semibold leading-tight tracking-tight [overflow-wrap:anywhere]">{person.name}</p>
+          <p className="mt-2 line-clamp-2 text-balance text-[clamp(12px,2cqh,16px)] text-white/75 [overflow-wrap:anywhere]">{title}</p>
+          {timer && <div className="mt-[2cqh]" aria-hidden><TimerPill timer={timer} /></div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Stage({ meeting, view, control, title, timer }: { meeting: Meeting; view: View; control: ShareControl; title: string; timer: StageTimer }) {
   const portrait = usePortraitPhone();
   const { people, shares, speaker } = useStageRoster(meeting);
   // An upright phone with one person on stage: the tile takes the screen's own shape, so the video fills it edge to
@@ -335,6 +366,9 @@ export function Stage({ meeting, view, control }: { meeting: Meeting; view: View
         <RtkSimpleGrid participants={people} meeting={meeting} aspectRatio={shape} className="h-full w-full" />
       ) : (
         <RtkGrid aspectRatio={shape} className="h-full w-full" />
+      )}
+      {shares.length === 0 && people.length === 1 && speaker?.videoEnabled === false && (
+        <AudioSpotlight person={speaker} title={title} timer={timer} />
       )}
       <ShareStack shares={waiting} meeting={meeting} onPick={pick} control={control} />
     </div>

@@ -232,6 +232,15 @@ async function bouncedEmails(db: SupabaseClient): Promise<Set<string>> {
   return out;
 }
 
+// Only accounts already in the authorized scope. Never expose the delivery addresses.
+function accountDirectory(people: Map<string, Person>) {
+  const byId = new Map<string, Person>();
+  for (const p of people.values()) {
+    if (p.userId && p.userId !== "null" && p.userId !== "undefined") byId.set(p.userId, p);
+  }
+  return byId;
+}
+
 function pickPeople(people: Map<string, Person>, pick: string[]) {
   return [...people.values()].filter((p) => pick.some((g) => p.groups.has(g)));
 }
@@ -380,6 +389,9 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
     return c.json({
       scope: s.ed ? { slug: s.ed.slug, name: s.ed.name, short: s.ed.short_name ?? s.ed.name } : null,
       audiences,
+      directory: c.req.query("directory")==="1" ? [...accountDirectory(people)].map(([id,p])=>({
+        id, name:p.name || "ScholarVault member", hint:p.email?.includes("@") ? p.email[0]+"•••@"+p.email.split("@").pop() : "Account …"+id.slice(-4),
+      })) : undefined,
       picked: {
         count: chosen.length,
         emails: reachable.filter((p) => p.email).length,
@@ -508,13 +520,18 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
   app.post("/real/platform/messages/send", async (c: C) => {
     const db = c.get("db") as SupabaseClient;
     const userId = c.get("userId") as string;
-    const b = (await c.req.json().catch(() => ({}))) as { scope?: string; pick?: string[]; channels?: { email?: boolean; inapp?: boolean; whatsapp?: boolean }; subject?: string; body?: string; test?: boolean };
+    const b = (await c.req.json().catch(() => ({}))) as { scope?: string; pick?: string[]; individualIds?: string[]; channels?: { email?: boolean; inapp?: boolean; whatsapp?: boolean }; subject?: string; body?: string; test?: boolean };
     const s = await scopeOf(c, helpers, b.scope);
     if ("error" in s) return c.json({ error: s.error }, s.status);
     const subject = String(b.subject ?? "").trim().slice(0, 200);
     const body = String(b.body ?? "").trim().slice(0, 10_000);
     if (subject.length < 3 || body.length < 10) return c.json({ error: "Write a subject and a message first." }, 400);
     const ch = { email: Boolean(b.channels?.email), inapp: Boolean(b.channels?.inapp), whatsapp: Boolean(b.channels?.whatsapp) };
+    const direct = b.individualIds;
+    if (direct !== undefined && (!b.scope || !Array.isArray(direct) || !direct.length || direct.length > 25 ||
+      direct.some(x=>typeof x!=="string" || !x) || new Set(direct).size !== direct.length ||
+      !Array.isArray(b.pick) || b.pick.length || !ch.inapp || ch.email || ch.whatsapp))
+      return c.json({error:"Select individual accounts for an in-app notice only."},400);
     if (!ch.email && !ch.inapp && !ch.whatsapp) return c.json({ error: "Pick at least one channel." }, 400);
     if (ch.whatsapp && !(await helpers.isPlatformAdmin(c))) return c.json({ error: "WhatsApp is the ScholarVault team's number." }, 403);
     if (ch.email && emailReady(c)) return c.json({ error: emailReady(c) }, 503);
@@ -529,8 +546,17 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
       recipients = [{ key: me.email.toLowerCase(), email: me.email.toLowerCase(), name: me.name || me.email.split("@")[0], userId, phone: me.phone, groups: new Set() }];
     } else {
       const people = s.ed ? await editionPeople(db, s.ed) : await platformPeople(db);
-      const bounced = await bouncedEmails(db);
-      recipients = pickPeople(people, (b.pick ?? []).map(String)).filter((p) => !p.email || !bounced.has(p.email));
+      if (direct) {
+        const directory = accountDirectory(people);
+        if (!direct.every(id=>directory.has(id))) return c.json({error:"The recipient list changed. Review your selection again."},409);
+        recipients = direct.map(id=>directory.get(id)!);
+      } else {
+        const chosen = pickPeople(people, (b.pick ?? []).map(String));
+        if (ch.email || ch.whatsapp) {
+          const bounced = await bouncedEmails(db);
+          recipients = chosen.filter(p=>!p.email || !bounced.has(p.email));
+        } else recipients = [...accountDirectory(new Map(chosen.map(p=>[p.key,p]))).values()];
+      }
       if (!recipients.length) return c.json({ error: "Nobody is in the audiences you picked." }, 400);
       if (recipients.length > 2000) return c.json({ error: "That is more than 2,000 people: split it into smaller audiences." }, 400);
     }
@@ -587,6 +613,8 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
       for (const part of chunk(rows, 200)) {
         const ins = await db.from("conference_notifications").insert(part).select("id");
         if (!ins.error) result.inapp += ins.data?.length ?? 0;
+        if (!ch.email && !ch.whatsapp && (ins.error || ins.data?.length !== part.length))
+          return c.json({error:"Delivery could not be confirmed. Check the inbox before retrying."},502);
       }
     }
 

@@ -1,3 +1,6 @@
+import { PlanDialog, ResearchProgress } from "./research-plan";
+import type { Audit } from "./audit-card";
+import { takeAbstract } from "./handoff";
 /**
  * The research chat. Messages are lists of parts; each part has a renderer:
  * reasoning → ThinkingTrace, search → WebResearch, tool → its own
@@ -7,7 +10,7 @@
  */
 import { useKeptText } from "@/lib/kept-text";
 import { AuditWorking } from "./audit-card";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/react";
 import { BookOpenCheck, CalendarSearch, Check, ChevronDown, ChevronRight, FileSearch, Quote, ScanSearch, ShieldCheck } from "lucide-react";
 import { DropdownMenu } from "@/components/hairline/dropdown-menu";
@@ -21,7 +24,7 @@ import { CreditRing } from "./credit-ring";
 import { ChatBar, fetchThread, HistorySheet, localThread, newThreadId, openThreadId, saveLocalThread, setOpenThread, type LocalThread } from "./history";
 import { useTokenGetter } from "@/app/api";
 import { toast } from "@/components/hairline/toast-stack";
-import { ThinkingTrace, type ThinkingStep } from "@/components/hairline/thinking-trace";
+import { ThinkingTrace } from "@/components/hairline/thinking-trace";
 import { ToolCall } from "@/components/hairline/tool-call";
 import { WebResearch } from "@/components/hairline/web-research";
 import { CLERK_ON } from "@/app/clerk";
@@ -52,7 +55,7 @@ const LIVE = import.meta.env.VITE_CHAT_LIVE === "on" || (import.meta.env.PROD &&
 type Live = {
   text: string;
   reasoning: string;
-  tools: { name: string; status: "start" | "done"; detail?: string }[];
+  tools: { name: string; status: "start" | "done"; failed?: boolean; empty?:boolean; detail?: string }[];
   error?: string;
   paise?: number;
   model?: string;
@@ -62,6 +65,7 @@ type Live = {
   left?: number;
   /** What the turn cost: 1, or 2 with files attached. */
   cost?: number;
+  charged?:number;
   /** The saved turn (ai_chat_turns), for feedback; null when the user turned saving off. */
   turnId?: string | null;
   /** A tool came back with nothing: what kind of thing was missing. */
@@ -132,13 +136,10 @@ const LIVE_TOOL_LABEL: Record<string, string> = {
   prepare_handoff: "Prepare the hand-over",
 };
 
-type CreditsView = { wallet: Wallet | null; packs: Pack[]; paymentsReady: boolean; freePerMonth: number; refresh: () => Promise<Wallet | null> };
+type CreditsView = { wallet: Wallet | null; packs: Pack[]; paymentsReady: boolean; refresh: () => Promise<Wallet | null> };
 
-function LiveTurn({ turn, credits, onResend, onAsk }: { turn: Turn; credits: CreditsView; onResend: (turn: Turn) => void; onAsk?: (text: string) => void }) {
+function LiveTurn({ turn, credits, onResend, onAsk, history, retry }: { history:Audit[]; retry?:()=>void; turn: Turn; credits: CreditsView; onResend: (turn: Turn) => void; onAsk?: (text: string) => void }) {
   const live = turn.live!;
-  const steps: ThinkingStep[] = [];
-  if (live.reasoning) steps.push({ label: "Reasoning", detail: `${live.reasoning.length} characters`, status: turn.streaming ? "running" : "done" });
-  for (const t of live.tools) steps.push({ label: LIVE_TOOL_LABEL[t.name] ?? t.name, detail: t.status === "done" ? t.detail : undefined, status: t.status === "done" ? "done" : "running" });
   // "Can't find it?": a tool came back empty, or the answer says nothing was found. Not for widget explanations.
   const missing: MissingKind | null = !turn.streaming && live.text && !live.cards?.some((c) => c.kind === "audit") && !turn.files?.some((f) => f.endsWith("(on your board)")) ? (live.empty ?? (saysNothingFound(live.text) ? guessKind(turn.prompt) : null)) : null;
 
@@ -150,20 +151,19 @@ function LiveTurn({ turn, credits, onResend, onAsk }: { turn: Turn; credits: Cre
             <FileText className="size-3.5 shrink-0" /> <span className="truncate">{f}</span>
           </span>
         ))}
-        <p className="max-w-[80%] rounded-2xl rounded-tr-md bg-ink px-4 py-2.5 text-sm text-primary-foreground">{turn.prompt}</p>
+        <p className="max-w-[80%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-tr-md bg-ink px-4 py-2.5 text-sm text-primary-foreground">{turn.prompt}</p>
       </div>
       <div className="flex flex-col gap-3">
         {live.out ? (
           live.resent ? (
             <p className="flex items-center gap-1.5 text-[12px] text-ink-3">
-              <Check className="size-3.5 text-ok" /> Credits added. Asked again below.
+              <Check className="size-3.5 text-ok" /> Request reviewed again.
             </p>
           ) : (
             <TopUpInline
               wallet={credits.wallet}
               packs={credits.packs}
               paymentsReady={credits.paymentsReady}
-              freePerMonth={credits.freePerMonth}
               cost={live.cost ?? (turn.files?.length ? 2 : 1)}
               refresh={credits.refresh}
               onCredits={() => onResend(turn)}
@@ -171,9 +171,7 @@ function LiveTurn({ turn, credits, onResend, onAsk }: { turn: Turn; credits: Cre
           )
         ) : (
           <>
-            {steps.length > 0 && (
-              <ThinkingTrace steps={steps} status={turn.streaming ? "running" : "done"} startedAt={turn.started} defaultOpen={turn.streaming} variant="steps" icon={<AiMark className="size-4" active={turn.streaming} />} />
-            )}
+            <ResearchProgress steps={live.tools} labels={LIVE_TOOL_LABEL} streaming={!!turn.streaming} estimate={live.cost} charged={live.charged} retry={retry}/>
             {live.text &&
               (hasDraft(live.text) ? (
                 <AnswerWithDrafts text={live.text} streaming={Boolean(turn.streaming)} limit={wordLimit(turn.prompt)} />
@@ -184,7 +182,7 @@ function LiveTurn({ turn, credits, onResend, onAsk }: { turn: Turn; credits: Cre
             {missing && <TellUs query={turn.prompt} kind={missing} turnId={live.turnId ?? null} />}
             {/* The audit's working state, until its card arrives (generative UI: the tool draws itself). */}
             {turn.streaming && live.tools.some((t) => t.name === "run_audit" && t.status !== "done") && !live.cards?.some((c) => c.kind === "audit") && <AuditWorking />}
-            {live.cards && live.cards.length > 0 && <LiveCardsView cards={live.cards} answer={turn.streaming ? "" : live.text} onAsk={turn.streaming ? undefined : onAsk} />}
+            {live.cards && live.cards.length > 0 && <LiveCardsView history={history} cards={live.cards} answer={turn.streaming ? "" : live.text} onAsk={turn.streaming ? undefined : onAsk} />}
             {live.error && <p className="text-[13px] text-destructive">{live.error}</p>}
             {!turn.streaming && live.text && (
               <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
@@ -224,11 +222,18 @@ function ComposerNote({ live, wallet, out, onTopUp }: { live: boolean; wallet: W
   return <p className="mt-2 truncate text-center text-[11px] leading-4 text-ink-3">Checked against ScholarVault's index and open sources.</p>;
 }
 
-export function ResearchChat({ className, compact = false, about }: { className?: string; compact?: boolean; about?: AskAbout | null }) {
+const Examples=import.meta.env.DEV ? lazy(()=>import("./examples")) : null;
+export function ResearchChat(props:{className?:string;compact?:boolean;about?:AskAbout|null}){
+  if(Examples&&!props.compact && new URLSearchParams(window.location.search).has("examples"))
+    return <Suspense fallback={<p className="p-4">Loading examples…</p>}><Examples/></Suspense>
+  return <ChatWorkspace {...props}/>;
+}
+function ChatWorkspace({ className, compact = false, about }: { className?: string; compact?: boolean; about?: AskAbout | null }) {
   const [mode, setMode] = useState("ask");
   const [turns, setTurns] = useState<Turn[]>([]);
   // What you were typing survives leaving the page or a reload (kept-text.ts); sending clears it.
   const [value, setValue] = useKeptText(compact ? "ask-compact" : "ask");
+  const [plan,setPlan]=useState<{initial:string;planning:boolean;retryId?:Turn["id"]}|null>(null);
   const [topUp, setTopUp] = useState(false);
   const [out, setOut] = useState(false);
   const [files, setFiles] = useState<Attached[]>([]);
@@ -244,6 +249,7 @@ export function ResearchChat({ className, compact = false, about }: { className?
     const t: LocalThread | null = localThread(id) ?? (await fetchThread(id, await getToken()));
     if (!t || !t.turns.length) return false;
     threadId.current = t.id;
+    setPlan(null);
     setOpenThread(t.id);
     setTurns(t.turns.map((x) => ({ id: x.id, prompt: x.prompt, started: x.started, files: x.files, free: x.free, shown: 0, streaming: false, text: [], live: x.live as unknown as Live })));
     if (MODES.some((m) => m.value === t.mode)) setMode(t.mode);
@@ -251,6 +257,7 @@ export function ResearchChat({ className, compact = false, about }: { className?
   }
 
   function newChat() {
+    setPlan(null);
     stop();
     setTurns([]);
     setOut(false);
@@ -303,6 +310,13 @@ export function ResearchChat({ className, compact = false, about }: { className?
   useEffect(() => {
     if (handed.current) return;
     handed.current = true;
+    const abstract = !compact && takeAbstract();
+    if (abstract) {
+      threadId.current = newThreadId();
+      setOpenThread(threadId.current);
+      setValue("Suggest edits to this abstract. Preserve the data and limitations, then offer to continue in Abstract polish.\n\n"+abstract);
+      return;
+    }
     const p = new URLSearchParams(window.location.search);
     // The router may write a string search value as JSON ("…"); read either.
     const unq = (v: string | null) => {
@@ -394,6 +408,7 @@ export function ResearchChat({ className, compact = false, about }: { className?
         const body = (await res.json().catch(() => null)) as { error?: string; wallet?: Wallet } | null;
         if (res.status === 402 || body?.error === "no_credits") {
           setOut(true);
+          if(sending.length)setFiles(fs=>[...sending,...fs].slice(0,3));
           if (body?.wallet) credits.setWallet(body.wallet);
           patch(id, (l) => ({ ...l, out: true, cost: sending.length ? 2 : 1 }));
           return;
@@ -414,7 +429,7 @@ export function ResearchChat({ className, compact = false, about }: { className?
           buf = buf.slice(i + 2);
           const line = frame.split("\n").find((l) => l.startsWith("data:"));
           if (!line) continue;
-          let ev: { type?: string; delta?: string; name?: string; status?: string; detail?: string; message?: string; paise?: number; model?: string; wallet?: Wallet; kind?: string; data?: unknown; credits?: number; id?: string | null; empty?: MissingKind | null };
+          let ev: { type?: string; delta?: string; name?: string; status?: string; detail?: string; message?: string; paise?: number; model?: string; wallet?: Wallet; kind?: string; data?: unknown; credits?: number; id?: string | null; empty?: MissingKind | boolean | null; failed?:boolean };
           try {
             ev = JSON.parse(line.slice(5).trim()) as typeof ev;
           } catch {
@@ -428,13 +443,14 @@ export function ResearchChat({ className, compact = false, about }: { className?
               const tools = [...l.tools];
               const at = tools.findIndex((x) => x.name === ev.name && x.status === "start");
               if (ev.status === "start") tools.push({ name: ev.name ?? "tool", status: "start" });
-              else if (at >= 0) tools[at] = { ...tools[at], status: "done", detail: ev.detail };
-              else tools.push({ name: ev.name ?? "tool", status: "done", detail: ev.detail });
+              else if (at >= 0) tools[at] = { ...tools[at], status: "done", failed:ev.failed,empty:ev.empty===true, detail: ev.detail };
+              else tools.push({ name: ev.name ?? "tool", status: "done", failed:ev.failed,empty:ev.empty===true, detail: ev.detail });
               return { ...l, tools };
             });
           else if (ev.type === "usage") patch(id, (l) => ({ ...l, paise: ev.paise, model: ev.model }));
+          else if (ev.type === "receipt") patch(id,l=>({...l,charged:ev.credits}));
           else if (ev.type === "cost") patch(id, (l) => ({ ...l, cost: ev.credits }));
-          else if (ev.type === "turn") patch(id, (l) => ({ ...l, turnId: ev.id ?? null, empty: ev.empty ?? null }));
+          else if (ev.type === "turn") patch(id, (l) => ({ ...l, turnId: ev.id ?? null, empty: typeof ev.empty==="string"?ev.empty:null }));
           else if (ev.type === "cards" && ev.kind) patch(id, (l) => ({ ...l, cards: [...(l.cards ?? []), { kind: ev.kind as LiveCards["kind"], data: ev.data }] }));
           else if (ev.type === "wallet" && ev.wallet) {
             const left = ev.wallet.remaining;
@@ -480,8 +496,9 @@ export function ResearchChat({ className, compact = false, about }: { className?
     aboutRef.current = null;
   }
 
-  function submit(prompt: string) {
-    if (!prompt.trim() || busy) return;
+  function submit(prompt: string, confirmed=false) {
+    if (!prompt.trim() || busy || reading) return;
+    if(!confirmed&&LIVE&&files.some(f=>!f.error&&f.text)){setPlan({initial:prompt,planning:false});return;}
     setValue("");
     const a = aboutRef.current;
     if (LIVE && a && prompt.trim() === aboutQuestion(a.title)) {
@@ -498,11 +515,14 @@ export function ResearchChat({ className, compact = false, about }: { className?
 
   submitRef.current = submit;
 
-  /** The top-up landed: mark the waiting turn and ask its question again, files and all are gone, so text only. */
   function resend(t: Turn) {
+    if (busy || reading) return;
+    if(t.files?.some(name=>!files.some(f=>f.name===name&&f.text&&!f.error))){
+      toast.error("Attach the original files again to review this request.");
+      return;
+    }
     setOut(false);
-    setTurns((ts) => ts.map((x) => (x.id === t.id && x.live ? { ...x, live: { ...x.live, resent: true } } : x)));
-    window.setTimeout(() => void submitLive(t.prompt), 50);
+    setPlan({initial:t.prompt,planning:false,retryId:t.id});
   }
 
   function stop() {
@@ -556,8 +576,8 @@ export function ResearchChat({ className, compact = false, about }: { className?
           </div>
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-8 py-6">
-            {turns.map((t) => {
-              if (t.live) return <LiveTurn key={t.id} turn={t} credits={credits} onResend={resend} onAsk={(q) => submitRef.current?.(q)} />;
+            {turns.map((t,idx) => {
+              if (t.live) return <LiveTurn history={turns.slice(0,idx).flatMap(x=>x.live?.cards?.flatMap(c=>c.kind==="audit"?[c.data as Audit]:[])??[])} retry={t.files?.length?undefined:()=>setPlan({initial:t.prompt,planning:false})} key={t.id} turn={t} credits={credits} onResend={resend} onAsk={(q) => submitRef.current?.(q)} />;
               const steps = (t.run as Run).steps.slice(0, t.shown);
               const textStep = steps.find((s) => s.kind === "text") as Extract<ScriptStep, { kind: "text" }> | undefined;
               const working = steps.filter((s) => s.kind !== "text");
@@ -591,6 +611,7 @@ export function ResearchChat({ className, compact = false, about }: { className?
       </div>
       <div className={cn("shrink-0 pb-3 pt-2", compact ? "px-3" : "")}>
         <div className="@container mx-auto max-w-3xl">
+          {!compact && <div className="mb-1 flex justify-end"><button disabled={busy||reading} onClick={()=>setPlan({initial:value,planning:true})} className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium disabled:opacity-50"><FileText className="size-3.5"/>Plan research</button></div>}
           <PromptComposer
             value={value}
             onValueChange={setValue}
@@ -670,6 +691,7 @@ export function ResearchChat({ className, compact = false, about }: { className?
           <ComposerNote live={LIVE} wallet={credits.wallet} out={out} onTopUp={() => setTopUp(true)} />
         </div>
       </div>
+      {plan&&<PlanDialog initial={plan.initial} planning={plan.planning} live={LIVE} files={files.filter(f=>!f.error&&f.text).map(f=>f.name)} remaining={credits.wallet?.remaining} topUp={request=>{setValue(request);setPlan(null);setTopUp(true)}} close={()=>setPlan(null)} send={p=>{if(plan.retryId!==undefined)setTurns(ts=>ts.map(x=>x.id===plan.retryId&&x.live?{...x,live:{...x.live,resent:true}}:x));setPlan(null);if(LIVE)submit(p,true);else setValue(p)}}/>}
       {LIVE && (
         <HistorySheet
           open={historyOpen}
@@ -688,10 +710,7 @@ export function ResearchChat({ className, compact = false, about }: { className?
         onOpenChange={setTopUp}
         packs={credits.packs}
         paymentsReady={credits.paymentsReady}
-        onPaid={() => {
-          setOut(false);
-          void credits.refresh();
-        }}
+        onCheckoutOpened={()=>toast("Checkout opened. Return here after payment.")}
       />
     </div>
   );

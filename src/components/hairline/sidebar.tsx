@@ -831,7 +831,10 @@ export function Sidebar({
     <div className="@container shrink-0 px-2 pb-2">
       <button
         type="button"
-        onClick={onSearch}
+        onClick={() => {
+          if (drawer) setDrawerOpen(false);
+          onSearch();
+        }}
         aria-keyshortcuts={searchShortcut === "⌘K" ? "Meta+K Control+K" : undefined}
         data-nav-row=""
         data-tour="search"

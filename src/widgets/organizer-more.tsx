@@ -68,7 +68,7 @@ export function GrantsWidget() {
 
 function SampleGrantsWidget() {
   return (
-    <Widget title="Travel grants and waivers" icon={<Ticket />} meta="codes issued with decisions" footer={<SampleNote />} empty={{ icon: <Ticket />, title: "No grants yet", body: "Grant a full or partial waiver with an acceptance; the author gets a one-time code for checkout.", action: "Set grant rules" }}>
+    <Widget title="Travel grants and waivers" icon={<Ticket />} meta="codes issued with decisions" footer={<SampleNote />} empty={{ icon: <Ticket />, title: "No grants yet", body: "Grant a full or partial waiver with an acceptance; the author gets a one-time code for checkout.", action: "Review waivers" }}>
       <div className="flex items-center gap-3">
         <Ring value={58} size={52}>
           <span className="num text-xs font-semibold text-ink">7/12</span>

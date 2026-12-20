@@ -17,6 +17,7 @@
  * Data: profile.ts (sample, this device). With real data on:
  * user_profiles, as production's /api/profile reads it.
  */
+import { CountryNameField } from "@/app/public/fields";
 import { PublicPageCard } from "./PublicPageCard";
 import { publicProfile, useProfileSettings, type Seen, type VisField } from "./settings";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
@@ -193,7 +194,7 @@ export function ProfilePage() {
                 <input value={p.institution} onChange={(e) => set("institution", e.target.value)} className={INPUT} />
               </Field>
               <Field label="Country" seen="organizers" field="country">
-                <input value={p.country} onChange={(e) => set("country", e.target.value)} className={INPUT} />
+                <CountryNameField value={p.country} onChange={(name) => set("country", name)} />
               </Field>
             </div>
           </Card>

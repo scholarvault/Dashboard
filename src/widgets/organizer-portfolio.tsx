@@ -203,7 +203,7 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
           </Button>
         </div>
       ) : (
-        <dl className="pointer-events-none grid grid-cols-3 gap-2 border-t border-line pt-2.5 text-[11px] text-ink-3">
+        <dl className="pointer-events-none grid grid-cols-[minmax(min-content,1fr)_minmax(min-content,1fr)_minmax(0,2fr)] gap-2 border-t border-line pt-2.5 text-[11px] text-ink-3">
           <div>
             <dd className="num text-[13px] font-semibold text-ink">{c.numbers.papers}</dd>
             <dt>papers</dt>
@@ -213,7 +213,10 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
             <dt>registered</dt>
           </div>
           <div>
-            <dd className="num truncate text-[13px] font-semibold text-ink">{rupees(c.numbers.revenue)}{c.numbers.revenueUsd ? ` + $${c.numbers.revenueUsd.toLocaleString("en-US")}` : ""}</dd>
+            <dd className="num flex flex-wrap gap-x-1 text-[13px] font-semibold text-ink [overflow-wrap:anywhere]">
+              <span>{rupees(c.numbers.revenue)}</span>
+              {!!c.numbers.revenueUsd && <span>+ ${c.numbers.revenueUsd.toLocaleString("en-US")}</span>}
+            </dd>
             <dt>collected</dt>
           </div>
         </dl>
@@ -232,7 +235,7 @@ export function NeedsAcrossWidget() {
     <Widget
       title="Needs you"
       icon={<BellRing />}
-      meta={total ? `${total} things in ${all.length} conferences` : undefined}
+      meta={total ? `${total} ${total === 1 ? "task" : "tasks"} in ${all.length} ${all.length === 1 ? "conference" : "conferences"}` : undefined}
       state={all.length ? "active" : "empty"}
       bodyClassName="px-2"
       empty={{ icon: <CircleCheck />, title: "Nothing waits on you", body: "Papers to screen, late reviews, unanswered requests and failed payments show here, from every conference." }}

@@ -18,6 +18,7 @@ import { useDemo } from "./demo";
 export const REAL_DATA = import.meta.env.VITE_REAL_DATA !== "off";
 
 export type Me = {
+  goldCheckout?: Record<"INR" | "USD", Record<"monthly" | "yearly", boolean>>;
   userId: string;
   name: string | null;
   email: string | null;
@@ -66,7 +67,7 @@ export const ownNumbers = (d: OpenAlex | undefined | null): d is Extract<OpenAle
 
 export type Wallet = { periodStart: string; granted: number; used: number; purchased: number; remaining: number };
 
-export type CreditPack = { id: string; credits: number; priceInr: number; label: string; note: string; ready: boolean };
+export type CreditPack = { id: string; credits: number; priceInr: number; price?:number; currency?:"INR"|"USD"; label: string; note: string; ready: boolean };
 
 export type Credits = {
   wallet: Wallet;

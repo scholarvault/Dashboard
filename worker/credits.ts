@@ -23,34 +23,33 @@ export function monthStart(d = new Date()): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
 
-function previousMonthStart(d = new Date()): string {
-  const p = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
-  return monthStart(p);
+// Eligibility is evaluated only when creating a wallet. Prior grants are never retroactively reduced.
+export function monthlyGrant(gold:boolean, created:string|null, period:string, hasPriorWallet:boolean) {
+  if (gold) return GOLD_CREDITS_PER_MONTH;
+  return 100 + (!hasPriorWallet && created && Number.isFinite(Date.parse(created)) && monthStart(new Date(created))===period ? 150 : 0);
 }
 
-/** The wallet for this month, created on first read, with last month's pack carried over. */
-/** Gold's monthly AI credits (agreed 16 Dec 2026). Free's come from ai_usage_settings.free_credits_per_month (100). */
 export const GOLD_CREDITS_PER_MONTH = 1000;
 
 export async function getWallet(db: SupabaseClient, userId: string): Promise<Wallet> {
   const period = monthStart();
-  const [{ data: settings }, { data: profile }] = await Promise.all([
-    db.from("ai_usage_settings").select("free_credits_per_month").eq("id", 1).maybeSingle(),
-    db.from("user_profiles").select("plan_tier").eq("clerk_id", userId).maybeSingle(),
-  ]);
+  const { data: profile, error: profileError } = await db.from("user_profiles").select("plan_tier,created_at").eq("clerk_id",userId).maybeSingle();
+  if (profileError || !profile) throw new Error("Could not verify the account for this wallet.");
   const gold = ["gold", "institution"].includes(String(profile?.plan_tier ?? "").toLowerCase());
-  const free = gold ? GOLD_CREDITS_PER_MONTH : Number(settings?.free_credits_per_month ?? 100);
+  const free = gold ? GOLD_CREDITS_PER_MONTH : 100;
 
-  const { data: existing } = await db
+  const { data: existing, error: walletError } = await db
     .from("ai_credit_wallets")
     .select("granted, used, purchased")
     .eq("user_id", userId)
     .eq("period_start", period)
     .maybeSingle();
 
+  if (walletError) throw new Error("Could not read the credit wallet.");
   // Upgraded to Gold this month: the grant rises to Gold's at once. A grant is never lowered mid-month.
   if (existing && existing.granted < free && gold) {
-    await db.from("ai_credit_wallets").update({ granted: free }).eq("user_id", userId).eq("period_start", period);
+    const {error} = await db.from("ai_credit_wallets").update({ granted: free }).eq("user_id", userId).eq("period_start", period);
+    if(error) throw new Error("Could not confirm the Gold wallet.");
     existing.granted = free;
   }
   if (existing) {
@@ -63,16 +62,15 @@ export async function getWallet(db: SupabaseClient, userId: string): Promise<Wal
     };
   }
 
-  // First read this month: carry over whatever was left of a purchased pack.
-  const { data: prev } = await db
-    .from("ai_credit_wallets")
-    .select("purchased, used, granted")
-    .eq("user_id", userId)
-    .eq("period_start", previousMonthStart())
-    .maybeSingle();
+  // The latest preceding wallet can be several months old.
+  const { data: prev, error: previousError } = await db.from("ai_credit_wallets")
+    .select("purchased").eq("user_id",userId).lt("period_start",period)
+    .order("period_start",{ascending:false}).limit(1).maybeSingle();
+  if(previousError) throw new Error("Could not verify prior credits.");
+  const grant = monthlyGrant(gold,profile.created_at,period,!!prev);
   const carry = Math.max(0, Number(prev?.purchased ?? 0));
 
-  const row = { user_id: userId, period_start: period, granted: free, used: 0, purchased: carry };
+  const row = { user_id: userId, period_start: period, granted: grant, used: 0, purchased: carry };
   const { error } = await db.from("ai_credit_wallets").insert(row);
   if (error) {
     // A parallel request created it first; read it back.
@@ -91,27 +89,27 @@ export async function getWallet(db: SupabaseClient, userId: string): Promise<Wal
         remaining: Math.max(0, again.granted - again.used) + again.purchased,
       };
     }
+    throw new Error("Could not confirm the new wallet.");
   }
-  return { periodStart: period, granted: free, used: 0, purchased: carry, remaining: free + carry };
+  return { periodStart: period, granted: grant, used: 0, purchased: carry, remaining: grant + carry };
 }
 
 /** Take credits, free first. Returns false when there are not enough. */
 export async function spendCredits(db: SupabaseClient, userId: string, credits: number): Promise<boolean> {
-  const w = await getWallet(db, userId);
-  if (w.remaining < credits) return false;
-  const freeLeft = Math.max(0, w.granted - w.used);
-  const fromFree = Math.min(credits, freeLeft);
-  const fromPack = credits - fromFree;
-  const { error } = await db
-    .from("ai_credit_wallets")
-    .update({
-      used: w.used + fromFree,
-      purchased: Math.max(0, w.purchased - fromPack),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("user_id", userId)
-    .eq("period_start", w.periodStart);
-  return !error;
+  // Retry only a confirmed zero-row conflict, never a failed request with an unknown outcome.
+  for(let attempt=0;attempt<4;attempt++){
+    const w = await getWallet(db,userId);
+    if (!Number.isSafeInteger(credits) || credits<=0 || w.remaining<credits) return false;
+    const included = Math.min(credits, Math.max(0,w.granted-w.used));
+    const {data,error}=await db.from("ai_credit_wallets")
+      .update({used:w.used+included,purchased:w.purchased-(credits-included),updated_at:new Date().toISOString()})
+      .eq("user_id",userId).eq("period_start",w.periodStart)
+      .eq("used",w.used).eq("purchased",w.purchased).eq("granted",w.granted)
+      .select("user_id");
+    if(error) throw new Error("Could not confirm the credit balance.");
+    if(data?.length===1) return true;
+  }
+  return false;
 }
 
 /** A purchased pack lands here. Idempotent on the payment reference. */
@@ -164,7 +162,7 @@ export async function recordFree(db: SupabaseClient, userId: string, u: TurnUsag
 }
 
 /** Write the turn, then raise the organizer alert if a threshold was crossed. */
-export async function recordTurn(db: SupabaseClient, userId: string, u: TurnUsage): Promise<void> {
+export async function recordTurn(db: SupabaseClient, userId: string, u: TurnUsage, credits:number): Promise<void> {
   await db.from("ai_usage_events").insert({
     user_id: userId,
     mode: u.mode,
@@ -174,7 +172,7 @@ export async function recordTurn(db: SupabaseClient, userId: string, u: TurnUsag
     completion_tokens: u.completion,
     cached_tokens: u.cached,
     paise: u.paise,
-    credits: 1,
+    credits,
   });
   await maybeAlert(db, userId);
 }

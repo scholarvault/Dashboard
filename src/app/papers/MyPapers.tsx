@@ -88,19 +88,27 @@ function useRows() {
 const fmt = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 const groupOf = (r: Row): Group => (r.needs ? "needs" : r.state === "check" || r.state === "review" ? "waiting" : "settled");
 
+import { useSearch } from "@tanstack/react-router";
+import { useQuery, skipToken } from "@tanstack/react-query";
 export function MyPapers() {
+  const [demo] = useDemo();
+  const qc = useQueryClient();
+  const sync = useQuery({ queryKey:["me-papers"],queryFn:skipToken });
+  const {record} = useSearch({strict:false}) as {record?:string};
   const rows = useRows();
   const flow = useFlow();
   const [only, setOnly] = useState<State | null>(null);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const wide = useWide();
+  useEffect(()=>{if(typeof record==="string" && record){setOnly(null);setQ(record);setOpen(null);}},[record]);
 
   const shown = useMemo(() => (rows ?? []).filter((r) => (!only || r.state === only) && `${r.p.title} ${r.p.reference} ${r.p.edition.name}`.toLowerCase().includes(q.trim().toLowerCase())), [rows, only, q]);
   // On a wide screen the first paper that needs you is open from the start.
   useEffect(() => {
-    if (wide && !open && rows?.length) setOpen((rows.find((r) => r.needs) ?? rows[0]).p.reference);
-  }, [wide, rows, open]);
+    if (wide && !open && shown.length) setOpen((shown.find((r) => r.needs) ?? shown[0]).p.reference);
+  }, [wide, shown, open]);
+  if (!demo && !rows.length && !sync.data) return <div className="rounded-xl border border-line bg-surface p-4 text-sm" role="status">{sync.isError ? <>Couldn’t load your papers. <button className="underline" onClick={()=>void qc.refetchQueries({queryKey:["me-papers"]})}>Try again</button></> : "Loading your papers…"}</div>;
 
   if (!rows || rows.length === 0)
     return (

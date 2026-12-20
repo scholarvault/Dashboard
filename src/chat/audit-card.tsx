@@ -3,7 +3,7 @@
  * canvas). Generative UI, after openui.com, CopilotKit and the AI SDK: the run_audit tool draws this card, with a
  * working state while it runs, and the card's buttons do the next thing without typing.
  *
- *   AuditWorking   live steps while the audit runs (finding the site, reading it, five areas, who runs it)
+ *   AuditWorking   pending state while the tool is running
  *   AuditCard      verdict in plain words, the score bar (its zones named the same way), five areas with a level
  *                  each and one line (the 21 checks stay private), who runs it, then:
  *                    Ask a reviewer (Gold)   → POST /api/real/researcher/expert-reviews
@@ -16,7 +16,7 @@
  * Parts: coss Button; Motion; own layout in the app's tokens.
  */
 import { openGold } from "@/app/billing/gold";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Download, Eye, Flag, Info, Loader2, Lock, UserRoundCheck, X } from "lucide-react";
 import { toast } from "@/components/hairline/toast-stack";
@@ -63,36 +63,16 @@ const NEXT: Record<Audit["verdict"], string[]> = {
   unknown: ["What should I ask the organiser?", "Find genuine alternatives"],
   "not-conference": ["Find the conference's own website"],
 };
-const STEPS = ["Finding the official website", "Reading the website", "Checking five areas", "Looking up who runs it"];
 const REASONS = ["Asked for money before review", "Fake indexing claim", "Copied website", "No reply after I paid", "Something else"];
 
-/** While run_audit works: the steps tick off on a steady beat; the last one waits for the answer. */
+/** run_audit only sends a start and a result, never individual stage completions. */
 export function AuditWorking() {
-  const [step, setStep] = useState(0);
-  useEffect(() => {
-    const t = window.setInterval(() => setStep((s) => Math.min(STEPS.length - 1, s + 1)), 2600);
-    return () => window.clearInterval(t);
-  }, []);
   return (
-    <div className="flex flex-col gap-2.5 rounded-[20px] border border-line bg-surface p-4 shadow-card sm:p-5" aria-live="polite">
-      <span className="text-[13px] font-semibold text-ink">Checking this conference</span>
-      {STEPS.map((s, i) => (
-        <div key={s} className={cn("flex items-center gap-2.5 text-[13.5px]", i <= step ? "text-ink" : "text-ink-3")}>
-          {i < step ? (
-            <span className="grid size-4 place-items-center rounded-full bg-ok-wash text-ok">
-              <Check className="size-3" strokeWidth={3} />
-            </span>
-          ) : i === step ? (
-            <Loader2 className="size-4 animate-spin text-brand" />
-          ) : (
-            <span className="mx-1 size-2 rounded-full bg-line" />
-          )}
-          {s}
-        </div>
-      ))}
-      <div className="mt-1 flex animate-pulse flex-col gap-2">
-        <span className="h-2.5 w-[70%] rounded-md bg-sunken" />
-        <span className="h-2.5 w-[92%] rounded-md bg-sunken" />
+    <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-4 shadow-card" role="status">
+      <Loader2 className="size-5 shrink-0 animate-spin text-brand motion-reduce:animate-none" />
+      <div>
+        <p className="text-[13px] font-semibold text-ink">Checking this conference</p>
+        <p className="text-xs text-ink-2">Waiting for the report and its supporting evidence.</p>
       </div>
     </div>
   );
@@ -103,6 +83,7 @@ type Panel = null | "reviewer" | "pdf" | "watch" | "report" | "thanks";
 export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => void }) {
   const token = useTokenGetter();
   const [panel, setPanel] = useState<Panel>(null);
+  const [confirm,setConfirm]=useState<"reviewer"|"watch"|null>(null);
   const [info, setInfo] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [reason, setReason] = useState<string | null>(null);
@@ -181,6 +162,12 @@ export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => vo
             </div>
           </div>
 
+          {a.indexingWarning && (
+            <div role="note" className="rounded-xl border border-warn/30 bg-warn-wash px-3.5 py-2.5 text-[12.5px] leading-relaxed text-ink [overflow-wrap:anywhere]">
+              <p className="font-semibold">Check the indexing claim</p>
+              <p>{a.indexingWarning}</p>
+            </div>
+          )}
           {isAudit && (
             <div className="flex flex-col gap-1.5">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12.5px] text-ink-2">
@@ -236,7 +223,6 @@ export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => vo
               </div>
             </div>
           )}
-          {a.indexingWarning && a.verdict !== "genuine" && <p className="rounded-xl bg-warn-wash/60 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-ink">{a.indexingWarning}</p>}
         </div>
 
         {isAudit && (
@@ -245,7 +231,7 @@ export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => vo
               <button
                 key={b.id}
                 type="button"
-                onClick={b.go}
+                onClick={()=>{setConfirm(null);if(gold&&(b.id==="watch"||b.id==="reviewer"))setConfirm(b.id);else b.go()}}
                 disabled={busy !== null}
                 className={cn("inline-flex h-9 items-center gap-1.5 rounded-[10px] border px-3 text-[13px] font-medium transition-colors disabled:opacity-60 pointer-coarse:h-11", b.primary ? "border-ink bg-ink text-primary-foreground hover:bg-ink/90" : "border-line-strong bg-surface text-ink hover:bg-sunken")}
               >
@@ -262,12 +248,19 @@ export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => vo
             ))}
           </div>
         )}
+        {confirm && <div className="mx-4 mb-2 space-y-2 rounded-xl border border-line bg-paper p-3 text-xs" role="group" aria-label="Confirm action">
+          <strong>{confirm==="watch"?"Watch this conference?":"Request a human review?"}</strong>
+          <p>{confirm==="watch"?"Save this conference to your watch list and enable alerts for changes.":"Share the conference address and audit summary with the ScholarVault review team."}</p>
+          <p className="font-medium [overflow-wrap:anywhere]">{a.name} · {a.domain}</p>
+          <div className="flex gap-2"><button type="button" className="rounded-lg border border-line px-3 py-2" onClick={()=>setConfirm(null)}>Cancel</button>
+          <button type="button" className="rounded-lg bg-ink px-3 py-2 text-surface" disabled={!!busy} onClick={()=>{setConfirm(null);if(confirm==="watch")watch();else reviewer()}}>{confirm==="watch"?"Confirm watch":"Send request"}</button></div>
+        </div>}
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 px-4 pb-2.5 pt-1.5 text-[11.5px] text-[#77726a] dark:text-ink-3 sm:px-5">
           <button type="button" onClick={() => setInfo((v) => !v)} aria-expanded={info} className="-ml-1 inline-flex h-7 items-center gap-1.5 rounded-lg px-1 hover:text-ink">
             <Info className="size-3.5" /> About this check
           </button>
           {a.reportId && <span className="num">{a.reportId}</span>}
-          <span>{a.reused ? `Checked ${new Date(a.checkedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : "Checked just now"}</span>
+          <span>Checked {new Date(a.checkedAt).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"})}</span>
           {a.left !== null && <span>{a.left === 0 ? "No free audits left this month" : `${a.left} free ${a.left === 1 ? "audit" : "audits"} left this month`}</span>}
         </div>
         <AnimatePresence>
@@ -292,7 +285,7 @@ export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => vo
         )}
         {panel === "watch" && (
           <Note key="w" tone="brand" onClose={() => setPanel(null)}>
-            <b>Watching {a.domain}.</b> We re-check it every week and tell you in your Inbox if the dates, fees, committee or reputation change.
+            <b>Watching {a.domain}.</b> Your Inbox will show changes to the overall verdict. Individual page edits may go unreported.
           </Note>
         )}
         {panel === "report" && (

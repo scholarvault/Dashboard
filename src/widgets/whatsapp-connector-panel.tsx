@@ -6,11 +6,12 @@
  * Uses Hairline SegmentedControl, WebhookWire, DeliveryList, LiveQR,
  * StatusButton, CopyButton, Stamp, and ToastStack in Cream & Ink.
  */
-import { useMemo, useState } from "react";
+import { useTokenGetter } from "@/app/api";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { CheckCircle2, Eye, EyeOff, PhoneCall, QrCode, RefreshCw, ShieldCheck, Webhook } from "lucide-react";
+import { Eye, EyeOff, PhoneCall, QrCode, RefreshCw, ShieldCheck, Webhook } from "lucide-react";
 import { CopyButton } from "@/components/hairline/copy-button";
-import { LiveQR, type LiveQRStatus } from "@/components/hairline/live-qr";
+import { type LiveQRStatus } from "@/components/hairline/live-qr";
 import { SegmentedControl } from "@/components/hairline/segmented-control";
 import { Stamp } from "@/components/hairline/stamp";
 import { StatusButton, type ActionStatus } from "@/components/hairline/status-button";
@@ -23,7 +24,6 @@ import { cue } from "@/app/flow/sound";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import { setConnectorOverride, useConnectorOverrides, type WhatsAppEngine } from "./connector-state";
-import { useDemo } from "@/app/demo";
 
 const ENGINE_META: Record<
   WhatsAppEngine,
@@ -89,14 +89,14 @@ function hostOf(raw: string, fallback: string) {
 export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => void }) {
   const reduced = useInteractionReducedMotion();
   const overrides = useConnectorOverrides();
-  const [demo] = useDemo();
+
   const saved = overrides.whatsapp;
 
   const [engine, setEngine] = useState<WhatsAppEngine>(saved?.whatsappEngine ?? "evolution");
   const meta = ENGINE_META[engine];
 
   const [baseUrl, setBaseUrl] = useState(saved?.baseUrl ?? meta.defaultUrl);
-  const [instance, setInstance] = useState(saved?.instance ?? (engine === "meta" ? "" : "scholarvault"));
+  const [instance, setInstance] = useState(saved?.status === "failed" && engine === "evolution" && saved.instance === "scholarvault" && saved.baseUrl === meta.defaultUrl ? "" : saved?.instance ?? "");
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
 
@@ -106,7 +106,77 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
   const [qrImage, setQrImage] = useState<string | null>(null);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [qrStatus, setQrStatus] = useState<LiveQRStatus>("live");
-  const [showPreviewQr, setShowPreviewQr] = useState(false);
+  const getToken = useTokenGetter();
+  const [showPreviewQr, setShowPreviewQr] = useState(true);
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [pairUntil, setPairUntil] = useState(0);
+  const seenAt = useRef(0);
+  const lastImage = useRef<string | null>(null);
+  const wireVersion = useRef(0);
+  function clearPairing() {
+    wireVersion.current++;
+    lastImage.current=null;
+    setQrImage(null);
+    setPairingCode(null);
+    setPairUntil(0);
+    setQrStatus("live");
+    setConnState("idle");
+    setConnDetail(null);
+  }
+  // Follow the current code only during a user-started scan. No new session on a timer.
+  useEffect(()=>{
+    if(!showPreviewQr || !pairUntil || engine!=="evolution") return;
+    const version=wireVersion.current;
+    const controller=new AbortController();
+    let timer:number;
+    const poll=async()=>{
+      if(controller.signal.aborted || version!==wireVersion.current) return;
+      try {
+        if(Date.now()>=pairUntil) return;
+        if(!document.hidden){
+          const token=await getToken();
+          const res=await fetch("/api/organizer/whatsapp/test",{
+            method:"POST",signal:controller.signal,
+            headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},
+            body:JSON.stringify({provider:engine,baseUrl:baseUrl.trim()||meta.defaultUrl,instance:instance.trim(),apiKey:apiKey.trim()||undefined,event:"whatsapp.qr.current"})
+          });
+          const data=res.ok ? await res.json() : null;
+          if(controller.signal.aborted || version!==wireVersion.current)return;
+          const rotated=data?.whatsapp?.qrBase64;
+          if(rotated && rotated!==lastImage.current){
+            lastImage.current=rotated;
+            seenAt.current=Date.now();
+            setQrImage(rotated);
+            setConnDetail("Scan the current code.");
+          }
+          if(data?.whatsapp?.state==="open" && data.ok){
+            clearPairing();
+            setConnState("open");
+            setQrStatus("scanned");
+            setConnDetail("WhatsApp connected.");
+            setConnectorOverride("whatsapp",{status:"connected",whatsappEngine:engine,baseUrl:baseUrl.trim()||meta.defaultUrl,instance:data.whatsapp.instance,lastCheckedAt:new Date().toISOString(),summary:"WhatsApp connected."});
+            onConnected?.();
+            return;
+          }
+        }
+      }catch { /* Keep the visible code during a transient connection error. */ }
+      if(!controller.signal.aborted)timer=window.setTimeout(poll,3500);
+    };
+    const expire=window.setInterval(()=>{
+      if(Date.now()>=pairUntil){
+        setPairUntil(0);
+        setQrImage(null);
+        setPairingCode(null);
+        setConnDetail("Scan window ended. Refresh to check your connection.");
+      }else if(Date.now()-seenAt.current>20000){
+        setQrImage(null);
+        setConnDetail("Waiting for the next code from Evolution...");
+      }
+    },1000);
+    timer=window.setTimeout(poll,3500);
+    return ()=>{controller.abort();window.clearTimeout(timer);window.clearInterval(expire)};
+  },[pairUntil,showPreviewQr,engine,instance,baseUrl,apiKey]);
 
   const [testPhone, setTestPhone] = useState("");
   const [phoneCheckStatus, setPhoneCheckStatus] = useState<ActionStatus>("idle");
@@ -118,33 +188,43 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
   }, [meta.webhookPath]);
 
   function switchEngine(next: string) {
+    clearPairing();
     const k = next as WhatsAppEngine;
     haptic("select");
     setEngine(k);
     setBaseUrl(ENGINE_META[k].defaultUrl);
-    setInstance(k === "meta" ? "" : "scholarvault");
+    setInstance("");
     setConnState("idle");
     setConnDetail(null);
     setQrImage(null);
     setPairingCode(null);
     setShowPreviewQr(false);
-    setConnectorOverride("whatsapp", { whatsappEngine: k, baseUrl: ENGINE_META[k].defaultUrl });
+    setConnectorOverride("whatsapp", { whatsappEngine: k, baseUrl: ENGINE_META[k].defaultUrl, instance: "" });
   }
 
   async function runWireTest(event: string): Promise<WebhookDelivery> {
+    const request=++wireVersion.current;
+    setPairUntil(0);
+    const token = await getToken();
+    if(request!==wireVersion.current)throw Error("Settings changed");
+    setQrImage(null);
+    setPairingCode(null);
     const res = await fetch("/api/organizer/whatsapp/test", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(token ? {Authorization:"Bearer "+token} : {}) },
       body: JSON.stringify({
         provider: engine,
         baseUrl: baseUrl.trim() || meta.defaultUrl,
         apiKey: apiKey.trim() || undefined,
-        instance: instance.trim() || "scholarvault",
+        instance: instance.trim(),
         event,
       }),
     });
 
-    if (!res.ok && res.status >= 500) {
+    if(request!==wireVersion.current)throw Error("Settings changed");
+    if (!res.ok) {
+      setConnState("error");
+      setConnDetail("Connection check failed. Confirm your access and try again.");
       throw new Error(`Worker returned HTTP ${res.status}`);
     }
 
@@ -162,21 +242,35 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
       };
     };
 
+    if(request!==wireVersion.current)return data.delivery;
     const st = data.whatsapp?.state ?? (data.ok ? "open" : "error");
+    if (!instance.trim() && data.whatsapp?.instance && (data.ok || data.whatsapp.qrBase64)) setInstance(data.whatsapp.instance);
     setConnState(st === "close" ? "connecting" : st);
     setConnDetail(data.summary);
-    setQrImage(data.whatsapp?.qrBase64 ?? null);
+    const image = data.whatsapp?.qrBase64 ?? null;
+    if (image && engine==="evolution") setPairUntil(Date.now()+120000);
+    if (image && image === lastImage.current && engine === "evolution" && Date.now() >= seenAt.current + 20000) {
+      setConnDetail("Evolution still has the previous code. Wait a moment, then refresh.");
+      return data.delivery;
+    }
+    if (image && image !== lastImage.current) {
+      lastImage.current = image;
+      seenAt.current=Date.now();
+    }
+    if (st === "open") lastImage.current = null;
+    setQrImage(image);
+    if (data.whatsapp?.qrBase64 || data.whatsapp?.pairingCode) setShowPreviewQr(true);
     setPairingCode(data.whatsapp?.pairingCode ?? null);
     setQrStatus(st === "open" ? "scanned" : "live");
 
-    if (data.ok) {
+    if (data.ok && st==="open") {
       haptic("success");
       cue("sent");
       setConnectorOverride("whatsapp", {
         status: "connected",
         whatsappEngine: engine,
         baseUrl: baseUrl.trim() || meta.defaultUrl,
-        instance: data.whatsapp?.instance ?? (instance.trim() || "scholarvault"),
+        instance: instance.trim(),
         lastCheckedAt: new Date().toISOString(),
         lastLatencyMs: data.delivery.durationMs,
         summary: data.summary,
@@ -186,13 +280,13 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
         description: data.summary,
       });
       onConnected?.();
-    } else if (data.whatsapp?.qrBase64) {
+    } else if (data.whatsapp?.qrBase64 || data.whatsapp?.pairingCode) {
       haptic("warning");
       setConnectorOverride("whatsapp", {
         status: "syncing",
         whatsappEngine: engine,
         baseUrl: baseUrl.trim() || meta.defaultUrl,
-        instance: data.whatsapp?.instance ?? (instance.trim() || "scholarvault"),
+        instance: instance.trim(),
         lastCheckedAt: new Date().toISOString(),
         lastLatencyMs: data.delivery.durationMs,
         summary: "Scan WhatsApp QR code to finish pairing",
@@ -203,7 +297,7 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
         status: "failed",
         whatsappEngine: engine,
         baseUrl: baseUrl.trim() || meta.defaultUrl,
-        instance: instance.trim() || "scholarvault",
+        instance: instance.trim(),
         lastCheckedAt: new Date().toISOString(),
         lastLatencyMs: data.delivery.durationMs,
         summary: data.summary,
@@ -226,7 +320,7 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
           provider: engine,
           baseUrl: baseUrl.trim() || meta.defaultUrl,
           apiKey: apiKey.trim() || undefined,
-          instance: instance.trim() || "scholarvault",
+          instance: instance.trim(),
         }),
       });
       const data = (await res.json()) as { ok: boolean; exists: boolean; normalized: string; detail?: string };
@@ -277,7 +371,7 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
             <Input
               size="sm"
               value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
+              onChange={(e) => {clearPairing();setBaseUrl(e.target.value)}}
               placeholder={meta.defaultUrl}
               className="font-mono text-xs"
             />
@@ -289,8 +383,8 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
             <Input
               size="sm"
               value={instance}
-              onChange={(e) => setInstance(e.target.value)}
-              placeholder={meta.instancePh}
+              onChange={(e) => {clearPairing();setInstance(e.target.value)}}
+              placeholder={engine === "evolution" ? "Use configured instance" : meta.instancePh}
               className="font-mono text-xs"
             />
           </label>
@@ -301,7 +395,7 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
                 size="sm"
                 type={showKey ? "text" : "password"}
                 value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
+                onChange={(e) => {clearPairing();setApiKey(e.target.value)}}
                 placeholder={meta.keyPh}
                 className="pr-9 font-mono text-xs"
               />
@@ -317,6 +411,8 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
           </label>
         </div>
       </div>
+
+      {engine === "evolution" && <p className="-mt-2 px-1 text-xs text-ink-2">Instance names are case-sensitive. Leave blank to use the server setting.</p>}
 
       {/* Live Hairline Request Wire */}
       <div className="rounded-2xl border border-line bg-surface p-3.5 shadow-card">
@@ -370,52 +466,41 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
               type="button"
               onClick={() => {
                 haptic("tap");
+                if(showPreviewQr && connState!=="open") clearPairing();
                 setShowPreviewQr((v) => !v);
               }}
               className="tap relative inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[11px] font-medium text-ink-2 hover:bg-sunken pointer-coarse:min-h-9"
             >
               <RefreshCw className="size-3" />
-              {qrImage || showPreviewQr ? "Hide QR" : "Preview / scan QR"}
+              {showPreviewQr ? "Hide QR" : qrImage ? "Show QR" : "Pairing details"}
             </button>
           </div>
 
           <AnimatePresence initial={false}>
-            {(qrImage || showPreviewQr) && (
+            {showPreviewQr && (
               <motion.div
                 initial={reduced ? undefined : { opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: "auto" }}
                 exit={reduced ? undefined : { opacity: 0, height: 0 }}
                 className="overflow-hidden"
               >
-                <div className="mt-3 flex flex-col items-center gap-3 rounded-xl border border-line bg-surface p-4 text-center sm:flex-row sm:text-left">
+                <div className="mt-3 flex flex-col items-center gap-3 rounded-xl border border-line bg-surface p-3 text-center">
                   <Stamp on={connState === "open" || qrStatus === "scanned"} mark="Paired" tone="success" shape="seal" size={0.85} position="top-right">
                     {qrImage ? (
                       <img
                         src={qrImage.startsWith("data:") ? qrImage : `data:image/png;base64,${qrImage}`}
                         alt="WhatsApp pairing QR code"
-                        className="size-40 rounded-lg border border-line bg-white p-1.5"
+                        className="aspect-square h-auto w-64 max-w-full rounded-lg border border-line bg-white p-3 sm:w-56"
                       />
-                    ) : !demo ? (
-                      <span className="grid size-40 place-items-center rounded-lg border border-dashed border-line-strong bg-paper p-3 text-[11px] leading-snug text-ink-3">
-                        {connState === "open" ? "Paired. No code needed." : "Run Handshake to show the pairing code"}
-                      </span>
                     ) : (
-                      <LiveQR
-                        value={`scholarvault:${engine}:${instance || "scholarvault"}:sample-pairing`}
-                        size={160}
-                        status={qrStatus}
-                        label="Sample WhatsApp pairing QR"
-                        color="var(--brand)"
-                        onRefresh={() => {
-                          setQrStatus("live");
-                          void runWireTest("whatsapp.qr.refresh");
-                        }}
-                      />
+                      <span className="grid size-40 place-items-center rounded-lg border border-dashed border-line-strong bg-paper p-3 text-[11px] leading-snug text-ink-3">
+                        {connState === "open" ? "Paired. No code needed." : connDetail || "Choose Refresh QR to request a pairing code."}
+                      </span>
                     )}
                   </Stamp>
                   <div className="flex min-w-0 flex-1 flex-col gap-2">
                     <p className="text-xs font-medium text-ink">
-                      {qrImage ? "Scan in WhatsApp -> Linked Devices" : demo ? "Sample QR preview (run Handshake with key for live code)" : connState === "open" ? "This number is linked to the engine" : "Pair this number with WhatsApp"}
+                      {qrImage ? "WhatsApp → Linked Devices → Link a Device" : connState === "open" ? "This number is linked to the engine" : "Pair this number with WhatsApp"}
                     </p>
                     {pairingCode && (
                       <p className="font-mono text-xs text-brand-ink">
@@ -425,17 +510,18 @@ export function WhatsAppConnectorPanel({ onConnected }: { onConnected?: () => vo
                     <p className="text-[11px] leading-relaxed text-ink-3">
                       Once your phone scans the code, Evolution keeps the session alive across restarts and sends ticks straight to your webhook.
                     </p>
-                    {!qrImage && (
-                      <div className="flex flex-wrap gap-1.5 pointer-coarse:gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setQrStatus((s) => (s === "scanned" ? "live" : "scanned"))}
-                          className="tap relative inline-flex h-7 items-center gap-1 rounded-full bg-sunken px-2.5 text-[11px] font-medium text-ink-2 hover:text-ink pointer-coarse:min-h-9"
-                        >
-                          <CheckCircle2 className="size-3" /> {qrStatus === "scanned" ? "Reset preview" : "Preview scanned"}
-                        </button>
-                      </div>
+                    {engine === "evolution" && connState !== "open" && (
+                      <button type="button" disabled={refreshing} className="tap inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-line bg-paper px-3 text-xs font-medium text-ink disabled:opacity-60"
+                        onClick={async () => {
+                          setRefreshing(true);
+                          try { await runWireTest("whatsapp.qr.refresh"); }
+                          catch { setConnDetail("Could not refresh. Check the gateway and try again."); }
+                          finally { setRefreshing(false); }
+                        }}>
+                        <RefreshCw className="size-3.5" /> {refreshing ? "Checking…" : "Refresh QR"}
+                      </button>
                     )}
+
                   </div>
                 </div>
               </motion.div>

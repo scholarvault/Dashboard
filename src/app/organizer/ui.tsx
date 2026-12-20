@@ -60,10 +60,11 @@ export function ConferenceCrumb({ fallback }: { fallback: string }) {
       type="button"
       onClick={openSwitcher}
       className="tap relative -mx-1 flex max-w-full items-center gap-1.5 rounded-md px-1 text-[11px] leading-4 text-ink-3 transition-colors hover:bg-sunken hover:text-ink"
-      aria-label={`${c.short}: switch conference`}
+      title={c.name}
+      aria-label={`${c.short}, ${c.name}: switch conference`}
     >
       <ConferenceTile c={c} className="size-3 rounded-[3px] text-[0px]" />
-      <span className="truncate">{c.short}</span>
+      <span className="min-w-0 truncate">{c.short}</span>
       <ChevronsUpDown className="size-3 shrink-0" />
     </button>
   );

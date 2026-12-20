@@ -8,6 +8,7 @@
  * WhatsApp through the engine. "Send me a test first" sends the same message to the organizer only.
  * Worker: worker/prod/real/platform.ts. Hooks: src/app/real/platform.ts.
  */
+import { RecipientPicker, samplePeople } from "./RecipientPicker";
 import { useKeptText } from "@/lib/kept-text";
 import { useEffect, useMemo, useState } from "react";
 import { Bell, FlaskConical, Mail, Send, Sparkles, UserPlus } from "lucide-react";
@@ -85,7 +86,11 @@ export function MessageComposer() {
     if (!demo) setWho(new Set([everyone ? "everyone" : "acc-unpaid"]));
   }, [demo, everyone, realScope]);
   const pick = useMemo(() => [...who], [who]);
-  const aud = useAudiences(demo ? null : realScope, pick);
+  const [direct,setDirect] = useState(false);
+  const [selected,setSelected] = useState<string[]>([]);
+  const aud = useAudiences(demo ? null : realScope, direct ? [] : pick, direct);
+  const directory = demo ? samplePeople : aud.data?.directory ?? [];
+  const selectedPeople = directory.filter(p=>selected.includes(p.id));
   const channels = useChannels();
   const post = usePlatformPost();
 
@@ -95,7 +100,7 @@ export function MessageComposer() {
   const overrides = useConnectorOverrides();
   const waConnected = demo ? overrides.whatsapp?.status === "connected" : Boolean(channels.data?.whatsapp.connected);
   const waLine = demo ? (waConnected ? "Through your Evolution session" : "Connect WhatsApp in Connectors first") : channels.isLoading ? "Checking the WhatsApp engine…" : channels.data?.whatsapp.detail ?? "Connect WhatsApp in Connectors first";
-  const emailOk = demo || channels.data?.email.ok !== false;
+  const emailOk = demo || channels.data?.email.ok === true;
   const emailLine = demo ? "Through Resend · domain verified" : channels.data?.email.detail ?? "Through Resend";
 
   const [subject, setSubject] = useState(demo ? SAMPLE_SUBJECT : TEMPLATES["Accepted, please register"].subject);
@@ -107,11 +112,16 @@ export function MessageComposer() {
   const [brief, setBrief] = useState("");
 
   const audiences = demo ? SAMPLE_AUDIENCES : aud.data?.audiences ?? [];
-  const count = demo ? SAMPLE_AUDIENCES.filter((a) => who.has(a.id)).reduce((n, a) => n + a.n, 0) : aud.data?.picked.count ?? 0;
-  const accounts = demo ? Math.round(count * 0.6) : aud.data?.picked.accounts ?? 0;
+  const groupCount = demo ? SAMPLE_AUDIENCES.filter((a) => who.has(a.id)).reduce((n, a) => n + a.n, 0) : aud.data?.picked.count ?? 0;
+  const accounts = direct ? selectedPeople.length : demo ? Math.round(groupCount * 0.6) : aud.data?.picked.accounts ?? 0;
+  const count = direct || (!(email && emailOk) && !(whatsapp && waConnected) && inapp) ? accounts : groupCount;
+  const valid = count>0 && !!subject.trim() && !!body.trim() && (direct ? selectedPeople.length===selected.length && !aud.error && subject.length<=200 && body.length<=1000 : ((email && emailOk) || inapp || (whatsapp && waConnected)));
+  useEffect(()=>{setSelected([]);setStage("edit");},[realScope,demo,direct]);
+  useEffect(()=>{setStage("edit");},[subject,body,who,selected,email,inapp,whatsapp,emailOk,waConnected,count]);
   const edShort = demo ? "ICDS 2027" : aud.data?.scope?.short ?? (everyone ? "ScholarVault" : "");
   const edName = demo ? "INTERNATIONAL CONFERENCE ON DATA SYSTEMS 2027" : (aud.data?.scope?.name ?? (everyone ? "ScholarVault" : "")).toUpperCase();
-  const first = demo ? { name: "P. Iyer", firstName: "Priya" } : aud.data?.picked.first ?? null;
+  const chosenPerson = selectedPeople[0];
+  const first = direct ? (chosenPerson ? {name:chosenPerson.name,firstName:chosenPerson.name.split(" ")[0]} : null) : demo ? { name: "P. Iyer", firstName: "Priya" } : aud.data?.picked.first ?? null;
   const fillPreview = (t: string) =>
     first
       ? t
@@ -125,9 +135,10 @@ export function MessageComposer() {
     ? [{ value: "icds-2027", label: "ICDS 2027", description: "International Conference on Data Systems 2027" }]
     : [...live.map((c) => ({ value: c.id, label: c.short, description: c.name })), ...(admin ? [{ value: "all", label: "All app users", description: "Every ScholarVault account (team only)" }] : [])];
 
-  const payload = (test: boolean) => ({ scope: realScope, pick, channels: { email: email && emailOk, inapp, whatsapp: waConnected && whatsapp }, subject, body, test });
+  const payload = (test: boolean) => ({ scope: realScope, pick:direct ? [] : pick, individualIds:direct ? selected : undefined, channels: direct ? {email:false,whatsapp:false,inapp:true} : { email: email && emailOk, inapp, whatsapp: waConnected && whatsapp }, subject, body, test });
 
   async function send() {
+    if (!valid || stage!=="preview") throw new Error("Review the recipients first");
     if (demo) return hold();
     try {
       const r = await post<SendResult>("/messages/send", payload(false));
@@ -157,8 +168,8 @@ export function MessageComposer() {
   }
 
   const loadingCounts = !demo && aud.isLoading;
-  const names = demo ? ["P. Iyer", "R. Nair", "S. Khan"] : aud.data?.picked.names ?? [];
-  const skipped = demo ? 3 : aud.data?.picked.skipped ?? 0;
+  const names = direct ? selectedPeople.map(p=>p.name) : demo ? ["P. Iyer", "R. Nair", "S. Khan"] : aud.data?.picked.names ?? [];
+  const skipped = direct ? 0 : demo ? 3 : aud.data?.picked.skipped ?? 0;
   const sent = demo
     ? [
         { id: "s1", subject: "Programme update", n: 112, at: "28 Nov" },
@@ -173,7 +184,10 @@ export function MessageComposer() {
         <div className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-4">
           <StepHead id="msg-who" n={1} title="Who" note={loadingCounts ? "Counting…" : `${count} ${count === 1 ? "person" : "people"} · duplicates sent once`} />
           <PillSelect label="Write to" options={scopeOptions} value={demo ? "icds-2027" : realScope ?? ""} onValueChange={(v) => setScope(v)} placeholder="Choose a conference" className="self-start" />
-          {noScope ? (
+          {!noScope && <div role="group" aria-label="Recipient type" className="flex rounded-xl bg-sunken p-1">
+            {["Groups","Individuals"].map((label,i)=><button key={label} type="button" aria-pressed={direct===!!i} className="min-h-9 flex-1 rounded-lg text-[13px] font-medium aria-pressed:bg-surface aria-pressed:shadow-sm" onClick={()=>setDirect(!!i)}>{label}</button>)}
+          </div>}
+          {direct && !noScope ? <RecipientPicker key={realScope ?? "demo"} people={directory} selected={selected} onChange={setSelected} loading={loadingCounts} error={!demo && (!!aud.error || (!!aud.data && !aud.data.directory))} retry={()=>void aud.refetch()}/> : noScope ? (
             <p className="rounded-xl border border-dashed border-line-strong bg-paper p-4 text-center text-xs text-ink-3">Open or create a conference to write to its people.</p>
           ) : (
             <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
@@ -200,7 +214,7 @@ export function MessageComposer() {
               ))}
             </div>
           )}
-          <StepHead id="msg-how" n={2} title="How" />
+          {!direct && <><StepHead id="msg-how" n={2} title="How" />
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <label className={cn("flex items-center gap-3 rounded-xl border p-3", emailOk ? "border-line" : "border-dashed border-line-strong bg-paper")}>
               <SourceTile id="resend" />
@@ -217,7 +231,7 @@ export function MessageComposer() {
               <span className="min-w-0 flex-1 text-[13px]">
                 <span className="block font-medium text-ink">In-app notice</span>
                 <span className="block text-[11px] text-ink-3">
-                  {accounts} of {count} have a ScholarVault account
+                  {accounts} of {groupCount} have a ScholarVault account
                 </span>
               </span>
               <Switch checked={inapp} onCheckedChange={setInapp} />
@@ -231,7 +245,8 @@ export function MessageComposer() {
               <Switch checked={waConnected && whatsapp} disabled={!waConnected} onCheckedChange={setWhatsapp} aria-label="Also send on WhatsApp" />
             </label>
           </div>
-          <StepHead id="msg-what" n={3} title="What" />
+          </>}
+          <StepHead id="msg-what" n={direct?2:3} title="What" />
           <div className="flex flex-wrap gap-1.5 pointer-coarse:gap-2">
             {Object.keys(TEMPLATES).map((t) => (
               <button
@@ -284,8 +299,8 @@ export function MessageComposer() {
               </Button>
             </form>
           )}
-          <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" />
-          <Textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
+          <Input aria-label="Message subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" />
+          <Textarea aria-label="Message body" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-3 pointer-coarse:gap-2">
             Insert
             {["{{name}}", "{{first_name}}", "{{edition}}", "{{registration_link}}"].map((t) => (
@@ -294,9 +309,10 @@ export function MessageComposer() {
               </button>
             ))}
           </div>
+          {direct && <p className="text-xs text-ink-2">Subject {subject.length}/200 · Message {body.length}/1,000</p>}
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
             {stage === "edit" ? (
-              <Button onClick={() => setStage("preview")} disabled={!count || (!(email && emailOk) && !inapp && !(waConnected && whatsapp))}>
+              <Button onClick={() => setStage("preview")} disabled={!valid}>
                 <UserPlus /> Preview recipients
               </Button>
             ) : (
@@ -323,7 +339,7 @@ export function MessageComposer() {
             <div className="p-4">
               {edName && <p className="text-[10px] font-semibold tracking-wide text-brand-ink">{edName}</p>}
               <p className="mt-2 text-[15px] font-semibold text-ink">{fillPreview(subject) || "Your subject"}</p>
-              <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-ink-2">{fillPreview(body)}</p>
+              <p className="mt-2 break-words whitespace-pre-line text-xs leading-relaxed text-ink-2">{fillPreview(body)}</p>
               <p className="mt-3 border-t border-line pt-2 text-[10px] text-ink-3">{everyone ? "Sent by the ScholarVault team." : `Sent by the ${edShort} organizers through ScholarVault.`}</p>
             </div>
           </div>

@@ -45,7 +45,7 @@ import { REWARD, SAMPLE_INVITES } from "@/app/refer/refer";
 import { RealBillingPage } from "./RealBillingPage";
 
 /* Production's GOLD_PRICES. Pricing plans wants yearly as a monthly rate. */
-const PRICES = { INR: { monthly: 599, yearly: 5999 }, USD: { monthly: 12, yearly: 99 } } as const;
+const PRICES = { INR: { monthly: 599, yearly: 5990 }, USD: { monthly: 12, yearly: 99 } } as const;
 type Currency = keyof typeof PRICES;
 const money = (n: number, c: Currency) => new Intl.NumberFormat("en-IN", { style: "currency", currency: c, maximumFractionDigits: 0 }).format(n);
 

@@ -12,14 +12,12 @@
  *              change can be undone.
  *   out        the clean text, copied, or carried into Manuscript Studio.
  *
- * Demo: suggestions exist for the sample abstract only (the measures work on
- * anything). With real data on, suggestions come from the Worker's writing
- * model, as production's tone studio does.
+ * Local phrase suggestions are optional. The researcher can review a draft in Ask AI before sending.
  */
 import { useKeptText } from "@/lib/kept-text";
 import { useEffect, useMemo, useState } from "react";
-import { takeHandoff } from "@/chat/handoff";
-import { Link } from "@tanstack/react-router";
+import { prepareAbstract, takeHandoff } from "@/chat/handoff";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, Check, RotateCcw, Undo2, Wand2 } from "lucide-react";
 import { CopyButton } from "@/components/hairline/copy-button";
@@ -67,7 +65,24 @@ function measure(text: string) {
   return { words, sentences: sentences.length, hedges, avg, has };
 }
 
+const phrases = [
+  ["in order to","to"],["due to the fact that","because"],["at the present time","currently"],
+  ["on a weekly basis","weekly"],["in the event that","if"],["for the purpose of","for"],["has the ability to","can"],
+];
+function localSuggestions(text:string) {
+  return phrases.flatMap(([phrase,short])=>{
+    const found = new RegExp("\\b"+phrase+"\\b","i").exec(text);
+    if(!found || !short)return [];
+    const before = found[0];
+    const after = before[0]===before[0].toUpperCase()?short[0].toUpperCase()+short.slice(1):short;
+    return [{before,after,at:found.index}];
+  });
+}
+
 export function AbstractPolish() {
+  const navigate=useNavigate();
+  const [previous,setPrevious]=useState<string[]>([]);
+
   const [demo] = useDemo();
   const [text, setText] = useKeptText("abstract-polish", demo ? SAMPLE : "");
   // Ask AI's "Continue in Abstract polish" carries the abstract over. Once, on arrival.
@@ -79,7 +94,8 @@ export function AbstractPolish() {
   const [taken, setTaken] = useState<string[]>([]);
   const [left, setLeft] = useState<string[]>([]);
   const m = useMemo(() => measure(text), [text]);
-  const isSample = EDITS.some((e) => text.includes(e.before) || taken.includes(e.id));
+  const suggestions=useMemo(()=>localSuggestions(text),[text]);
+  const isSample = demo && EDITS.some((e) => text.includes(e.before) || taken.includes(e.id));
   const open = EDITS.filter((e) => !taken.includes(e.id) && !left.includes(e.id) && text.includes(e.before));
 
   const take = (e: Edit) => {
@@ -111,7 +127,7 @@ export function AbstractPolish() {
           <Textarea
             value={text}
             onChange={(e) => {
-              setText(e.target.value);
+              setPrevious([]); setText(e.target.value);
             }}
             rows={8}
             aria-label="Your abstract"
@@ -169,20 +185,28 @@ export function AbstractPolish() {
           <Wand2 className="size-4 text-ink-3" />
           <h2 className="text-[13px] font-semibold text-ink">Suggested changes</h2>
           <span className="num ml-auto text-[11px] text-ink-3">
-            {taken.length} taken · {open.length} left
+            {isSample?taken.length:previous.length} taken · {isSample?open.length:suggestions.length} left
           </span>
         </div>
+        {!isSample && suggestions.map(({before,after,at})=>
+          <div key={at} className="rounded-2xl border border-line bg-surface p-3.5 text-sm shadow-card">
+            <p className="mb-2 text-xs text-ink-2">Shorter wording · On this device</p>
+            <p>{at>40?"…":""}{text.slice(Math.max(0,at-40),at)}<del className="text-ink-3">{before}</del>{" "}<ins className="text-ok">{after}</ins>{text.slice(at+before.length,at+before.length+60)}{text.length>at+before.length+60?"…":""}</p>
+            <Button className="mt-3" size="xs" onClick={()=>{setPrevious(p=>[...p.slice(-19),text]);setText(text.slice(0,at)+after+text.slice(at+before.length))}}>Take it</Button>
+          </div>)}
+        {!isSample && previous.length>0 && <Button variant="outline" size="sm" onClick={()=>{setText(previous[previous.length-1]);setPrevious(p=>p.slice(0,-1))}}><Undo2/> Undo</Button>}
         {!isSample ? (
           <p className="rounded-2xl border border-dashed border-line-strong p-4 text-[12.5px] leading-relaxed text-ink-2">
-            The measures on the left work on any text you paste. For a rewrite of your own abstract, change by change, ask the assistant: it polishes it and can send the result back here.{" "}
+            Check each edit against your intended meaning. For a full rewrite, review the prompt in Ask AI before sending.{" "}
             {demo ? (
               <button type="button" className="font-medium text-ink underline-offset-2 hover:underline" onClick={() => (setText(SAMPLE), setTaken([]), setLeft([]))}>
                 Load the sample
               </button>
             ) : (
-              <Link to="/$space/$page" params={{ space: "research", page: "ask" }} search={{ q: text.trim() ? `Polish this abstract and let me continue in Abstract polish: ${text.trim().slice(0, 1500)}` : undefined } as never} className="font-medium text-ink underline-offset-2 hover:underline">
-                Polish it in Ask AI
-              </Link>
+              <button type="button" className="font-medium text-ink hover:underline" onClick={()=>{
+                if(text.trim())prepareAbstract(text.trim());
+                void navigate({to:"/$space/$page", params:{space:"research",page:"ask"}});
+              }}>Review in Ask AI</button>
             )}
           </p>
         ) : (

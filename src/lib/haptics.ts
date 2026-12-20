@@ -54,6 +54,13 @@ export function iosHapticsBlocked() {
   return major > 26 || (major === 26 && minor >= 5);
 }
 
+/** A browser can offer an API without guaranteeing a physical response. */
+export function hapticSupport() {
+  if (!touch() || typeof navigator === "undefined") return "unavailable";
+  if (isIOS()) return !iosHapticsBlocked() && "switch" in document.createElement("input") ? "switch" : "unavailable";
+  return typeof navigator.vibrate === "function" ? "vibration" : "unavailable";
+}
+
 let label: HTMLLabelElement | null = null;
 function iosSwitch() {
   if (label?.isConnected) return label;

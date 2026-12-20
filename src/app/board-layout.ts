@@ -53,13 +53,12 @@ export function useBoardLayout(board: string, defaults: string[], catalog: strin
   const [auto, setAuto] = useState<boolean>(() => first?.auto ?? true);
   // Changes made here before the account's copy arrives win over it.
   const touched = useRef(false);
-  const ready = useRef(false);
 
   // The account's copy: once per board and user.
   useEffect(() => {
     if (!keep || !user) return;
     let gone = false;
-    ready.current = false;
+    touched.current = false;
     const local = readLocal(user, board);
     if (local) {
       setIds(merge(local, defaults, catalog));
@@ -80,28 +79,23 @@ export function useBoardLayout(board: string, defaults: string[], catalog: strin
         } catch {
           /* private mode */
         }
-      } finally {
-        if (!gone) ready.current = true;
+      } catch {
+        // Keep the device layout if the saved account layout is unavailable.
       }
     })();
     return () => void (gone = true);
   }, [keep, user, board]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Save after each change, on the device at once and on the account a moment later.
-  const skip = useRef(true);
   useEffect(() => {
-    if (skip.current) {
-      skip.current = false;
-      return;
-    }
-    if (!keep || !user) return;
+    // Restoring an existing layout must not trigger another account save.
+    if (!keep || !user || !touched.current) return;
     const layout: Layout = { ids, known: catalog, spans, auto };
     try {
       localStorage.setItem(localKey(user, board), JSON.stringify(layout));
     } catch {
       /* private mode */
     }
-    if (!ready.current && !touched.current) return; // the account's copy is still loading: this is not a change
     const t = window.setTimeout(() => void post(`/real/board/${encodeURIComponent(board)}`, layout).catch(() => {}), 600);
     return () => window.clearTimeout(t);
   }, [ids, spans, auto]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -112,7 +106,6 @@ export function useBoardLayout(board: string, defaults: string[], catalog: strin
       <T,>(set: Dispatch<SetStateAction<T>>): Dispatch<SetStateAction<T>> =>
       (v) => {
         touched.current = true;
-        ready.current = true;
         set(v);
       };
     return { setIds: mark(setIds), setSpans: mark(setSpans), setAuto: mark(setAuto) };

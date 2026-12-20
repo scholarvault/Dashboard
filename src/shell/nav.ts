@@ -131,7 +131,7 @@ export function navFor(role: Role, { liveDay = false, conference, admin = true }
     // The first row of that section is the switcher ("ICDS 2027"), not a page. No AI chat for organizers: Ctrl+K
     // search answers their questions instead.
     const c = conference === undefined ? SAMPLE_OPEN : conference;
-    const n = c?.needs;
+    const n = c?.phase === "completed" ? { ...c.needs, toScreen: 0, overdueReviews: 0 } : c?.needs;
     return [
       {
         id: "main",

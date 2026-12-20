@@ -125,8 +125,8 @@ export async function testOrganizerConnector(args: {
       instance: values.instance,
     });
     const adapter = createWhatsAppAdapter(cfg);
-    const st = await adapter.checkConnection();
-    const ok = st.ok || (st.provider === "evolution" && st.state === "connecting" && Boolean(st.qrBase64));
+    const st = await adapter.checkConnection(event === "whatsapp.qr.current" ? "current" : event !== "whatsapp.instance.state");
+    const ok = st.ok;
     return {
       ok,
       id,

@@ -1,3 +1,4 @@
+import {AuditChanges} from "./research-plan";
 /**
  * Cards for live answers. The Worker sends `cards` events with the structured result of a tool (worker/ai.ts
  * `cardsFor`); these draw them, so the answer text can stay to two or three sentences.
@@ -15,14 +16,14 @@
  *
  * Pieces: `Ring` (widgets/kit), Hairline `copy-button`, Motion stagger; own layouts.
  */
+import { PaperExplorer, type Paper } from "./paper-explorer";
 import { AuditCard, type Audit } from "./audit-card";
 import { useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowRight, ArrowUpRight, BadgeCheck, BookOpen, Check, MessageCircle, Star, CalendarClock, ChevronDown, CircleHelp, Eye, FileText, Globe2, Landmark, List, Mail, MapPin, Quote, Search, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BadgeCheck, BookOpen, MessageCircle, Star, CalendarClock, ChevronDown, CircleHelp, Eye, Globe2, Landmark, List, Mail, MapPin, Quote, Search, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { giveHandoff, HANDOFF_PAGE, type HandoffTool } from "./handoff";
 import { Ring } from "@/widgets/kit";
-import { CopyButton } from "@/components/hairline/copy-button";
 import { cn } from "@/lib/utils";
 
 export type LiveCards = { kind: "audit" | "conferences" | "venue" | "papers" | "doi" | "citations" | "site" | "handoff" | "similarity" | "web" | "journal"; data: unknown };
@@ -43,7 +44,7 @@ type Venue = {
   /** From reviewers who reviewed for it on ScholarVault; averages only from 5 ratings. */
   reviewer_ratings?: { count: number; overall?: number; process?: number; timeliness?: number; communication?: number; decisions_followed_reviews_pct?: number | null; would_review_again_pct?: number | null; note?: string } | null;
 };
-type Paper = { id?: string; doi?: string | null; title?: string; authors?: string[] | null; year?: string | number | null; snippet?: string };
+
 type Doi = { doi: string; title?: string | null; publisher?: string | null; container?: string | null; year?: number | null; citations?: number | null; retracted?: boolean | null };
 
 const clip = (t: string, n: number) => {
@@ -96,7 +97,7 @@ function Badge({ label, tone, icon: Icon }: { label: string; tone: Tone; icon: t
 
 function DeadlineChip({ c }: { c: Conf }) {
   const days = typeof c.days_left === "number" ? c.days_left : null;
-  const closed = c.deadline_state === "closed";
+  const closed = c.deadline_state === "closed" || (days !== null && days < 0);
   const urgent = !closed && days !== null && days <= 3;
   return (
     <div className={cn("mt-auto flex items-center justify-between gap-2 rounded-xl px-2.5 py-2", closed ? "bg-sunken/70" : urgent ? "bg-warn-wash" : "bg-ok-wash/50")}>
@@ -105,7 +106,7 @@ function DeadlineChip({ c }: { c: Conf }) {
         <span className="truncate">{closed ? `Closed ${date(c.deadline)}` : c.deadline ? `Open · submit by ${date(c.deadline)}` : "Deadline not published"}</span>
       </span>
       <span className={cn("num shrink-0 text-[12px] font-semibold", closed ? "text-ink-3" : urgent ? "text-warn" : "text-ink")}>
-        {closed ? "Attend only" : days === null ? "—" : days <= 0 ? "Today" : `${days} day${days === 1 ? "" : "s"} left`}
+        {closed ? "Call closed" : days === null ? "—" : days <= 0 ? "Today" : `${days} day${days === 1 ? "" : "s"} left`}
       </span>
     </div>
   );
@@ -131,7 +132,7 @@ function ConferenceCard({ c, i }: { c: Conf; i: number }) {
           {c.mode && <span className="shrink-0 text-[10px] capitalize text-ink-3">{c.mode}</span>}
           <ArrowUpRight className="ml-auto size-3.5 shrink-0 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100" />
         </div>
-        <p className="line-clamp-2 text-[13px] font-semibold leading-snug text-ink">{c.title}</p>
+        <p className="text-[13px] font-semibold leading-snug text-ink [overflow-wrap:anywhere]">{c.title}</p>
         <div className="flex flex-col gap-1 text-[11.5px] text-ink-3">
           {where && (
             <span className="flex items-center gap-1.5">
@@ -159,18 +160,73 @@ function ConferenceCard({ c, i }: { c: Conf; i: number }) {
   );
 }
 
+function ConferenceComparison({list,shown}:{list:Conf[];shown:Conf[]}){
+  const [budget,setBudget]=useState("5000");
+  const [fees,setFees]=useState<Record<string,string>>({});
+  const [picked,setPicked]=useState<string[]>([]);
+  const [only,setOnly]=useState(false);
+  const [affordable,setAffordable]=useState(false);
+  const key=(c:Conf)=>JSON.stringify([c.title,c.starts,c.url]);
+  const within=(c:Conf)=>!!fees[key(c)]&&Number(fees[key(c)])>=0&&Number(fees[key(c)])<=Number(budget);
+  const rows=shown.filter(c=>(!only||picked.includes(key(c)))&&(!affordable||within(c)));
+  const btn="rounded-full border border-line px-3 py-2 text-xs font-medium aria-pressed:bg-ink aria-pressed:text-surface";
+  return <details className="mb-3 rounded-2xl border border-line bg-surface shadow-card">
+    <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold">Compare fees & shortlist · {picked.length} selected</summary>
+    <div className="border-t border-line bg-paper p-3 text-xs">
+      <label className="flex items-center justify-between gap-2 font-medium">Budget in INR<input aria-label="Budget in INR" type="number" min="0" value={budget} onChange={e=>setBudget(e.target.value)} className="w-24 rounded-lg border border-line bg-surface p-2"/></label>
+      <input type="range" aria-label="Adjust budget" min={0} max={Math.max(25000,Number(budget))} step={100} value={budget} onChange={e=>setBudget(e.target.value)} className="my-1 h-7 w-full accent-current"/>
+      <div className="flex flex-wrap gap-1.5"><button className={btn} type="button" aria-pressed={only} onClick={()=>setOnly(!only)}>Shortlist</button><button className={btn} type="button" aria-pressed={affordable} onClick={()=>setAffordable(!affordable)}>Within budget</button></div>
+      <p className="mt-2 text-ink-2">Enter fees from the organizer in rupees. Your notes stay in this answer while open.</p>
+    </div>
+    <ul className="divide-y divide-line">{rows.map(c=>{
+      const id=key(c),fee=fees[id],saved=picked.includes(id);
+      return <li key={id} className="flex items-start gap-2 p-3 text-xs">
+        <button type="button" aria-label={"Shortlist "+c.title} aria-pressed={saved} className="grid size-8 shrink-0 place-items-center rounded-full bg-paper text-ink-3 aria-pressed:text-brand-ink" onClick={()=>setPicked(saved?picked.filter(k=>k!==id):[...picked,id])}><Star className="size-4" fill={saved?"currentColor":"none"}/></button>
+        <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
+          <a href={c.url&&/^https?:\/\//i.test(c.url)?c.url:undefined} target="_blank" rel="noreferrer" className="font-semibold">{c.title}{c.url&&<ArrowUpRight className="inline size-3"/>}</a>
+          <p className="text-ink-2">{[c.city,c.mode,date(c.starts)].filter(Boolean).join(" · ")}</p>
+          <p className={c.watch_list?"text-bad":"text-ink-3"}>{c.watch_list?"Watch list · check first":"Publication unconfirmed"}</p>
+        </div>
+        <div className="w-20 space-y-1 text-right">
+          <input type="number" min={0} step="any" aria-label={"Fee for "+c.title} value={fee??""} onChange={e=>setFees({...fees,[id]:e.target.value})} className="w-full rounded-lg border border-line bg-paper p-1.5" placeholder="₹ Fee"/>
+          <span className={within(c)?"text-ok":"text-ink-2"}>{!fee?"Unknown":Number(fee)<0?"Invalid":within(c)?"In budget":"₹"+(Number(fee)-Number(budget)).toLocaleString("en-IN")+" over"}</span>
+        </div>
+      </li>})}</ul>
+      {!rows.length&&<p className="p-3 text-xs text-ink-2">No matching conferences. Change filters to see all {list.length}.</p>}
+  </details>
+}
+
 function Conferences({ list }: { list: Conf[] }) {
-  // Open deadlines first, then attend-only; a watch-listed event never leads the row.
-  const rank = (c: Conf) => (c.watch_list ? 2 : c.deadline_state === "closed" ? 1 : 0);
-  const sorted = [...list].sort((a, b) => rank(a) - rank(b) || (a.days_left ?? 999) - (b.days_left ?? 999));
-  const open = list.filter((c) => c.deadline_state === "open").length;
+  const [onlyOpen, setOnlyOpen] = useState(false);
+  const [mode, setMode] = useState("");
+  const isOpen = (c: Conf) => c.deadline_state === "open" && (c.days_left == null || c.days_left >= 0);
+  const rank = (c: Conf) => c.watch_list ? 2 : isOpen(c) ? 0 : 1;
+  const modes = [...new Set(list.map(c => c.mode).filter((m): m is string => Boolean(m)))];
+  const open = list.filter(isOpen).length;
+  const results = list.filter(c => (!onlyOpen || isOpen(c)) && (!mode || c.mode === mode))
+    .sort((a, b) => rank(a) - rank(b) || (a.days_left ?? 999) - (b.days_left ?? 999));
   return (
-    <section aria-label="Conferences from the ScholarVault index">
-      <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-ink-3">
-        <Globe2 className="size-3.5" /> {list.length} from the ScholarVault index{open && open < list.length ? ` · ${open} still open to submit` : ""}
+    <section aria-label="Conferences from the ScholarVault index" className="min-w-0">
+      <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-ink-3" aria-live="polite">
+        <Globe2 className="size-3.5" /> {results.length} of {list.length} from the ScholarVault index
       </p>
+      {list.length > 1 && (modes.length > 1 || (open > 0 && open < list.length)) && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          {open > 0 && open < list.length && <button type="button" aria-pressed={onlyOpen} onClick={() => setOnlyOpen(!onlyOpen)}
+            className="flex min-h-9 items-center gap-1.5 rounded-full border border-line px-3 font-medium aria-pressed:bg-ink aria-pressed:text-surface">
+            <CalendarClock className="size-3.5" /> Open calls · {open}
+          </button>}
+          {modes.length > 1 && <select aria-label="Conference format" value={mode} onChange={e => setMode(e.target.value)}
+            className="min-h-9 max-w-full rounded-full border border-line bg-surface px-3 text-ink">
+            <option value="">All formats</option>{modes.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>}
+          {(mode || onlyOpen) && <button type="button" className="min-h-9 px-1 underline" onClick={() => { setMode(""); setOnlyOpen(false); }}>Reset</button>}
+        </div>
+      )}
+      {list.length>1 && <ConferenceComparison list={list} shown={results}/>}
+      {results.length === 0 && <p className="py-3 text-xs text-ink-2">No conferences match these filters.</p>}
       <div className="-mx-1 flex snap-x gap-2.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0" data-no-drag>
-        {sorted.map((c, i) => (
+        {results.map((c, i) => (
           <ConferenceCard key={`${c.title}-${i}`} c={c} i={i} />
         ))}
       </div>
@@ -327,63 +383,6 @@ function VenueCard({ v }: { v: Venue }) {
 
 /* ── papers and DOIs ──────────────────────────────────────── */
 
-/** Does the answer cite this paper? By DOI, or by the first author's surname with the year. */
-function cited(p: Paper, answer: string): boolean {
-  if (!answer) return false;
-  const a = answer.toLowerCase();
-  if (p.doi && a.includes(p.doi.toLowerCase())) return true;
-  const surname = (p.authors?.[0] ?? "").trim().split(/\s+/).pop()?.toLowerCase();
-  return Boolean(surname && surname.length > 3 && a.includes(surname) && (!p.year || a.includes(String(p.year))));
-}
-
-function Papers({ list, answer }: { list: Paper[]; answer: string }) {
-  const [all, setAll] = useState(false);
-  // The papers the answer talks about come first and say so; the rest wait under "more".
-  const ranked = list.map((p) => ({ p, inAnswer: cited(p, answer) })).sort((a, b) => Number(b.inAnswer) - Number(a.inAnswer));
-  const shown = all ? ranked : ranked.slice(0, Math.max(3, Math.min(5, ranked.filter((r) => r.inAnswer).length || 4)));
-  return (
-    <section aria-label="Papers" className="flex flex-col gap-2">
-      {shown.map(({ p, inAnswer }, i) => (
-        <Stagger key={`${p.doi ?? p.title}-${i}`} i={i}>
-          <div className={cn("flex gap-3 rounded-2xl border bg-surface p-3 shadow-card", inAnswer ? "border-line-strong" : "border-line")}>
-            <span className="num grid size-8 shrink-0 place-items-center rounded-lg bg-sunken text-[12px] font-semibold text-ink-2">{i + 1}</span>
-            <div className="min-w-0 flex-1">
-              <div className="mb-1 flex flex-wrap items-center gap-1">
-                {p.year && <span className="num rounded-full bg-sunken px-2 py-0.5 text-[10px] font-medium text-ink-2">{p.year}</span>}
-                {inAnswer && <Badge label="In the answer" tone="ok" icon={Check} />}
-                {!p.doi && <Badge label="No DOI" tone="plain" icon={FileText} />}
-              </div>
-              {p.doi ? (
-                <a href={`https://doi.org/${p.doi}`} target="_blank" rel="noreferrer" className="line-clamp-2 text-[13px] font-medium leading-snug text-ink hover:underline">
-                  {p.title}
-                </a>
-              ) : (
-                <p className="line-clamp-2 text-[13px] font-medium leading-snug text-ink">{p.title}</p>
-              )}
-              <p className="mt-0.5 truncate text-[11px] text-ink-3">
-                {(p.authors ?? []).slice(0, 3).join(", ")}
-                {(p.authors?.length ?? 0) > 3 ? " et al." : ""}
-              </p>
-              {p.snippet && <p className="mt-1 line-clamp-2 text-[11.5px] leading-snug text-ink-2">{p.snippet}</p>}
-              {p.doi && (
-                <div className="mt-1.5 flex min-w-0 items-center gap-1.5">
-                  <span className="truncate font-mono text-[10.5px] text-ink-3">{p.doi}</span>
-                  <CopyButton text={p.doi} label="Copy DOI" size="xs" variant="ghost" />
-                </div>
-              )}
-            </div>
-          </div>
-        </Stagger>
-      ))}
-      {ranked.length > shown.length || all ? (
-        <button type="button" onClick={() => setAll((a) => !a)} className="tap relative w-fit px-1 py-1 text-[11.5px] font-medium text-ink-2 hover:text-ink">
-          {all ? "Fewer papers" : `${ranked.length - shown.length} more papers`}
-        </button>
-      ) : null}
-    </section>
-  );
-}
-
 function DoiCard({ d }: { d: Doi }) {
   return (
     <Stagger i={0}>
@@ -439,7 +438,7 @@ function JournalCards({ list }: { list: Journal[] }) {
         </div>
         <div className="mt-2.5 grid grid-cols-3 gap-1.5">
           {fact("Works indexed", typeof first.works === "number" ? first.works.toLocaleString("en-IN") : "—")}
-          {fact("APC", typeof first.apcUsd === "number" && first.apcUsd > 0 ? `US$${first.apcUsd.toLocaleString("en-IN")}` : first.openAccess ? "Not listed" : "None listed")}
+          {fact("APC", typeof first.apcUsd === "number" && first.apcUsd >= 0 ? `US$${first.apcUsd.toLocaleString("en-IN")}` : first.openAccess ? "Not listed" : "None listed")}
           {fact("Source", "OpenAlex")}
         </div>
         <p className="mt-2 text-[10.5px] leading-snug text-ink-3">Scopus and UGC CARE aren't checked here: confirm on Scopus's source list and care.ugc.ac.in before you count on them.</p>
@@ -460,46 +459,113 @@ function JournalCards({ list }: { list: Journal[] }) {
   );
 }
 
-/** Several journals side by side: publisher, open access and APC, cheapest first where an APC is listed. */
+/** Use the returned fees only. A missing charge cannot satisfy a budget. */
 function JournalCompare({ list }: { list: Journal[] }) {
-  const rows = [...list].sort((a, b) => (a.apcUsd ?? Number.MAX_SAFE_INTEGER) - (b.apcUsd ?? Number.MAX_SAFE_INTEGER)).slice(0, 8);
+  const [budget, setBudget] = useState<string | null>(null);
+  const [saved,setSaved]=useState<string[]>([]);
+  const [shortlist,setShortlist]=useState(false);
+  const [within, setWithin] = useState(false);
+  const [openOnly, setOpenOnly] = useState(false);
+  const rows = list
+    .map((j) => ({ ...j, fee: typeof j.apcUsd === "number" && Number.isFinite(j.apcUsd) && j.apcUsd >= 0 ? j.apcUsd : null }))
+    .sort((a, b) => (a.fee ?? Infinity) - (b.fee ?? Infinity))
+    .slice(0, 8);
+  const fees = rows.flatMap(({ fee }) => fee === null ? [] : [fee]);
+  const highest = Math.max(0, ...fees);
+  const limit = budget === null || budget === "" ? highest : Math.max(0, Number(budget));
+  const choices = rows.filter((j) => (!openOnly || j.openAccess)&&(!shortlist||saved.includes(j.id??j.name??"")));
+  const matches = choices.filter((j) => j.fee !== null && j.fee <= limit);
+  const visible = within ? matches : choices;
+  const usd = (value: number) => "$" + value.toLocaleString("en-US");
+  const toggle = "rounded-full border border-line-strong px-3 py-1.5 text-xs font-medium text-ink-2 hover:border-ink-3 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-paper";
   return (
     <Stagger i={0}>
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-        <div className="flex items-center gap-2 border-b border-line px-3 py-2">
-          <BookOpen className="size-3.5 text-ink-3" />
-          <span className="text-[12px] font-medium text-ink-2">{rows.length} journals compared</span>
-          <span className="ml-auto text-[10.5px] text-ink-3">OpenAlex · APC in US$</span>
+      <section aria-label="Journal comparison" className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+        <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+          <BookOpen className="size-4 text-ink-2" />
+          <h3 className="text-sm font-semibold text-ink">Compare {rows.length} journals</h3>
+          <span className="ml-auto text-[11px] text-ink-2">OpenAlex · USD</span>
+        </header>
+        {fees.length > 0 && (
+          <div className="border-b border-line bg-paper px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-ink-2">Publication fee limit</p>
+              <label className="num flex items-center rounded-lg border border-line-strong bg-surface px-2 text-sm font-semibold focus-within:border-ink">
+                <span aria-hidden>$</span>
+                <input type="number" min={0} step="any" value={budget ?? highest} aria-label="Fee limit in US dollars"
+                  onChange={(e) => setBudget(e.currentTarget.valueAsNumber < 0 ? "0" : e.currentTarget.value)}
+                  onBlur={() => { if (budget === "") setBudget(null); }}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="h-9 w-20 bg-transparent text-right text-base outline-none" />
+              </label>
+            </div>
+            {highest > 0 && <input
+              type="range" min={0} max={Math.max(highest, limit)} step="any" value={limit}
+              aria-label="Publication fee limit" aria-valuetext={usd(limit) + " US dollars"}
+              onChange={(e) => setBudget(String(Math.round(e.currentTarget.valueAsNumber)))}
+              className="block h-8 w-full cursor-pointer accent-ink"
+            />}
+            <p className="text-xs text-ink-2" aria-live="polite">
+              {matches.length} of {choices.length} within budget · {choices.filter((j) => j.fee === null).length} without a listed fee
+            </p>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2 px-4 py-3">
+          <button type="button" className={toggle} aria-pressed={shortlist} onClick={()=>setShortlist(!shortlist)}>Shortlist · {saved.length}</button>
+          {fees.length > 0 && <button type="button" className={toggle} aria-pressed={within} onClick={() => setWithin(!within)}>Within budget</button>}
+          <button type="button" className={toggle} aria-pressed={openOnly} onClick={() => setOpenOnly(!openOnly)}>Open access</button>
         </div>
         <ul className="divide-y divide-line">
-          {rows.map((j) => (
-            <li key={j.id ?? j.name} className="flex items-center gap-3 px-3 py-2">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-medium text-ink">{j.name}</p>
-                <p className="truncate text-[11px] text-ink-3">{[j.publisher, j.issn ? `ISSN ${j.issn}` : null].filter(Boolean).join(" · ")}</p>
+          {visible.map((j) => (
+            <li key={j.id ?? j.name} className="px-4 py-2.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <button type="button" aria-label={"Shortlist "+j.name} className="flex min-h-8 items-center gap-2 text-left text-[13px] font-semibold leading-snug [overflow-wrap:anywhere] aria-pressed:text-brand-ink" aria-pressed={saved.includes(j.id??j.name??"")} onClick={()=>{const key=j.id??j.name??"";setSaved(saved.includes(key)?saved.filter(k=>k!==key):[...saved,key])}}><Star className="size-4 shrink-0" fill={saved.includes(j.id??j.name??"")?"currentColor":"none"}/>{j.name}</button>
+                  <p className="mt-1 text-[11px] text-ink-2 [overflow-wrap:anywhere]">
+                    {[j.publisher, j.issn && `ISSN ${j.issn}`, j.openAccess && "Open access"].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="num text-[13px] font-semibold">{j.fee === null ? "Unlisted" : usd(j.fee)}</p>
+                  {j.fee !== null && <p className={cn("text-[11px]", j.fee <= limit ? "text-ok" : "text-ink-2")}>
+                    {j.fee > limit ? usd(j.fee - limit) + " over" : "In budget"}
+                  </p>}
+                </div>
               </div>
-              {j.openAccess && <span className="hidden shrink-0 rounded-full bg-ok-wash px-1.5 py-px text-[10px] font-semibold text-ok sm:inline">OA</span>}
-              <span className="num w-16 shrink-0 text-right text-[12.5px] font-medium text-ink">{typeof j.apcUsd === "number" && j.apcUsd > 0 ? j.apcUsd.toLocaleString("en-IN") : "—"}</span>
+              {j.fee !== null && highest > 0 && (
+                <div aria-hidden className="relative mt-2 h-1 rounded-full bg-sunken">
+                  <div style={{width: (100 * j.fee / highest) + "%"}} className={cn("h-full rounded-full", j.fee <= limit ? "bg-ok" : "bg-brand")} />
+                  {limit <= highest && <span style={{left:(100 * limit / highest) + "%"}} className="absolute -top-0.5 h-2 w-px bg-ink" />}
+                </div>
+              )}
             </li>
           ))}
         </ul>
-        <p className="border-t border-line px-3 py-2 text-[10.5px] leading-snug text-ink-3">Scopus and UGC CARE aren't checked here: confirm each on Scopus's source list and care.ugc.ac.in.</p>
-      </div>
+        {!visible.length && <p className="px-4 pb-4 text-xs text-ink-2" role="status">No matches. Try changing the filters or fee limit.</p>}
+        <p className="border-t border-line px-4 py-3 text-[11px] leading-relaxed text-ink-2">
+          Fees are reported article processing charges. Confirm current fees and waivers with the publisher. Scopus and UGC CARE status are not verified here.
+        </p>
+      </section>
     </Stagger>
   );
 }
 
 /* ── citation audit ───────────────────────────────────────── */
 
-type CiteRef = { n: number; wrote: string; status: "ok" | "differs" | "retracted" | "missing"; doi?: string | null; retraction?: string | null; fields?: string[]; note?: string | null };
+type CiteRef = { n: number; wrote: string; title?: string | null; status: "ok" | "differs" | "retracted" | "missing"; doi?: string | null; retraction?: string | null; fields?: string[]; note?: string | null };
 type Cite = { total: number; ok: number; differs: number; retracted: number; missing: number; refs: CiteRef[] };
 const CITE_TONE = { ok: "bg-ok", differs: "bg-warn", retracted: "bg-bad", missing: "bg-ink-3" } as const;
 const CITE_LABEL = { ok: "Resolved", differs: "Details differ", retracted: "Retracted", missing: "Not found" } as const;
 
 function Citations({ c }: { c: Cite }) {
-  const [all, setAll] = useState(false);
-  const worst = [...c.refs].sort((a, b) => ["retracted", "missing", "differs", "ok"].indexOf(a.status) - ["retracted", "missing", "differs", "ok"].indexOf(b.status));
-  const shown = all ? worst : worst.filter((r) => r.status !== "ok").slice(0, 5);
+  const [filter,setFilter] = useState<"review" | "all" | CiteRef["status"]>("review");
+  const [more,setMore] = useState(false);
+  const order = ["retracted","missing","differs","ok"] as const;
+  const pending = c.refs.filter(r=>r.status!=="ok").length;
+  const active = filter==="review" && (!pending || pending===c.total) ? "all" : filter;
+  const matches = c.refs.filter(r=>active==="all" || (active==="review" ? r.status!=="ok" : r.status===active));
+  if(active==="review") matches.sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status));
+  const shown = more ? matches : matches.slice(0,5);
   return (
     <Stagger i={0}>
       <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
@@ -509,7 +575,7 @@ function Citations({ c }: { c: Cite }) {
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-semibold text-ink">
-              <span className="num">{c.ok}</span> of <span className="num">{c.total}</span> references are clean
+              <span className="num">{c.ok}</span> of <span className="num">{c.total}</span> references matched
             </p>
             <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-sunken">
               {(["ok", "differs", "retracted", "missing"] as const).map((k) => (
@@ -518,12 +584,21 @@ function Citations({ c }: { c: Cite }) {
             </div>
           </div>
         </div>
+        <div role="group" aria-label="Filter citation results" className="flex flex-wrap gap-1 px-3 pb-3">
+          {(["all","review",...order] as const).map(k=>{
+            const count=k==="all" ? c.total : k==="review"?pending:c[k];
+            if(!count || (k==="review" && count===c.total))return null;
+            return <button key={k} type="button" aria-pressed={active===k} onClick={()=>{setFilter(k);setMore(false)}} className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line px-2.5 text-xs aria-pressed:bg-ink aria-pressed:text-surface">
+              {k==="all"?"All":k==="review"?"Needs review":CITE_LABEL[k]} <span className="num">{count}</span>
+            </button>
+          })}
+        </div>
         <ul className="divide-y divide-line border-t border-line">
           {shown.map((r) => (
             <li key={r.n} className="flex items-start gap-2.5 px-3.5 py-2">
               <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", CITE_TONE[r.status])} />
               <div className="min-w-0 flex-1">
-                <p className="line-clamp-2 text-[12px] leading-snug text-ink-2">
+                <p className="text-[12px] leading-snug text-ink-2 [overflow-wrap:anywhere]">
                   <span className="num mr-1 text-ink-3">{r.n}.</span>
                   {/* The line as written, without its own leading "1." or "[1]" (the number is already shown). */}
                   {r.wrote.replace(/^\s*(?:\[\d+\]|\d+[.)])\s*/, "")}
@@ -534,14 +609,20 @@ function Citations({ c }: { c: Cite }) {
                   {r.retraction ? ` · ${r.retraction}` : ""}
                   {r.note ? ` · ${r.note}` : ""}
                 </p>
+                <details className="mt-1 text-xs leading-relaxed [overflow-wrap:anywhere]">
+                  <summary className="cursor-pointer py-1 font-medium">Review source</summary>
+                  {r.title && <p className="mb-1">{r.title}</p>}
+                  <p className="text-ink-2">{{retracted:"Avoid using this work as evidence. Read the retraction notice.",missing:"No confident match. Check the title and DOI against the publisher.",differs:"Compare the flagged fields with the version you cited.",ok:"The metadata matches. Read the source to check the claim."}[r.status]}</p>
+                  {r.doi && /^10\.\d{4,9}\/\S+$/i.test(r.doi) && <a className="mt-1 inline-block py-1 text-brand-ink underline" href={"https://doi.org/"+r.doi.split("/").map(encodeURIComponent).join("/")} target="_blank" rel="noreferrer">Open DOI · {r.doi}</a>}
+                </details>
               </div>
             </li>
           ))}
-          {!shown.length && <li className="px-3.5 py-2 text-[12px] text-ok">Every reference resolves in Crossref, none retracted.</li>}
+          {!shown.length && <li className="px-3.5 py-2 text-xs text-ink-2">No matching records returned.</li>}
         </ul>
-        {c.total > shown.length && (
-          <button type="button" onClick={() => setAll((a) => !a)} className="tap relative w-full border-t border-line px-3.5 py-2 text-left text-[11.5px] font-medium text-ink-2 hover:text-ink">
-            {all ? "Show problems only" : `Show all ${c.total}`}
+        {matches.length > 5 && (
+          <button type="button" onClick={() => setMore((a) => !a)} className="tap relative w-full border-t border-line px-3.5 py-2 text-left text-[11.5px] font-medium text-ink-2 hover:text-ink">
+            {more ? "Show fewer" : "Show all "+matches.length}
           </button>
         )}
       </div>
@@ -703,7 +784,7 @@ function merged(cards: LiveCards[]): LiveCards[] {
       continue;
     }
     if (prev && (c.kind === "papers" || c.kind === "conferences") && Array.isArray(prev.data) && Array.isArray(c.data)) {
-      const key = (x: { doi?: string | null; title?: string }) => (x.doi ?? x.title ?? "").toLowerCase();
+      const key = (x: { doi?: string | null; title?: string; starts?:string;url?:string }) => (c.kind==="conferences"?JSON.stringify([x.title,x.starts,x.url]):x.doi || x.title || "").toLowerCase();
       const seen = new Set((prev.data as { doi?: string | null; title?: string }[]).map(key));
       prev.data = [...prev.data, ...(c.data as { doi?: string | null; title?: string }[]).filter((x) => !seen.has(key(x)))];
     } else out.push({ ...c, data: Array.isArray(c.data) ? [...c.data] : c.data });
@@ -711,13 +792,13 @@ function merged(cards: LiveCards[]): LiveCards[] {
   return out;
 }
 
-export function LiveCardsView({ cards, answer = "", onAsk }: { cards: LiveCards[]; answer?: string; onAsk?: (text: string) => void }) {
+export function LiveCardsView({ cards, answer = "", onAsk,history=[] }: { history?:Audit[]; cards: LiveCards[]; answer?: string; onAsk?: (text: string) => void }) {
   if (!cards.length) return null;
   return (
     <div className="flex flex-col gap-3">
       {merged(cards).map((c, i) => {
         // The conference audit (16 Dec 2026): the full card, and the older record card is not shown beside it.
-        if (c.kind === "audit") return <AuditCard key={i} a={c.data as Audit} onAsk={onAsk} />;
+        if (c.kind === "audit") return <div className="space-y-2" key={i}><AuditChanges current={c.data as Audit} history={history}/><AuditCard a={c.data as Audit} onAsk={onAsk}/></div>;
         if (c.kind === "venue" && cards.some((x) => x.kind === "audit")) return null;
         if (c.kind === "conferences") return <Conferences key={i} list={c.data as Conf[]} />;
         // A venue with no ScholarVault record says little next to a journal card: show the journal instead.
@@ -725,10 +806,10 @@ export function LiveCardsView({ cards, answer = "", onAsk }: { cards: LiveCards[
         if (c.kind === "venue") return <VenueCard key={i} v={c.data as Venue} />;
         if (c.kind === "journal") {
           const compare = (c as LiveCards & { compare?: Journal[] }).compare;
-          return compare && compare.length > 1 ? <JournalCompare key={i} list={compare} /> : <JournalCards key={i} list={c.data as Journal[]} />;
+          return compare && compare.length > 1 ? <JournalCompare key={i} list={compare} /> : Array.isArray(c.data)&&c.data.length>1 ? <JournalCompare key={i} list={c.data as Journal[]} /> : <JournalCards key={i} list={c.data as Journal[]} />;
         }
         if (c.kind === "web") return <WebResults key={i} data={c.data as { query?: string; results: WebResult[] }} />;
-        if (c.kind === "papers") return <Papers key={i} list={c.data as Paper[]} answer={answer} />;
+        if (c.kind === "papers") return <PaperExplorer key={i} list={c.data as Paper[]} answer={answer} />;
         if (c.kind === "doi") return <DoiCard key={i} d={c.data as Doi} />;
         if (c.kind === "citations") return <Citations key={i} c={c.data as Cite} />;
         if (c.kind === "similarity") return <SimilarityCard key={i} r={c.data as Sim} />;

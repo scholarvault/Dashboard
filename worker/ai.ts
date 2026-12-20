@@ -280,7 +280,7 @@ export type ChatEvent =
   | { type: "reasoning"; delta: string }
   | { type: "text"; delta: string }
   | { type: "reset" }
-  | { type: "tool"; name: string; status: "start" | "done"; detail?: string; empty?: boolean }
+  | { type: "tool"; name: string; status: "start" | "done"; detail?: string; failed?: boolean; empty?: boolean }
   | { type: "cards"; kind: CardKind; data: unknown }
   | { type: "usage"; model: string; effort: Effort; prompt: number; completion: number; cached: number; paise: number }
   | { type: "error"; message: string };
@@ -340,10 +340,10 @@ async function searchPapers(env: AiEnv, args: { query?: string; k?: number }): P
     query: q,
     count: rows.length,
     papers: rows.slice(0, 20).map((p) => {
-      const ids = (p.ids ?? {}) as { doi?: string[] };
+      const ids = (p.ids ?? {}) as { doi?: string[] | string };
       return {
         id: p.paperId ?? p.id ?? null,
-        doi: ids.doi?.[0] ?? p.doi ?? null,
+        doi: (typeof ids.doi==="string"?ids.doi:ids.doi?.[0]) ?? p.doi ?? null,
         title: trim(p.title, 220),
         authors: Array.isArray(p.authors) ? (p.authors as unknown[]).slice(0, 6).map((a) => (typeof a === "string" ? a : (a as { name?: string })?.name)).filter(Boolean) : null,
         year: p.year ?? p.publicationYear ?? (typeof p.createdDate === "string" ? p.createdDate.slice(0, 4) : null),
@@ -836,7 +836,7 @@ export function cardsFor(name: string, out: string): { kind: CardKind; data: unk
     if (name === "search_web_conferences" && Array.isArray(j.results) && j.results.length) return { kind: "web", data: { query: j.query, results: (j.results as unknown[]).slice(0, 6) } };
     if (name === "audit_venue") return { kind: "venue", data: j };
     if (name === "run_audit") return (j as { audit?: unknown }).audit ? { kind: "audit", data: (j as { audit: unknown }).audit } : null;
-    if (name === "search_papers" && Array.isArray(j.papers) && j.papers.length) return { kind: "papers", data: (j.papers as Record<string, unknown>[]).slice(0, 10).map(({ abstract, ...p }) => ({ ...p, snippet: trim(abstract, 220) })) };
+    if (name === "search_papers" && Array.isArray(j.papers) && j.papers.length) return { kind: "papers", data: (j.papers as Record<string, unknown>[]).slice(0, 10).map(({ abstract, ...p }) => ({ ...p, snippet: trim(abstract, 700) })) };
     if (name === "lookup_venue" && Array.isArray(j.venues) && j.venues.length) return { kind: "journal", data: (j.venues as unknown[]).slice(0, 3) };
     if (name === "resolve_doi") return { kind: "doi", data: j };
     if (name === "audit_references") return { kind: "citations", data: j };
@@ -1044,7 +1044,9 @@ export async function* runChat(env: AiEnv, input: { mode: ChatMode; messages: { 
     for (const [i, call] of real.entries()) {
       yield { type: "tool", name: call.name, status: "start" };
       const out = await runTool(env, call.name, call.args);
-      yield { type: "tool", name: call.name, status: "done", detail: summarize(call.name, out), empty: isEmpty(call.name, out) || undefined };
+      let failed=false;
+      try{failed=!!JSON.parse(out)?.error}catch{failed=true}
+      yield { type: "tool", name: call.name, status: "done", failed, detail: failed?"Incomplete":summarize(call.name, out), empty: isEmpty(call.name, out) || undefined };
       const cards = cardsFor(call.name, out);
       if (cards) yield { type: "cards", ...cards };
       msgs.push({ role: "tool", tool_call_id: call.id || `call_${round}_${i}`, name: call.name, content: out });

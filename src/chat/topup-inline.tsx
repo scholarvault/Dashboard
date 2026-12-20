@@ -6,9 +6,9 @@
  * (bencho `SlideConfirm`), desktop has one button, as on the Plan page.
  *
  * While the checkout tab is open the card waits: it re-reads the wallet when you come back to the tab and every few
- * seconds, and the moment the credits land it asks your question again (`onCredits`). Nothing here takes a payment.
+ * seconds, then offers to review your question (`onCredits`). Nothing here takes a payment.
  */
-import { openGold } from "@/app/billing/gold";
+import {GoldChoice} from "./gold-choice";
 import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { Check, Coins, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
@@ -20,7 +20,7 @@ import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import type { Pack, Wallet } from "./credits";
 
-const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+import { packOrder, packPrice } from "@/app/billing/pack-price";
 const resetDate = (periodStart: string) => {
   const [y, m] = periodStart.split("-").map(Number);
   return new Date(Date.UTC(y, m, 1));
@@ -30,7 +30,6 @@ export function TopUpInline({
   wallet,
   packs,
   paymentsReady,
-  freePerMonth,
   cost,
   refresh,
   onCredits,
@@ -38,53 +37,44 @@ export function TopUpInline({
   wallet: Wallet | null;
   packs: Pack[];
   paymentsReady: boolean;
-  freePerMonth: number;
   /** What the waiting question costs: 1, or 2 with files. */
   cost: number;
   /** Re-reads the wallet; resolves with the fresh one. */
   refresh: () => Promise<Wallet | null>;
-  /** Credits are there: ask the question again. */
+  /** Review the waiting question before spending credits. */
   onCredits: () => void;
 }) {
   const post = usePost();
   const reduce = useReducedMotion();
-  const best = [...packs].sort((a, b) => a.priceInr / a.credits - b.priceInr / b.credits)[0];
-  const [pick, setPick] = useState<string | null>(packs.find((p) => p.id === "standard")?.id ?? packs[0]?.id ?? null);
+  const best = [...packs].sort((a, b) => (a.price ?? a.priceInr) / a.credits - (b.price ?? b.priceInr) / b.credits)[0];
+  const [pick, setPick] = useState<string | null>(packs.find((p) => p.id === "research"&&p.ready)?.id ?? packs.find(p=>p.ready)?.id ?? null);
   const [phase, setPhase] = useState<"choose" | "opening" | "waiting" | "landed">("choose");
   const [error, setError] = useState<string | null>(null);
   const done = useRef(false);
-  const chosen = packs.find((p) => p.id === pick) ?? null;
-  const total = wallet ? wallet.granted + wallet.purchased : freePerMonth;
-  const used = wallet ? Math.max(0, total - wallet.remaining) : total;
-  const worst = packs.length ? Math.max(...packs.map((p) => p.priceInr / p.credits)) : 0;
+  const chosen = packs.find((p) => p.id === pick) ?? packs.find(p=>p.ready) ?? null;
+  const total = wallet ? wallet.granted + wallet.purchased : 0;
+  const used = wallet ? Math.max(0, total - wallet.remaining) : 0;
+  const [checking, setChecking] = useState(false);
+  const worst = packs.length ? Math.max(...packs.map((p) => (p.price ?? p.priceInr) / p.credits)) : 0;
 
-  // Also covers "I topped up on the Plan page in another tab": coming back here checks the wallet.
+  // The wallet hook also refreshes on focus after a purchase in another tab.
   useEffect(() => {
-    let stop = false;
-    const check = async () => {
-      if (done.current || stop) return;
-      const w = await refresh();
-      if (w && w.remaining >= cost && !done.current) {
-        done.current = true;
-        setPhase("landed");
-        haptic("success");
-        window.setTimeout(onCredits, reduce ? 0 : 900);
-      }
-    };
-    const onFocus = () => document.visibilityState === "visible" && void check();
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    // Poll only while a checkout is open, for at most 15 minutes.
-    const id = phase === "waiting" ? window.setInterval(check, 5000) : 0;
-    const end = phase === "waiting" ? window.setTimeout(() => window.clearInterval(id), 15 * 60_000) : 0;
-    return () => {
-      stop = true;
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-      window.clearInterval(id);
-      window.clearTimeout(end);
-    };
-  }, [phase, cost]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (wallet && wallet.remaining >= cost) {
+      if(!done.current) haptic("success");
+      done.current=true;
+      setPhase("landed");
+    } else if(phase==="landed"){
+      done.current=false;
+      setPhase("choose");
+    }
+  },[wallet,cost,phase]);
+
+  useEffect(() => {
+    if(phase!=="waiting") return;
+    const id=window.setInterval(()=>void refresh(),5000);
+    const end=window.setTimeout(()=>window.clearInterval(id),15*60_000);
+    return ()=>{window.clearInterval(id);window.clearTimeout(end)};
+  },[phase,refresh]);
 
   const buy = async (pack: Pack) => {
     setError(null);
@@ -92,10 +82,10 @@ export function TopUpInline({
     // Opened first, in the tap, so a popup blocker lets it through; pointed at the checkout once it exists.
     const tab = window.open("", "_blank");
     try {
-      const res = await post<{ url?: string | null; error?: string }>("/billing/dodo/checkout", { pack: pack.id });
+      const res = await post<{ url?: string | null; error?: string }>("/billing/dodo/checkout", packOrder(pack));
       if (!res.url) throw new Error(res.error ?? "Checkout did not open.");
-      if (tab) tab.location.href = res.url;
-      else window.open(res.url, "_blank", "noopener");
+      if (tab) {tab.opener=null;tab.location.href = res.url;}
+      else window.location.assign(res.url);
       setPhase("waiting");
     } catch (e) {
       tab?.close();
@@ -115,26 +105,31 @@ export function TopUpInline({
     >
       <div className="flex flex-col gap-3 p-3.5 sm:p-4">
         <div>
-          <p className="text-[14px] font-semibold text-ink">{phase === "landed" ? "Credits added. Asking again." : "This answer needs a credit"}</p>
-          <p className="mt-0.5 text-[12px] leading-snug text-ink-3">
-            {phase === "landed"
-              ? "Your question is on its way."
-              : `Your ${freePerMonth} free credits come back on ${resetDate(wallet?.periodStart ?? new Date().toISOString().slice(0, 10)).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}. Add a pack to keep going now; your question waits here.`}
+          <p className="text-[14px] font-semibold text-ink">{phase === "landed" ? "Credits available" : "This answer needs " + cost + (cost === 1 ? " credit" : " credits")}</p>
+          <p role="status" className="mt-0.5 text-[12px] leading-snug text-ink-3">
+            {phase === "landed" ? "Review your question before sending."
+              : !wallet ? checking ? "Checking your balance…" : "Your balance is unavailable. Your question is still here."
+              : "You have " + wallet.remaining.toLocaleString("en-IN") + (wallet.remaining === 1 ? " credit left." : " credits left.") +
+                (wallet.periodStart && Number.isFinite(Date.parse(wallet.periodStart)) ? " Monthly credits reset on " + resetDate(wallet.periodStart).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) + "." : "")}
           </p>
         </div>
-        <UsageMeter used={used} limit={Math.max(1, total)} unit="credits" label={phase === "landed" ? "Credits added" : "No credits left"} resetAt={wallet ? resetDate(wallet.periodStart) : undefined} lowAt={0.2} />
+        {wallet && total > 0 && <UsageMeter used={used} limit={total} unit="credits" label={phase === "landed" ? "Credits added" : "Credits used"} lowAt={0.2} />}
+        {!wallet && phase === "choose" && (
+          <Button type="button" size="sm" variant="outline" disabled={checking} onClick={async () => {
+            setChecking(true);
+            try { await refresh(); } finally { setChecking(false); }
+          }}><RotateCcw /> Check balance</Button>
+        )}
 
         {phase === "landed" ? (
-          <p className="flex items-center gap-1.5 text-[12px] font-medium text-ok">
-            <Check className="size-4" /> {wallet ? `${wallet.remaining.toLocaleString("en-IN")} credits ready` : "Ready"}
-          </p>
+          <Button size="sm" onClick={onCredits}><Check className="size-4"/>Review question</Button>
         ) : phase === "waiting" ? (
           <div className="flex flex-col gap-2 rounded-xl bg-sunken/60 px-3 py-2.5">
             <p className="flex items-center gap-2 text-[12.5px] text-ink">
-              <Loader2 className="size-3.5 shrink-0 animate-spin text-ink-3" /> Finish paying in the checkout tab. Your question goes again as soon as the credits land.
+              <Loader2 className="size-3.5 shrink-0 animate-spin text-ink-3" /> Finish paying in the checkout tab. Return here to review your question.
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={() => void refresh().then((w) => w && w.remaining >= cost && ((done.current = true), setPhase("landed"), onCredits()))}>
+              <Button size="sm" variant="outline" onClick={() => void refresh()}>
                 <RotateCcw /> I've paid, check now
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setPhase("choose")}>
@@ -142,13 +137,14 @@ export function TopUpInline({
               </Button>
             </div>
           </div>
-        ) : (
+        ) : !wallet && !packs.length ? null : (
           <>
+            <p className="text-xs font-medium text-ink-2">One-time packs · Unused credits carry over</p>
             <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Credit packs">
               {packs.map((p) => {
-                const per = p.priceInr / p.credits;
+                const per = (p.price ?? p.priceInr) / p.credits;
                 const saving = worst > 0 ? Math.round((1 - per / worst) * 100) : 0;
-                const on = p.id === pick;
+                const on = p.id === chosen?.id;
                 return (
                   <button
                     key={p.id}
@@ -169,9 +165,9 @@ export function TopUpInline({
                       <span className="num block text-[11px] text-ink-3">{p.credits.toLocaleString("en-IN")} credits</span>
                     </span>
                     <span className="text-right sm:text-left">
-                      <span className="num block text-[14px] font-semibold text-ink">{inr(p.priceInr)}</span>
+                      <span className="num block text-[14px] font-semibold text-ink">{packPrice(p)}</span>
                       <span className="num block text-[10.5px] text-ink-3">
-                        {`₹${per.toFixed(2)}/credit`}
+                        {`${packPrice(p,true)}/credit`}
                         {saving > 0 ? ` · save ${saving}%` : ""}
                       </span>
                     </span>
@@ -185,14 +181,14 @@ export function TopUpInline({
                 <div className="pointer-coarse:hidden">
                   <Button size="sm" className="w-full sm:w-auto" disabled={!chosen.ready || !paymentsReady || phase === "opening"} onClick={() => void buy(chosen)}>
                     <Coins />
-                    {phase === "opening" ? "Opening checkout" : `Continue to checkout · ${inr(chosen.priceInr)}`}
+                    {phase === "opening" ? "Opening checkout" : `Continue to checkout · ${packPrice(chosen)}`}
                   </Button>
                 </div>
                 <div className="flex justify-center pointer-fine:hidden">
                   <SlideConfirm
                     key={chosen.id}
                     width={Math.min(300, typeof window === "undefined" ? 300 : window.innerWidth - 80)}
-                    label={`Slide to pay ${inr(chosen.priceInr)}`}
+                    label={`Slide to checkout · ${packPrice(chosen)}`}
                     doneLabel="Opening checkout"
                     disabled={!chosen.ready || !paymentsReady || phase === "opening"}
                     onConfirm={() => (haptic("success"), void buy(chosen))}
@@ -202,17 +198,13 @@ export function TopUpInline({
             )}
             {error && <p className="text-[11.5px] text-bad">{error}</p>}
             {!paymentsReady && <p className="rounded-lg bg-warn-wash/60 px-3 py-2 text-[11.5px] text-warn">Payments are not switched on yet, so packs can't be bought here today.</p>}
-            {/* Gold instead of packs (17 Dec 2026): 1,000 credits every month, in one tap. Free accounts only reach this card. */}
-            <button type="button" onClick={() => openGold("1,000 credits a month")} className="flex items-center gap-2.5 rounded-xl bg-ink px-3 py-2.5 text-left text-[12.5px] text-[#f4efe4] transition-opacity hover:opacity-95">
-              <span className="min-w-0 flex-1"><b className="text-[#f1d27a]">Or get Gold</b> · 1,000 credits every month, unlimited audits and more</span>
-              <span className="shrink-0 rounded-full bg-[#f1d27a] px-2.5 py-1 text-[11.5px] font-semibold text-ink">See Gold</span>
-            </button>
+            <GoldChoice disabled={phase==="opening"}/>
           </>
         )}
       </div>
-      {phase !== "landed" && (
+      {phase !== "landed" && packs.length > 0 && (
         <p className="flex items-center gap-1.5 border-t border-line bg-sunken/40 px-3.5 py-2 text-[10.5px] text-ink-3">
-          <ShieldCheck className="size-3.5 shrink-0 text-ok" /> Paid on Dodo Payments' checkout. Only a confirmed payment adds credits; bought credits never expire.
+          <ShieldCheck className="size-3.5 shrink-0 text-ok" /> Paid on Dodo Payments' checkout. Credits are added after payment is confirmed.
         </p>
       )}
     </motion.div>

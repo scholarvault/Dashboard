@@ -1,3 +1,4 @@
+import { useAppIcon } from "./seasonal-icon";
 /**
  * The official ScholarVault mark (the gold keyhole book), from the beta's
  * public/icons. Use this everywhere the brand appears; never redraw it.
@@ -5,7 +6,7 @@
 import { cn } from "@/lib/utils";
 
 export function LogoMark({ className, size = 32 }: { className?: string; size?: number }) {
-  return <img src={size > 48 ? "/icons/icon-192.png" : "/icons/favicon-180.png"} alt="" width={size} height={size} draggable={false} className={cn("shrink-0 rounded-[22%] object-cover", className)} style={{ width: size, height: size }} />;
+  return <img src={useAppIcon(size > 48 ? 192 : 180)} alt="" width={size} height={size} draggable={false} className={cn("shrink-0 rounded-[22%] object-cover", className)} style={{ width: size, height: size }} />;
 }
 
 /** `label="wide"` shows the word only from 420 px up, so headers fit on phones. */

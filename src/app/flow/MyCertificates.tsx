@@ -21,6 +21,7 @@
  * Components: React Bits HoloCard; Hairline StatusButton, CopyButton,
  * LiveQR, RelativeTime, toast. Sample only.
  */
+import { useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -94,6 +95,8 @@ export function MyCertificates() {
   const [sort, setSort] = useState<"newest" | "conference">("newest");
   const [view, setView] = useState<"grid" | "list">("grid");
   const [openNo, setOpenNo] = useState<string | null>(null);
+  const {record} = useSearch({strict:false}) as {record?:string};
+  useEffect(()=>{ if(typeof record==="string" && record){setCat("all");setQ(record);setOpenNo(record);} },[record]);
 
   if (!demo && real.live && real.isLoading)
     return <div className="h-48 animate-pulse rounded-2xl border border-line bg-surface shadow-card" aria-busy="true" />;
@@ -584,7 +587,7 @@ function Actions({ c, panel, onPanel, correcting }: { c: Credential; panel: Pane
   return (
     <HintGroup>
       <div className="flex flex-wrap items-center gap-2">
-        <Hint label="A print-ready PDF of this certificate, with its QR code.">
+        {!demo && !(c as MyCredential).hasPdf ? <span className="self-center text-xs text-ink-2">Issued PDF unavailable</span> : <Hint label="A print-ready PDF of this certificate, with its QR code.">
           <StatusButton
             size="sm"
             status={dl}
@@ -599,7 +602,7 @@ function Actions({ c, panel, onPanel, correcting }: { c: Credential; panel: Pane
                   // The issued PDF itself, exactly as the organizer issued it.
                   const buf = await bytes(`/research/certificates/${encodeURIComponent(c.number)}/pdf`);
                   openFile(new Uint8Array(buf), `${c.number}.pdf`, "download");
-                } else {
+                } else if (demo) {
                   await new Promise((r) => setTimeout(r, 600));
                   openFile(samplePdf(c), `${c.number}-sample.pdf`, "download");
                 }
@@ -609,7 +612,7 @@ function Actions({ c, panel, onPanel, correcting }: { c: Credential; panel: Pane
               }
             }}
           />
-        </Hint>
+        </Hint>}
         <Hint label="Add it to your LinkedIn profile, post it, or send its link.">
           <Button size="sm" variant={panel === "share" ? "secondary" : "outline"} onClick={() => toggle("share")} aria-expanded={panel === "share"}>
             <Share2 /> Share
@@ -660,7 +663,7 @@ function SharePanel({ c }: { c: Credential }) {
   const [busy, setBusy] = useState(false);
   const phone = useMemo(canShareFiles, []);
   const post = `${text.trim()} ${url}`;
-  const linkedInAdd = `https://www.linkedin.com/profile/add?${new URLSearchParams({ startTask: "CERTIFICATION_NAME", name: `${c.kind}, ${c.edition.name}`, organizationName: c.edition.series, issueYear: String(issued.getFullYear()), issueMonth: String(issued.getMonth() + 1), certUrl: url, certId: c.number })}`;
+  const linkedInAdd = `https://www.linkedin.com/profile/add?${new URLSearchParams({ startTask: "CERTIFICATION_NAME", name: `${c.kind}, ${c.edition.name}`, organizationName: c.edition.organizer.trim() || c.edition.series, issueYear: String(issued.getFullYear()), issueMonth: String(issued.getMonth() + 1), certUrl: url, certId: c.number })}`;
 
   /** Instagram has no web link: on a phone the certificate goes to the share sheet as an image; elsewhere it's saved, square, for posting. */
   const toInstagram = async () => {

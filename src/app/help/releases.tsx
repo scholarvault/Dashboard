@@ -18,7 +18,7 @@
  */
 import { useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, BadgeCheck, CalendarClock, Crown, Eye, Gift, Globe, type LucideIcon } from "lucide-react";
+import { ArrowRight, BadgeCheck, CalendarClock, Eye, Globe, type LucideIcon } from "lucide-react";
 import { AiMark } from "@/components/brand/ai-mark";
 import type { ChangelogEntry } from "@/components/hairline/changelog-trace";
 
@@ -45,17 +45,16 @@ export type Highlight = {
 
 /** The latest update. `notify` puts it in the after-update notice. */
 export const RELEASE = {
-  id: "2026-12-17-public-profile",
-  date: "2026-12-17",
-  name: "Your own page, Gold in one tap, and conferences picked for you",
+  id: "2026-12-19-workspace",
+  date: "2026-12-19",
+  name: "Your workspace, a guided start and clearer results",
   notify: true,
   highlights: [
-    { id: "festival-gift", space: "research", page: "home", icon: Gift, title: "A festival gift: 20% off Gold", line: "During Christmas, tap the gift on Home on any 7 days, not in a row. Each day ticks the calendar; the 7th unwraps 20% off Gold until the festival ends. Light mode gets its own festive touches too.", cta: "Open your gift", art: "credits" },
-    { id: "public-profile", space: "research", page: "profile", icon: Globe, title: "Your public page, at your own address", line: "Share app.scholarvault.in/your-name: your cover, photo, research areas, verified certificates, accepted papers and research activity. Only what you set to Everyone; off until you switch it on.", cta: "Set up your page", art: "sources" },
-    { id: "coming-up", space: "research", page: "home", icon: CalendarClock, title: "Conferences picked for your field", line: "Coming up on Home now suggests conferences in your research areas with open calls and confirmed official pages, nearest deadline first. Tap one to check it before you submit.", cta: "See Coming up", art: "ask" },
-    { id: "gold", space: "research", page: "plan", icon: Crown, title: "Gold in one tap", line: "Anything Gold-only opens one sheet: what Gold adds, monthly or yearly, and straight to a secure checkout. Gold members get a gold ring on their photo.", cta: "See Gold", art: "credits" },
-    { id: "profile-controls", space: "research", page: "profile", icon: Eye, title: "Choose who sees each part of your profile", line: "Every field can be Everyone, the organizers you submit to, or only you. Pick a cover. Your profile now saves as you type.", cta: "Open your profile", art: "sources" },
-    { id: "name-check", space: "organize", page: "certificates", icon: BadgeCheck, title: "Certificate names checked before you publish", line: "Certificates lists anyone whose roster name differs from the name they set for certificates on their own profile, so the PDF matches.", cta: "Open Certificates", art: "money" },
+    {id:"stories",space:"research",page:"home",icon:Globe,title:"Research Stories",line:"Follow new ideas between projects. Choose topics and save stories from Home.",cta:"Open Home",art:"sources"},
+    {id:"guide",space:"research",page:"help",icon:Eye,title:"See a tool in 15 seconds",line:"Watch a sample run before using your own references, manuscript or credits.",cta:"Explore guides",art:"ask"},
+    {id:"checks",space:"research",page:"venue",icon:BadgeCheck,title:"Revisit conference checks",line:"Open earlier checks and inspect indexing warnings alongside the overall verdict.",cta:"View checks",art:"foil"},
+    {id:"individuals",space:"organize",page:"messages",icon:CalendarClock,title:"Notify selected people",line:"In Broadcast, choose Individuals to preview an in-app message for specific accounts.",cta:"Open Messages",art:"sources"},
+    {id:"desk",space:"review",page:"assignments",icon:Eye,title:"Review with more context",line:"Check the paper title, deadline and conflict status. Retry an interrupted load without resubmitting a review.",cta:"See assignments",art:"foil"},
   ] satisfies Highlight[],
 };
 
@@ -65,6 +64,9 @@ export function highlightsFor(space: Space, admin: boolean) {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {id:RELEASE.id,date:RELEASE.date,title:"Welcome back to Research",tags:["new"],body:<><p>Find papers, certificates and recent conference checks from Search. Open your guide again from Settings → Help. Add Research Stories and Running for you from the widget library. Refresh stories in Story preferences. Watch a 15-second demo from each tool. In Ask AI, filter citation results and review individual sources.</p><Try page="help">Explore the guides</Try></>},
+  {id:"2026-12-19-broadcast",date:RELEASE.date,title:"In-app notices for selected accounts",tags:["new"],body:<><p>Go to Messages → Broadcast → Individuals. Search by name, choose the accounts and check the preview. This option sends only in the app.</p><Try page="messages" space="organize">Open Messages</Try></>},
+  {id:"2026-12-19-review",date:RELEASE.date,title:"A clearer review desk",tags:["new"],body:<><p>Check the paper title and conflict status on a small screen. Retry a failed paper load from the same page.</p><Try page="assignments" space="review">Open assignments</Try></>},
   {
     id: "2026-12-17-public-profile",
     date: "2026-12-17",
@@ -513,6 +515,7 @@ export const ENTRIES: ChangelogEntry[] = [
 
 /** Which workspaces an entry is about. Not listed: the researcher workspace only. */
 const ENTRY_SPACES: Record<string, Space[]> = {
+  "2026-12-19-broadcast":["organize"],"2026-12-19-review":["review"],
   "2026-12-11-rate": ["review"],
   "2026-12-11-stage": ["organize"],
   "2026-12-11-signin": ["research", "review", "organize"],

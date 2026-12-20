@@ -215,9 +215,10 @@ export function mountResearcherReal(app: Hono<any>) {
   });
 
   app.get("/real/researcher/checks", async (c: C) => {
-    const limit = Math.min(50, Math.max(1, Number(c.req.query("limit")) || 20));
+    const limit = Math.min(50, Math.max(1, Math.trunc(Number(c.req.query("limit")) || 20)));
+    const offset = Math.min(1000000, Math.max(0, Math.trunc(Number(c.req.query("offset")) || 0)));
     const [rows, count] = await Promise.all([
-      db(c).from("verification_history").select(CHECK_COLS).eq("user_id", uid(c)).or(CONF_ONLY).order("checked_at", { ascending: false }).limit(limit),
+      db(c).from("verification_history").select(CHECK_COLS).eq("user_id", uid(c)).or(CONF_ONLY).order("checked_at", { ascending: false }).order("id", { ascending: false }).range(offset, offset + limit - 1),
       db(c).from("verification_history").select("id", { count: "exact", head: true }).eq("user_id", uid(c)).or(CONF_ONLY),
     ]);
     if (rows.error) return c.json({ error: rows.error.message }, 502);

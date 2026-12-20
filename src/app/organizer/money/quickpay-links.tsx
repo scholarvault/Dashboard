@@ -340,14 +340,14 @@ function MoneyHero({ links, summary, counts, loading, sync }: { links: QuickPayL
   const series = useMemo(() => paidByDay(links), [links]);
   const month = series.reduce((s, d) => s + d.value, 0);
   return (
-    <section className="grid gap-2 lg:grid-cols-[1.35fr_1fr]">
+    <section className="@container grid min-w-0 gap-2 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
       <div className="relative overflow-hidden rounded-2xl border border-line bg-surface p-4 shadow-card">
-        <div className="flex items-start justify-between gap-3">
-          <div>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-3">
               <Wallet className="size-3.5" /> Collected
             </p>
-            <p className="mt-1 text-[32px] font-semibold leading-none tracking-tight text-ink">
+            <p className={cn("mt-1 font-semibold leading-none tracking-tight text-ink", (summary?.collected ?? 0) >= 1000000 ? "text-[clamp(18px,7.5cqi,32px)]" : "text-[32px]")}>
               {loading ? <span className="num text-ink-3">₹—</span> : <NumberRoll value={Math.round(summary?.collected ?? 0)} prefix="₹" locales="en-IN" className="num" />}
             </p>
             <p className="mt-1.5 text-[11px] text-ink-3">QuickPay payments confirmed by Federal Bank, all time</p>
@@ -357,7 +357,7 @@ function MoneyHero({ links, summary, counts, loading, sync }: { links: QuickPayL
               {sync.note && <span className="text-[11px] text-ink-3">{sync.note}</span>}
             </div>
           </div>
-          <div className="text-right">
+          <div className="min-w-14 max-w-[34%] text-right [overflow-wrap:anywhere]">
             <p className="num text-[13px] font-semibold text-ok">{money(month)}</p>
             <p className="text-[10.5px] text-ink-3">paid links, 30 days</p>
           </div>
@@ -370,7 +370,8 @@ function MoneyHero({ links, summary, counts, loading, sync }: { links: QuickPayL
           </p>
         )}
       </div>
-      <div className="grid grid-cols-3 gap-2 lg:grid-cols-1 lg:grid-rows-3">
+      {/* Keep equal columns until the amount needs a little more room than the two counts. */}
+      <div className="grid grid-cols-[minmax(max-content,1fr)_repeat(2,minmax(0,1fr))] gap-2 lg:grid-cols-1 lg:grid-rows-3">
         <MiniStat icon={<Clock />} label="Awaiting" value={money(summary?.awaiting ?? 0)} note={`${counts.active} active link${counts.active === 1 ? "" : "s"}`} tone="text-warn" />
         <MiniStat icon={<Check />} label="Settled" value={String(summary?.paid ?? counts.paid)} note="links paid" tone="text-ok" />
         <MiniStat icon={<Link2 />} label="Links" value={String(summary?.links ?? counts.all)} note="ever made" tone="text-ink-2" />
@@ -381,13 +382,13 @@ function MoneyHero({ links, summary, counts, loading, sync }: { links: QuickPayL
 
 function MiniStat({ icon, label, value, note, tone }: { icon: React.ReactNode; label: string; value: string; note: string; tone: string }) {
   return (
-    <div className="flex min-w-0 flex-col justify-center rounded-2xl border border-line bg-surface px-3 py-2.5 shadow-card lg:flex-row lg:items-center lg:justify-start lg:gap-3">
+    <div className="flex min-w-0 flex-col justify-center rounded-2xl border border-line bg-surface px-2 py-2.5 shadow-card @[360px]:px-3 lg:flex-row lg:items-center lg:justify-start lg:gap-3">
       <span className={cn("hidden size-8 shrink-0 place-items-center rounded-lg bg-sunken lg:grid [&_svg]:size-4", tone)}>{icon}</span>
       <div className="min-w-0 lg:flex-1">
-        <p className="truncate text-[10.5px] text-ink-3">{label}</p>
-        <p className="num truncate text-[15px] font-semibold leading-tight text-ink">{value}</p>
+        <p className="text-[10.5px] text-ink-3 [overflow-wrap:anywhere]">{label}</p>
+        <p className="num max-w-[39cqi] text-[clamp(12px,4.3cqi,15px)] font-semibold leading-tight text-ink [overflow-wrap:anywhere] lg:max-w-none">{value}</p>
       </div>
-      <p className="truncate text-[10px] text-ink-3 lg:text-right">{note}</p>
+      <p className="text-[10px] text-ink-3 [overflow-wrap:anywhere] lg:text-right">{note}</p>
     </div>
   );
 }

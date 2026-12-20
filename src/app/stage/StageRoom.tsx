@@ -694,6 +694,8 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
         <div className="relative min-w-0 flex-1 sm:px-3 sm:py-2" onClick={onStageTap}>
           <Stage
             meeting={meeting}
+            title={title}
+            timer={timer}
             view={view}
             control={{
               pinned: stage.pinShare?.peerId ?? null,

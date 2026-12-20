@@ -39,6 +39,7 @@ import { profileOrcid, sameperson } from "./orcid";
 import { probeConnector } from "./connectors-live";
 import { checkVideo, openSecret, publicVideo, sealVideo, type VideoInput } from "./video";
 import { auditCitations } from "./tools";
+import { creditPacks, goldProduct } from "./credit-packs";
 import { addCredits, getWallet, recordFree, recordTurn, spendCredits } from "./credits";
 import { mountAiLearn, saveTurn } from "./ai-learn";
 import { mountPush, withPush, type PushEnv } from "./push";
@@ -85,9 +86,14 @@ type Env = StageEnv &
     DODO_API_KEY?: string;
     DODO_MODE?: string;
     DODO_WEBHOOK_KEY?: string;
-    DODO_PRODUCT_STARTER?: string;
-    DODO_PRODUCT_STANDARD?: string;
-    DODO_PRODUCT_THESIS?: string;
+    DODO_AI_PACKS_ENABLED?: string;
+    DODO_GOLD_MONTHLY_ENABLED?: string;
+    DODO_AI_150_INR?: string;
+    DODO_AI_500_INR?: string;
+    DODO_AI_1500_INR?: string;
+    DODO_AI_150_USD?: string;
+    DODO_AI_500_USD?: string;
+    DODO_AI_1500_USD?: string;
     /** Gold's Dodo products, as production names them; without them, production's live products (live mode only). */
     DODO_GOLD_MONTHLY_PRODUCT_ID?: string;
     DODO_GOLD_YEARLY_PRODUCT_ID?: string;
@@ -710,7 +716,7 @@ app.post("/real/profile/settings", async (c) => {
  *   GET  /public/profile/:handle         the page's data, read only, only fields set to Everyone
  */
 const HANDLE = /^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$/;
-const RESERVED = new Set(["research", "review", "organize", "c", "s", "p", "q", "i", "v", "cv", "meet", "join", "sign-in", "sign-up", "signin", "login", "logout", "sso-callback", "team", "preview", "share", "api", "assets", "icons", "fonts", "admin", "help", "settings", "profile", "app", "www", "scholarvault", "offline", "credential", "credentials", "certificate", "certificates", "claim", "conference", "conferences", "verify", "pay", "about", "pricing", "plan", "gold", "support", "terms", "privacy", "legal", "status", "docs", "blog", "news", "new", "home", "inbox", "search", "official", "staff", "root", "null", "undefined"]);
+const RESERVED = new Set(["research", "review", "organize", "dashboard", "c", "s", "p", "q", "i", "v", "cv", "meet", "join", "sign-in", "sign-up", "signin", "login", "logout", "sso-callback", "team", "preview", "share", "api", "assets", "icons", "fonts", "admin", "help", "settings", "profile", "app", "www", "scholarvault", "offline", "credential", "credentials", "certificate", "certificates", "claim", "conference", "conferences", "verify", "pay", "about", "pricing", "plan", "gold", "support", "terms", "privacy", "legal", "status", "docs", "blog", "news", "new", "home", "inbox", "search", "official", "staff", "root", "null", "undefined"]);
 const slugify = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
 
 /** Your research activity by day (worker/activity.ts): Home's widget and the profile card. */
@@ -886,6 +892,10 @@ app.get("/me", async (c) => {
     checks: Number(profile.data?.total_checks ?? 0),
     founding: Boolean(profile.data?.is_founding_member),
     currency: profile.data?.preferred_currency ?? "INR",
+    goldCheckout: {
+      INR: {monthly: !!checkoutGold(c.env,"INR","monthly"), yearly: !!checkoutGold(c.env,"INR","yearly")},
+      USD: {monthly: !!checkoutGold(c.env,"USD","monthly"), yearly: !!checkoutGold(c.env,"USD","yearly")},
+    },
     workspaces: { researcher: true, reviewer: roles.has("reviewer"), organizer: admin || ORGANIZER_ROLES.some((r) => roles.has(r)) },
     /** Runs the platform: WhatsApp engine, Money, everyone's AI usage. */
     admin,
@@ -1747,8 +1757,7 @@ app.post("/chat", async (c) => {
     if (wallet.remaining < cost) {
       return c.json({ error: "no_credits", wallet }, 402);
     }
-    const paid = await spendCredits(db, userId, cost);
-    if (!paid) return c.json({ error: "no_credits", wallet }, 402);
+    // Check affordability here. Settle only a completed, usable response below.
   }
 
   const enc = new TextEncoder();
@@ -1758,6 +1767,7 @@ app.post("/chat", async (c) => {
       let usage: { model: string; effort: string; prompt: number; completion: number; cached: number; paise: number } | null = null;
       // What the turn did, for ai_chat_turns (saved below unless the user turned it off).
       let answer = "";
+      let failed = false;
       const tools: { name: string; result: string }[] = [];
       const cardKinds: string[] = [];
       const cardData: unknown[] = [];
@@ -1775,6 +1785,7 @@ app.post("/chat", async (c) => {
           },
         };
         for await (const e of runChat(auditEnv, { mode, messages, attachments })) {
+          if (e.type === "error") failed = true;
           if (e.type === "usage") usage = e;
           else if (e.type === "text") answer += e.delta;
           else if (e.type === "reset") answer = "";
@@ -1787,15 +1798,18 @@ app.post("/chat", async (c) => {
           }
           send(e.type, e);
         }
-        if (db && userId) {
+        const finished = !failed && usage && (answer.trim().length>0 || cardKinds.length>0);
+        const charged = db && userId && finished && await spendCredits(db,userId,cost) ? cost : 0;
+        send("receipt",{type:"receipt",credits:charged});
+        if (db && userId && finished) {
           // Saved before "done", so a thumbs up tapped the moment the answer ends finds its turn.
           const id = crypto.randomUUID();
           const missing = emptyResult(empty, tools.length);
-          const saved = await saveTurn(db, userId, { id, threadId: body.threadId, mode, prompt: messages[messages.length - 1].content, answer, tools, cards: cardKinds, cardData, missingKind: missing, model: usage?.model, credits: cost, latencyMs: Date.now() - started });
+          const saved = await saveTurn(db, userId, { id, threadId: body.threadId, mode, prompt: messages[messages.length - 1].content, answer, tools, cards: cardKinds, cardData, missingKind: missing, model: usage?.model, credits: charged, latencyMs: Date.now() - started });
           send("turn", { type: "turn", id: saved ? id : null, empty: missing });
         }
         if (db && userId && usage) {
-          await recordTurn(db, userId, { mode, ...usage });
+          await recordTurn(db, userId, { mode, ...usage }, charged);
           const after = await getWallet(db, userId);
           // The browser reads `type` from the data, not the SSE event name.
           send("wallet", { type: "wallet", wallet: after });
@@ -1821,24 +1835,18 @@ app.post("/chat", async (c) => {
 
 /* —?—? credits, connectors and Dodo —?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—?—? */
 
-/** The three packs. Prices in rupees; credits are turns. */
-const PACKS = [
-  { id: "starter", credits: 100, priceInr: 49, env: "DODO_PRODUCT_STARTER" as const, label: "Starter", note: "100 turns, about a week of steady reading" },
-  { id: "standard", credits: 500, priceInr: 199, env: "DODO_PRODUCT_STANDARD" as const, label: "Standard", note: "500 turns, a full literature review" },
-  { id: "thesis", credits: 2000, priceInr: 699, env: "DODO_PRODUCT_THESIS" as const, label: "Thesis", note: "2,000 turns, a chapter a week for a term" },
-];
-
 app.get("/credits", async (c) => {
   const db = c.get("db");
   const userId = c.get("userId");
   if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
   const wallet = await getWallet(db, userId);
-  const { data: s } = await db.from("ai_usage_settings").select("free_credits_per_month").eq("id", 1).maybeSingle();
+  const {data:profile} = await db.from("user_profiles").select("preferred_currency").eq("clerk_id",userId).maybeSingle();
+  const offers = creditPacks(c.env,profile?.preferred_currency==="USD"?"USD":"INR").map(p=>p.offer);
   return c.json({
     wallet,
-    freePerMonth: Number(s?.free_credits_per_month ?? 100),
-    packs: PACKS.map((p) => ({ id: p.id, credits: p.credits, priceInr: p.priceInr, label: p.label, note: p.note, ready: Boolean(c.env[p.env]) })),
-    paymentsReady: Boolean(c.env.DODO_API_KEY),
+    freePerMonth: 100,
+    packs: offers,
+    paymentsReady: offers.some(p=>p.ready),
   });
 });
 
@@ -2096,13 +2104,13 @@ app.post("/billing/dodo/checkout", async (c) => {
   const userId = c.get("userId");
   if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
   if (!c.env.DODO_API_KEY) return c.json({ error: "Payments are not switched on yet." }, 503);
-  const body = (await c.req.json().catch(() => ({}))) as { pack?: string };
-  const pack = PACKS.find((p) => p.id === body.pack);
-  if (!pack) return c.json({ error: "Unknown pack." }, 400);
-  const productId = c.env[pack.env];
-  if (!productId) return c.json({ error: `The ${pack.label} pack has no Dodo product yet.` }, 503);
-
-  const { data: profile } = await db.from("user_profiles").select("email, name").eq("clerk_id", userId).maybeSingle();
+  const body = (await c.req.json().catch(() => ({}))) as { pack?: string; currency?: string; price?:number; credits?:number };
+  const {data:profile,error} = await db.from("user_profiles").select("email, name, preferred_currency").eq("clerk_id", userId).maybeSingle();
+  if(error || !profile) return c.json({error:"Could not verify your billing details."},503);
+  const match = creditPacks(c.env,profile.preferred_currency==="USD"?"USD":"INR").find(p=>p.offer.id===body.pack);
+  if(!match || !match.offer.ready || !match.productId) return c.json({error:"This pack is unavailable."},503);
+  const {productId,offer:pack} = match;
+  if(body.currency!==pack.currency || body.price!==pack.price || body.credits!==pack.credits) return c.json({error:"The offer changed. Refresh before purchasing."},409);
   const base = c.env.DODO_MODE === "live" ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
   const origin = new URL(c.req.url).origin;
   const res = await fetch(`${base}/checkouts`, {
@@ -2112,7 +2120,7 @@ app.post("/billing/dodo/checkout", async (c) => {
       product_cart: [{ product_id: productId, quantity: 1 }],
       customer: profile?.email ? { email: profile.email, name: profile.name ?? undefined } : undefined,
       return_url: `${origin}/?credits=done`,
-      metadata: { user_id: userId, credits: String(pack.credits), pack: pack.id },
+      metadata: { user_id: userId, credits: String(pack.credits), pack: pack.id, currency: pack.currency, catalog:"ai-v2" },
       short_link: true,
     }),
   }).catch(() => null);
@@ -2131,19 +2139,24 @@ app.post("/billing/dodo/checkout", async (c) => {
  * Dodo account, then turns the account to Gold (user_profiles.plan_tier) and back to Free if the subscription ends,
  * so both apps agree on who has Gold. This route only opens the checkout; it never changes the plan itself.
  */
-const GOLD_LIVE = { INR: { monthly: "pdt_0NZmRYTQZ0gA4wAsdjQNF", yearly: "pdt_0NZmTi73MbQiAGWw0d4n7" }, USD: { monthly: "pdt_0NdcqLfwNlqhdnM0UvDfp", yearly: "pdt_0NdcqUpMQHAQqdX6RZUVK" } } as const;
+function checkoutGold(env:Env, currency:"INR"|"USD", period:"monthly"|"yearly") {
+  if (!env.DODO_API_KEY?.trim()) return null;
+  const id = currency === "INR"
+    ? (period === "yearly" ? env.DODO_GOLD_YEARLY_PRODUCT_ID : env.DODO_GOLD_MONTHLY_PRODUCT_ID)
+    : (period === "yearly" ? env.DODO_GOLD_YEARLY_USD_PRODUCT_ID : env.DODO_GOLD_MONTHLY_USD_PRODUCT_ID);
+  return goldProduct(env.DODO_MODE, currency, period, id, env.DODO_GOLD_MONTHLY_ENABLED);
+}
 app.post("/billing/dodo/gold", async (c) => {
   const db = c.get("db");
   const userId = c.get("userId");
   if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
   if (!c.env.DODO_API_KEY) return c.json({ error: "Payments are not switched on yet." }, 503);
-  const body = (await c.req.json().catch(() => ({}))) as { period?: string; currency?: string; back?: string };
+  const body = (await c.req.json().catch(() => ({}))) as { period?: string; currency?: string; expectedDiscount?: number; back?: string };
   const period = body.period === "yearly" ? "yearly" : "monthly";
   const currency = body.currency === "USD" ? "USD" : "INR";
   const live = c.env.DODO_MODE === "live";
-  const envId = currency === "INR" ? (period === "yearly" ? c.env.DODO_GOLD_YEARLY_PRODUCT_ID : c.env.DODO_GOLD_MONTHLY_PRODUCT_ID) : period === "yearly" ? c.env.DODO_GOLD_YEARLY_USD_PRODUCT_ID : c.env.DODO_GOLD_MONTHLY_USD_PRODUCT_ID;
-  const productId = envId?.trim() || (live ? GOLD_LIVE[currency][period] : "");
-  if (!productId) return c.json({ error: "Gold has no Dodo product in test mode yet." }, 503);
+  const productId = checkoutGold(c.env, currency, period);
+  if (!productId) return c.json({ error: "This Gold billing option is temporarily unavailable." }, 503);
 
   const { data: profile } = await db.from("user_profiles").select("email, name, plan_tier").eq("clerk_id", userId).maybeSingle();
   if (["gold", "institution"].includes(String(profile?.plan_tier ?? "").toLowerCase())) return c.json({ error: "You already have Gold." }, 409);
@@ -2155,21 +2168,24 @@ app.post("/billing/dodo/gold", async (c) => {
   const back = typeof body.back === "string" && body.back.startsWith("/") && !body.back.startsWith("//") ? body.back.split("#")[0] : "/research";
   // The festival gift: 20% off with the team's Dodo code, for someone who unwrapped it and whose gift hasn't run out.
   const gift = c.env.DODO_GIFT_DISCOUNT_CODE?.trim() ? await giftForCheckout(db, userId) : null;
+  if (body.expectedDiscount !== undefined && body.expectedDiscount !== (gift ? 20 : 0)) {
+    return c.json({ error: "The Gold offer changed. Refresh to confirm your price before paying." }, 409);
+  }
   const res = await fetch(`${base}/checkouts`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": `sv-gold:${userId}:${plan}:${gift ? "gift:" : ""}${new Date().toISOString().slice(0, 13)}` },
+    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": `sv-gold:${userId}:${productId}:${gift ? "gift:" : ""}${new Date().toISOString().slice(0, 13)}` },
     body: JSON.stringify({
       product_cart: [{ product_id: productId, quantity: 1 }],
       customer: { email: profile.email, name: profile.name ?? "Researcher" },
       return_url: `${origin}${back}${back.includes("?") ? "&" : "?"}gold=return`,
       metadata: { type: "scholarvault_gold", userId, plan, currency, expectedProductId: productId, ...(gift ? { festivalGift: gift.key } : {}) },
+      feature_flags: { allow_discount_code: false },
       ...(gift ? { discount_code: c.env.DODO_GIFT_DISCOUNT_CODE!.trim() } : {}),
       short_link: true,
     }),
   }).catch(() => null);
   if (!res || !res.ok) {
-    const detail = res ? await res.text().catch(() => "") : "network";
-    return c.json({ error: `Dodo refused the checkout (${res?.status ?? "network"}). ${detail.slice(0, 200)}` }, 502);
+    return c.json({ error: "Gold checkout could not open. Refresh your offer and try again." }, 502);
   }
   const data = (await res.json()) as { checkout_url?: string };
   if (!data.checkout_url) return c.json({ error: "Dodo didn't return a checkout page." }, 502);
@@ -2199,17 +2215,28 @@ app.post("/billing/dodo/webhook", async (c) => {
   if (!secret) return c.json({ error: "No webhook key." }, 503);
   if (!(await dodoSignatureOk(raw, c.req.raw.headers, secret))) return c.json({ error: "Bad signature." }, 401);
 
-  const evt = JSON.parse(raw) as { type?: string; data?: { payment_id?: string; metadata?: Record<string, string> } };
+  const evt = JSON.parse(raw) as { type?: string; data?: { payment_id?: string; product_id?:string; product_cart?:{product_id?:string;quantity?:number}[]; metadata?: Record<string, string> } };
   if (evt.type === "payment.succeeded") {
     const userId = evt.data?.metadata?.user_id;
     const credits = Number(evt.data?.metadata?.credits ?? 0);
-    const ref = evt.data?.payment_id ?? "unknown";
-    if (userId && credits > 0) {
+    const ref = evt.data?.payment_id;
+    if (credits > 0 && (!ref || !userId)) return c.json({error:"Incomplete payment."},400);
+    if (ref && userId && credits > 0) {
       const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
       if (url && c.env.SUPABASE_SERVICE_ROLE_KEY) {
         const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-        await addCredits(db, userId, credits, ref);
-      }
+        if (evt.data?.metadata?.catalog==="ai-v2") {
+          const currency = evt.data.metadata.currency;
+          if (currency!=="INR" && currency!=="USD") return c.json({error:"Unknown currency."},400);
+          const pack=creditPacks(c.env,currency).find(p=>p.offer.id===evt.data?.metadata?.pack);
+          const cart=evt.data.product_cart;
+          const product=cart?.[0]?.product_id ?? evt.data.product_id;
+          if (!pack?.productId || product!==pack.productId || (cart && (cart.length!==1 || (cart[0]?.quantity??1)!==1)) || pack.offer.credits!==credits) return c.json({error:"Unknown offer."},400);
+          const wallet=await getWallet(db,userId);
+          const result=await db.rpc("apply_ai_pack_v2",{p_user:userId,p_period:wallet.periodStart,p_credits:credits,p_payment:ref});
+          if (result.error || result.data!==true) return c.json({error:"Credit grant pending."},503);
+        } else if (!(await addCredits(db, userId, credits, ref))) return c.json({error:"Credit grant pending."},503);
+      } else return c.json({error:"Credit grant unavailable."},503);
     }
   }
   return c.json({ received: true });

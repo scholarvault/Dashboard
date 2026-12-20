@@ -1,3 +1,4 @@
+import {GoldChoice} from "./gold-choice";
 "use client";
 
 /**
@@ -17,16 +18,17 @@ import { cn } from "@/lib/utils";
 import { usePost, useTokenGetter } from "@/app/api";
 
 export type Wallet = { periodStart: string; granted: number; used: number; purchased: number; remaining: number };
-export type Pack = { id: string; credits: number; priceInr: number; label: string; note: string; ready: boolean };
+import { packOrder, packPrice } from "@/app/billing/pack-price";
+export type Pack = import("@/app/api").CreditPack;
 
 type CreditsState = {
   wallet: Wallet | null;
   packs: Pack[];
-  freePerMonth: number;
+  freePerMonth: number | null;
   paymentsReady: boolean;
 };
 
-const EMPTY: CreditsState = { wallet: null, packs: [], freePerMonth: 250, paymentsReady: false };
+const EMPTY: CreditsState = { wallet: null, packs: [], freePerMonth: null, paymentsReady: false };
 
 export function useCredits(live: boolean) {
   const [state, setState] = React.useState<CreditsState>(EMPTY);
@@ -40,6 +42,7 @@ export function useCredits(live: boolean) {
       const res = await fetch("/api/credits", { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       if (!res.ok) return null;
       const data = (await res.json()) as CreditsState;
+      if (!data.wallet || !Number.isFinite(data.wallet.remaining) || !Number.isFinite(data.wallet.granted) || !Number.isFinite(data.wallet.purchased)) return null;
       setState({ ...EMPTY, ...data });
       return data.wallet ?? null;
     } catch {
@@ -50,7 +53,11 @@ export function useCredits(live: boolean) {
 
   React.useEffect(() => {
     void refresh();
-  }, [refresh]);
+    if(!live)return;
+    const onFocus=()=>{if(!document.hidden)void refresh()};
+    window.addEventListener("focus",onFocus);
+    return ()=>window.removeEventListener("focus",onFocus);
+  }, [refresh,live]);
 
   /** The Worker sends the wallet after every turn, so the meter never guesses. */
   const setWallet = React.useCallback((wallet: Wallet) => setState((s) => ({ ...s, wallet })), []);
@@ -58,7 +65,7 @@ export function useCredits(live: boolean) {
   return { ...state, refresh, setWallet };
 }
 
-const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+
 
 export function CreditMeter({
   wallet,
@@ -67,7 +74,7 @@ export function CreditMeter({
   className,
 }: {
   wallet: Wallet | null;
-  freePerMonth: number;
+  freePerMonth: number | null;
   onTopUp: () => void;
   className?: string;
 }) {
@@ -93,9 +100,7 @@ export function CreditMeter({
         upgradeLabel="Add credits"
         className="min-w-0 flex-1"
       />
-      <span className="hidden shrink-0 font-mono text-[11px] text-ink-3 sm:block">
-        {freePerMonth}/mo free
-      </span>
+      {freePerMonth != null && <span className="hidden shrink-0 font-mono text-[11px] text-ink-3 sm:block">{freePerMonth}/mo free</span>}
     </div>
   );
 }
@@ -110,13 +115,13 @@ export function TopUpDialog({
   onOpenChange,
   packs,
   paymentsReady,
-  onPaid,
+  onCheckoutOpened,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   packs: Pack[];
   paymentsReady: boolean;
-  onPaid: () => void;
+  onCheckoutOpened: () => void;
 }) {
   const [busy, setBusy] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState<Record<string, ActionStatus>>({});
@@ -124,13 +129,14 @@ export function TopUpDialog({
   const post = usePost();
 
   async function buy(pack: Pack) {
+    if(busy||!pack.ready||!paymentsReady)return;
     setError(null);
     setBusy(pack.id);
     setStatus((s) => ({ ...s, [pack.id]: "pending" }));
     // The same purchase call as Plan and credits; opened in a new tab so the thread stays.
     const tab = window.open("", "_blank");
     try {
-      const data = await post<{ url?: string | null; error?: string }>("/billing/dodo/checkout", { pack: pack.id }).catch((e: Error) => ({ url: null, error: e.message }));
+      const data = await post<{ url?: string | null; error?: string }>("/billing/dodo/checkout", packOrder(pack)).catch((e: Error) => ({ url: null, error: e.message }));
       if (!data.url) {
         tab?.close();
         setStatus((s) => ({ ...s, [pack.id]: "error" }));
@@ -138,9 +144,10 @@ export function TopUpDialog({
         return;
       }
       setStatus((s) => ({ ...s, [pack.id]: "success" }));
-      if (tab) tab.location.href = data.url;
-      else window.open(data.url, "_blank", "noopener,noreferrer");
-      onPaid();
+      if (tab) {tab.opener=null;tab.location.href = data.url;}
+      else window.location.assign(data.url);
+      onOpenChange(false);
+      onCheckoutOpened();
     } catch {
       tab?.close();
       setStatus((s) => ({ ...s, [pack.id]: "error" }));
@@ -158,7 +165,7 @@ export function TopUpDialog({
             <Coins className="size-4 text-brand" /> Add credits
           </DialogTitle>
           <DialogDescription>
-            One credit is one answer. Your free credits reset on the 1st; a pack you buy stays until it is used.
+            Choose a one-time pack. Unused purchased credits carry over.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-2.5">
@@ -169,16 +176,15 @@ export function TopUpDialog({
             >
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-ink">
-                  {p.credits.toLocaleString("en-IN")} credits
-                  <span className="ml-2 font-mono text-[11px] font-normal text-ink-3">{inr(p.priceInr)}</span>
+                  {p.label} · {p.credits.toLocaleString("en-IN")} credits
                 </p>
-                <p className="truncate text-xs text-ink-3">{p.note}</p>
+                <p className="text-xs text-ink-2">{p.note}</p>
               </div>
               <StatusButton
                 size="sm"
-                variant={p.id === "standard" ? "primary" : "outline"}
+                variant={p.id === "research" ? "primary" : "outline"}
                 status={status[p.id] ?? "idle"}
-                labels={{ idle: "Buy", pending: "Opening", success: "Opened", error: "Retry" }}
+                labels={{ idle: "Buy "+packPrice(p), pending: "Opening", success: "Opened", error: "Retry" }}
                 disabled={!p.ready || !paymentsReady || busy !== null}
                 onClick={() => void buy(p)}
                 onReset={() => setStatus((s) => ({ ...s, [p.id]: "idle" }))}
@@ -189,9 +195,11 @@ export function TopUpDialog({
           {error && <p className="text-xs text-red-600">{error}</p>}
           {!paymentsReady && (
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              Payments are not switched on yet. The packs are ready; the Dodo key is the missing piece.
+              Payments are not switched on yet. Try again later.
             </p>
           )}
+          <GoldChoice disabled={busy!==null} close={()=>onOpenChange(false)}/>
+          <p className="pb-2 text-center text-xs text-ink-2">Confirm payment at Dodo checkout.</p>
         </DialogPanel>
       </DialogPopup>
     </Dialog>

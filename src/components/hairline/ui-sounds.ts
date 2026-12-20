@@ -3,28 +3,41 @@ export type UiSound = "fold" | "unfold" | "drop" | "tick" | "pop" | "success" | 
 let context: AudioContext | null = null;
 let noise: AudioBuffer | null = null;
 
-/** The one audio context every sound shares (the chime too). */
-export function audio() {
-  if (typeof window === "undefined") return null;
-  if (!context) {
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return null;
-    context = new Ctx();
-  }
-  if (context.state === "suspended") void context.resume().catch(() => {});
-  return context;
-}
-
-/**
- * iPhone (17 Dec 2026): Safari plays web audio only from a context unlocked inside a real tap, and the installed app
- * suspends it again whenever it goes to the background. So the first tap anywhere (and the first after coming back)
- * starts the shared context and plays one silent sample, and every sound after that can play. iOS's silent switch
- * still mutes web audio; that is the phone's choice, not ours.
- */
-/** Events that count as a tap that may start sound, on a computer and on a phone. */
 export const TAP_EVENTS = ["pointerdown", "pointerup", "touchend", "click", "keydown"] as const;
 
-/** Stops every sound now (Settings' Stop): the shared context closes and a fresh one starts with the next sound. */
+export function soundEnabled() {
+  try { return localStorage.getItem("sv:sounds") !== "off"; } catch { return true; }
+}
+
+/** Safari may enter "interrupted" after a phone call. Resume in the original input event. */
+export function audio() {
+  if (typeof window === "undefined") return null;
+  try {
+    if (!context || context.state === "closed") {
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return null;
+      context = new Ctx();
+    }
+    if (context.state !== "running") void context.resume().catch(() => {});
+    return context;
+  } catch { return null; }
+}
+
+/** Never schedule a cue on a locked clock. A later tap must not replay it. */
+export function whenAudible(ctx: AudioContext | null, play: (ctx: AudioContext) => void) {
+  if (!ctx || document.hidden) return;
+  if (ctx.state === "running") return play(ctx);
+  const until = performance.now() + 240;
+  const clear = () => ctx.removeEventListener("statechange", ready);
+  function ready() {
+    if (!ctx || ctx.state !== "running") return;
+    clear();
+    if (!document.hidden && performance.now() < until) play(ctx);
+  }
+  ctx.addEventListener("statechange", ready);
+  window.setTimeout(clear, 250);
+}
+
 export function stopSounds() {
   const ctx = context;
   context = null;
@@ -33,6 +46,7 @@ export function stopSounds() {
 
 if (typeof window !== "undefined") {
   const unlock = () => {
+    if (context?.state === "running" || !soundEnabled()) return;
     const ctx = audio();
     if (!ctx) return;
     try {
@@ -40,15 +54,11 @@ if (typeof window !== "undefined") {
       src.buffer = ctx.createBuffer(1, 1, 22050);
       src.connect(ctx.destination);
       src.start(0);
-    } catch {
-      /* nothing to unlock */
-    }
+    } catch { /* Some devices have no audio output. */ }
   };
-  // 17 Dec 2026: a finger's pointerdown does not count as a tap for sound (browsers wait for it to lift), so phones
-  // stayed silent. pointerup, touchend and click do; pointerdown still unlocks a mouse at once.
   for (const type of TAP_EVENTS) window.addEventListener(type, unlock, { capture: true, passive: true });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && context?.state !== "running") for (const type of TAP_EVENTS) window.addEventListener(type, unlock, { capture: true, passive: true, once: true });
+    if (!document.hidden && context && soundEnabled()) audio();
   });
 }
 
@@ -93,13 +103,15 @@ function tone(ctx: AudioContext, out: AudioNode, at: number, length: number, { t
 }
 
 /** Plays one sound. `volume` is 0 to 1; the default sits quietly under an interface. */
-export function playSound(name: UiSound, volume = 0.5) {
-  const ctx = audio();
-  if (!ctx) return;
+export function playSound(name: UiSound, volume = 0.5, force = false, delay = 0) {
+  if (force || soundEnabled()) whenAudible(audio(), ctx => synth(ctx, name, volume, delay));
+}
+
+function synth(ctx: AudioContext, name: UiSound, volume: number, delay: number) {
   const out = ctx.createGain();
   out.gain.value = Math.max(0, Math.min(1, volume)) * 0.5;
   out.connect(ctx.destination);
-  const t = ctx.currentTime + 0.005;
+  const t = ctx.currentTime + delay + 0.005;
   switch (name) {
     case "fold":
       burst(ctx, out, t, 0.05, { type: "highpass", from: 2600, q: 0.7, level: 0.45 });

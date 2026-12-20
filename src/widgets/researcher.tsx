@@ -130,6 +130,7 @@ function PicksRail({ cards, top, field }: { cards: ComingPick[]; top: boolean; f
     ro.observe(el);
     // A plain mouse wheel scrolls the row (trackpads already scroll sideways).
     const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
       if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || el.scrollWidth <= el.clientWidth) return;
       const max = el.scrollWidth - el.clientWidth;
       if ((e.deltaY < 0 && el.scrollLeft <= 0) || (e.deltaY > 0 && el.scrollLeft >= max)) return; // let the page scroll on at the ends
@@ -234,7 +235,7 @@ export function VenueCheckWidget() {
   const look = r.checks.filter((c) => c.state === "warn" || c.state === "fail").length;
   const age = r.checks.find((c) => c.id === "D1")?.found.replace(/\.$/, "").toLowerCase();
   return (
-    <Widget title="Conference check" icon={<ShieldCheck />} meta={demo || !mine.data ? "your last check" : `your last of ${mine.data.total}`} footer={demo ? <SampleNote /> : <Source>Your checks · verification_history</Source>} state={liveState(mine, (d) => d.items.length === 0)} skeleton="ring" working={`Running ${r.checks.length} checks`} empty={{ title: "Check a conference", body: "", custom: <VenueEmpty /> }}>
+    <Widget title="Conference check" icon={<ShieldCheck />} meta={demo || !mine.data ? "your last check" : `your last of ${mine.data.total}`} footer={demo ? <SampleNote /> : <Source>Your checks · verification_history</Source>} state={!demo && !mine.live ? "empty" : liveState(mine, (d) => d.items.length === 0)} skeleton="ring" working={`Running ${r.checks.length} checks`} empty={{ title: "Check a conference", body: "", custom: <VenueEmpty /> }}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-[15px] font-semibold text-ink">{r.name}</p>
@@ -281,6 +282,8 @@ export function VenueCheckWidget() {
 /* ── Citation health ──────────────────────────────────────── */
 
 export function CitationHealthWidget() {
+  const [demo] = useDemo();
+  if (!demo) return <Widget title="Citation health" icon={<Quote />} state="empty" empty={{title:"Paste your references or upload a bibliography to check citations and retractions.", body:"", action:"Check references", go:"cite"}}>{null}</Widget>;
   const rows = [
     { label: "Resolved", value: 38, cls: "bg-ok", icon: <Check className="size-3.5 text-ok" /> },
     { label: "Metadata mismatch", value: 3, cls: "bg-warn", icon: <AlertTriangle className="size-3.5 text-warn" /> },
@@ -321,6 +324,8 @@ const READY = [
 ] as const;
 
 export function ReadinessWidget() {
+  const [demo] = useDemo();
+  if (!demo) return <Widget title="Submission readiness" icon={<ScanSearch />} state="empty" empty={{title:"Review references, citations and repeated passages before you submit.", body:"", action:"Check a draft", go:"integrity"}}>{null}</Widget>;
   const done = READY.filter((r) => r.state === "ok").length;
   return (
     <Widget title="Submission readiness" icon={<FileCheck2 />} meta="Edge caching paper" footer={<SampleNote />} skeleton="ring" working="Re-checking" empty={{ icon: <FileCheck2 />, title: "Pick a paper to get ready", body: "Five checks before you submit: references, repeated phrasing, venue, format and AI-text signal.", action: "Choose a draft" }}>
@@ -361,6 +366,8 @@ const STAGES = [
 ];
 
 export function ManuscriptWidget() {
+  const [demo] = useDemo();
+  if (!demo) return <Widget title="Manuscript Studio" icon={<BookOpen />} state="empty" empty={{title:"Start with a topic or outline, or continue your manuscript in Studio.", body:"", action:"Open Studio", go:"studio"}}>{null}</Widget>;
   const current = 2;
   return (
     <Widget title="Manuscript Studio" icon={<Layers />} meta="Conference risk white paper" footer={<SampleNote />} working="Writing Results" empty={{ icon: <Layers />, title: "No manuscript in progress", body: "Start from a topic or an outline. Studio finds the literature, drafts each section and verifies every citation.", action: "New manuscript", secondary: "See an example" }}>
@@ -471,6 +478,8 @@ export function PbasWidget() {
  * there is no similarity score here.
  */
 export function IntegrityWidget() {
+  const [demo] = useDemo();
+  if (!demo) return <Widget title="Integrity check" icon={<ScanSearch />} state="empty" empty={{title:"Select a document from your Vault to review its references and wording.", body:"", action:"Choose document", go:"integrity"}}>{null}</Widget>;
   const rows = [
     { label: "References resolved", value: "2 of 4", tone: "warn" as const },
     { label: "Retracted", value: "1", tone: "bad" as const },

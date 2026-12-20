@@ -19,8 +19,8 @@ export function CreditRing({ wallet, onTopUp }: { wallet: Wallet | null; onTopUp
   const total = Math.max(1, wallet.granted + wallet.purchased);
   const left = Math.max(0, wallet.remaining);
   const used = Math.max(0, total - left);
-  const low = left / total < 0.2;
-  const reset = resetDate(wallet.periodStart).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+  const reset = wallet.periodStart && Number.isFinite(Date.parse(wallet.periodStart)) ? resetDate(wallet.periodStart).toLocaleDateString("en-IN", { day: "numeric", month: "short",timeZone:"UTC" }):"next month";
   return (
     <Popover>
       <PopoverTrigger
@@ -36,8 +36,8 @@ export function CreditRing({ wallet, onTopUp }: { wallet: Wallet | null; onTopUp
           <p className="text-ink">
             <span className="num font-semibold">{left.toLocaleString("en-IN")}</span> of <span className="num">{total.toLocaleString("en-IN")}</span> credits left this month
           </p>
-          <p className="text-[11.5px] text-ink-3">Resets {reset}. Explaining a widget is free.</p>
-          {low && (
+          <p className="text-[11.5px] text-ink-3">Monthly credits reset {reset}. Purchased credits carry over.</p>
+          {(
             <button type="button" onClick={onTopUp} className={cn("tap relative mt-1 w-fit rounded-full px-3 py-1 text-[12px] font-medium", left <= 0 ? "bg-ink text-paper" : "border border-line text-ink hover:border-line-strong")}>
               Top up
             </button>

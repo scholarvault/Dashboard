@@ -30,7 +30,7 @@ function pick(Sample: () => ReactNode, Live: () => ReactNode) {
   };
 }
 
-const ASSIGNED = [
+export const ASSIGNED = [
   { id: "#214", title: "Federated learning for crop yield prediction in semi-arid districts", track: "Applied ML", due: 2, progress: 60, coi: "clear" },
   { id: "#231", title: "Low-cost spectroscopy for milk adulteration screening", track: "Health informatics", due: 6, progress: 0, coi: "clear" },
   { id: "#240", title: "Graph neural networks for power-grid fault localisation", track: "Networks", due: 11, progress: 0, coi: "check" },
@@ -72,7 +72,7 @@ function AssignmentsSample() {
       skeleton="table"
       footer={<SampleNote />}
       actions={<Seg className="hidden @md:inline-flex" value={tab} onChange={setTab} options={[{ value: "open", label: "Open" }, { value: "done", label: "Completed" }]} />}
-      empty={{ icon: <ClipboardCheck />, title: "Nothing assigned", body: "You will get an email and a card here when a chair assigns you a paper.", secondary: "Set my availability" }}
+      empty={{ icon: <ClipboardCheck />, title: "Nothing assigned", body: "You will get an email and a card here when a chair assigns you a paper.", action: "Set my availability" }}
     >
       <Seg className="mb-1 @md:hidden" value={tab} onChange={setTab} options={[{ value: "open", label: "Open" }, { value: "done", label: "Completed" }]} />
       <ul className="flex flex-col divide-y divide-line">
@@ -129,7 +129,7 @@ function RubricSample() {
       span={2}
       footer={<span>{filled} of 4 scored · {rec ?? "no recommendation yet"} · drafts save on change</span>}
       locked={{ reason: "Declare conflicts of interest first", action: "Declare" }}
-      empty={{ icon: <Gauge />, title: "Open a paper to review", body: "The rubric is the edition's own: score each criterion 1 to 5, then recommend.", action: "Open next paper" }}
+      empty={{ icon: <Gauge />, title: "Open a paper to review", body: "The rubric is the edition's own: score each criterion 1 to 5, then recommend.", action: "Open assignments" }}
     >
       <div className="grid gap-5 lg:grid-cols-2">
         <div>

@@ -125,7 +125,7 @@ export type NormalizedWhatsAppEvent =
 
 export interface WhatsAppAdapter {
   readonly provider: WhatsAppProviderKind;
-  checkConnection(): Promise<WhatsAppConnectionStatus>;
+  checkConnection(pair?:boolean | "current"): Promise<WhatsAppConnectionStatus>;
   sendText(to: string, text: string, options?: { quotedMessageId?: string; delayMs?: number }): Promise<WhatsAppSendResult>;
   sendMedia(
     to: string,
@@ -380,7 +380,7 @@ class EvolutionWhatsAppAdapter implements WhatsAppAdapter {
     return h;
   }
 
-  async checkConnection(): Promise<WhatsAppConnectionStatus> {
+  async checkConnection(pair:boolean | "current"=false): Promise<WhatsAppConnectionStatus> {
     const instance = this.cfg.instance || "scholarvault";
     const root = await timedJson(`${this.cfg.baseUrl}/`, { method: "GET" }, 3500);
     if (!root.ok) {
@@ -409,34 +409,22 @@ class EvolutionWhatsAppAdapter implements WhatsAppAdapter {
       };
     }
 
-    const listRes = await timedJson(`${this.cfg.baseUrl}/instance/fetchInstances`, { method: "GET", headers: this.headers() }, 4500);
-    if (!listRes.ok) {
-      return {
-        ok: false,
-        provider: this.provider,
-        state: "error",
-        instance,
-        version,
-        status: listRes.status,
-        latencyMs: listRes.ms,
-        detail: listRes.status === 401 ? "Evolution rejected the API key (401 Unauthorized)." : `Evolution returned HTTP ${listRes.status ?? "error"}.`,
-      };
-    }
-
-    const rawList = Array.isArray(listRes.json) ? (listRes.json as Array<Record<string, unknown>>) : [];
-    const instances = rawList
-      .map((item) => String((item.instance as Record<string, unknown> | undefined)?.instanceName ?? item.name ?? item.instanceName ?? ""))
-      .filter(Boolean);
-    const activeName = instances.includes(instance) ? instance : (instances[0] ?? instance);
-
-    const stateRes = await timedJson(`${this.cfg.baseUrl}/instance/connectionState/${encodeURIComponent(activeName)}`, { method: "GET", headers: this.headers() }, 4500);
+    // Read the requested instance directly. Listing every instance was slower than the
+    // client timeout and could silently pair the first unrelated instance.
+    const activeName = instance;
+    const stateRes = await timedJson(`${this.cfg.baseUrl}/instance/connectionState/${encodeURIComponent(instance)}`, { method:"GET", headers:this.headers() }, 8000);
+    if (!stateRes.ok) return {
+      ok:false,provider:this.provider,state:"error",instance,version,status:stateRes.status,latencyMs:stateRes.ms,
+      detail:stateRes.status===401?"Evolution rejected the API key.":stateRes.status===404?"Instance not found. Check the instance name.":stateRes.status?"Evolution returned HTTP "+stateRes.status:"No response from Evolution. Check the server address and retry.",
+    };
     const stateObj = (stateRes.json as { instance?: { state?: string }; state?: string } | null) ?? null;
     const state = mapConnectionState(stateObj?.instance?.state ?? stateObj?.state);
 
     let qrBase64: string | undefined;
     let pairingCode: string | undefined;
-    if (state !== "open" && instances.includes(activeName)) {
-      const qrRes = await timedJson(`${this.cfg.baseUrl}/instance/connect/${encodeURIComponent(activeName)}`, { method: "GET", headers: this.headers() }, 4500);
+    if (pair && (pair !== "current" || (stateObj?.instance?.state ?? stateObj?.state)==="connecting") && state !== "open" && (stateObj?.instance?.state || stateObj?.state)) {
+      const qrRes = await timedJson(`${this.cfg.baseUrl}/instance/connect/${encodeURIComponent(activeName)}`, { method: "GET", headers: this.headers() }, 12000);
+      if(!qrRes.ok) return {ok:false,provider:this.provider,state:"error",instance,version,status:qrRes.status,latencyMs:qrRes.ms,detail:"Evolution did not return a pairing code. Try again."};
       const qrObj = (qrRes.json as { base64?: string; pairingCode?: string; qrcode?: { base64?: string } } | null) ?? null;
       qrBase64 = qrObj?.base64 ?? qrObj?.qrcode?.base64;
       pairingCode = qrObj?.pairingCode;
@@ -445,15 +433,14 @@ class EvolutionWhatsAppAdapter implements WhatsAppAdapter {
     return {
       ok: state === "open",
       provider: this.provider,
-      state,
+      state: qrBase64 || pairingCode ? "connecting" : state,
       instance: activeName,
-      instances,
       qrBase64,
       pairingCode,
       version,
-      status: stateRes.status ?? listRes.status,
+      status: stateRes.status,
       latencyMs: stateRes.ms,
-      detail: state === "open" ? `Connected to ${activeName}` : qrBase64 ? "Waiting for WhatsApp QR scan" : `Instance ${activeName} is ${state}`,
+      detail: state === "open" ? `Connected to ${activeName}` : qrBase64 ? "Waiting for WhatsApp QR scan" : pairingCode ? "Use your WhatsApp pairing code" : pair ? "Evolution is still connecting. Request a fresh QR in a moment." : `Instance ${activeName} is ${state}`,
     };
   }
 

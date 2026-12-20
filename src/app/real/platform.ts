@@ -42,15 +42,16 @@ export function usePlatformPost() {
 
 export type Audience = { id: string; label: string; d: string; n: number };
 export type AudienceAnswer = {
+  directory?: {id:string;name:string;hint:string}[];
   scope: { slug: string; name: string; short: string } | null;
   audiences: Audience[];
   picked: { count: number; emails: number; accounts: number; phones: number; skipped: number; names: string[]; first: { name: string; firstName: string } | null };
   sent: { id: string; subject: string; n: number; at: string }[];
 };
 /** Counts per audience for a conference (slug) or every app user ("all"), and who the picked ones reach. */
-export function useAudiences(scope: string | null, pick: string[]) {
+export function useAudiences(scope: string | null, pick: string[], directory = false) {
   const p = [...pick].sort().join(",");
-  return useRead<AudienceAnswer>(["audiences", scope, p], scope ? `/messages/audiences?scope=${encodeURIComponent(scope)}&pick=${encodeURIComponent(p)}` : null);
+  return useRead<AudienceAnswer>(["audiences", scope, p, directory], scope ? `/messages/audiences?scope=${encodeURIComponent(scope)}&pick=${encodeURIComponent(p)}${directory ? "&directory=1" : ""}` : null);
 }
 
 export type Channels = { email: { ok: boolean; detail: string }; whatsapp: { connected: boolean; state: string; detail: string }; inapp: { ok: boolean }; admin: boolean };

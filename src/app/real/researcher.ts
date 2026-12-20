@@ -97,7 +97,7 @@ export async function unsaveRealCall(q: { editionId?: string; id?: string }, tok
 /* ── conference checks ───────────────────────────────────── */
 
 export type RealReport = Report & { url: string | null; at: string };
-export const useMyChecks = (limit = 20) => useRealRead<{ total: number; items: RealReport[] }>(["checks", limit], `/real/researcher/checks?limit=${limit}`);
+export const useMyChecks = (limit = 20, offset = 0) => useRealRead<{ total: number; items: RealReport[] }>(offset ? ["checks", limit, offset] : ["checks", limit], `/real/researcher/checks?limit=${limit}${offset ? `&offset=${offset}` : ""}`);
 
 export async function lookupCheck(q: string, token: string | null) {
   return getJson<{ report: RealReport | null; domain?: string | null; reason?: "not-a-site" }>(`/real/researcher/checks/lookup?q=${encodeURIComponent(q)}`, token);

@@ -10,14 +10,13 @@
  * Display, sounds and the sample are saved on this device, for every workspace.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Bell,
   UsersRound,
   Trash2,
   ShieldCheck,
-  Search,
   MonitorSmartphone,
   Mail,
   Globe,
@@ -42,7 +41,6 @@ import {
   Square,
   Plug,
   RotateCcw,
-  Sparkle,
   Sun,
   Type,
   UserRound,
@@ -52,13 +50,13 @@ import {
   Smartphone,
 } from "lucide-react";
 import { ShortcutSheet } from "@/components/hairline/shortcut-sheet";
-import { openWelcome, resetOnboarding, startTour } from "@/app/onboarding/onboarding";
-import { setDemo } from "@/app/demo";
+import { openWelcome, startTour } from "@/app/onboarding/onboarding";
+import { ReturnGuide } from "../onboarding/ReturnGuide";
 import { DeleteAccount } from "./DeleteAccount";
-import { setPrivacy, usePrivacy } from "./privacy";
+import { useDemo } from "@/app/demo";
 import { FestivalCalendar } from "@/app/admin/FestivalCalendar";
 import { AppSettings } from "@/app/install/AppSettings";
-import { useIsAdmin } from "@/app/api";
+import { useIsAdmin, useMe, useResearch } from "@/app/api";
 import { AI_TRAINING_ICON, AiTrainingSwitch, aiTrainingHint, useAiTraining } from "@/chat/privacy-setting";
 import { toast } from "@/components/hairline/toast-stack";
 import { Button } from "@/components/ui/button";
@@ -74,6 +72,7 @@ import { resetRecords } from "@/app/research/records";
 import { resetConferences } from "@/app/organizer/conferences";
 import { resetProfile, useProfile, useProfilePhoto } from "@/app/profile/profile";
 import { useViewer } from "@/app/conference/viewer";
+import { hapticSupport } from "@/lib/haptics";
 import { resetDisplay, setDisplay, SIZES, useDisplay, type Display } from "@/app/display";
 import { setTheme, useTheme, type ThemePref } from "@/app/theme";
 import { seasonOn, setFestive, useFestiveSwitch } from "@/components/fx/festive";
@@ -115,11 +114,14 @@ function useSection(): [SectionId | "", (id: SectionId | "") => void] {
 
 export function SettingsPage() {
   const [section, go] = useSection();
+  const [filter,setFilter] = useState("");
+  const filtered = SECTIONS.filter(s=>(s.label+" "+s.line+" "+({account:"password email two factor profile sessions",help:"guide tour",appearance:"dark font text contrast",sounds:"audio volume",privacy:"delete account"} as Record<string,string>)[s.id]).toLowerCase().includes(filter.trim().toLowerCase()));
   const shown = section || "account";
   const S = SECTIONS.find((s) => s.id === shown)!;
 
   return (
     <div className="mx-auto w-full max-w-5xl">
+      {!section && <div className="mb-3 md:hidden"><input type="search" aria-label="Find a setting" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Find a setting" className="min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-base"/>{!filtered.length && <p role="status" className="p-3 text-sm">No settings match. Try another word.</p>}</div>}
       {/* Phones: the list, or one section with Back. */}
       <div className="md:hidden">
         <AnimatePresence mode="popLayout" initial={false}>
@@ -132,13 +134,13 @@ export function SettingsPage() {
             </motion.div>
           ) : (
             <motion.ul key="list" initial={{ x: -24, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: -24, opacity: 0 }} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
-              {SECTIONS.map((s) => (
+              {filtered.map((s) => (
                 <li key={s.id}>
                   <button type="button" onClick={() => go(s.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
                     <Icon icon={s.icon} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[14px] font-medium text-ink">{s.label}</span>
-                      <span className="block truncate text-[12px] text-ink-3">{s.line}</span>
+                      <span className="block text-[12px] text-ink-2">{s.line}</span>
                     </span>
                     <ChevronRight className="size-4 shrink-0 text-ink-3" />
                   </button>
@@ -406,7 +408,7 @@ function Appearance() {
         </div>
       </Group>
       <Group title="Reading aids" foot="Your system's reduced-motion setting is always followed as well.">
-        {AIDS.map((a) => (
+        {AIDS.filter(a => a.k !== "noHaptics" || hapticSupport() !== "unavailable").map((a) => (
           <label key={a.k} className="flex cursor-pointer items-center gap-3 px-4 py-3">
             <a.icon className="size-4 shrink-0 text-ink-3" />
             <span className="min-w-0 flex-1">
@@ -430,7 +432,8 @@ function Appearance() {
 
 /** How long each cue sounds, so its button shows Stop while it plays. */
 const CUES: { id: Cue; label: string; when: string; ms: number }[] = [
-  { id: "chime", label: "Notification", when: "Something for you arrives (bells at Christmas)", ms: 1700 },
+  { id: "christmas", label: "Christmas opening", when: "Jingle Bells during holiday loading", ms: 2600 },
+  { id: "chime", label: "Notification", when: "Something for you arrives", ms: 1100 },
   { id: "gift", label: "Festival gift", when: "Your festival gift shakes", ms: 800 },
   { id: "unwrap", label: "Gift opened", when: "Today's day is ticked, or the gift unwraps", ms: 1200 },
   { id: "paid", label: "Paid", when: "A payment goes through", ms: 700 },
@@ -529,26 +532,6 @@ function Connections() {
 
 /* ── Privacy and data ─────────────────────────────────────── */
 
-/** Everything this device keeps for ScholarVault (sv:* in localStorage), as one JSON file. */
-function downloadData() {
-  const out: Record<string, unknown> = {};
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (!k?.startsWith("sv:")) continue;
-    const raw = localStorage.getItem(k);
-    try {
-      out[k] = JSON.parse(raw ?? "null");
-    } catch {
-      out[k] = raw;
-    }
-  }
-  const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), from: location.host, data: out }, null, 2)], { type: "application/json" });
-  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "scholarvault-data.json" });
-  a.click();
-  URL.revokeObjectURL(a.href);
-  toast.success("Your data is downloading", { description: `${Object.keys(out).length} items from this device.` });
-}
-
 function resetSample() {
   resetFlow();
   resetProfile();
@@ -567,17 +550,24 @@ function resetSample() {
 
 function Privacy() {
   const v = useViewer();
-  const priv = usePrivacy();
+  const [demo] = useDemo();
+  const account = useMe();
+  const records = useResearch();
+  const downloadData = () => {
+    if (!account.data || !records.data) return toast.error("Your records are unavailable. Please ask Help for an account export.");
+    const data = JSON.stringify({account:account.data, research:records.data},null,2);
+    const url = URL.createObjectURL(new Blob([data],{type:"application/json"}));
+    const a = Object.assign(document.createElement("a"),{href:url,download:"scholarvault-summary.json"});
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
   const [deleting, setDeleting] = useState(false);
   const ai = useAiTraining();
   return (
     <>
-      <Group title="Who can see you" foot="Saved on this device for now. With real data on, these follow your account.">
-        <Row icon={Globe} label="Public Showcase" hint={priv.showcase ? "Anyone with the link sees your Showcase: papers, certificates and research areas you chose to show." : "Off: the link says there's no showcase there, the same as a mistyped address."}>
-          <Switch checked={priv.showcase} onCheckedChange={(on) => setPrivacy({ showcase: on })} aria-label="Public Showcase" />
-        </Row>
-        <Row icon={Search} label="Let search engines list it" hint={priv.indexing ? "Google and others may show your Showcase in search results." : "Off: the page asks search engines not to list it. People with the link still see it."}>
-          <Switch checked={priv.indexing} disabled={!priv.showcase} onCheckedChange={(on) => setPrivacy({ indexing: on })} aria-label="Let search engines list your Showcase" />
+      <Group title="Who can see you">
+        <Row icon={Globe} label="Public profile and visibility" hint="Manage your public page and decide who can see each field in Profile.">
+          <PageButton page="profile">Open Profile</PageButton>
         </Row>
         <Row icon={UsersRound} label="Organizers you submit to" hint="See your name, affiliation, country and account email, so they can reach you about your paper. Needed to take part, so it can't be turned off." />
       </Group>
@@ -585,20 +575,18 @@ function Privacy() {
         <Row icon={AI_TRAINING_ICON} label="Save my chats to improve answers" hint={aiTrainingHint(ai.on)}>
           <AiTrainingSwitch on={ai.on} set={(v) => void ai.set(v)} />
         </Row>
-        <Row icon={Download} label="Download my data" hint="Everything this device keeps for ScholarVault (profile, papers, CV, settings) as one JSON file you can open anywhere.">
-          <Button size="sm" variant="outline" onClick={downloadData}>
-            <Download /> Download
-          </Button>
+        <Row icon={Download} label="Account summary" hint="Download your account details and a list of papers and certificates. Contact Help for a full export.">
+          {account.data && records.data ? <Button size="sm" variant="outline" onClick={downloadData}>Download</Button> : <PageButton page="help">Request</PageButton>}
         </Row>
-        <Row icon={Cookie} label="Cookies and tracking" hint="No advertising or analytics trackers in the app. The only cookie is the sign-in one, which keeps you signed in." />
+        <Row icon={Cookie} label="Cookies and tracking" hint="Your browser stores session information, display preferences and some draft text. Use a private device when working with confidential material." />
         <Row icon={CircleHelp} label="Ask about your data" hint="What we hold, correcting it, or removing something: write to us from Help and feedback.">
           <PageButton page="help">Write to us</PageButton>
         </Row>
-        <Row icon={FlaskConical} label="Reset the sample" hint="Puts the sample papers, certificate corrections, notifications, profile, showcase, CV and manuscript back to the start.">
+        {demo && <Row icon={FlaskConical} label="Reset the sample" hint="Puts the sample papers, certificate corrections, notifications, profile, showcase, CV and manuscript back to the start.">
           <Button size="sm" variant="outline" onClick={resetSample}>
             <RotateCcw /> Reset
           </Button>
-        </Row>
+        </Row>}
       </Group>
       <Group title="Leaving">
         <Row icon={Trash2} label="Delete your account" hint="Your profile, library, Showcase and sign-in. Issued certificates stay checkable. You'll be asked to confirm.">
@@ -615,14 +603,7 @@ function Privacy() {
 /* ── Help ─────────────────────────────────────────────────── */
 
 function Help() {
-  const navigate = useNavigate();
-  // A brand-new account, on this device: Demo data off, no profile, and the welcome opens on Home.
-  const startOver = () => {
-    resetOnboarding();
-    resetProfile();
-    setDemo(false);
-    navigate({ to: "/$space", params: { space: "research" } });
-  };
+  const {space} = useParams({strict:false}) as {space?:string};
   return (
     <>
       <Group title="Getting started">
@@ -631,17 +612,13 @@ function Help() {
             Start
           </Button>
         </Row>
-        <Row icon={UserRound} label="Set up your profile" hint="The three steps a new account sees: your name as it prints, where you work, what you research.">
+        {space==="research" && <Row icon={UserRound} label="Set up your profile" hint="The three steps a new account sees: your name as it prints, where you work, what you research.">
           <Button size="sm" variant="outline" onClick={openWelcome}>
             Open
           </Button>
-        </Row>
-        <Row icon={Sparkle} label="Start as a new account" hint="See ScholarVault as someone who just signed up: Demo data off, the sample profile cleared, the welcome on Home.">
-          <Button size="sm" variant="outline" onClick={startOver}>
-            <RotateCcw /> Start over
-          </Button>
-        </Row>
+        </Row>}
       </Group>
+      {space==="research" && <ReturnGuide replay/>}
       <Group>
         <Row icon={CircleHelp} label="Help and feedback" hint="Answers, and a way to tell us what's wrong or missing.">
           <PageButton page="help">Open</PageButton>

@@ -2,14 +2,14 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { enterStyle, themeVars, useDismiss, useFloating, usePresence, type Align, type Side } from "./floating";
+import { themeVars, useDismiss, useFloating, usePresence, type Align, type Side } from "./floating";
 import { MenuList, type MenuEntry } from "./menu-list";
 import { useInteractionReducedMotion } from "./ui-interaction-motion";
 
 /* ─────────────────────────────────────────────────────────
  * DROPDOWN MENU: actions behind a button
  *
- *   open     the menu rises off the trigger out of a blur, from
+ *   open     the menu fades in without scaling the text, from
  *            the point on the trigger nearest to it; it flips
  *            above when there's no room below
  *   move     one highlight glides between rows
@@ -96,8 +96,8 @@ export function DropdownMenu({ trigger, items, side = "bottom", align = "start",
           <div
             ref={surface}
             id={id}
-            className="fixed left-0 top-0 z-[55] overflow-hidden rounded-[14px] bg-popover text-popover-foreground shadow-[0_0_0_1px_var(--border)]"
-            style={{ ...vars, left: place.x, top: place.y, minWidth: width, maxWidth: Math.min(maxWidth ?? Infinity, typeof window === "undefined" ? Infinity : window.innerWidth - 16), transformOrigin: place.origin, ...enterStyle(shown, place.side, reduced) }}
+            className="fixed left-0 top-0 z-[55] max-h-[calc(100dvh-16px)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[14px] bg-popover text-popover-foreground shadow-[0_0_0_1px_var(--border)]"
+            style={{ ...vars, left: place.x, top: place.y, minWidth: width, maxWidth: Math.min(maxWidth ?? Infinity, typeof window === "undefined" ? Infinity : window.innerWidth - 16), opacity: shown ? 1 : 0, transition: reduced ? "none" : "opacity 110ms ease-out" }}
           >
             <MenuList items={items} label={label} autoFocus={focusOn} onClose={() => setOpen(false, true)} />
           </div>,

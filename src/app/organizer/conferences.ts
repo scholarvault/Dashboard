@@ -293,7 +293,7 @@ export function countdown(c: Conference) {
   if (c.phase === "completed" || d < 0) return `Ended ${longDate(c.ends || c.starts)}`;
   return d === 0 ? "Today" : d === 1 ? "Tomorrow" : `${d} days to go`;
 }
-export const needsTotal = (c: Conference) => Object.values(c.needs).reduce((a, b) => a + b, 0);
+export const needsTotal = (c: Conference) => needsRows(c).reduce((sum, r) => sum + r.count, 0);
 
 /** What a "Needs you" row says and where it goes. */
 export function needsRows(c: Conference): { id: keyof Conference["needs"]; count: number; label: string; page: string }[] {
@@ -305,5 +305,6 @@ export function needsRows(c: Conference): { id: keyof Conference["needs"]; count
     { id: "failedPayments", count: n.failedPayments, label: n.failedPayments === 1 ? "payment failed" : "payments failed", page: "registrations" },
     { id: "corrections", count: n.corrections, label: n.corrections === 1 ? "certificate correction" : "certificate corrections", page: "credentials" },
   ];
-  return rows.filter((r) => r.count > 0);
+  // Payments, support and certificate corrections can still need attention after the event.
+  return rows.filter((r) => r.count > 0 && !(c.phase === "completed" && (r.id === "toScreen" || r.id === "overdueReviews")));
 }

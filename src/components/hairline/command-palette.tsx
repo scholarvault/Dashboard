@@ -38,6 +38,8 @@ export interface CommandItem {
   /** Other words that should find it, e.g. ["dark", "light"] for "Change theme". */
   keywords?: string[];
   description?: string;
+  /** Show the full label and context on touch screens too. */
+  wrapDetails?: boolean;
   /** Navigate here when chosen. */
   href?: string;
   /** Run it. Return a promise to show progress on the row before the palette closes. */
@@ -112,6 +114,9 @@ function match(text: string, query: string): number[] | null {
 function rank(items: CommandItem[], query: string): Row[] {
   const q = query.trim();
   if (!q) return items.map((item) => ({ item, marks: [], score: 0 }));
+  const terms = q.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length > 1 && !/^(how|do|does|is|are|the|can|my|where|why|what|to|for|of|many|in|on|with|me)$/.test(word));
+  const words = terms.map((term) => term.length > 3 ? term.replace(/s$/, "") : term);
   const rows: Row[] = [];
   for (const item of items) {
     const marks = match(item.label, q);
@@ -121,8 +126,14 @@ function rank(items: CommandItem[], query: string): Row[] {
       const wordStart = start === 0 || item.label[start - 1] === " ";
       const score = (contiguous ? 60 : 30) + (start === 0 ? 40 : wordStart ? 20 : 0) - (marks[marks.length - 1] - start) * 0.5;
       rows.push({ item, marks, score });
-    } else if (item.keywords?.some((k) => match(k, q)) || (item.description && match(item.description, q))) {
-      rows.push({ item, marks: [], score: 10 });
+    } else {
+      // Long help articles match almost any sequence of scattered letters.
+      // Match words in metadata and favour the requested type of result.
+      const heading = [item.group, item.label].join(" ").toLowerCase();
+      const fields = [heading, item.description, ...(item.keywords ?? [])].join(" ").toLowerCase();
+      if (words.length && words.every((word) => fields.includes(word))) {
+        rows.push({ item, marks: [], score: words.every((word) => heading.includes(word)) ? 25 : 10 });
+      }
     }
   }
   return rows.sort((a, b) => b.score - a.score);
@@ -244,18 +255,19 @@ function Results({
               onPointerMove={() => i !== active && setActive?.(i)}
               onClick={() => choose?.(i)}
               className="relative flex cursor-pointer items-center gap-3 rounded-xl px-3 text-[13.5px] text-foreground/80"
-              style={{ height: ROW }}
+              style={item.wrapDetails ? { minHeight: ROW, paddingBlock: 8 } : { height: ROW }}
             >
               {item.icon && (
                 <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4 [&_svg]:stroke-[1.7]">
                   {item.icon}
                 </span>
               )}
-              <span className="min-w-0 truncate">
+              <span className={item.wrapDetails ? "min-w-0 leading-5 [overflow-wrap:anywhere]" : "min-w-0 max-sm:line-clamp-2 max-sm:leading-4 sm:truncate"}>
                 <Marked text={item.label} marks={row.marks} />
                 {item.items && <span className="text-muted-foreground">…</span>}
+                {item.wrapDetails && item.description && <span className="block text-[12px] leading-4 text-muted-foreground">{item.description}</span>}
               </span>
-              {item.description && <span className="hidden min-w-0 flex-1 truncate text-[12px] text-muted-foreground sm:block">{item.description}</span>}
+              {!item.wrapDetails && item.description && <span className="hidden min-w-0 flex-1 truncate text-[12px] text-muted-foreground sm:block">{item.description}</span>}
               {/* The right edge: shortcut or chevron, which blurs into a spinner and then a check while it runs. */}
               <span className="relative ml-auto flex h-5 shrink-0 items-center justify-end">
                 <span className="flex items-center gap-1" style={swap(!state, reduced)}>
@@ -316,7 +328,7 @@ export function CommandPalette({
   const [fromState, setFrom] = React.useState<Rect | null | "measure">(null);
   const from = fromState === "measure" ? null : fromState;
   const [listHeight, setListHeight] = React.useState(0);
-  const [highlight, setHighlight] = React.useState({ top: 0, ready: false });
+  const [highlight, setHighlight] = React.useState({ top: 0, height: ROW, ready: false });
   const [leaving, setLeaving] = React.useState<{ key: number; rows: Row[]; active: number; dir: number }[]>([]);
   const [enterDir, setEnterDir] = React.useState(0);
   const mac = React.useSyncExternalStore(subscribeNothing, () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent), () => true);
@@ -354,7 +366,7 @@ export function CommandPalette({
     setActive(0);
     setRun(null);
     setLeaving([]);
-    setHighlight({ top: 0, ready: false });
+    setHighlight({ top: 0, height: ROW, ready: false });
   };
 
   const setOpen = React.useCallback(
@@ -467,10 +479,18 @@ export function CommandPalette({
     const row = rowRefs.current[current];
     const list = listRef.current;
     if (!row || !list) return;
-    const top = row.offsetTop;
-    setHighlight((h) => (h.top === top && h.ready ? h : { top, ready: h.ready || isOpen }));
-    if (top < list.scrollTop) list.scrollTop = top - 4;
-    else if (top + ROW > list.scrollTop + list.clientHeight) list.scrollTop = top + ROW - list.clientHeight + 4;
+    const measure = () => {
+      const top = row.offsetTop;
+      const height = row.offsetHeight;
+      setHighlight(h => h.top === top && h.height === height && h.ready ? h : { top, height, ready: h.ready || isOpen });
+      if (top < list.scrollTop) list.scrollTop = top - 4;
+      else if (top + height > list.scrollTop + list.clientHeight) list.scrollTop = top + height - list.clientHeight + 4;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    observer.observe(list);
+    return () => observer.disconnect();
   }, [current, rows, isOpen]);
 
   // A new page slides in from the side you went.
@@ -656,7 +676,7 @@ export function CommandPalette({
                     className="absolute inset-x-0 rounded-xl bg-accent"
                     style={{
                       top: 0,
-                      height: ROW,
+                      height: highlight.height,
                       transform: `translateY(${highlight.top}px)`,
                       transition: highlight.ready && !reduced ? `transform 200ms ${EASE}` : "none",
                     }}

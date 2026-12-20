@@ -9,22 +9,24 @@
  *   paid      a payment went through          (bencho "Paid")
  *   copied    a link or number was copied     (bencho "Copied")
  *   card      a certificate arrives           (bencho "Card place")
- *   chime     a notification for you          (bencho "Chime"; sleigh bells at Christmas, a sparkle at New Year)
+ *   chime     a notification for you          (bencho "Chime")
  *   sent      something went to the other side
  *   error     something didn't work
  *   gift      the festival gift rises and shakes (a little bell shimmer)
  *   unwrap    the lid pops and today's day is ticked (a pop, then a bright two-note)
  */
 import { useSyncExternalStore } from "react";
-import { audio, playSound } from "@/components/hairline/ui-sounds";
+import { playHoliday } from "@/components/hairline/holiday-music";
+import { audio, playSound, soundEnabled, stopSounds, whenAudible } from "@/components/hairline/ui-sounds";
 
-export type Cue = "paid" | "copied" | "card" | "chime" | "sent" | "error" | "gift" | "unwrap";
+export type Cue = "christmas" | "paid" | "copied" | "card" | "chime" | "sent" | "error" | "gift" | "unwrap";
 const KEY = "sv:sounds";
 const listeners = new Set<() => void>();
 
-export const soundsOn = () => typeof localStorage !== "undefined" && localStorage.getItem(KEY) !== "off";
+export const soundsOn = soundEnabled;
 
 export function setSounds(on: boolean) {
+  if (!on) stopSounds();
   try {
     localStorage.setItem(KEY, on ? "on" : "off");
   } catch {
@@ -54,46 +56,31 @@ export function useSounds(): [boolean, (on: boolean) => void] {
 export function cue(name: Cue, force = false) {
   if (!force && !soundsOn()) return;
   switch (name) {
+    case "christmas":
+      return whenAudible(audio(), ctx => playHoliday(ctx, "christmas"));
     case "paid":
-      return playSound("success", 0.55);
+      return playSound("success", 0.55, force);
     case "copied":
-      return playSound("tick", 0.5);
+      return playSound("tick", 0.5, force);
     case "card":
-      playSound("drop", 0.5);
-      return setTimeout(() => playSound("unfold", 0.35), 90);
+      playSound("drop", 0.5, force);
+      return playSound("unfold", 0.35, force, 0.09);
     case "sent":
-      return playSound("pop", 0.5);
+      return playSound("pop", 0.5, force);
     case "error":
-      return playSound("error", 0.45);
+      return playSound("error", 0.45, force);
     case "chime":
-      return chime();
+      return notes(CHIMES.normal);
     case "gift":
       return notes(CHIMES.gift);
     case "unwrap":
-      playSound("pop", 0.55);
-      return setTimeout(() => notes(CHIMES.unwrap), 120);
-  }
-}
-
-/**
- * The season now, as the app last heard it (17 Dec 2026): the festival the calendar sent (festival-calendar.ts keeps
- * it on the device), unless decorations are off. Christmas rings sleigh bells, New Year a rising sparkle; any other
- * time the usual two notes.
- */
-function season(): "christmas" | "newyear" | null {
-  try {
-    if (localStorage.getItem("sv:festive") === "off") return null;
-    const f = JSON.parse(localStorage.getItem("sv:festival-last") ?? "null")?.festival as { theme?: string; starts_on?: string; ends_on?: string } | null;
-    const today = new Date().toISOString().slice(0, 10);
-    if (!f || !f.starts_on || !f.ends_on || f.starts_on > today || today > f.ends_on) return null;
-    return f.theme === "snow" ? "christmas" : f.theme === "confetti" ? "newyear" : null;
-  } catch {
-    return null;
+      playSound("pop", 0.55, force);
+      return notes(CHIMES.unwrap, 0.12);
   }
 }
 
 /** The notes of each chime: frequency, when, loudness, how long it rings. */
-const CHIMES: Record<"normal" | "christmas" | "newyear" | "gift" | "unwrap", [number, number, number, number][]> = {
+const CHIMES: Record<"normal" | "gift" | "unwrap", [number, number, number, number][]> = {
   // The festival gift (17 Dec 2026): bells shimmering as the box shakes, then a bright opening.
   gift: [
     [2349, 0, 0.04, 0.2],
@@ -110,33 +97,14 @@ const CHIMES: Record<"normal" | "christmas" | "newyear" | "gift" | "unwrap", [nu
     [1046.5, 0, 0.16, 0.9],
     [1568, 0.11, 0.12, 0.9],
   ],
-  // Sleigh bells: a quick shimmer of high bells, then the first notes of a carol-like fall (E E E).
-  christmas: [
-    [2637, 0, 0.05, 0.25],
-    [3136, 0.04, 0.045, 0.25],
-    [2637, 0.08, 0.04, 0.25],
-    [1318.5, 0.16, 0.14, 0.7],
-    [1318.5, 0.36, 0.12, 0.7],
-    [1318.5, 0.62, 0.14, 1.1],
-  ],
-  // New Year: a rising sparkle.
-  newyear: [
-    [1046.5, 0, 0.1, 0.5],
-    [1318.5, 0.07, 0.1, 0.5],
-    [1568, 0.14, 0.1, 0.5],
-    [2093, 0.21, 0.12, 0.9],
-  ],
 };
 
-function chime() {
-  notes(CHIMES[season() ?? "normal"]);
+function notes(list: [number, number, number, number][], delay = 0) {
+  whenAudible(audio(), ctx => playNotes(ctx, list, delay));
 }
 
-function notes(list: [number, number, number, number][]) {
-  // The shared, already unlocked context (ui-sounds.ts): a second one would start locked on an iPhone.
-  const ctx = audio();
-  if (!ctx) return;
-  const t = ctx.currentTime + 0.01;
+function playNotes(ctx: AudioContext, list: [number, number, number, number][], delay: number) {
+  const t = ctx.currentTime + 0.01 + delay;
   for (const [freq, at, level, ring] of list) {
     const osc = ctx.createOscillator();
     osc.type = "sine";

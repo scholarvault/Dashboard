@@ -266,7 +266,7 @@ export function ConnectDialog({ c, role, trigger }: { c: Connector; role: Role; 
   }
 
   return (
-    <Sheet onOpenChange={(o) => !o && setTimeout(reset, 300)}>
+    <Sheet defaultOpen={import.meta.env.DEV && isWhatsApp && role==="organizer" && new URLSearchParams(location.search).get("pair")==="whatsapp"} onOpenChange={(o) => !o && setTimeout(reset, 300)}>
       <SheetTrigger render={<button type="button" className="block h-full w-full text-left" />}>{trigger}</SheetTrigger>
       <SheetPopup showCloseButton={false} className="max-w-[540px] bg-surface">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
