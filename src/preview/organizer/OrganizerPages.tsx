@@ -171,7 +171,7 @@ export function MessagesStudio() {
       <SegmentedControl
         label="Messages"
         radius="rounded"
-        className="self-start"
+        className="max-w-full self-start max-sm:h-auto max-sm:[&>button]:h-auto max-sm:[&>button]:min-h-11 max-sm:[&>button]:whitespace-normal max-sm:[&>button]:px-2"
         value={shown}
         onValueChange={(v) => setTab(v as "chat" | "compose" | "log")}
         options={[

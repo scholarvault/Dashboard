@@ -180,12 +180,13 @@ export function MessageComposer() {
 
   return (
     <OutlineFrame title="New message" rail="none" pillUntil="xl" items={OUTLINE}>
-      <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
-        <div className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-4">
+      {/* Long registration links must not set the minimum width of the recipient grid. */}
+      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-surface p-4">
           <StepHead id="msg-who" n={1} title="Who" note={loadingCounts ? "Counting…" : `${count} ${count === 1 ? "person" : "people"} · duplicates sent once`} />
-          <PillSelect label="Write to" options={scopeOptions} value={demo ? "icds-2027" : realScope ?? ""} onValueChange={(v) => setScope(v)} placeholder="Choose a conference" className="self-start" />
+          <PillSelect label="Write to" options={scopeOptions} value={demo ? "icds-2027" : realScope ?? ""} onValueChange={(v) => setScope(v)} placeholder="Choose a conference" className="min-w-0 max-w-full self-start" />
           {!noScope && <div role="group" aria-label="Recipient type" className="flex rounded-xl bg-sunken p-1">
-            {["Groups","Individuals"].map((label,i)=><button key={label} type="button" aria-pressed={direct===!!i} className="min-h-9 flex-1 rounded-lg text-[13px] font-medium aria-pressed:bg-surface aria-pressed:shadow-sm" onClick={()=>setDirect(!!i)}>{label}</button>)}
+            {["Groups","Individuals"].map((label,i)=><button key={label} type="button" aria-pressed={direct===!!i} className="min-h-9 min-w-0 flex-1 rounded-lg pointer-coarse:min-h-11 text-[13px] font-medium aria-pressed:bg-surface aria-pressed:shadow-sm" onClick={()=>setDirect(!!i)}>{label}</button>)}
           </div>}
           {direct && !noScope ? <RecipientPicker key={realScope ?? "demo"} people={directory} selected={selected} onChange={setSelected} loading={loadingCounts} error={!demo && (!!aud.error || (!!aud.data && !aud.data.directory))} retry={()=>void aud.refetch()}/> : noScope ? (
             <p className="rounded-xl border border-dashed border-line-strong bg-paper p-4 text-center text-xs text-ink-3">Open or create a conference to write to its people.</p>
@@ -204,10 +205,10 @@ export function MessageComposer() {
                       return n;
                     })
                   }
-                  className={cn("rounded-xl border p-2.5 text-left", who.has(a.id) ? "border-brand bg-brand-wash/40" : "border-line hover:bg-sunken/60")}
+                  className={cn("min-w-0 rounded-xl border p-2.5 text-left", who.has(a.id) ? "border-brand bg-brand-wash/40" : "border-line hover:bg-sunken/60")}
                 >
-                  <span className="flex items-center justify-between text-[13px] font-medium text-ink">
-                    {a.label} {a.n < 0 ? <span className="h-3 w-5 animate-pulse rounded bg-sunken" /> : <span className="num">{a.n}</span>}
+                  <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-1 text-[13px] font-medium text-ink">
+                    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{a.label}</span> {a.n < 0 ? <span className="h-3 w-5 animate-pulse rounded bg-sunken" /> : <span className="num">{a.n}</span>}
                   </span>
                   <span className="block truncate text-[11px] text-ink-3">{a.d}</span>
                 </button>
@@ -328,7 +329,7 @@ export function MessageComposer() {
             )}
           </div>
         </div>
-        <div className="flex flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
           <div id="msg-preview" className="scroll-mt-4 overflow-hidden rounded-xl border border-line bg-surface">
             <div className="flex items-center gap-1.5 border-b border-line bg-sunken/50 px-3 py-2 text-[11px] text-ink-3">
               <span className="size-2 rounded-full bg-line-strong" />
@@ -374,10 +375,10 @@ export function MessageComposer() {
 
 function StepHead({ id, n, title, note }: { id?: string; n: number; title: string; note?: string }) {
   return (
-    <p id={id} className="flex scroll-mt-4 items-center gap-2 text-[13px] font-semibold text-ink">
+    <p id={id} className="flex scroll-mt-4 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-semibold text-ink">
       <span className="num grid size-5 place-items-center rounded-full bg-sunken text-[11px]">{n}</span>
       {title}
-      {note && <span className="ml-auto text-xs font-normal text-ink-3">{note}</span>}
+      {note && <span className="ml-auto text-right text-xs font-normal text-ink-3">{note}</span>}
     </p>
   );
 }

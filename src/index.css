@@ -392,9 +392,9 @@
  * text-xl and up) keep their own size.
  */
 @media (pointer: coarse) {
-    input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"], [type="file"], [type="button"], [type="submit"], [type="reset"], [type="color"], [class*="text-lg"], [class*="xl"]),
-    textarea:not([class*="text-lg"], [class*="xl"]),
-    select:not([class*="text-lg"], [class*="xl"]) {
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"], [type="file"], [type="button"], [type="submit"], [type="reset"], [type="color"], [class~="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"], [class*="text-4xl"]),
+    textarea:not([class~="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"], [class*="text-4xl"]),
+    select:not([class~="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"], [class*="text-4xl"]) {
         font-size: max(16px, 1em);
     }
 }
