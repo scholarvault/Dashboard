@@ -10,7 +10,7 @@ import { useDemo } from "@/app/demo";
 import { Button } from "@/components/ui/button";
 
 type Paper = { doi: string; title: string; journal: string };
-type Search = { term: string; total: number; papers: Paper[]; at: string };
+export type Search = { weekly?:boolean; term: string; total: number; papers: Paper[]; at: string };
 type RecordItem = { DOI?: string; title?: string[]; "container-title"?: string[] };
 const input = "w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink";
 const small = "text-xs leading-5 text-ink-2";
@@ -35,10 +35,10 @@ async function findPapers(term: string, weekly: boolean) {
     const title = item.title?.[0]?.replace(/<[^>]*>/g, "").trim();
     if (title && item.DOI?.startsWith("10.")) papers.push({ title, doi: item.DOI, journal: item["container-title"]?.[0] ?? "" });
   }
-  return { term, at: now.toISOString(), total: data["total-results"], papers };
+  return { weekly, term, at: now.toISOString(), total: data["total-results"], papers };
 }
 
-function useLookup() {
+export function useLookup() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const run = async (term: string, weekly: boolean, onSuccess: (s: Search) => void) => {
@@ -67,7 +67,7 @@ function useLookup() {
     ) : null,
   };
 }
-function TopicPicker() {
+export function TopicPicker() {
   const [topics, setTopics] = useLocalChoice<string[]>(topicKey, []);
   const [term, setTerm] = useState("");
   const [demo] = useDemo();
@@ -117,7 +117,7 @@ function TopicPicker() {
     </div>
   );
 }
-function PaperLink({ paper }: { paper: Paper }) {
+export function PaperLink({ paper }: { paper: Paper }) {
   return (
     <a
       className="block min-w-0 break-words text-[13px] font-medium leading-[1.4] hover:underline"

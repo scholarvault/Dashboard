@@ -17,6 +17,24 @@ export type Story = {
 
 export const stories: Story[] = [
   {
+    id:"publication-terms",
+    category:"Publishing",
+    region:"Global",
+    topics:["Publishing","Research","Conferences"],
+    title:"What does “with publication” actually cover?",
+    source:"ScholarVault · Conference Check",
+    url:"/research/venue",
+    cover:"campus",
+    intro:"An event can include a presentation slot, a proceedings paper or a submission to a journal. Ask which one you are buying before you pay.",
+    points:[
+      "Ask for the exact publisher, journal or proceedings title and a link to its review policy.",
+      "Compare the offer with the publisher’s own wording. Consideration after review does not guarantee acceptance.",
+      "Request a written total including taxes and separate publishing charges. Ask what happens if the paper is declined."
+    ],
+    action:"Before you pay · Open SCVS",
+    page:"venue"
+  },
+  {
     id: "chip-lab",
     category: "Startups",
     region: "United States",

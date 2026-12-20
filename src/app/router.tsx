@@ -196,7 +196,7 @@ function Workspace() {
   const page = params.page ?? (organizer && conferences.length === 1 ? "home" : HOME[role]);
 
   // While sign-in loads: the same festive loading scene as the pages (a Christmas touch when decorations are on).
-  if (!auth.isLoaded)
+  if (!auth.isLoaded || (auth.isSignedIn && !demo && pageFor(role,page).kind==="board" && (me.isLoading || (role==="researcher" && me.data && account.kind==="loading") || (role==="reviewer" && reviewHome.isLoading))))
     return (
       <div className="grid h-app place-items-center" role="status" aria-busy="true" aria-label="Opening your workspace">
         <FestiveLoading />
@@ -228,13 +228,13 @@ function Workspace() {
         ) : p.kind === "board" ? (
           organizer ? (
             page === "home" && conf ? (
-              <BoardPage key={`home-${conf.id}-${demo}`} role={role} scenario={phaseScenario(conf.phase)} level="one" empty={!demo} eyebrow={ws.name} crumb={<ConferenceCrumb fallback={ws.name} />} title="Home" />
+              <BoardPage key={`home-${conf.id}-${demo}-${me.data?.userId}`} role={role} scenario={phaseScenario(conf.phase)} level="one" empty={!demo} eyebrow={ws.name} crumb={<ConferenceCrumb fallback={ws.name} />} title="Home" />
             ) : (
-              <BoardPage key={`overview-${demo}`} role={role} scenario={ORGANIZER_OVERVIEW} level="all" empty={!demo} eyebrow={ws.name} title="Overview" />
+              <BoardPage key={`overview-${demo}-${me.data?.userId}`} role={role} scenario={ORGANIZER_OVERVIEW} level="all" empty={!demo} eyebrow={ws.name} title="Overview" />
             )
           ) : (
             <BoardPage
-              key={`${role}-${demo}-${account.kind}-${(reviewHome.data?.items.length ?? 0) > 0}`}
+              key={`${role}-${demo}-${me.data?.userId}`}
               role={role}
               scenario={demo ? SCENARIOS[role][Math.min(1, SCENARIOS[role].length - 1)] : role === "researcher" && account.kind === "returning" ? RESEARCHER_RETURNING : role === "reviewer" && (reviewHome.data?.items.length ?? 0) > 0 ? REVIEWER_REVIEWING : SCENARIOS[role][0]}
               empty={!demo}

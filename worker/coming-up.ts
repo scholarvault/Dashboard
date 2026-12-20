@@ -29,7 +29,7 @@ export function disciplinesFor(areas: string[]): string[] {
   return [...out];
 }
 
-export type Pick = { id: string; title: string; discipline?:string|null; country?:string|null; startsOn: string | null; endsOn: string | null; deadline: string | null; place: string | null; online: boolean; url: string | null; href: string | null; evidence: string | null; badge: string | null; note: string | null };
+export type Pick = { editionId?:string; id: string; title: string; discipline?:string|null; country?:string|null; startsOn: string | null; endsOn: string | null; deadline: string | null; place: string | null; online: boolean; url: string | null; href: string | null; evidence: string | null; badge: string | null; note: string | null };
 
 export async function comingUp(db: SupabaseClient, userId: string) {
   const today = new Date().toISOString().slice(0, 10);
@@ -43,19 +43,19 @@ export async function comingUp(db: SupabaseClient, userId: string) {
   const live = ((pins.data ?? []) as { id: string; edition_slug: string | null; index_id: string | null; badge: string; note: string | null; disciplines: string[]; ends_at: string | null }[]).filter((p) => (!p.ends_at || Date.parse(p.ends_at) > Date.now()) && (!p.disciplines.length || p.disciplines.some((d) => ds.includes(d))));
   const slugs = live.map((p) => p.edition_slug).filter(Boolean) as string[];
   const editions = await (slugs.length
-    ? db.from("conference_editions").select("slug,name,short_name,starts_at,ends_at,submission_closes_at,delivery_mode,city,country").in("slug", slugs)
-    : db.from("conference_editions").select("slug,name,short_name,starts_at,ends_at,submission_closes_at,delivery_mode,city,country").gte("submission_closes_at", new Date().toISOString()).in("lifecycle_status", ["live", "published"]).order("submission_closes_at").limit(3));
+    ? db.from("conference_editions").select("id,website_url,slug,name,short_name,starts_at,ends_at,submission_closes_at,delivery_mode,city,country").in("slug", slugs)
+    : db.from("conference_editions").select("id,website_url,slug,name,short_name,starts_at,ends_at,submission_closes_at,delivery_mode,city,country").gte("submission_closes_at", new Date().toISOString()).in("lifecycle_status", ["live", "published"]).order("submission_closes_at").limit(3));
   const featured: Pick[] = ((editions.data ?? []) as Record<string, string | null>[]).map((e) => {
     const pin = live.find((p) => p.edition_slug === e.slug);
     return {
-      id: `sv-${e.slug}`,
+      id: `sv-${e.slug}`, editionId:e.id??undefined,
       title: e.short_name || e.name || "",
       startsOn: e.starts_at?.slice(0, 10) ?? null,
       endsOn: e.ends_at?.slice(0, 10) ?? null,
       deadline: e.submission_closes_at?.slice(0, 10) ?? null,
       place: e.delivery_mode === "virtual" ? "Online" : [e.city, e.country].filter(Boolean).join(", ") || null,
       online: e.delivery_mode === "virtual",
-      url: null,
+      url: e.website_url,
       href: `/c/${e.slug}`,
       evidence: "Run on ScholarVault",
       badge: pin?.badge ?? "ScholarVault conference",

@@ -58,7 +58,7 @@ export type ResearcherOverview = {
   drafts: RealDraft[];
   checks: { total: number; recent: RealCheckRow[] };
   calls: RealCall[];
-  savedItems: { id: string; name: string; type: string | null; url: string | null; domain: string | null; at: string }[];
+  savedItems: { starts?:string|null;closes?:string|null; id: string; name: string; type: string | null; url: string | null; domain: string | null; at: string }[];
   /** ScholarVault-run conferences with their call open. */
   open: RealEdition[];
 };
@@ -82,7 +82,7 @@ export const callVerdict = (evidence: string | null): Verdict => (!evidence || /
 /** The evidence line, short. */
 export const callEvidence = (evidence: string | null) => (!evidence ? "Not checked yet" : /openalex/i.test(evidence) ? "A series OpenAlex lists" : /institution|college/i.test(evidence) ? "On an institution's own site" : /date unconfirmed/i.test(evidence) ? "Official page found; dates not confirmed" : /confirm|matched/i.test(evidence) ? "Official page found and confirmed" : "The official page didn't confirm it");
 
-export async function saveRealCall(body: { editionId?: string; url?: string; name?: string; closes?: string }, token: string | null) {
+export async function saveRealCall(body: { editionId?: string; url?: string; name?: string; starts?:string|null; closes?: string }, token: string | null) {
   const res = await fetch("/api/real/researcher/saved", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
   const j = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) throw new Error(j.error ?? `The server answered ${res.status}`);
@@ -96,7 +96,7 @@ export async function unsaveRealCall(q: { editionId?: string; id?: string }, tok
 
 /* ── conference checks ───────────────────────────────────── */
 
-export type RealReport = Report & { url: string | null; at: string };
+export type RealReport = Report & { identity?:string|null; url: string | null; at: string };
 export const useMyChecks = (limit = 20, offset = 0) => useRealRead<{ total: number; items: RealReport[] }>(offset ? ["checks", limit, offset] : ["checks", limit], `/real/researcher/checks?limit=${limit}${offset ? `&offset=${offset}` : ""}`);
 
 export async function lookupCheck(q: string, token: string | null) {
@@ -123,7 +123,7 @@ export function heatmapDays(days: Record<string, number> | undefined, span = 182
 
 /* ── Coming up picks ─────────────────────────────────────── */
 
-export type ComingPick = { id: string; title: string; discipline?:string|null; country?:string|null; startsOn: string | null; endsOn: string | null; deadline: string | null; place: string | null; online: boolean; url: string | null; href: string | null; evidence: string | null; badge: string | null; note: string | null };
+export type ComingPick = { editionId?:string; id: string; title: string; discipline?:string|null; country?:string|null; startsOn: string | null; endsOn: string | null; deadline: string | null; place: string | null; online: boolean; url: string | null; href: string | null; evidence: string | null; badge: string | null; note: string | null };
 /** Conferences for you: the team's featured ones, then matches to your research areas (worker/coming-up.ts). */
 export const useComingUp = () => useRealRead<{ areas: string[]; disciplines: string[]; featured: ComingPick[]; picks: ComingPick[] }>(["coming-up"], "/real/researcher/coming-up");
 

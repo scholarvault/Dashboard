@@ -1,3 +1,4 @@
+import { auditIdentity } from "./identity";
 /**
  * The conference audit, upgraded (16 Dec 2026). Production's SCVS engine (./engine.ts, 21 weighted checks over the
  * site's pages) does the reading; this layer adds what production lacked:
@@ -93,7 +94,7 @@ export function cardVerdict(rd: Record<string, any>, watched: boolean): { verdic
 
 /** A name into its official site: our index, then the verified list, then the open web (Firecrawl search). */
 export async function resolveTarget(env: AuditEnv, db: SupabaseClient, query: string): Promise<{ url: string; found: "link" | "name"; title?: string } | { error: string }> {
-  const q = query.trim().slice(0, 200);
+  const q = query.trim();
   if (looksLikeSite(q)) return { url: /^https?:\/\//i.test(q) ? q : `https://${q}`, found: "link" };
   const like = `%${q.replace(/[%_,()]/g, " ").trim()}%`;
   const idx = await db.from("conference_index").select("title,official_url").ilike("title", like).not("official_url", "is", null).limit(1).maybeSingle();
@@ -213,7 +214,7 @@ export async function viewOfReport(db: SupabaseClient, userId: string, reportId:
  * Audit a conference for a user: resolve, reuse a fresh audit, check the plan, run, save, and return the card.
  * `fresh` re-runs even when a recent audit exists (it counts toward the month for Free).
  */
-export async function auditForUser(env: AuditEnv, db: SupabaseClient, userId: string, query: string, opts: { fresh?: boolean } = {}): Promise<{ ok: true; audit: PublicAudit } | { ok: false; error: string; code?: "limit" | "not-found" }> {
+export async function auditForUser(env: AuditEnv, db: SupabaseClient, userId: string, query: string, opts: { fresh?: boolean; eventName?:string; eventDate?:string } = {}): Promise<{ ok: true; audit: PublicAudit } | { ok: false; error: string; code?: "limit" | "not-found" }> {
   const target = await resolveTarget(env, db, query);
   if ("error" in target) return { ok: false, error: target.error, code: "not-found" };
   const domain = domainOf(target.url);
@@ -227,11 +228,12 @@ export async function auditForUser(env: AuditEnv, db: SupabaseClient, userId: st
   // A check of this site in the last 7 days is reused: no wait, and it doesn't count. Only one made by today's
   // checker (ENGINE): a fix to the checks must not leave last week's wrong verdict standing (17 Dec 2026: the indexing
   // check counted "Sciences" and logo links as claims, and those reports were being reused).
-  if (!opts.fresh) {
+  const identity=auditIdentity(target.url,opts.eventName||target.title,opts.eventDate);
+  if (!opts.fresh && identity) {
     const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
-    const recent = await db.from("verification_history").select("report_id,report_data,checked_at").in("url_domain", [domain, `www.${domain}`]).gte("checked_at", since).not("report_data", "is", null).order("checked_at", { ascending: false }).limit(1).maybeSingle();
+    const recent = await db.from("verification_history").select("report_id,report_data,checked_at").eq("report_data->>conferenceIdentity",identity).in("url_domain", [domain, `www.${domain}`]).gte("checked_at", since).not("report_data", "is", null).order("checked_at", { ascending: false }).limit(1).maybeSingle();
     const rd = recent.data?.report_data as (AuditResult & Record<string, any>) | null;
-    if (rd?.categorySummaries && rd.engine === ENGINE) {
+    if (rd?.categorySummaries && rd.engine === ENGINE && rd.conferenceIdentity===identity) {
       const view = await publicView(db, rd, target.found, target.title, typeof rd.domainAgeYears === "number" ? rd.domainAgeYears : null);
       return { ok: true, audit: { ...view, reportId: recent.data!.report_id as string | null, reused: true, plan: gold ? "gold" : "free", left: gold ? null : Math.max(0, FREE_AUDITS_A_MONTH - used) } };
     }
@@ -248,6 +250,7 @@ export async function auditForUser(env: AuditEnv, db: SupabaseClient, userId: st
   (report as Record<string, unknown>).displayName = target.title ?? (goodTitle(r.targetTitle) ? r.targetTitle : r.domain);
   if (age !== null) (report as Record<string, unknown>).domainAgeYears = Math.round(age * 10) / 10;
   (report as Record<string, unknown>).engine = ENGINE;
+  (report as Record<string, unknown>).conferenceIdentity=identity;
   const saved = await db
     .from("verification_history")
     .insert({ user_id: userId, url_checked: target.url, url_domain: r.domain, result: r.verdict, trust_score: Math.round(Number(r.totalScore) || 0), report_data: report, gtm_id: r.gtmId ?? null, ga_id: r.gaId ?? null, checked_at: r.checkedAt ?? new Date().toISOString(), audit_type: "url" })

@@ -520,8 +520,8 @@ function EmailMark({ email }: { email: NonNullable<PaperEvent["email"]> }) {
   );
 }
 
-function WriteForm({ p }: { p: Paper }) {
-  const [topic, setTopic] = useState<PaperTopic | null>(null);
+export function WriteForm({ p, revision=false }: { p: Paper; revision?:boolean }) {
+  const [topic, setTopic] = useState<PaperTopic | null>(revision?"question":null);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
@@ -529,8 +529,9 @@ function WriteForm({ p }: { p: Paper }) {
   const token = useTokenGetter();
   const qc = useQueryClient();
   const send = async (t: PaperTopic) => {
+    const body = revision ? "Revision request: "+text.trim() : text.trim();
     if (demo) {
-      writeToOrganizers(p.reference, t, text.trim(), p.edition.name);
+      writeToOrganizers(p.reference, t, body, p.edition.name);
       setSent(true);
       toast.success("Sent to the organizers", { description: `${TOPIC_LABEL[t]} about ${p.reference}.` });
       return;
@@ -538,7 +539,7 @@ function WriteForm({ p }: { p: Paper }) {
     // Real: a notice to the conference's chairs and organizers, and a receipt in your inbox.
     setSending(true);
     try {
-      await messageOrganizers(p.reference, t, text.trim(), await token());
+      await messageOrganizers(p.reference, t, body, await token());
       void qc.invalidateQueries({ queryKey: ["me-notifications"] });
       setSent(true);
       toast.success("Sent to the organizers", { description: `${TOPIC_LABEL[t]} about ${p.reference}.` });
@@ -554,7 +555,7 @@ function WriteForm({ p }: { p: Paper }) {
         <Check className="mt-0.5 size-4 shrink-0 text-ok" />
         <span>
           Sent to the {p.edition.name} organizers. {demo ? "It's in this paper's history, and their answer comes to your inbox." : "A receipt is in your inbox, and their answer comes there too."}{" "}
-          <button type="button" onClick={() => (setSent(false), setTopic(null), setText(""))} className="font-medium text-ink underline-offset-2 hover:underline">
+          <button type="button" onClick={() => (setSent(false), setTopic(revision?"question":null), setText(""))} className="font-medium text-ink underline-offset-2 hover:underline">
             Write another
           </button>
         </span>
@@ -562,7 +563,7 @@ function WriteForm({ p }: { p: Paper }) {
     );
   return (
     <div className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="What it's about">
+      <div className={revision?"hidden":"flex flex-wrap gap-1.5"} role="radiogroup" aria-label="What it's about">
         {(Object.keys(TOPIC_LABEL) as PaperTopic[]).map((t) => (
           <button
             key={t}
@@ -586,7 +587,7 @@ function WriteForm({ p }: { p: Paper }) {
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 aria-label="Your message"
-                placeholder={topic === "authors" ? "Who to add or remove, and their institution and email" : topic === "withdraw" ? "Why you're withdrawing (optional for them, helpful for you)" : "Your question"}
+                placeholder={revision?"What needs correcting in your submission?":topic === "authors" ? "Who to add or remove, and their institution and email" : topic === "withdraw" ? "Why you're withdrawing (optional for them, helpful for you)" : "Your question"}
                 className="text-[12.5px]"
               />
               <Button

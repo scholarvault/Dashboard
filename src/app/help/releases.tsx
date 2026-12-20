@@ -45,11 +45,12 @@ export type Highlight = {
 
 /** The latest update. `notify` puts it in the after-update notice. */
 export const RELEASE = {
-  id: "2026-12-19-workspace",
-  date: "2026-12-19",
-  name: "Your workspace, a guided start and clearer results",
+  id: "2026-12-20-discovery",
+  date: "2026-12-20",
+  name: "Conference discovery and a daily research briefing",
   notify: true,
   highlights: [
+    {id:"explorer",space:"research",page:"conferences",icon:CalendarClock,title:"Explore conferences",line:"Filter upcoming events by field, month or country. Save a shortlist from Explore or Ask AI and check the evidence before paying.",cta:"Open My conferences",art:"sources"},
     {id:"stories",space:"research",page:"home",icon:Globe,title:"Research Stories",line:"Follow new ideas between projects. Choose topics and save stories from Home.",cta:"Open Home",art:"sources"},
     {id:"guide",space:"research",page:"help",icon:Eye,title:"See a tool in 15 seconds",line:"Watch a sample run before using your own references, manuscript or credits.",cta:"Explore guides",art:"ask"},
     {id:"checks",space:"research",page:"venue",icon:BadgeCheck,title:"Revisit conference checks",line:"Open earlier checks and inspect indexing warnings alongside the overall verdict.",cta:"View checks",art:"foil"},
@@ -64,9 +65,13 @@ export function highlightsFor(space: Space, admin: boolean) {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
-  {id:RELEASE.id,date:RELEASE.date,title:"Welcome back to Research",tags:["new"],body:<><p>Find papers, certificates and recent conference checks from Search. Open your guide again from Settings → Help. Add Research Stories and Running for you from the widget library. Refresh stories in Story preferences. Watch a 15-second demo from each tool. In Ask AI, filter citation results and review individual sources.</p><Try page="help">Explore the guides</Try></>},
-  {id:"2026-12-19-broadcast",date:RELEASE.date,title:"In-app notices for selected accounts",tags:["new"],body:<><p>Go to Messages → Broadcast → Individuals. Search by name, choose the accounts and check the preview. This option sends only in the app.</p><Try page="messages" space="organize">Open Messages</Try></>},
-  {id:"2026-12-19-review",date:RELEASE.date,title:"A clearer review desk",tags:["new"],body:<><p>Check the paper title and conflict status on a small screen. Retry a failed paper load from the same page.</p><Try page="assignments" space="review">Open assignments</Try></>},
+  {id:RELEASE.id,date:RELEASE.date,title:"Explore, save and check conferences",tags:["new"],body:<><p>Choose Explore in My conferences to search upcoming events by topic, organizer or location. Save results from Ask AI or Explore. Open Check with SCVS to confirm the website before starting an audit, or revisit a report under Checks.</p><Try page="conferences">Open My conferences</Try></>},
+  {id:"2026-12-20-authors",date:RELEASE.date,title:"Request a revision",tags:["new"],body:<><p>Open My events to read your submitted abstract and ask the organizers to reopen the paper. Once they request changes, you can update the abstract with your revised PDF.</p><Try page="conferences">View your events</Try></>},
+  {id:"2026-12-20-home",date:RELEASE.date,title:"Your daily briefing",tags:["new"],body:<><p>Find today’s stories, approaching deadlines and your monthly activity on Home. Resized widgets remember their dimensions when you reload in the same tab.</p><Try page="home">Open Home</Try></>},
+  {id:"2026-12-20-scvs",date:RELEASE.date,title:"Before you pay",tags:["new"],body:<><p>Review fee and publication evidence, estimate the total cost and prepare questions for organizers. Conference checks now distinguish event pages and editions on shared websites.</p><Try page="venue">Open Conference Check</Try></>},
+  {id:"2026-12-19-workspace",date:"2026-12-19",title:"Welcome back to Research",tags:["new"],body:<><p>Find papers, certificates and recent conference checks from Search. Open your guide again from Settings → Help. Add Research Stories and Running for you from the widget library. Refresh stories in Story preferences. Watch a 15-second demo from each tool. In Ask AI, filter citation results and review individual sources.</p><Try page="help">Explore the guides</Try></>},
+  {id:"2026-12-19-broadcast",date:"2026-12-19",title:"In-app notices for selected accounts",tags:["new"],body:<><p>Go to Messages → Broadcast → Individuals. Search by name, choose the accounts and check the preview. This option sends only in the app.</p><Try page="messages" space="organize">Open Messages</Try></>},
+  {id:"2026-12-19-review",date:"2026-12-19",title:"A clearer review desk",tags:["new"],body:<><p>Check the paper title and conflict status on a small screen. Retry a failed paper load from the same page.</p><Try page="assignments" space="review">Open assignments</Try></>},
   {
     id: "2026-12-17-public-profile",
     date: "2026-12-17",

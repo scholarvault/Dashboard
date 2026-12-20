@@ -25,10 +25,30 @@ export function pack(items: PackItem[], cols: number, { lookahead = 6, tolerance
     }
   };
 
+  // Keep a two-column lane available when another wide card is next.
+  // Place the narrow card beside the previous wide card if it fits there.
+  function narrowColumn(it: PackItem) {
+    const shortest=sky.indexOf(Math.min(...sky));
+    if(cols===3 && queue[1]?.w===2){
+      for(const edge of [0,2]){
+        const opposite=2-edge;
+        if(last[1]?.w===2 && last[1]===last[opposite] &&
+            sky[edge]<sky[1]+it.h && sky[edge]+it.h>sky[1])return edge;
+      }
+    }
+    return shortest;
+  }
+
   while (queue.length) {
+    // Complete a partially filled row before starting another one. Only auto
+    // mode can pull a later card forward. Keep the first (possibly pinned) card.
+    if (cols===3 && lookahead>0 && sky[0]>sky[1] && sky[1]===sky[2] &&
+        queue[0].w===1 && queue[1]?.w===2 && queue[2]?.w===2) {
+      queue.unshift(...queue.splice(1,1));
+    }
     const it = queue[0];
     if (it.w === 1) {
-      const col = sky.indexOf(Math.min(...sky));
+      const col = narrowColumn(it);
       put(it, col, sky[col]);
       queue.shift();
       continue;

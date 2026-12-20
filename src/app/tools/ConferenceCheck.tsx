@@ -1,3 +1,4 @@
+import {BeforeYouPay} from "@/chat/before-you-pay";
 import { useResearchJob } from "../research-jobs";
 /**
  * Conference check (/research/venue): "is this conference real?" before you
@@ -55,12 +56,15 @@ import { useSearch } from "@tanstack/react-router";
 export function ConferenceCheck() {
   const [demo] = useDemo();
   // A link shared into the app (or ?url= from elsewhere) is waiting in the box; nothing runs until they press Check.
-  const [q, setQ] = useState(() => (typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("url") ?? ""));
+  const incoming=new URLSearchParams(location.search);
+  const initialTarget=incoming.get("url")??"";
+  const eventName=incoming.get("eventName");
+  const [q, setQ] = useState(initialTarget);
   const [busy, setBusy] = useState<number | null>(null);
   const job = useResearchJob("venue");
-  const [run, setRun] = useState<Run | null>(job.result ? {q:job.previous!.title,at:job.result.checkedAt}:null);
+  const [run, setRun] = useState<Run | null>(!initialTarget && job.result ? {q:job.previous!.title,at:job.result.checkedAt}:null);
   // Real data (16 Dec 2026): the upgraded audit, as the same card Ask AI shows.
-  const [audit, setAudit] = useState<Audit | null>(job.result ?? null);
+  const [audit, setAudit] = useState<Audit | null>(initialTarget?null:job.result ?? null);
   const [auditErr, setAuditErr] = useState<{ text: string; limit: boolean } | null>(null);
   const navigate = useNavigate();
   const token = useTokenGetter();
@@ -85,7 +89,7 @@ export function ConferenceCheck() {
     setAuditErr(null);
     try {
       const tok = await token();
-      const r = await fetch("/api/audit", { method: "POST", headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: JSON.stringify({ query: t }) });
+      const r = await fetch("/api/audit", { method: "POST", headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: JSON.stringify({ query:t,...(initialTarget===t&&eventName?{eventName,eventDate:incoming.get("eventDate")}: {}) }) });
       const j = (await r.json().catch(() => ({}))) as { audit?: Audit; error?: string; code?: string };
       if (j.audit) {
         setOffset(0);
@@ -150,6 +154,7 @@ export function ConferenceCheck() {
     if (offset) { setOffset(0); return; }
     const hit = realRuns.find(r=>r.report?.id===savedCheck);
     if(hit){ openedCheck.current=savedCheck; void openReal(hit); }
+    else if(mine.data||mine.error){openedCheck.current=savedCheck;setAuditErr({text:"This report isn’t in your recent checks. Open it from history. No new check was run.",limit:false});}
   },[savedCheck,mine.data,busy,demo,offset]);
 
   // A shared report link opens that report; My conferences hands over what you typed. Once, even in StrictMode.
@@ -157,6 +162,7 @@ export function ConferenceCheck() {
   useEffect(() => {
     if (handled.current) return;
     handled.current = true;
+    if(savedCheck || new URLSearchParams(location.search).has("url"))return;
     const shared = new URLSearchParams(location.search).get("report");
     const r = REPORTS.find((x) => x.id === shared);
     if (shared && !demo) {
@@ -211,6 +217,7 @@ export function ConferenceCheck() {
               <p className="text-xs text-ink-3">{demo ? "Before you pay or submit anywhere new. Eleven checks, with the evidence for each." : "Before you pay or submit anywhere new. We read its website now and check five areas, by its name or its link."}</p>
             </div>
           </div>
+          {initialTarget===q && eventName && <p className="mt-3 rounded-lg bg-sunken p-3 text-xs [overflow-wrap:anywhere]"><strong>{eventName}</strong><br/>Confirm the official event page before checking. A new audit counts toward your monthly allowance on Free.</p>}
           <form onSubmit={submit} className="mt-4 flex flex-col gap-2 sm:flex-row">
             <div className="relative min-w-0 flex-1">
               <Globe className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-ink-3" />
@@ -377,6 +384,7 @@ function ReportView({ r, at, sample = true }: { r: Report; at: string; sample?: 
         </div>
       </header>
       <p className="px-4 pb-1 text-[13px] leading-relaxed text-ink-2 sm:px-5">{r.summary}</p>
+      <div className="mx-4 my-3 sm:mx-5"><BeforeYouPay report={r}/></div>
 
       <section className="px-4 py-4 sm:px-5">
         <div className="mb-2 flex items-center gap-1.5">

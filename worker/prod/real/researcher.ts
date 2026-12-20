@@ -1,3 +1,4 @@
+import { mountCatalogue } from "../../conference-catalogue";
 /**
  * Real-data routes for the researcher area (designed UI on real data, 12 Dec 2026). Owned by the researcher rework.
  * Mounted from worker/index.ts. Read docs/13-real-data-rework-brief.md first.
@@ -118,7 +119,19 @@ const DOC_TYPES: Record<string, string> = {
 const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function readSavedConferences(d:SupabaseClient,user:string) {
+  const data:Record<string,unknown>[]=[];
+  for(;;){
+    const page=await d.from("saved_items").select("id,item_name,item_type,item_url,item_domain,saved_at,notes")
+      .eq("user_id",user).eq("item_type","conference").order("saved_at",{ascending:false}).order("id").range(data.length,data.length+199);
+    if(page.error) return {data,error:page.error};
+    data.push(...page.data);
+    if(page.data.length<200) return {data,error:null};
+  }
+}
+
 export function mountResearcherReal(app: Hono<any>) {
+  mountCatalogue(app);
   app.get("/real/researcher/overview", async (c: C) => {
     const d = db(c);
     const me = uid(c);
@@ -142,9 +155,9 @@ export function mountResearcherReal(app: Hono<any>) {
       d.from("conference_members").select(`role,status,edition:conference_editions(${ED})`).eq("user_id", me).eq("status", "active"),
       // Conferences run on ScholarVault with their call open: verified by being here.
       d.from("conference_editions").select(ED).gte("submission_closes_at", new Date().toISOString()).in("lifecycle_status", ["live", "published"]).order("submission_closes_at").limit(6),
-      d.from("saved_items").select("id,item_name,item_type,item_url,item_domain,saved_at").eq("user_id", me).order("saved_at", { ascending: false }).limit(50),
+      readSavedConferences(d,me),
     ]);
-    const failed = [saved, subs, regs, subDrafts, absDrafts, checks, calls].find((r) => r.error);
+    const failed = [saved, subs, regs, subDrafts, absDrafts, checks, calls, items].find((r) => r.error);
     if (failed?.error) return c.json({ error: failed.error.message }, 502);
     return c.json({
       saved: (saved.data ?? []).map((s) => ({ at: s.created_at as string, edition: edition(s.edition as unknown as Ed) })).filter((s) => s.edition),
@@ -169,7 +182,7 @@ export function mountResearcherReal(app: Hono<any>) {
         total: checkCount.count ?? 0,
         recent: (checks.data ?? []).map((r) => ({ id: (r.report_id as string | null) ?? (r.id as string), url: r.url_checked as string | null, domain: (r.url_domain as string | null) ?? "", title: ((r as Record<string, unknown>).targetTitle as string | null) ?? null, verdict: verdictOf(r.result as string | null, r.trust_score as number | null), score: Math.min(100, (r.trust_score as number | null) ?? 0), at: r.checked_at as string })),
       },
-      savedItems: (items.data ?? []).map((x) => ({ id: x.id as string, name: (x.item_name as string | null) ?? (x.item_domain as string | null) ?? "Saved conference", type: (x.item_type as string | null) ?? null, url: (x.item_url as string | null) ?? null, domain: (x.item_domain as string | null) ?? null, at: x.saved_at as string })),
+      savedItems: (items.data ?? []).map((x) => ({ id: x.id as string, name: (x.item_name as string | null) ?? (x.item_domain as string | null) ?? "Saved conference", type: (x.item_type as string | null) ?? null, url: (x.item_url as string | null) ?? null, domain: (x.item_domain as string | null) ?? null, starts: /starts (\d{4}-\d{2}-\d{2})/.exec(String(x.notes??""))?.[1]??null, closes: /^closes (\d{4}-\d{2}-\d{2})/.exec(String(x.notes??""))?.[1] ?? null, at: x.saved_at as string })),
       open: (open.data ?? []).map((e) => edition(e as unknown as Ed)),
       calls: (calls.data ?? []).map((x) => ({ id: x.id as string, name: x.title as string, closes: x.submission_deadline as string, starts: (x.starts_on as string | null) ?? null, ends: (x.ends_on as string | null) ?? null, place: [x.city, x.country_name].filter(Boolean).join(", ") || null, mode: (x.delivery_mode as string | null) ?? null, url: (x.official_url as string | null) ?? null, evidence: (x.evidence_status as string | null) ?? null, field: (x.category as string | null) ?? null })),
     });
@@ -179,7 +192,7 @@ export function mountResearcherReal(app: Hono<any>) {
   app.post("/real/researcher/saved", async (c: C) => {
     const d = db(c);
     const me = uid(c);
-    const b = (await c.req.json().catch(() => ({}))) as { editionId?: string; url?: string; name?: string; closes?: string };
+    const b = (await c.req.json().catch(() => ({}))) as { editionId?: string; url?: string; name?: string; starts?:string;closes?: string };
     if (b.editionId && /^[0-9a-f-]{36}$/i.test(b.editionId)) {
       const r = await d.from("saved_conference_editions").upsert({ user_id: me, conference_edition_id: b.editionId }, { onConflict: "user_id,conference_edition_id" });
       if (r.error) return c.json({ error: r.error.message }, 502);
@@ -188,9 +201,14 @@ export function mountResearcherReal(app: Hono<any>) {
     const url = String(b.url ?? "").trim();
     const domain = domainOf(url);
     if (!domain) return c.json({ error: "A conference's website is needed to save it." }, 400);
-    const had = await d.from("saved_items").select("id").eq("user_id", me).eq("item_url", url).limit(1);
-    if (had.data?.length) return c.json({ saved: true, id: had.data[0].id });
-    const r = await d.from("saved_items").insert({ user_id: me, item_name: String(b.name ?? domain).slice(0, 300), item_type: "conference", item_url: url, item_domain: domain, notes: b.closes ? `closes ${b.closes}` : null }).select("id").single();
+    const day=(value:unknown)=>/^\d{4}-\d{2}-\d{2}/.exec(String(value??""))?.[0];
+    const starts=day(b.starts), closes=day(b.closes);
+    const name=String(b.name??domain).slice(0,300);
+    const had = await d.from("saved_items").select("id,notes").eq("user_id", me).eq("item_type","conference").eq("item_url", url).eq("item_name",name);
+    if (had.error) return c.json({error:"Could not check your saved conferences."},502);
+    const existing=had.data?.find(row=>!starts||!row.notes?.includes("starts ")||row.notes.includes("starts "+starts));
+    if(existing) return c.json({saved:true,id:existing.id});
+    const r = await d.from("saved_items").insert({ user_id: me, item_name: String(b.name ?? domain).slice(0, 300), item_type: "conference", item_url: url, item_domain: domain, notes:[closes&&"closes "+closes,starts&&"starts "+starts].filter(Boolean).join(" ")||null }).select("id").single();
     if (r.error) return c.json({ error: r.error.message }, 502);
     return c.json({ saved: true, id: r.data.id as string }, 201);
   });

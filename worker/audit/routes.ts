@@ -35,10 +35,10 @@ const REASONS = ["Asked for money before review", "Fake indexing claim", "Copied
 export function mountAudit(app: Hono<any>) {
   app.post("/audit", async (c) => {
     const { userId, db, env } = ctx(c);
-    const body = (await c.req.json().catch(() => ({}))) as { query?: string; fresh?: boolean };
+    const body = (await c.req.json().catch(() => ({}))) as { query?: string; fresh?: boolean; eventName?:string;eventDate?:string };
     const query = String(body.query ?? "").trim();
     if (query.length < 3) return c.json({ error: "Give a conference's name or website." }, 400);
-    const r = await auditForUser(env, db, userId, query, { fresh: body.fresh === true });
+    const r = await auditForUser(env, db, userId, query, { fresh: body.fresh === true, eventName:body.eventName,eventDate:body.eventDate });
     if (!r.ok) return c.json({ error: r.error, code: r.code }, r.code === "limit" ? 402 : 404);
     return c.json({ audit: r.audit });
   });

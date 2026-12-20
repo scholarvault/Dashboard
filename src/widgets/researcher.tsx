@@ -53,6 +53,7 @@ function realDeadlines(ov: ResearcherOverview) {
   const now = Date.now();
   const days = (iso: string) => Math.ceil((new Date(iso).getTime() - now) / 86_400_000);
   const out: { name: string; venue: string; days: number; verdict: Verdict }[] = [];
+  for (const s of ov.savedItems??[]) if(s.closes) out.push({name:"Saved deadline",venue:s.name,days:days(s.closes+"T23:59:59Z"),verdict:"pending"});
   for (const s of ov.saved) if (s.edition.closesAt) out.push({ name: "Abstract deadline", venue: s.edition.name, days: days(s.edition.closesAt), verdict: "verified" });
   for (const s of ov.submissions) if (s.revisionDue) out.push({ name: "Revision due", venue: `${s.number ?? s.title} · ${s.edition?.name ?? ""}`, days: days(s.revisionDue), verdict: "verified" });
   for (const r of ov.registrations) if (r.payment !== "paid" && r.edition?.registrationClosesAt) out.push({ name: "Registration closes", venue: r.edition.name, days: days(r.edition.registrationClosesAt), verdict: "verified" });
@@ -66,7 +67,7 @@ export function DeadlinesWidget() {
   const ov = useResearcherOverview();
   // 17 Dec 2026: with nothing of your own due, it still shows what's coming in your field (worker/coming-up.ts).
   const up = useComingUp();
-  const mine = demo || !ov.data ? DEADLINES : realDeadlines(ov.data);
+  const mine = demo ? DEADLINES : ov.data ? realDeadlines(ov.data) : [];
   const list = demo ? mine : mine.slice(0, 3);
   const cards = demo ? [] : [...(up.data?.featured ?? []), ...(up.data?.picks ?? [])];
   const month = list.filter((d) => d.days <= 31).length;
@@ -78,7 +79,8 @@ export function DeadlinesWidget() {
       meta={list.length ? `${month} this month` : cards.length ? `${cards.length} for you` : undefined}
       footer={demo ? <SampleNote /> : undefined}
       source="Your calendar"
-      state={liveState(ov, (d) => realDeadlines(d).length === 0 && cards.length === 0)}
+      skeleton="conference"
+      state={!demo && up.isLoading && !list.length ? "loading":liveState(ov, (d) => realDeadlines(d).length === 0 && cards.length === 0)}
       empty={{ icon: <CalendarClock />, title: "Nothing due yet", body: "Deadlines appear when you save a call for papers, submit, or register.", action: "Find a conference", go: "conferences" }}
     >
       {list.length > 0 && (
@@ -93,7 +95,7 @@ export function DeadlinesWidget() {
                 <p className="truncate text-[13px] font-medium text-ink">{d.name}</p>
                 <p className="truncate text-xs text-ink-3">{d.venue}</p>
               </div>
-              <VerdictPill verdict={d.verdict} />
+              {d.verdict==="pending"?<a className="text-xs underline" href="/research/conferences?tab=saved">Saved</a>:<VerdictPill verdict={d.verdict} />}
             </li>
           ))}
         </ol>
@@ -198,7 +200,7 @@ function PicksRail({ cards: all, top, field }: { cards: ComingPick[]; top: boole
   );
 }
 
-function PickCard({ c }: { c: ComingPick }) {
+export function PickCard({ c, expanded=false }: { c: ComingPick; expanded?: boolean }) {
   const featured = Boolean(c.badge);
   const left = c.deadline ? daysTo(c.deadline) : null;
   const body = (
@@ -217,19 +219,19 @@ function PickCard({ c }: { c: ComingPick }) {
         )}
         {featured && <Crown className="size-3.5 shrink-0 text-[#f1d27a]" />}
       </span>
-      <span className={cn("line-clamp-2 min-h-[2.5em] text-[12.5px] font-semibold leading-snug", featured ? "text-[#f4efe4]" : "text-ink")}>{c.title}</span>
+      <span className={cn(!expanded && "line-clamp-2","min-h-[2.5em] text-[12.5px] font-semibold leading-snug", featured ? "text-[#f4efe4]" : "text-ink")}>{c.title}</span>
       <span className={cn("mt-auto flex flex-col gap-0.5 text-[11px]", featured ? "text-[#f4efe4]/70" : "text-ink-3")}>
         <span className="truncate">{c.deadline ? "Starts "+shortDay(c.startsOn) : (c.discipline || "View details")}</span>
-        <span className={cn("inline-flex items-center gap-1 truncate", featured ? "font-medium text-[#f1d27a]" : "")}>
+        <span className={cn("inline-flex items-center gap-1",!expanded&&"truncate", featured ? "font-medium text-[#f1d27a]" : "")}>
           <ShieldCheck className={cn("size-3 shrink-0", featured ? "" : "text-ok")} />
-          <span className="truncate">{featured ? c.badge : "Check evidence before paying"}</span>
+          <span className={expanded?"":"truncate"}>{featured ? c.badge : expanded?"Check with SCVS":"Check evidence before paying"}</span>
         </span>
       </span>
     </span>
   );
   if (c.href) return <a href={c.href} className="block h-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50">{body}</a>;
   return (
-    <Link to="/$space/$page" params={{ space: "research", page: "venue" }} search={{ url: c.url ?? c.title } as never} className="block h-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50" aria-label={`Check ${c.title}`}>
+    <Link to="/$space/$page" params={{ space: "research", page: "venue" }} search={{ url: c.url ?? c.title,eventName:c.title,eventDate:c.startsOn } as never} className="block h-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50" aria-label={`Check ${c.title}`}>
       {body}
     </Link>
   );

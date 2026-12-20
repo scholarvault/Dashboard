@@ -45,6 +45,7 @@ export function usePapersSync() {
     const flows: Record<string, PaperFlow> = {};
     for (const p of q.data.papers) {
       const f = q.data.flows[p.reference];
+      if (!f) continue;
       const changes = f.status === "changes";
       const asked = [...p.events].reverse().find((e) => e.kind === "screening" || e.kind === "decision");
       flows[p.reference] = {
@@ -54,14 +55,16 @@ export function usePapersSync() {
       };
     }
     setRealPaperList(q.data.papers);
-    setRealPapers(flows, q.data.ids, async (id, file, response) => {
+    setRealPapers(flows, q.data.ids, async (id, file, response, abstract) => {
       const f = new FormData();
       f.set("paper", file);
       f.set("response", response);
+      if(abstract) f.set("abstract",abstract);
       const t = await token();
       const r = await fetch(`/api/conferences/submissions/${id}/revision`, { method: "POST", body: f, headers: t ? { Authorization: `Bearer ${t}` } : {} });
       const j = (await r.json().catch(() => ({}))) as { error?: string };
       if (!r.ok) throw new Error(j.error ?? `The server answered ${r.status}`);
+      void qc.invalidateQueries({queryKey:["real-researcher","overview"]});
       setTimeout(() => void qc.invalidateQueries({ queryKey: ["me-papers"] }), 1500);
       void qc.invalidateQueries({ queryKey: ["me-notifications"] });
     });

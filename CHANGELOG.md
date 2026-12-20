@@ -2,6 +2,20 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 20 December 2026 — Conference discovery and a daily research briefing
+
+- **Explore conferences.** Search the upcoming catalogue by topic, organizer or place. Filter by discipline, format, month or deadline. Save results from Explore and Ask AI, including conference links found on the web.
+- **SCVS.** Confirm the event page before running a check. Revisit reports under Checks and use Before You Pay to review evidence, estimate costs and prepare questions. Report reuse now distinguishes event URLs, names and dates when supplied.
+- **My events.** Read submitted abstracts, ask organizers to reopen papers and optionally revise the abstract with a replacement PDF after approval.
+- **Home.** Browse daily stories, weekly resources and monthly activity. Automatic layouts use desktop space more efficiently. Loading placeholders remember widget sizes within a tab.
+- **Fixes.** Saved conferences remain visible outside the recommendation list. Papers that load after the overview now appear in My events. Reviewer-only events no longer show an empty author timeline.
+
+## 19 December 2026 — Workspace guides and clearer results
+
+- Researchers can revisit their tour, watch tool demos, follow Research Stories and inspect sources in Ask AI.
+- Organizers can preview and send in-app notices to selected accounts. The broadcast form fits narrow screens.
+- Reviewers can check conflicts and deadlines on mobile and retry interrupted paper loads.
+
 ## 1.0.0: Welcome to the new dashboard (16 December 2026)
 
 The new ScholarVault dashboard, on Cloudflare. Your account, papers, certificates and checks carry over from the previous app, because both read the same database.

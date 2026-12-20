@@ -1,3 +1,4 @@
+import {BeforeYouPay} from "./before-you-pay";
 /**
  * The conference audit, as an answer you can act on (16 Dec 2026; design approved on the "Conference audit in Ask AI"
  * canvas). Generative UI, after openui.com, CopilotKit and the AI SDK: the run_audit tool draws this card, with a
@@ -162,6 +163,7 @@ export function AuditCard({ a, onAsk }: { a: Audit; onAsk?: (text: string) => vo
             </div>
           </div>
 
+          {isAudit&&<BeforeYouPay key={a.reportId??a.url} audit={a}/>}
           {a.indexingWarning && (
             <div role="note" className="rounded-xl border border-warn/30 bg-warn-wash px-3.5 py-2.5 text-[12.5px] leading-relaxed text-ink [overflow-wrap:anywhere]">
               <p className="font-semibold">Check the indexing claim</p>

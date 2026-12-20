@@ -48,6 +48,7 @@ export function useBoardLayout(board: string, defaults: string[], catalog: strin
   const keep = REAL_DATA && !demo && Boolean(user);
 
   const first = keep ? readLocal(user, board) : null;
+  const [restored, ready] = useState(!keep || !!first);
   const [ids, setIds] = useState<string[]>(() => (first ? merge(first, defaults, catalog) : defaults));
   const [spans, setSpans] = useState<Record<string, Span>>(() => first?.spans ?? {});
   const [auto, setAuto] = useState<boolean>(() => first?.auto ?? true);
@@ -58,6 +59,7 @@ export function useBoardLayout(board: string, defaults: string[], catalog: strin
   useEffect(() => {
     if (!keep || !user) return;
     let gone = false;
+    const fallback = window.setTimeout(()=>ready(true),2500);
     touched.current = false;
     const local = readLocal(user, board);
     if (local) {
@@ -82,8 +84,8 @@ export function useBoardLayout(board: string, defaults: string[], catalog: strin
       } catch {
         // Keep the device layout if the saved account layout is unavailable.
       }
-    })();
-    return () => void (gone = true);
+    })().finally(()=>{window.clearTimeout(fallback); if(!gone) ready(true)});
+    return () => {gone=true;window.clearTimeout(fallback)};
   }, [keep, user, board]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Save after each change, on the device at once and on the account a moment later.
@@ -110,5 +112,5 @@ export function useBoardLayout(board: string, defaults: string[], catalog: strin
       };
     return { setIds: mark(setIds), setSpans: mark(setSpans), setAuto: mark(setAuto) };
   }, []);
-  return { ids, spans, auto, ...setters };
+  return { ids, spans, auto, restored, sizeScope:keep&&user?localKey(user,board):"preview:"+board, ...setters };
 }

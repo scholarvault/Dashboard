@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Newspaper, SlidersHorizontal } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
@@ -20,6 +20,19 @@ const meta = "text-[11px] font-medium leading-4 text-ink-3";
 const source = (s: Story) => s.source + " · " + (s.date ?? "1 min read");
 
 export function ResearchStories() {
+  return <StoryDesk />;
+}
+
+export type ReadingSelection = {
+  edition:Story[];
+  daily:Story[];
+  readStory:(story:Story,queue:Story[])=>void;
+  browse:(topic:string)=>void;
+  preferences:()=>void;
+  country:string;
+};
+
+export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.ReactNode}) {
   const p = useProfile();
   const feed=useEdition();
   const admin=useIsAdmin();
@@ -70,7 +83,18 @@ export function ResearchStories() {
   const list =
     chosen === "Saved" ? stories.filter((s) => saved.includes(s.id)) : edition.filter((s) => chosen === "For you" || chosen === s.category);
   const unread = edition.filter((s) => !read.includes(s.id)).length;
+  const [day,setDay]=useState(()=>new Date().toDateString());
+  useEffect(()=>{
+    const refresh=()=>setDay(new Date().toDateString());
+    const timer=window.setInterval(refresh,60000);
+    window.addEventListener("focus",refresh);
+    return ()=>{window.clearInterval(timer);window.removeEventListener("focus",refresh)};
+  },[]);
+  const [progress,mark]=useLocalChoice<{day:string;ids:string[]}>("briefing-read",{day:"",ids:[]});
+  const completed=progress.day===day?progress.ids:[];
+  const daily=edition.filter(item=>!read.includes(item.id)).slice(0,Math.max(0,3-completed.length));
   const open = (s: Story) => {
+    if(daily.some(item=>item.id===s.id)&&!completed.includes(s.id))mark({day,ids:[...completed,s.id]});
     if (panel !== "reader") setQueue(list);
     setStory(s);
     setPanel("reader");
@@ -115,13 +139,17 @@ export function ResearchStories() {
     </button>
   );
   const lead = list[0];
-  const next = queue[queue.indexOf(story) + 1];
+  const next = queue[queue.findIndex(item=>item.id===story.id) + 1];
   return (
-    <Widget
+    <>
+    {render?render({edition,daily,country,
+      readStory:(item,selection)=>{open(item);setQueue(selection)},
+      browse:t=>{setTopic(t);setPanel("edition")},preferences:()=>setPanel("settings")
+    }):<Widget
       title="Research Stories"
       icon={<Newspaper />}
-      meta={unread ? unread + " unread" : "Caught up"}
-      state="active"
+      meta={feed.isLoading?undefined:unread ? unread + " unread" : "Caught up"}
+      state={feed.isLoading?"loading":"active"} skeleton="stories"
       span={2}
       actions={
         <button
@@ -143,6 +171,15 @@ export function ResearchStories() {
           {topic === "Saved" ? "For you" : "Saved"} {saved.length || ""}
         </button>
       </div>
+      {topic==="For you" && daily.length>0 && (
+        <button className="mb-3 flex min-h-11 w-full items-center gap-2 rounded-xl bg-sunken px-3 text-left text-xs font-medium" onClick={()=>{
+          const picks=daily;
+          open(picks[0]);setQueue(picks);
+        }}>
+          <span className="flex gap-1" aria-hidden>{[0,1,2].map(i=><span key={i} className={cn("h-1 w-3 rounded-full",i<daily.length?"bg-brand":"bg-line")}/>)}</span>
+          Read today’s selection <span className="ml-auto text-ink-2">{daily.length} unread</span><ChevronRight className="size-4" />
+        </button>
+      )}
       {lead ? (
         <div className={cn("grid min-w-0 gap-1", list.length > 1 && "@xl:grid-cols-[1.15fr_1fr] @xl:gap-5")}>
           <StoryRail key={topic + country + list.map((s) => s.id).join()} items={list}>
@@ -183,6 +220,7 @@ export function ResearchStories() {
           All stories <ChevronRight className="size-4" />
         </button>
       </div>
+    </Widget>}
       <Sheet
         open={!!panel}
         onOpenChange={(v) => {
@@ -310,6 +348,9 @@ export function ResearchStories() {
                     </li>
                   ))}
                 </ol>
+                <div className="rounded-2xl border border-line bg-paper p-3.5">
+                  <p className="mb-2.5 text-xs font-semibold text-ink-2">Next step</p>
+                  <div className="flex flex-wrap gap-2 [&>a]:max-w-full [&>a]:text-xs [&>a]:break-words">
                 {story.page ? (
                   <Link to="/$space/$page" params={{ space: "research", page: story.page }} className={choice(true)}>
                     {story.action}
@@ -319,6 +360,12 @@ export function ResearchStories() {
                     {story.action} ↗
                   </a>
                 )}
+                    {story.page!=="venue" && /conference|publishing/i.test(story.category) &&
+                      <Link to="/$space/$page" params={{space:"research",page:"venue"}} className={choice(false)}>Before you pay</Link>}
+                    {!["Funding","Publishing","Conference"].includes(story.category)&&story.topics.length>0&&story.page!=="venue" &&
+                      <a className={choice(false)} target="_blank" rel="noopener noreferrer" href={"https://search.crossref.org/?q="+encodeURIComponent(story.topics.slice(0,2).join(" "))}>Related papers ↗</a>}
+                  </div>
+                </div>
                 <p className="mt-6 text-[11px] text-ink-3">ScholarVault editorial · Illustrative photo from Unsplash</p>
                 <div className="mt-4 flex justify-between border-t border-line pt-4 text-xs">
                   <button
@@ -338,7 +385,7 @@ export function ResearchStories() {
           </motion.div>
         </SheetPopup>
       </Sheet>
-    </Widget>
+    </>
   );
 }
 

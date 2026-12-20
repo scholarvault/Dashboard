@@ -238,7 +238,7 @@ function subscribe(l: () => void) {
  */
 let realFlows: Record<string, PaperFlow> | null = null;
 let realIds: Record<string, string> = {};
-let realSender: ((id: string, file: File, response: string) => Promise<void>) | null = null;
+let realSender: ((id: string, file: File, response: string, abstract?:string) => Promise<void>) | null = null;
 let overlay: { base: State; out: State } | null = null;
 function view(): State {
   const base = load();
@@ -344,7 +344,7 @@ export function replyNote(ref: string, id: string, reply: string) {
   });
 }
 
-export function sendRevision(ref: string, file: Omit<PaperFile, "v" | "at">) {
+export function sendRevision(ref: string, file: Omit<PaperFile, "v" | "at">, abstract?:string) {
   // A real paper: the file goes to the server as the next version of the same submission.
   if (realFlows?.[ref] && realIds[ref] && realSender) {
     const f = realFlows[ref];
@@ -352,7 +352,7 @@ export function sendRevision(ref: string, file: Omit<PaperFile, "v" | "at">) {
     const response = [file.note, answers].filter(Boolean).join("\n\n") || "Revised version attached.";
     return (async () => {
       const blob = await fetch(file.url!).then((r) => r.blob());
-      await realSender!(realIds[ref], new File([blob], file.name, { type: blob.type || "application/pdf" }), response.length >= 20 ? response : `${response} Revised version attached.`);
+      await realSender!(realIds[ref], new File([blob], file.name, { type: blob.type || "application/pdf" }), response.length >= 20 ? response : `${response} Revised version attached.`, abstract);
       updateReal(ref, (p) => ({ ...p, status: "revised", files: [...p.files, { ...file, v: p.files.length + 1, at: iso() }] }));
     })();
   }

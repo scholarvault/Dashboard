@@ -1,3 +1,4 @@
+import { ConferenceActions, publicLink } from "@/app/conferences/ConferenceActions";
 import {AuditChanges} from "./research-plan";
 /**
  * Cards for live answers. The Worker sends `cards` events with the structured result of a tool (worker/ai.ts
@@ -117,13 +118,13 @@ function ConferenceCard({ c, i }: { c: Conf; i: number }) {
   const badges = evidenceBadges(c, c.evidence);
   const bad = Boolean(c.watch_list);
   return (
-    <Stagger i={i} className="w-[min(280px,calc(100vw-4.5rem))] shrink-0 snap-start sm:w-auto">
+    <Stagger i={i} className="flex w-[min(280px,calc(100vw-4.5rem))] shrink-0 snap-start flex-col rounded-2xl border border-line bg-surface sm:w-auto">
       <a
-        href={c.url || undefined}
+        href={publicLink(c.url)||undefined}
         target="_blank"
         rel="noreferrer"
         className={cn(
-          "group flex h-full flex-col gap-2 rounded-2xl border p-3.5 shadow-card transition-[transform,border-color] hover:-translate-y-0.5",
+          "group flex flex-1 flex-col gap-2 rounded-t-2xl p-3.5 transition-[transform,border-color] hover:-translate-y-0.5",
           bad ? "border-bad/25 bg-bad-wash/30 hover:border-bad/40" : "border-line bg-surface hover:border-line-strong",
         )}
       >
@@ -156,6 +157,7 @@ function ConferenceCard({ c, i }: { c: Conf; i: number }) {
         <DeadlineChip c={c} />
         {c.organiser && <p className="truncate text-[10.5px] text-ink-3">{c.organiser}</p>}
       </a>
+      <ConferenceActions name={c.title||c.url||"Conference"} url={c.url} starts={c.starts} deadline={c.deadline}/>
     </Stagger>
   );
 }
@@ -224,6 +226,7 @@ function Conferences({ list }: { list: Conf[] }) {
         </div>
       )}
       {list.length>1 && <ConferenceComparison list={list} shown={results}/>}
+      <a className="inline-block pb-2 text-xs font-medium underline" href="/research/conferences?tab=explore">Explore the full catalogue →</a>
       {results.length === 0 && <p className="py-3 text-xs text-ink-2">No conferences match these filters.</p>}
       <div className="-mx-1 flex snap-x gap-2.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0" data-no-drag>
         {results.map((c, i) => (
@@ -257,7 +260,7 @@ function WebResults({ data }: { data: { query?: string; results: WebResult[] } }
             const bad = Boolean(r.watch_list);
             return (
               <li key={`${r.url}-${i}`} className={cn(bad && "bg-bad-wash/25")}>
-                <a href={r.url} target="_blank" rel="noreferrer" className="group flex flex-col gap-1 px-3.5 py-2.5 hover:bg-sunken/40">
+                <a href={publicLink(r.url)||undefined} target="_blank" rel="noreferrer" className="group flex flex-col gap-1 px-3.5 py-2.5 hover:bg-sunken/40">
                   <span className="flex items-start gap-2">
                     <span className="line-clamp-2 min-w-0 flex-1 text-[12.5px] font-medium leading-snug text-ink">{r.title || r.domain}</span>
                     <ArrowUpRight className="mt-0.5 size-3.5 shrink-0 text-ink-3" />
@@ -268,6 +271,7 @@ function WebResults({ data }: { data: { query?: string; results: WebResult[] } }
                     {badges.length ? badges.map((b) => <Badge key={b.label} {...b} />) : <Badge label="No record either way" tone="plain" icon={CircleHelp} />}
                   </span>
                 </a>
+              <ConferenceActions name={r.title||r.domain||"Conference"} url={r.url}/>
               </li>
             );
           })}

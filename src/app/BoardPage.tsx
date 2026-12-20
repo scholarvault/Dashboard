@@ -66,7 +66,7 @@ export function BoardPage({
   const isLive = (l: true | "edition" | undefined) => l === true || (l === "edition" && Boolean(conf?.live));
   const ai = role === "researcher";
   // Kept per account and board (board-layout.ts): it used to reset on every reload and release.
-  const { ids, setIds, spans, setSpans, auto, setAuto } = useBoardLayout(
+  const { restored, sizeScope, ids, setIds, spans, setSpans, auto, setAuto } = useBoardLayout(
     role + (level ? `:${level}` : ""),
     scenario.order,
     catalog.map((c) => c.id),
@@ -130,24 +130,49 @@ export function BoardPage({
 
 
   const gridRef = useRef<HTMLDivElement>(null);
-  const [cols, setCols] = useState(2);
+  const [width, setWidth] = useState(0);
+  const cols = columnsFor(width);
+  // Keep dimensions only, per tab, account, board and viewport. A resized
+  // widget must never inherit its old height at a different column span.
+  const sizeKey = sizeScope+":rows3:"+width;
+  const cached = useMemo<Record<string, number>>(()=>{
+    try { return JSON.parse(sessionStorage.getItem(sizeKey) || "{}") ?? {} } catch { return {} }
+  },[sizeKey]);
+  const sizes = useRef<Record<string, number>>({});
+  useLayoutEffect(()=>{
+    const rows = {...cached};
+    sizes.current = rows;
+    const flush = () => {
+      try { if(width) sessionStorage.setItem(sizeKey,JSON.stringify(rows)) } catch { /* storage disabled */ }
+    };
+    window.addEventListener("pagehide",flush);
+    return ()=>{window.removeEventListener("pagehide",flush);flush()};
+  },[sizeKey,width,cached]);
   const [heights, setHeights] = useState<Record<string, number>>({});
   useLayoutEffect(() => {
     const el = gridRef.current;
     if (!el) return;
-    const fit = () => setCols(columnsFor(el.getBoundingClientRect().width));
+    const fit = () => setWidth(Math.round(el.getBoundingClientRect().width));
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // A compact research board fits two independent lanes. Derive defaults
+  // for this viewport only, without rewriting a saved order or explicit sizes.
+  const compactDefaults = auto && cols === 3 && role === "researcher" &&
+    order.length === 4 && ["ai","agenda","stories","numbers"].every(id=>order.includes(id)&&!spans[id]);
   const placed = useMemo(() => {
-    const items = order.flatMap((id) => {
+    const sequence = compactDefaults ? [order[0], ...["ai","agenda","numbers","stories"].filter(id=>id!==order[0])] : order;
+    const items = sequence.flatMap((id) => {
       const e = catalog.find((c) => c.id === id);
-      return e ? [{ id, w: spans[id] ?? e.span, h: heights[id] ?? 60 }] : [];
+      if(!e) return [];
+      const w = compactDefaults ? (id === "ai" || id === "numbers" ? 2 : 1) : spans[id] ?? e.span;
+      const key = id+":"+Math.min(w,cols);
+      return [{id,w,h:heights[sizeKey+key]??Math.ceil(cached[key]??60)}];
     });
     return new Map(pack(items, cols, { lookahead: auto ? 10 : 0, maxStretch: 6 }).map((p) => [p.id, p]));
-  }, [order, catalog, spans, heights, cols, auto]);
+  }, [order, catalog, spans, heights, cols, auto, compactDefaults, sizeKey, cached]);
 
   const moveRef = useRef(move);
   moveRef.current = move;
@@ -218,7 +243,8 @@ export function BoardPage({
         {/* A conference announcement from the team, on the Research Home only (src/app/announce). */}
         {empty && role === "researcher" && <div className="space-y-3 [&:has(>section)]:mb-4"><HomeAnnouncement /><ReturnGuide /></div>}
         {/* Every widget hidden: never a blank page. Say so, and offer the way back (12 Dec 2026 fix). */}
-        {order.length === 0 && (
+        {!restored && <div role="status" className="py-5 text-sm text-ink-3">Restoring your layout…</div>}
+        {restored && order.length === 0 && (
           <div className="mx-auto mt-6 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed border-line-strong bg-surface px-6 py-10 text-center">
             <span className="grid size-10 place-items-center rounded-xl bg-sunken text-ink-2">
               <LayoutGrid className="size-5" />
@@ -236,17 +262,23 @@ export function BoardPage({
             needs, so short widgets sit under short ones and no gaps open up.
             Auto-arrange also backfills holes (dense); a hand-made order stays put. */}
         <div ref={gridRef} className="grid auto-rows-[4px] gap-x-4" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-          {order.map((id, i) => {
+          {restored && width>0 && order.map((id, i) => {
             const e = catalog.find((c) => c.id === id);
             const at = placed.get(id);
             if (!e || !at) return null;
-            const span = spans[id] ?? e.span;
+            const span = compactDefaults ? at.w as Span : spans[id] ?? e.span;
             const C = e.C;
+            const key = id+":"+at.w;
             return (
               <Packed
                 key={id}
                 at={at}
-                onHeight={(h) => setHeights((m) => (m[id] === h ? m : { ...m, [id]: h }))}
+                reserve={cached[key]}
+                onHeight={(px,loaded) => {
+                  const h=Math.ceil(px/4);
+                  if(loaded) sizes.current[key]=px/4;
+                  setHeights(m=>m[sizeKey+key]===h?m:{...m,[sizeKey+key]:h});
+                }}
                 innerClassName={cn(editing && "[&>section]:outline-2 [&>section]:outline-offset-2 [&>section]:outline-dashed [&>section]:outline-line-strong")}
               >
                 <WidgetCell
@@ -367,7 +399,7 @@ const WidgetCell = memo(function WidgetCell({
  * to close a gap, the widget grows to fill; a measurement that only shows
  * the stretch is ignored, so stretching never feeds back into the layout.
  */
-function Packed({ at, onHeight, innerClassName, children }: { at: Placed; onHeight: (rows: number) => void; innerClassName?: string; children: ReactNode }) {
+function Packed({ at, reserve, onHeight, innerClassName, children }: { at: Placed; reserve?:number; onHeight: (px: number,loaded:boolean) => void; innerClassName?: string; children: ReactNode }) {
   const inner = useRef<HTMLDivElement>(null);
   const report = useRef(onHeight);
   report.current = onHeight;
@@ -398,7 +430,7 @@ function Packed({ at, onHeight, innerClassName, children }: { at: Placed; onHeig
         window.clearTimeout(settle);
         settle = window.setTimeout(skipOffscreen, 1500);
       }
-      report.current(Math.max(1, Math.ceil(px / 4)));
+      report.current(Math.max(1, px), !el.querySelector('section.sv-widget[data-state="loading"]'));
     };
     // No fit() here (16 Dec 2026): measuring in each cell's layout effect forced a full layout per widget, ~30 in
     // a row on load (about 250 ms). The observer's first report arrives after one layout and before paint, for
@@ -411,7 +443,7 @@ function Packed({ at, onHeight, innerClassName, children }: { at: Placed; onHeig
     <div className="min-w-0" style={{ gridColumn: `${at.col + 1} / span ${at.w}`, gridRow: `${at.row + 1} / span ${at.h + at.ext}` }}>
       {/* overflow-clip-margin: content-visibility clips paint at the cell's edge, so leave room for snow caps,
           shadows and small pop-outs; a hovered or focused cell rises so its pop-outs sit over its neighbours. */}
-      <div ref={inner} className={cn("relative flex flex-col pb-4 [overflow-clip-margin:64px] hover:z-10 focus-within:z-10 [&>section]:flex-1", innerClassName)} style={minPx ? { minHeight: minPx } : undefined}>
+      <div ref={inner} className={cn("relative flex flex-col pb-4 [overflow-clip-margin:64px] [&>section[data-state=loading]]:min-h-[var(--sv-reserve)] [&>section[data-state=loading]]:max-h-[var(--sv-reserve)] hover:z-10 focus-within:z-10 [&>section]:flex-1", innerClassName)} style={{minHeight:minPx||undefined,"--sv-reserve":reserve?Math.max(1,reserve*4-16)+"px":undefined} as React.CSSProperties}>
         {children}
       </div>
     </div>

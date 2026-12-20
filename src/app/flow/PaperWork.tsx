@@ -161,6 +161,9 @@ function daysLeft(due: string) {
 
 export function RevisionTask({ paper: p }: { paper: Paper }) {
   const flow = usePaperFlow(p.reference);
+  const [abstract, updateAbstract] = useState(p.abstract??"");
+  const [editing, edit] = useState(false);
+  const invalid = editing && (abstract.trim().length<50 || abstract.length>10000);
   const [staged, setStaged] = useState<Omit<PaperFile, "v" | "at"> | null>(null);
   const [note, setNote] = useState("");
   const [status, setStatus] = useState<ActionStatus>("idle");
@@ -175,13 +178,13 @@ export function RevisionTask({ paper: p }: { paper: Paper }) {
   const nextV = flow.files.length + 1;
 
   const send = async () => {
-    if (!staged) return;
+    if (!staged || invalid) return;
     if (done < ask.notes.length && !confirm) return setConfirm(true);
     setStatus("pending");
     // A real paper: the file goes to the server first, and the button only says "Sent" once it is saved.
     if (!demo) {
       try {
-        await sendRevision(p.reference, { ...staged, note: note.trim() || undefined });
+        await sendRevision(p.reference, { ...staged, note: note.trim() || undefined }, editing ? abstract.trim() : undefined);
       } catch (e) {
         setStatus("error");
         toast.error("The revised version didn't go", { description: e instanceof Error ? e.message : "The server didn't answer. Try again." });
@@ -237,6 +240,7 @@ export function RevisionTask({ paper: p }: { paper: Paper }) {
         </ol>
       </div>
 
+      {!demo && <div className="space-y-2 text-sm"><label><input type="checkbox" checked={editing} disabled={status==="pending"} onChange={e=>edit(e.target.checked)}/> Update abstract with this revision</label>{editing&&<><textarea aria-label="Revised abstract" rows={7} value={abstract} onChange={e=>updateAbstract(e.target.value)} className="block w-full rounded-xl border border-line bg-paper p-3"/><p className={invalid?"text-bad":"text-ink-3"}>50 to 10,000 characters · {abstract.trim().length} entered</p></>}</div>}
       {staged ? (
         <div className="flex items-center gap-3 rounded-xl border border-line bg-surface p-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-sunken text-ink-2">
@@ -286,7 +290,7 @@ export function RevisionTask({ paper: p }: { paper: Paper }) {
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <StatusButton status={status} onClick={send} disabled={!staged || status === "pending"} className="disabled:cursor-not-allowed disabled:opacity-45" icon={<Send className="size-4" />} labels={{ idle: confirm ? "Send anyway" : `Send v${nextV} to the organizers`, pending: "Sending", success: "Sent", error: "Try again" }} />
+        <StatusButton status={status} onClick={send} disabled={invalid || !staged || status === "pending"} className="disabled:cursor-not-allowed disabled:opacity-45" icon={<Send className="size-4" />} labels={{ idle: confirm ? "Send anyway" : `Send v${nextV} to the organizers`, pending: "Sending", success: "Sent", error: "Try again" }} />
         {!staged && <span className="text-[11px] text-ink-3">Add the file first.</span>}
       </div>
     </div>

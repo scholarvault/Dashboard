@@ -1,3 +1,4 @@
+import { DailyBrief } from "./daily-brief";
 /**
  * The researcher home board: the prototype's widget catalog (hero composer,
  * setup, impact, agents, pipeline, tools, journal matches, feed, research
@@ -88,17 +89,31 @@ type Brief = { text: string; action?: { label: string; href: string } };
 /** Today's one thing, from your own records (Demo data off): a revision due, a call closing, your last check. */
 function todaysBrief(ov: ResearcherOverview | undefined): Brief {
   if (!ov) return { text: "" };
-  const days = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
-  const due = ov.submissions.find((s) => s.revisionDue && days(s.revisionDue) >= 0);
-  if (due) return { text: `Your revision for ${due.edition?.name ?? "a paper"} is due in ${days(due.revisionDue!)} days.`, action: due.number ? { label: "Send it", href: `/p/${due.number}` } : { label: "Papers", href: "/research/papers" } };
-  const saved = ov.saved.filter((s) => s.edition.closesAt && days(s.edition.closesAt) >= 0).sort((a, b) => a.edition.closesAt!.localeCompare(b.edition.closesAt!))[0];
-  const close = saved?.edition ?? ov.open.find((e) => e.closesAt && days(e.closesAt) >= 0);
-  if (close?.closesAt) {
-    const mine = ov.submissions.some((s) => s.edition?.id === close.id);
-    return { text: `${close.name} closes in ${days(close.closesAt)} days.`, action: mine ? { label: "My paper", href: "/research/papers" } : { label: "Submit", href: `/c/${close.slug}` } };
+  const remaining = (iso:string) => {
+    const end=Date.parse(iso);
+    const now=Date.now();
+    return end>=now?Math.ceil((end-now)/86400000):Infinity;
+  };
+  const deadline=(n:number)=>n===1?"within 24 hours":"in "+n+" days";
+  // Discovery belongs in Coming up. Only the reader's own deadlines earn a reminder.
+  const due = ov.submissions.filter(s=>s.revisionDue && Number.isFinite(remaining(s.revisionDue)))
+    .sort((a,b)=>Date.parse(a.revisionDue!)-Date.parse(b.revisionDue!))[0];
+  if (due) return {text:"Revision due "+deadline(remaining(due.revisionDue!))+" · "+(due.edition?.name||due.title),
+    action:{label:"Review",href:due.number?"/p/"+due.number:"/research/papers"}};
+  const draftEditions=ov.drafts.flatMap(d=>d.kind==="submission"&&d.edition?[d.edition]:[]);
+  const closing=[...draftEditions,...ov.saved.map(s=>s.edition)]
+    .filter(e=>e.closesAt&&remaining(e.closesAt)<=7&&!ov.submissions.some(s=>s.edition?.id===e.id))
+    .sort((a,b)=>Date.parse(a.closesAt!)-Date.parse(b.closesAt!))[0];
+  if(closing){
+    const started=draftEditions.some(d=>d.id===closing.id);
+    return {
+      text:(started?"Your draft":"Saved call")+" · "+closing.name+" closes "+deadline(remaining(closing.closesAt!))+".",
+      action:{label:started?"Resume":"View",href:"/c/"+closing.slug+(started?"/submit":"")}
+    };
   }
-  const last = ov.checks.recent[0];
-  if (last) return { text: `Your last check: ${last.title ?? last.domain}, ${last.score} of 100.`, action: { label: "Check another", href: "/research/venue" } };
+  const external=ov.savedItems.map(s=>({name:s.name,left:s.closes?remaining(s.closes+"T23:59:59Z"):Infinity})).filter(s=>s.left<=7).sort((a,b)=>a.left-b.left)[0];
+  if(external)return {text:"Saved call · "+external.name+" closes "+deadline(external.left)+".",action:{label:"View",href:"/research/conferences?tab=saved"}};
+  if(ov.checks.recent.length)return {text:""};
   return { text: "Nothing urgent today.", action: { label: "Check a conference", href: "/research/venue" } };
 }
 
@@ -114,8 +129,8 @@ export function AiHeroWidget() {
       meta="your briefing"
       span={1}
       // Demo off: a desk with nothing on it yet opens on the welcome line; anything of yours, on today's line.
-      state={liveState(ov, (d) => !d.submissions.length && !d.checks.total && !d.saved.length && !d.registrations.length)}
-      skeleton="hero"
+      state={liveState(ov, (d) => !d.submissions.length && !d.checks.total && !d.saved.length && !d.savedItems.length && !d.registrations.length && !d.drafts.length)}
+      skeleton="briefing"
       source="The assistant"
       working="Agent: literature review · step 3 of 5"
       locked={{ reason: "This check uses credits you have run out of", action: "Add credits" }}
@@ -156,7 +171,7 @@ function Briefing({ name, brief }: { name?: string; brief: Brief }) {
   return (
     // Sized by its own width (13 Dec 2026): stacked when narrow; at Medium or Large one row, the ask box a fixed
     // width on the right. Nothing stretches into a long bar when the card is made wide.
-    <div className="flex h-full flex-col gap-3 pt-0.5 @2xl:grid @2xl:grid-cols-[240px_minmax(0,1fr)] @2xl:items-center @2xl:gap-x-5 @4xl:flex @4xl:flex-row @4xl:items-center">
+    <div className="flex h-full flex-col gap-3 pt-0.5 @2xl:grid @2xl:grid-cols-[240px_minmax(0,1fr)] @2xl:items-center @2xl:gap-x-5 ">
       <div className="flex shrink-0 items-center gap-3 @2xl:row-span-2 @4xl:w-[220px]">
         <AiMark tile className="size-10 shrink-0" />
         <div className="min-w-0">
@@ -168,6 +183,7 @@ function Briefing({ name, brief }: { name?: string; brief: Brief }) {
         </div>
       </div>
 
+      <DailyBrief>
       {brief.text && (
         <div className="flex items-center gap-2.5 rounded-xl bg-brand-wash/60 px-3 py-2.5 @2xl:max-w-[420px] @4xl:min-w-0 @4xl:max-w-[460px] @4xl:flex-1">
           <CalendarClock className="size-4 shrink-0 text-brand-ink" />
@@ -180,7 +196,8 @@ function Briefing({ name, brief }: { name?: string; brief: Brief }) {
         </div>
       )}
 
-      <form onSubmit={(e) => (e.preventDefault(), submit())} className="mt-auto flex items-center gap-1 @2xl:col-start-2 @2xl:mt-0 @2xl:max-w-[420px] @4xl:ml-auto @4xl:w-[380px] @4xl:max-w-none @4xl:shrink-0 rounded-xl border border-line bg-paper py-1 pl-3 pr-1 transition-[border-color,box-shadow] focus-within:border-line-strong focus-within:ring-[3px] focus-within:ring-ring/15">
+      </DailyBrief>
+      <form onSubmit={(e) => (e.preventDefault(), submit())} className="mt-auto flex items-center gap-1 @2xl:col-start-2 @2xl:mt-0 @2xl:max-w-[420px] rounded-xl border border-line bg-paper py-1 pl-3 pr-1 transition-[border-color,box-shadow] focus-within:border-line-strong focus-within:ring-[3px] focus-within:ring-ring/15">
         <div className="relative h-8 min-w-0 flex-1">
           <input
             ref={input}

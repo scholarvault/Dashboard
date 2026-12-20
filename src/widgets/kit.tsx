@@ -90,7 +90,7 @@ export type EmptySpec = {
   custom?: ReactNode;
 };
 
-export type SkeletonShape = "list" | "metric" | "chart" | "ring" | "table" | "hero" | "tiles";
+export type SkeletonShape = "briefing" | "conference" | "stories" | "list" | "metric" | "chart" | "ring" | "table" | "hero" | "tiles";
 
 export type Span = 1 | 2 | 3;
 
@@ -212,7 +212,7 @@ export function Widget({
         </div>
       )}
 
-      <div data-widget-body className={cn("min-h-0 flex-1 px-4 pb-4", state === "active" || state === "working" || state === "stale" ? bodyClassName : "", state === "stale" && "opacity-75")}>
+      <div data-widget-body className={cn("min-h-0 flex-1 px-4 pb-4", state!=="loading" && "motion-safe:animate-[sv-fade-in_160ms_ease-out]", state === "active" || state === "working" || state === "stale" ? bodyClassName : "", state === "stale" && "opacity-75")}>
         {state === "loading" && <WidgetSkeleton shape={skeleton} />}
         {state === "empty" && emptySpec && <EmptyBody spec={emptySpec} />}
         {state === "error" && <ErrorBody title={title} source={source} onRetry={onRetry} />}
@@ -386,6 +386,21 @@ function LockedBody({ reason, action, go }: { reason: string; action: string; go
 
 /** Skeletons in the shape of the content they stand in for. */
 export function WidgetSkeleton({ shape }: { shape: SkeletonShape }) {
+  if (shape === "briefing") return (
+    <div className="grid gap-4 pt-1 @xl:grid-cols-[1fr_2fr] @xl:items-center">
+      <div className="flex items-center gap-2"><Skeleton shape="block" width={40} height={40}/><Skeleton width="60%"/></div>
+      <div className="grid gap-3">
+        <Skeleton shape="block" width="100%" height={36}/>
+        {[80,64,76].map(w=><div key={w} className="flex items-center gap-3"><Skeleton shape="block" width={32} height={32}/><Skeleton width={w+"%"}/></div>)}
+        <Skeleton shape="block" width="100%" height={40}/>
+      </div>
+    </div>
+  );
+  if (shape==="conference" || shape==="stories") return <div className="grid gap-3 overflow-hidden">
+    <Skeleton width="66%"/>
+    <Skeleton shape="block" width="100%" height={32}/>
+    {shape==="conference"?<div className="flex gap-3">{[1,2,3,4].map(i=><div key={i} className="grid w-52 shrink-0 gap-3 rounded-xl border border-line pb-4"><Skeleton shape="block" width="100%" height={64}/><Skeleton width="54%"/><Skeleton width="90%"/><Skeleton width="70%"/></div>)}</div>:<><Skeleton shape="block" width="100%" height={208}/><Skeleton shape="block" width="100%" height={36}/></>}
+  </div>;
   if (shape === "metric")
     return (
       <div className="flex flex-col gap-3 pt-1">
