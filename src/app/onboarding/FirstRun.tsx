@@ -1,3 +1,4 @@
+import {useSidebar} from "@/components/hairline/sidebar";
 /**
  * Everything a new researcher meets once, mounted beside the workspace:
  *
@@ -91,19 +92,22 @@ export function FirstRun({ role, page, accountName }: { role: string; page: stri
     return () => window.clearTimeout(t);
   }, [researcher, page, ob.welcome, account.kind]);
 
-  // Opened from the menu, Settings or the nudge.
-  useEffect(
-    () =>
-      onOpen((o) => {
-        if (o === "welcome") return setWelcome(true);
-        // Only the steps whose target is on screen now: the sidebar, the dock or the menu button.
-        const live = (STEPS_FOR[role] ?? STEPS).filter((s) => typeof s.target === "function" && s.target());
-        setSteps(live);
-        setAt(0);
-        if (live.length) setTour(true);
-      }),
-    [role],
-  );
+  const {drawer, setDrawerOpen}=useSidebar();
+  const [starting,start]=useState(false);
+  useEffect(()=>onOpen(o=>{
+    if(o==="welcome")return setWelcome(true);
+    if(drawer)setDrawerOpen(true);
+    start(true);
+  }),[drawer,setDrawerOpen]);
+  useEffect(()=>{
+    if(!starting)return;
+    const timer=window.setTimeout(()=>{
+      const live=(STEPS_FOR[role]??STEPS).filter(s=>typeof s.target==="function"&&s.target());
+      setSteps(live);setAt(0);setTour(!!live.length);start(false);
+      if(drawer&&!live.length)setDrawerOpen(false);
+    },drawer?380:0);
+    return ()=>clearTimeout(timer);
+  },[starting,role,drawer,setDrawerOpen]);
 
   // The screen changed under the tour (a phone turned, a window resized past the sidebar): if this
   // step's target has gone, end the tour rather than leave the frame round nothing.
@@ -128,7 +132,7 @@ export function FirstRun({ role, page, accountName }: { role: string; page: stri
         open={tour}
         onOpenChange={(o) => {
           setTour(o);
-          if (!o) setOnboarding({ tour: "done" });
+          if(!o){if(drawer)setDrawerOpen(false);setOnboarding({tour:"done"});}
         }}
         color="var(--ink)"
         doneLabel="Done"

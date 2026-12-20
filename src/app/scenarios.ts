@@ -13,7 +13,7 @@ export const SCENARIOS: Record<Role, Scenario[]> = {
     {
       id: "new",
       label: "New account",
-      order: ["ai", "stories", "agents", "pulse", "read", "numbers", "setup", "connectors", "venue", "calls", "tools", "pipeline", "showcase", "vault", "record"],
+      order: ["ai", "stories", "agenda", "agents", "pulse", "read", "numbers", "setup", "connectors", "venue", "calls", "tools", "pipeline", "showcase", "vault", "record"],
       states: { ai: "empty", numbers: "empty", venue: "empty", pipeline: "empty", showcase: "empty", vault: "empty", record: "empty" },
       why: "Arranged for a new account",
       whyLong: "Setup and the hero come first. Widgets that need your data sit in their Empty state, each offering one next step. Calls for papers are public, so they show from day one.",

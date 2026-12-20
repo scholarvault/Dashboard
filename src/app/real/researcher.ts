@@ -123,7 +123,7 @@ export function heatmapDays(days: Record<string, number> | undefined, span = 182
 
 /* ── Coming up picks ─────────────────────────────────────── */
 
-export type ComingPick = { id: string; title: string; startsOn: string | null; endsOn: string | null; deadline: string | null; place: string | null; online: boolean; url: string | null; href: string | null; evidence: string | null; badge: string | null; note: string | null };
+export type ComingPick = { id: string; title: string; discipline?:string|null; country?:string|null; startsOn: string | null; endsOn: string | null; deadline: string | null; place: string | null; online: boolean; url: string | null; href: string | null; evidence: string | null; badge: string | null; note: string | null };
 /** Conferences for you: the team's featured ones, then matches to your research areas (worker/coming-up.ts). */
 export const useComingUp = () => useRealRead<{ areas: string[]; disciplines: string[]; featured: ComingPick[]; picks: ComingPick[] }>(["coming-up"], "/real/researcher/coming-up");
 

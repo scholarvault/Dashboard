@@ -109,7 +109,7 @@ export function WidgetLibrary({ entries, ids, spans, auto, defaults, demo, avail
     >
       <SheetTrigger render={<Button size="sm" variant="ghost" aria-label="Add widget" />}>
         <Plus />
-        <span className="hidden sm:inline">Add widget</span>
+        <span>Add widget</span>
       </SheetTrigger>
       <SheetPopup side="right" initialFocus={(event) => event !== "touch"} className="w-full max-w-[490px]">
         <SheetHeader className="gap-2 border-b border-line">

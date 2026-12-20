@@ -1,3 +1,5 @@
+import {creditQuote, freeHelp, prepareFiles} from "../src/chat/price";
+import {overview as aiOverview, reserve as reserveAI} from "./ai-budget";
 /**
  * The API: Hono on the Worker, under /api.
  *
@@ -74,6 +76,7 @@ type Env = StageEnv &
   ConnectorEnv &
   QuickPayEnv &
   AiEnv & {
+    AI_DAILY_INR?:string; AI_USER_DAILY_INR?:string;
     CLERK_SECRET_KEY?: string;
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
     SUPABASE_URL?: string;
@@ -1630,7 +1633,14 @@ app.post("/tools/citations", async (c) => {
 
 /* ── the AI route ─────────────────────────────────────────────────────── */
 
-const CHAT_MODES = new Set<ChatMode>(["ask", "review", "cite", "venue", "integrity"]);
+app.get("/admin/ai-usage",async c=>{
+  if(!(await isPlatformAdmin(c)))return c.json({error:"Administrator only"},403);
+  c.header("Cache-Control","private, no-store");
+  const db=c.get("db");
+  if(!db)return c.json({error:"Meter unavailable"},503);
+  return c.json(await aiOverview(db,c.env));
+});
+const CHAT_MODES = new Set<ChatMode>(["ask", "advanced", "deep", "review", "cite", "venue", "integrity"]);
 
 /**
  * Voice: a short recording (up to 30 s) to text with Sarvam's speech-to-text, which detects Indian languages
@@ -1697,7 +1707,11 @@ app.post("/chat/about", async (c) => {
     `Today is ${today}.`,
   ].join(" ");
   const user = `Widget: ${title}\nWhat it shows:\n${context || "(nothing; it is empty)"}${question ? `\n\nTheir question: ${question}` : ""}`;
-  const model = "deepseekv4.1-flash";
+  if(!db||!userId)return c.json({error:"Sign in to continue"},401);
+  const permit=await reserveAI(db,c.env,userId,6);
+  if("error" in permit)return c.json({error:permit.error},permit.status);
+  try{
+  const model = "deepseekv4.1-flash-1214";
   const aboutStarted = Date.now();
   const res = await fetch("https://api.sarvam.ai/v2/chat/completions", {
     method: "POST",
@@ -1711,7 +1725,7 @@ app.post("/chat/about", async (c) => {
   if (db && userId) {
     const u = { prompt: Number(j?.usage?.prompt_tokens ?? 0), completion: Number(j?.usage?.completion_tokens ?? 0), cached: 0 };
     const rec = Promise.all([
-      recordFree(db, userId, { mode: "widget_about", model, effort: "low", ...u, paise: costPaise(`${model}-1017`, u) }).catch(() => {}),
+      recordFree(db, userId, { mode: "widget_about", model, effort: "low", ...u, paise: costPaise(model, u) }).catch(() => {}),
       saveTurn(db, userId, { id: crypto.randomUUID(), threadId: b.threadId, mode: "widget_about", prompt: `${title}${question ? `: ${question}` : ""}`, answer, tools: [], cards: [], model, credits: 0, latencyMs: Date.now() - aboutStarted }),
     ]);
     try {
@@ -1721,36 +1735,38 @@ app.post("/chat/about", async (c) => {
     }
   }
   return c.json({ answer, credits: 0 });
+  } finally { permit.release(); }
 });
 
 app.post("/chat", async (c) => {
   const started = Date.now();
-  const body = (await c.req.json().catch(() => ({}))) as { mode?: string; threadId?: string; messages?: { role?: string; content?: string }[]; attachments?: { name?: string; text?: string }[] };
+  const body = (await c.req.json().catch(() => ({}))) as { acceptedCredits?:number; mode?: string; threadId?: string; messages?: { role?: string; content?: string }[]; attachments?: { name?: string; text?: string }[] };
   const mode = (CHAT_MODES.has(body.mode as ChatMode) ? body.mode : "ask") as ChatMode;
   // Up to three files, extracted to text in the browser. 30,000 characters in all (about 7,500 tokens), so a
-  // turn with a draft stays a few paise; a turn with files costs two credits.
-  let room = 30000;
-  const attachments = (body.attachments ?? [])
-    .slice(0, 3)
-    .map((a) => ({ name: String(a.name ?? "file").slice(0, 120), text: String(a.text ?? "") }))
-    .filter((a) => a.text.trim())
-    .map((a) => {
-      const text = a.text.slice(0, Math.max(0, room));
-      room -= text.length;
-      return { ...a, text };
-    })
-    .filter((a) => a.text);
-  const cost = attachments.length ? 2 : 1;
+  // turn with a draft stays a few paise; the shared tariff sets the quote.
+  const attachments=prepareFiles(body.attachments??[]);
   const messages = (body.messages ?? [])
     .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
     .map((m) => ({ role: m.role as string, content: String(m.content).slice(0, 20000) }));
-  if (!messages.length) return c.json({ error: "No messages." }, 400);
+  const last=messages.at(-1);
+  if(last?.role!=="user")return c.json({error:"No question."},400);
+  const cost=creditQuote(mode,last.content,attachments.length,attachments.reduce((n,f)=>n+f.text.length,0));
+  if(!cost){
+    const events=[{type:"cost",credits:0},{type:"text",delta:freeHelp(last.content)},{type:"receipt",credits:0},{type:"done"}];
+    return new Response(events.map(e=>"event: "+e.type+"\ndata: "+JSON.stringify(e)+"\n\n").join(""),{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
+  }
+  if(cost>1&&body.acceptedCredits!==cost)return c.json({error:"Refresh Ask AI to confirm the credit price.",cost},409);
   if (!c.env.SARVAM_API_KEY) return c.json({ error: "The server has no Sarvam key." }, 503);
 
-  // One credit per turn. No credit, no turn: the thread stays readable, the
+  // Check the quoted tariff. No credit, no turn: the thread stays readable, the
   // composer is what stops, and the browser shows the top-up card.
   const db = c.get("db");
   const userId = c.get("userId");
+  if(!db||!userId)return c.json({error:"Sign in to continue"},401);
+  if(mode==="deep"){
+    const {data}=await db.from("user_profiles").select("plan_tier").eq("clerk_id",userId).maybeSingle();
+    if(!["gold","institution"].includes(String(data?.plan_tier).toLowerCase()))return c.json({error:"Deep Research requires Gold."},403);
+  }
   let wallet = null as Awaited<ReturnType<typeof getWallet>> | null;
   if (db && userId) {
     wallet = await getWallet(db, userId);
@@ -1760,6 +1776,8 @@ app.post("/chat", async (c) => {
     // Check affordability here. Settle only a completed, usable response below.
   }
 
+  const permit=await reserveAI(db,c.env,userId,cost*6);
+  if("error" in permit)return c.json({error:permit.error},permit.status);
   const enc = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -1817,6 +1835,7 @@ app.post("/chat", async (c) => {
       } catch (err) {
         send("error", { type: "error", message: err instanceof Error ? err.message : "The answer stopped." });
       } finally {
+        permit.release();
         controller.enqueue(enc.encode("event: done\ndata: {}\n\n"));
         controller.close();
       }

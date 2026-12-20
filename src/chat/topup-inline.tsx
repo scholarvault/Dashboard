@@ -37,7 +37,7 @@ export function TopUpInline({
   wallet: Wallet | null;
   packs: Pack[];
   paymentsReady: boolean;
-  /** What the waiting question costs: 1, or 2 with files. */
+  /** The shared credit quote for the waiting question. */
   cost: number;
   /** Re-reads the wallet; resolves with the fresh one. */
   refresh: () => Promise<Wallet | null>;

@@ -58,6 +58,7 @@ export function ClerkAuthDriver({ children }: { children: ReactNode }) {
     () => ({
       live: true,
       async sendCode(email) {
+        try { sessionStorage.removeItem("sv:google-start"); } catch {}
         const r = await signIn.emailCode.sendCode({ emailAddress: email });
         if (!r.error) {
           mode.current = "in";
@@ -85,8 +86,13 @@ export function ClerkAuthDriver({ children }: { children: ReactNode }) {
       },
       async oauth(p, after) {
         sessionStorage.setItem("sv:after", after);
-        const r = await signIn.sso({ strategy: STRATEGY[p], redirectUrl: after, redirectCallbackUrl: "/sso-callback" });
-        return r.error ? { error: message(r.error) } : {};
+        try {
+          if(p==="google")sessionStorage.setItem("sv:google-start",String(Date.now()));
+          else sessionStorage.removeItem("sv:google-start");
+        } catch {}
+        const r = await signIn.sso({ strategy: STRATEGY[p], redirectUrl: after, redirectCallbackUrl: "/sso-callback" }).catch(()=>({error:true}));
+        if(r.error){try{sessionStorage.removeItem("sv:google-start")}catch{} return {error:"Sign-in unavailable. Try another method or use an email code."}}
+        return {};
       },
     }),
     [signIn, signUp],

@@ -6,7 +6,7 @@ import type { Audit } from "./audit-card";
 const btn = "rounded-full border border-line px-3 py-2 text-xs font-medium aria-pressed:bg-ink aria-pressed:text-surface";
 const input = "mt-1.5 w-full rounded-xl border border-line-strong bg-paper p-3 text-base sm:text-sm";
 export function PlanDialog({
-  initial,
+  initial, quote,
   files,
   remaining,
   live,
@@ -16,7 +16,7 @@ export function PlanDialog({
   topUp,
   previewLabel = "Use in composer",
 }: {
-  initial: string;
+  initial: string; quote?:(request:string)=>number;
   files: string[];
   topUp?: (request: string) => void;
   previewLabel?: string;
@@ -30,11 +30,11 @@ export function PlanDialog({
   const [scope, setScope] = useState("");
   const [task, setTask] = useState("Compare studies");
   const [review, setReview] = useState(!planning);
-  const cost = files.length ? 2 : 1;
-  const needsCredits = review && live && remaining !== undefined && remaining < cost;
   const request = planning
     ? [question.trim(), "Focus — " + task.toLowerCase() + ". Include sources, limitations and gaps.", scope.trim()].filter(Boolean).join("\n")
     : initial;
+  const cost=quote?.(request)??(files.length?2:1);
+  const needsCredits=review&&live&&remaining!==undefined&&remaining<cost;
   return (
     <Dialog
       open

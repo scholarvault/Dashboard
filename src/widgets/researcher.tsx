@@ -111,7 +111,18 @@ const daysTo = (iso: string) => Math.ceil((new Date(`${iso}T23:59:59`).getTime()
  * gold badge, then matches to your field. A card opens its ScholarVault page, or the Conference check on its official
  * site, so you see the verdict before you submit.
  */
-function PicksRail({ cards, top, field }: { cards: ComingPick[]; top: boolean; field: string }) {
+function PicksRail({ cards: all, top, field }: { cards: ComingPick[]; top: boolean; field: string }) {
+  const [filter,choose]=useState("All");
+  const match=(c:ComingPick,k:string)=>{
+    if(k==="All")return true;
+    if(k==="Online")return c.online;
+    if(k==="India")return /\bindia\b/i.test(c.country||c.place||"");
+    if(k==="Closing soon")return !!c.deadline&&daysTo(c.deadline)>=0&&daysTo(c.deadline)<=14;
+    return c.discipline===k;
+  };
+  const chips=[...new Set(["All","India","Online","Closing soon",...all.map(c=>c.discipline||"")])].filter(k=>k&&all.some(c=>match(c,k)));
+  const active=chips.includes(filter)?filter:"All";
+  const cards=all.filter(c=>match(c,active));
   // Desktop (17 Dec 2026): arrows on hover, the wheel moves the row sideways, and dots say where you are.
   const row = useRef<HTMLUListElement>(null);
   const [edge, setEdge] = useState({ start: true, end: false, page: 0, pages: 1 });
@@ -154,6 +165,7 @@ function PicksRail({ cards, top, field }: { cards: ComingPick[]; top: boolean; f
         )}
       </p>
       <div className="relative -mx-4">
+        {chips.length>1&&<div className="mb-2 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none]">{chips.map(k=><button key={k} aria-pressed={active===k} onClick={()=>{choose(k);row.current?.scrollTo(0,0)}} className="shrink-0 rounded-full border border-line px-3 py-2 text-xs aria-pressed:bg-ink aria-pressed:text-paper">{k}</button>)}</div>}
         <ul ref={row} onScroll={measure} className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto scroll-smooth scroll-px-4 px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {cards.map((c) => (
             <li key={c.id} className="snap-start">
@@ -191,6 +203,10 @@ function PickCard({ c }: { c: ComingPick }) {
   const left = c.deadline ? daysTo(c.deadline) : null;
   const body = (
     <span className={cn("flex h-full w-[208px] flex-col gap-2 rounded-xl border p-3 text-left transition-colors", featured ? "border-[#2a2620] bg-[#1c1b18] text-[#f4efe4] hover:bg-[#24221e] dark:border-[#e0a145]/45 dark:bg-[#2a2317] dark:hover:bg-[#30281b]" : "border-line bg-paper hover:bg-sunken/60")}>
+      <span className="relative -mx-3 -mt-3 h-16 overflow-hidden rounded-t-xl">
+        <img alt="" loading="lazy" className="size-full object-cover" src={"/stories/"+(/health|medic|biolog/i.test(c.title)?"lab":/comput|machine|artificial/i.test(c.title)?"compute":c.online?"models":"campus")+".webp"}/>
+        <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/90 to-transparent px-3 pb-1 pt-5 text-[11px] font-medium text-white">{c.place|| (c.online?"Online":"Conference")}</span>
+      </span>
       <span className="flex items-center justify-between gap-2">
         {left !== null ? (
           <span className={cn("rounded-full px-2 py-0.5 text-[10.5px] font-semibold", featured ? "bg-[#f1d27a] text-ink" : left <= 7 ? "bg-bad-wash text-bad" : left <= 21 ? "bg-warn-wash text-warn" : "bg-ok-wash text-ok")}>
@@ -203,10 +219,10 @@ function PickCard({ c }: { c: ComingPick }) {
       </span>
       <span className={cn("line-clamp-2 min-h-[2.5em] text-[12.5px] font-semibold leading-snug", featured ? "text-[#f4efe4]" : "text-ink")}>{c.title}</span>
       <span className={cn("mt-auto flex flex-col gap-0.5 text-[11px]", featured ? "text-[#f4efe4]/70" : "text-ink-3")}>
-        <span className="truncate">{[shortDay(c.startsOn), c.place].filter(Boolean).join(" · ")}</span>
+        <span className="truncate">{c.deadline ? "Starts "+shortDay(c.startsOn) : (c.discipline || "View details")}</span>
         <span className={cn("inline-flex items-center gap-1 truncate", featured ? "font-medium text-[#f1d27a]" : "")}>
           <ShieldCheck className={cn("size-3 shrink-0", featured ? "" : "text-ok")} />
-          <span className="truncate">{featured ? c.badge : "Official page confirmed"}</span>
+          <span className="truncate">{featured ? c.badge : "Check evidence before paying"}</span>
         </span>
       </span>
     </span>

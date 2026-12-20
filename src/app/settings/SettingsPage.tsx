@@ -1,3 +1,4 @@
+import {AiUsage} from "./AiUsage";
 /**
  * Settings: how the app behaves for you. Who you are lives in Profile.
  *
@@ -79,8 +80,9 @@ import { seasonOn, setFestive, useFestiveSwitch } from "@/components/fx/festive"
 import { accountsOn, openAccount, signOut } from "@/app/account";
 import { shortcutsFor } from "@/app/shortcuts";
 
-type SectionId = "account" | "app" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
+type SectionId = "ai" | "account" | "app" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
 const SECTIONS: { id: SectionId; label: string; icon: typeof Bell; line: string }[] = [
+  { id: "ai", label:"AI usage",icon:Bell,line:"Admin · Spend, limits and contribution" },
   { id: "account", label: "Account", icon: UserRound, line: "Sign-in, security and devices" },
   { id: "app", label: "App", icon: Smartphone, line: "Install, permissions, sound and haptics" },
   { id: "appearance", label: "Appearance", icon: Palette, line: "Theme, size and reading aids" },
@@ -115,8 +117,10 @@ function useSection(): [SectionId | "", (id: SectionId | "") => void] {
 export function SettingsPage() {
   const [section, go] = useSection();
   const [filter,setFilter] = useState("");
-  const filtered = SECTIONS.filter(s=>(s.label+" "+s.line+" "+({account:"password email two factor profile sessions",help:"guide tour",appearance:"dark font text contrast",sounds:"audio volume",privacy:"delete account"} as Record<string,string>)[s.id]).toLowerCase().includes(filter.trim().toLowerCase()));
-  const shown = section || "account";
+  const admin=useIsAdmin();
+  const visible=SECTIONS.filter(s=>s.id!=="ai"||admin);
+  const filtered = visible.filter(s=>(s.label+" "+s.line+" "+({account:"password email two factor profile sessions",help:"guide tour",appearance:"dark font text contrast",sounds:"audio volume",privacy:"delete account"} as Record<string,string>)[s.id]).toLowerCase().includes(filter.trim().toLowerCase()));
+  const shown = section==="ai"&&!admin?"account":section || "account";
   const S = SECTIONS.find((s) => s.id === shown)!;
 
   return (
@@ -130,7 +134,7 @@ export function SettingsPage() {
               <button type="button" onClick={() => go("")} className="mb-3 -ml-1 inline-flex h-9 items-center gap-1 rounded-lg px-1.5 text-[13px] font-medium text-ink-2 hover:text-ink">
                 <ChevronLeft className="size-4" /> Settings
               </button>
-              <Body id={section} />
+              <Body id={shown} />
             </motion.div>
           ) : (
             <motion.ul key="list" initial={{ x: -24, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: -24, opacity: 0 }} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
@@ -155,7 +159,7 @@ export function SettingsPage() {
       <div className="hidden gap-6 md:grid md:grid-cols-[220px_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="sticky top-4 self-start">
           <ul className="flex flex-col gap-0.5">
-            {SECTIONS.map((s) => {
+            {visible.map((s) => {
               const on = s.id === shown;
               return (
                 <li key={s.id}>
@@ -194,6 +198,7 @@ function Body({ id }: { id: SectionId }) {
   switch (id) {
     case "account":
       return <Account />;
+    case "ai": return <AiUsage/>;
     case "app":
       return <AppSettings />;
     case "appearance":

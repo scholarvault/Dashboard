@@ -2,9 +2,9 @@
  * The AI route: Sarvam Token Factory, one model per job, tools that read
  * public scholarly data, and a cost figure for every turn.
  *
- *   ask        deepseekv4.1-flash-1017, thinking off   plain questions, search (sarvam-105b was tried 11 Dec 2026: it
+ *   ask        deepseekv4.1-flash-1214, thinking low   plain questions, search (sarvam-105b was tried 11 Dec 2026: it
  *                                                   answered a Hindi conference question from memory instead of the index)
- *   review     deepseekv4.1-flash-1017, thinking low   long context, synthesis
+ *   review     deepseekv4.1-flash-1214, thinking low   long context, synthesis
  *   cite       sarvam-105b,             thinking low   reference resolution
  *   venue      sarvam-105b,             thinking low   conference and journal checks
  *   integrity  sarvam-105b,             thinking high  retractions, phrasing, judgement
@@ -37,14 +37,16 @@ export type AiEnv = {
   audit?: (query: string) => Promise<string>;
 };
 
-export type ChatMode = "ask" | "review" | "cite" | "venue" | "integrity";
+export type ChatMode = "ask" | "advanced" | "deep" | "review" | "cite" | "venue" | "integrity";
 export type Effort = "none" | "low" | "high";
 
 type Route = { model: string; effort: Effort; maxTokens: number; effortParam: boolean };
 
 export const ROUTES: Record<ChatMode, Route> = {
-  ask: { model: "deepseekv4.1-flash-1017", effort: "none", maxTokens: 2048, effortParam: true },
-  review: { model: "deepseekv4.1-flash-1017", effort: "low", maxTokens: 4096, effortParam: true },
+  ask: { model: "deepseekv4.1-flash-1214", effort: "low", maxTokens: 2048, effortParam: true },
+  advanced: { model: "sarvam-105b", effort: "high", maxTokens: 4096, effortParam: true },
+  deep: { model: "deepseekv4.1-flash-1214", effort: "low", maxTokens: 4096, effortParam: true },
+  review: { model: "deepseekv4.1-flash-1214", effort: "low", maxTokens: 4096, effortParam: true },
   cite: { model: "sarvam-105b", effort: "none", maxTokens: 2048, effortParam: true },
   venue: { model: "sarvam-105b", effort: "low", maxTokens: 3072, effortParam: true },
   integrity: { model: "sarvam-105b", effort: "high", maxTokens: 4096, effortParam: true },
@@ -52,7 +54,7 @@ export const ROUTES: Record<ChatMode, Route> = {
 
 /** Paise per 1M tokens. Introductory pricing, through the end of 2026. */
 const PRICE: Record<string, { in: number; cached: number; out: number }> = {
-  "deepseekv4.1-flash-1017": { in: 1400, cached: 25, out: 5500 },
+  "deepseekv4.1-flash-1214": { in: 1400, cached: 25, out: 5500 },
   "sarvam-105b": { in: 1000, cached: 25, out: 2500 }, // paise per 1M; introductory to end-2026 (docs.sarvam.ai pricing, read 11 Dec 2026)
 };
 
@@ -60,7 +62,7 @@ export type Usage = { prompt: number; completion: number; cached: number };
 
 /** What one turn cost, in paise, to two decimals. */
 export function costPaise(model: string, u: Usage): number {
-  const p = PRICE[model] ?? PRICE["deepseekv4.1-flash-1017"];
+  const p = PRICE[model] ?? PRICE["deepseekv4.1-flash-1214"];
   const fresh = Math.max(0, u.prompt - u.cached);
   return Math.round(((fresh * p.in + u.cached * p.cached + u.completion * p.out) / 1e6) * 100) / 100;
 }
@@ -69,7 +71,7 @@ export function costPaise(model: string, u: Usage): number {
  * Constant on purpose. Do not interpolate the date, the user or the mode into
  * it: a single changed byte loses the cache and multiplies the input cost.
  */
-const SYSTEM = `You are ScholarVault's research assistant, built in India for Indian researchers.
+const SYSTEM = `You are ScholarVault's research assistant, built in India for researchers worldwide. Identify yourself as ScholarVault AI. If asked about providers, explain that ScholarVault uses DeepSeek Flash and Sarvam models via Sarvam. Help with research programming, reproducible experiments, analysis and academic tasks. For unrelated coding or general requests, briefly explain your research scope and invite a research use case.
 
 How you answer:
 - Lead with the answer in one sentence, then the evidence. No preamble, no restating the question.
@@ -955,7 +957,14 @@ export async function* runChat(env: AiEnv, input: { mode: ChatMode; messages: { 
   // The date goes last so the long system prompt stays a byte-identical prefix
   // and keeps hitting the prompt cache.
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  const msgs: Wire[] = [{ role: "system", content: `${SYSTEM}\n\nToday is ${today} (India).` }, ...input.messages.slice(-20).map((m) => ({ role: m.role, content: m.content }))];
+  // Bound repeated history cost independently of the upload and current prompt.
+  let remaining=12000;
+  const prior=input.messages.slice(-20,-1).reverse().map(m=>{
+    const content=m.content.slice(0,remaining);
+    remaining-=content.length;
+    return {...m,content};
+  }).filter(m=>m.content).reverse();
+  const msgs: Wire[] = [{ role: "system", content: `${SYSTEM} ${input.mode==="deep"?"Search across several complementary queries, compare retrieved studies, surface disagreements, limitations and evidence gaps. Cite only sources retrieved.":""}\n\nToday is ${today} (India).` }, ...[...prior,...input.messages.slice(-1)].map((m) => ({ role: m.role, content: m.content }))];
   // Attached files ride with the latest question, as text the browser extracted. Never stored here.
   if (input.attachments?.length) {
     const last = msgs[msgs.length - 1];
@@ -964,7 +973,7 @@ export async function* runChat(env: AiEnv, input: { mode: ChatMode; messages: { 
   }
   const usage: Usage = { prompt: 0, completion: 0, cached: 0 };
 
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < (input.mode==="deep"?6:4); round++) {
     const body: Record<string, unknown> = {
       model: route.model,
       messages: msgs,

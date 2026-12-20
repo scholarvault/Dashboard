@@ -760,7 +760,9 @@ export function Sidebar({
             className="grid grid-cols-1 transition-[grid-template-rows,opacity] duration-[420ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
             style={{ gridTemplateRows: open ? "1fr" : "0fr", opacity: open ? 1 : 0 }}
           >
-            <ul className="min-h-0 overflow-clip">{item.items!.map((child, i, all) => renderRow(child, 1, i === 0, i === all.length - 1))}</ul>
+            <ul className="min-h-0 overflow-clip">{item.items!.map((child, i, all) => renderRow(child, 1, i === 0, i === all.length - 1))}
+              {item.id==="tools"&&["Funding radar","Evidence matrix","Dataset finder"].map(name=><li key={name} className="ml-5 flex items-center justify-between gap-1 py-2 pr-2 text-xs text-ink-2" aria-disabled="true">{name}<span className="rounded-full bg-sunken px-1.5 py-0.5 text-[10px]">Upcoming</span></li>)}
+            </ul>
           </div>
         )}
       </li>

@@ -88,6 +88,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
   // "Continue as you" from a sample person shows only with Demo data on (the creator's dev server); with Clerk,
   // it is the real last session on this device.
   const [demo] = useDemo();
+  const [google]=useState(()=>{try{return localStorage.getItem("sv:last-method")==="google"}catch{return false}});
   const [back, setBack] = useState(driver.live || !demo ? null : (RETURNING[role] ?? null));
   const [value, setValue] = useState("");
   const [sent, setSent] = useState<string | null>(null);
@@ -163,6 +164,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
                   )}
                 </AnimatePresence>
 
+                {google&&!sent&&<Button variant="outline" className="mt-3 w-full" disabled={!!busy} onClick={()=>oauth("google")}><SourceTile id="google" size="sm" className="size-4 rounded border-0"/>Continue with Google <span className="text-xs opacity-75">Last used</span></Button>}
                 <SmartField dark={dark} value={value} onChange={setValue} r={r} sent={sent} onEdit={() => setSent(null)} onSubmit={submit} busy={busy} id={`auth-${role}`} />
                 <AnimatePresence>
                   {error && (
@@ -181,7 +183,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
                     <motion.div key="others" {...fade} className="mt-5">
                       <p className={cn("mb-2 text-[11px]", muted)}>Or continue with</p>
                       <div className="flex gap-2">
-                        {c.order.map((p) => (
+                        {c.order.filter(p=>(p!=="linkedin"||!driver.live)&&(!google||p!=="google")).map((p) => (
                           <Tooltip key={p}>
                             <TooltipTrigger
                               render={
@@ -237,7 +239,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
           </button>
         )}
         <p className={cn("flex items-center justify-center gap-1.5 pb-3 text-[10px]", view === "start" && (role === "reviewer" || role === "organizer") && !sent ? "pt-0" : "", dark ? "text-white/60" : "text-ink-3")}>
-          <ShieldCheck className="size-3" /> Secured by Clerk · codes sent with Resend
+          <ShieldCheck className="size-3" /> Secure passwordless sign-in
         </p>
       </div>
     </div>

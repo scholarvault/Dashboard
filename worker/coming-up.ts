@@ -29,7 +29,7 @@ export function disciplinesFor(areas: string[]): string[] {
   return [...out];
 }
 
-export type Pick = { id: string; title: string; startsOn: string | null; endsOn: string | null; deadline: string | null; place: string | null; online: boolean; url: string | null; href: string | null; evidence: string | null; badge: string | null; note: string | null };
+export type Pick = { id: string; title: string; discipline?:string|null; country?:string|null; startsOn: string | null; endsOn: string | null; deadline: string | null; place: string | null; online: boolean; url: string | null; href: string | null; evidence: string | null; badge: string | null; note: string | null };
 
 export async function comingUp(db: SupabaseClient, userId: string) {
   const today = new Date().toISOString().slice(0, 10);
@@ -64,7 +64,7 @@ export async function comingUp(db: SupabaseClient, userId: string) {
   });
 
   // Picks from the index.
-  let q = db.from("conference_index").select("id,title,starts_on,ends_on,submission_deadline,city,country_name,delivery_mode,official_url,evidence_status").eq("is_active", true).gte("starts_on", today).not("evidence_status", "is", null).not("title", "is", null);
+  let q = db.from("conference_index").select("id,title,discipline,starts_on,ends_on,submission_deadline,city,country_name,delivery_mode,official_url,evidence_status").eq("is_active", true).gte("starts_on", today).not("evidence_status", "is", null).not("title", "is", null);
   if (ds.length) q = q.in("discipline", ds);
   const idx = await q.order("starts_on").limit(200);
   const rows = (idx.data ?? []) as Record<string, string | null>[];
@@ -83,6 +83,7 @@ export async function comingUp(db: SupabaseClient, userId: string) {
     return {
       id: r.id!,
       title: r.title!,
+      discipline:r.discipline, country:r.country_name,
       startsOn: r.starts_on,
       endsOn: r.ends_on,
       deadline: r.submission_deadline && r.submission_deadline >= today ? r.submission_deadline : null,

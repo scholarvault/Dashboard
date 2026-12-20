@@ -73,6 +73,13 @@ export function BoardPage({
   );
   const [pin, setPin] = useLocalChoice("pin:" + role + ":" + (level ?? "home"), "");
   const [showIdle, setShowIdle] = useLocalChoice("show-idle-tasks",false);
+  const [phone,setPhone]=useState(()=>matchMedia("(max-width: 639px)").matches);
+  useEffect(()=>{
+    const query=matchMedia("(max-width: 639px)");
+    const sync=()=>setPhone(query.matches);
+    query.addEventListener("change",sync);
+    return ()=>query.removeEventListener("change",sync);
+  },[]);
   const [editing, setEditing] = useState(false);
   const [assistant, setAssistant] = useState(false);
   // "Ask AI about this" from a widget, on a wide screen: open the assistant with that widget attached.
@@ -167,14 +174,16 @@ export function BoardPage({
           <p className="truncate text-sm font-semibold text-ink">{title}</p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+          {!phone&&<>
           {role === "researcher" && <FestivalGiftPill />}
           {library}
           <Button size="sm" variant={editing ? "default" : "ghost"} onClick={() => setEditing((e) => !e)} aria-label={editing ? "Done" : "Edit layout"}>
             {editing ? <Check /> : <LayoutGrid />} <span className="hidden sm:inline">{editing ? "Done" : "Edit layout"}</span>
           </Button>
+          </>}
           {role === "reviewer" ? (demoOn ? <NotificationBell count={reviewBell} size={34} /> : <FlowBell side="author" reviewer />) : <FlowBell side={role === "organizer" ? "organizer" : "author"} />}
           {ai && (
-            <Button size="icon-sm" variant={assistant ? "secondary" : "ghost"} aria-label="Assistant" onClick={() => setAssistant((a) => !a)}>
+            <Button className="hidden sm:inline-flex" size="icon-sm" variant={assistant ? "secondary" : "ghost"} aria-label="Assistant" onClick={() => setAssistant((a) => !a)}>
               <PanelRightOpen />
             </Button>
           )}
@@ -186,6 +195,7 @@ export function BoardPage({
           <label className="flex items-center gap-2 text-xs text-ink-2">
             <Switch checked={auto} onCheckedChange={setAuto} /> Auto-arrange
           </label>
+          <Button className="ml-auto sm:hidden" size="sm" onClick={()=>setEditing(false)}>Done</Button>
           {auto && <AnnouncementPill badge="Why" card={<p className="p-4 text-sm leading-relaxed text-ink-2">{scenario.whyLong}</p>}>{scenario.why}</AnnouncementPill>}
           <span className="ml-auto hidden text-[11px] text-ink-3 sm:inline">Use the arrows to move a widget or its menu to resize it.</span>
         </div>
@@ -274,6 +284,10 @@ export function BoardPage({
             );
           })}
         </div>
+        {phone&&<div className="flex flex-wrap items-center justify-center gap-3 py-4 sm:hidden">
+          {library}<Button size="sm" variant="outline" onClick={()=>{setEditing(!editing);gridRef.current?.parentElement?.scrollTo(0,0)}}><LayoutGrid/>{editing?"Done":"Edit layout"}</Button>
+          {role==="researcher"&&<FestivalGiftPill/>}
+        </div>}
       </div>
 
 

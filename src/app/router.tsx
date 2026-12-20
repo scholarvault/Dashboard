@@ -164,6 +164,14 @@ function Workspace() {
   const params = useParams({ strict: false }) as { space?: string; page?: string; item?: string };
   const navigate = useNavigate();
   const auth = useAuthState();
+  useEffect(()=>{
+    if(!CLERK_ON||!auth.isSignedIn)return;
+    try{
+      const start=Number(sessionStorage.getItem("sv:google-start"));
+      sessionStorage.removeItem("sv:google-start");
+      if(start&&Date.now()-start<600000)localStorage.setItem("sv:last-method","google");
+    }catch{}
+  },[auth.isSignedIn]);
   const me = useMe();
   // The account photo (Clerk) or this device's copy; initials when there is none (src/app/clerk.tsx).
   const photo = usePhoto().url;
@@ -252,6 +260,7 @@ function Workspace() {
             </main>
           </div>
         )}
+        <FirstRun role={role} page={page} accountName={me.data?.name ?? auth.name ?? ""} />
       </AppShell>
       </WidgetAiProvider>
       {/* The reviewer side has no flow notices, but its buttons report through toasts, so it needs a toaster too. */}
@@ -265,7 +274,7 @@ function Workspace() {
       <GoldReturn />
       <UpdateNotice space={SLUG[role]} page={page} />
       <ShortcutsDialog />
-      <FirstRun role={role} page={page} accountName={me.data?.name ?? auth.name ?? ""} />
+
       <Suspense fallback={null}>
         {organizer ? <OrganizerLayer /> : <WorkspaceSearch key={role} role={role} reviews={role === "reviewer" ? reviewHome.data : undefined} />}
       </Suspense>

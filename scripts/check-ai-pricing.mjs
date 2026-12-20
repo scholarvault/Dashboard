@@ -1,0 +1,38 @@
+// Node 24, offline. Resolve the one extensionless client import as Vite does.
+import assert from "node:assert/strict";
+import {registerHooks} from "node:module";
+import {reserve,overview,startIST} from "../worker/ai-budget.ts";
+const hooks=registerHooks({resolve(id,ctx,next){
+  return next(id==="../app/help/answers"?id+".ts":id,ctx);
+}});
+const {creditQuote:q,prepareFiles}=await import("../src/chat/price.ts");
+hooks.deregister();
+assert.equal(q("ask","Where are my certificates?",0,0),0);
+assert.equal(q("ask","What does an Ask AI answer cost?",0,0),0);
+assert.equal(q("ask","Find papers about networks",0,0),1);
+assert.equal(q("ask","Who are you?",1,6000),3);
+assert.equal(q("ask","test",1,5996),2);
+assert.equal(q("ask","test",2,18001),5);
+assert.equal(q("cite","1\n2\n3\n4\n5\n6",0,0),2);
+assert.equal(q("advanced","test",0,0),3);
+assert.equal(q("integrity","test",1,9000),5);
+assert.equal(q("review","test",0,0),5);
+assert.equal(q("review","test",2,5000),8);
+assert.deepEqual([0,9000,25000].map(n=>q("deep","test",1,n)),[10,15,25]);
+assert.deepEqual(prepareFiles([{text:"a".repeat(30001)},{text:"b"}]).map(f=>f.text.length),[30000]);
+assert.equal(startIST(Date.parse("2026-12-31T18:30:00Z")),"2026-12-31T18:30:00.000Z");
+const data=[{user_id:"a",credits:1,model:"A",paise:5},{user_id:"b",credits:0,model:"B",paise:1.5}];
+const db={from(){return this},select(){return this},gte(){return this},order(){return this},range(){return {data}}};
+const env={AI_DAILY_INR:"0.20",AI_USER_DAILY_INR:"0.12"};
+const stats=await overview(db,env,"a");
+assert.equal(stats.free,1.5);
+assert.equal(stats.mine,5);
+assert.equal(stats.spent,6.5);
+const a=await reserve(db,env,"a",7);
+assert.equal((await reserve(db,env,"a",1)).status,429);
+assert.equal((await reserve(db,env,"b",7)).status,429);
+a.release();a.release();
+const b=await reserve(db,env,"a",7);
+b.release();
+assert.equal((await reserve({},env,"a",1)).status,503);
+console.log("Passed free help, tariffs, uploads, IST, spend and parallel budget fixtures");

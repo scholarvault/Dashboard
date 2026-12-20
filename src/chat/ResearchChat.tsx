@@ -1,3 +1,5 @@
+import {creditQuote,prepareFiles} from "./price";
+import {useMe} from "@/app/api";
 import { PlanDialog, ResearchProgress } from "./research-plan";
 import type { Audit } from "./audit-card";
 import { takeAbstract } from "./handoff";
@@ -40,7 +42,9 @@ import { RUNS, type Run, type ScriptStep } from "./script";
 
 export const MODES = [
   { value: "ask", label: "Ask", icon: <AiMark className="size-3.5" />, description: "Answers from papers, every claim cited" },
-  { value: "review", label: "Literature review", icon: <BookOpenCheck className="size-3.5" />, description: "Search, screen and synthesise a topic" },
+  { value: "advanced", label: "Advanced", icon: <BookOpenCheck className="size-3.5" />, description: "Extended reasoning · 3–5 credits" },
+  { value: "deep", label: "Deep Research", icon: <BookOpenCheck className="size-3.5" />, description: "Gold · Multiple searches · 10–25 credits" },
+  { value: "review", label: "Literature review", icon: <BookOpenCheck className="size-3.5" />, description: "Compare papers · 5–8 credits" },
   { value: "cite", label: "Check citations", icon: <Quote className="size-3.5" />, description: "Resolve every reference, flag retractions" },
   { value: "venue", label: "Verify venue", icon: <ShieldCheck className="size-3.5" />, description: "11 checks on a conference or journal" },
   { value: "integrity", label: "Integrity", icon: <ScanSearch className="size-3.5" />, description: "References, retracted work and repeated phrasing before you submit" },
@@ -61,9 +65,9 @@ type Live = {
   model?: string;
   /** Structured results the Worker sent with the answer, drawn as cards. */
   cards?: LiveCards[];
-  /** Credits left after this turn (one turn costs one credit). */
+  /** Credits left after this turn. */
   left?: number;
-  /** What the turn cost: 1, or 2 with files attached. */
+  /** What the turn cost: the server-confirmed quote. */
   cost?: number;
   charged?:number;
   /** The saved turn (ai_chat_turns), for feedback; null when the user turned saving off. */
@@ -239,6 +243,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   const [files, setFiles] = useState<Attached[]>([]);
   const [reading, setReading] = useState(false);
   const credits = useCredits(LIVE);
+  const me=useMe();
   // One id per conversation on this screen, so saved turns group into threads.
   const threadId = useRef(openThreadId() ?? newThreadId());
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -402,7 +407,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
         method: "POST",
         signal: ctrl.signal,
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ mode, threadId: threadId.current, messages: history, attachments: sending.map((f) => ({ name: f.name, text: f.text })) }),
+        body: JSON.stringify({ acceptedCredits:quote(prompt), mode, threadId: threadId.current, messages: history, attachments: sending.map((f) => ({ name: f.name, text: f.text })) }),
       });
       if (!res.ok || !res.body) {
         const body = (await res.json().catch(() => null)) as { error?: string; wallet?: Wallet } | null;
@@ -410,9 +415,11 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
           setOut(true);
           if(sending.length)setFiles(fs=>[...sending,...fs].slice(0,3));
           if (body?.wallet) credits.setWallet(body.wallet);
-          patch(id, (l) => ({ ...l, out: true, cost: sending.length ? 2 : 1 }));
+          patch(id, (l) => ({ ...l, out: true, cost: quote(prompt) }));
           return;
         }
+        if(sending.length)setFiles(fs=>[...sending,...fs].slice(0,3));
+        setValue(prompt);
         patch(id, (l) => ({ ...l, error: body?.error ?? `The answer failed (${res.status}).` }));
         return;
       }
@@ -496,9 +503,14 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
     aboutRef.current = null;
   }
 
+  function quote(prompt:string){
+    const docs=prepareFiles(files.filter(f=>!f.error&&f.text));
+    return creditQuote(mode,prompt,docs.length,docs.reduce((n,f)=>n+f.text.length,0));
+  }
   function submit(prompt: string, confirmed=false) {
     if (!prompt.trim() || busy || reading) return;
-    if(!confirmed&&LIVE&&files.some(f=>!f.error&&f.text)){setPlan({initial:prompt,planning:false});return;}
+    if(LIVE&&!(aboutRef.current&&prompt.trim()===aboutQuestion(aboutRef.current.title))&&mode==="deep"&&!["gold","institution"].includes(me.data?.plan??"")){setValue(prompt);setTopUp(true);return;}
+    if(!confirmed&&LIVE&&quote(prompt)>1&&!(aboutRef.current&&prompt.trim()===aboutQuestion(aboutRef.current.title))){setPlan({initial:prompt,planning:false});return;}
     setValue("");
     const a = aboutRef.current;
     if (LIVE && a && prompt.trim() === aboutQuestion(a.title)) {
@@ -648,7 +660,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
               ) : undefined
             }
             // The only credit indicator in the chat (13 Dec 2026): a small ring right beside the send button.
-            beforeSend={LIVE ? <CreditRing wallet={credits.wallet} onTopUp={() => setTopUp(true)} /> : undefined}
+            beforeSend={LIVE ? <><span className="text-xs text-ink-2">{aboutRef.current&&value.trim()===aboutQuestion(aboutRef.current.title)?0:quote(value)} cr</span><CreditRing wallet={credits.wallet} onTopUp={() => setTopUp(true)} /></> : undefined}
             toolbar={
               <>
                 {LIVE && <VoiceButton onText={(t) => setValue((v) => (v ? `${v} ${t}` : t))} />}
@@ -691,7 +703,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
           <ComposerNote live={LIVE} wallet={credits.wallet} out={out} onTopUp={() => setTopUp(true)} />
         </div>
       </div>
-      {plan&&<PlanDialog initial={plan.initial} planning={plan.planning} live={LIVE} files={files.filter(f=>!f.error&&f.text).map(f=>f.name)} remaining={credits.wallet?.remaining} topUp={request=>{setValue(request);setPlan(null);setTopUp(true)}} close={()=>setPlan(null)} send={p=>{if(plan.retryId!==undefined)setTurns(ts=>ts.map(x=>x.id===plan.retryId&&x.live?{...x,live:{...x.live,resent:true}}:x));setPlan(null);if(LIVE)submit(p,true);else setValue(p)}}/>}
+      {plan&&<PlanDialog quote={quote} initial={plan.initial} planning={plan.planning} live={LIVE} files={files.filter(f=>!f.error&&f.text).map(f=>f.name)} remaining={credits.wallet?.remaining} topUp={request=>{setValue(request);setPlan(null);setTopUp(true)}} close={()=>setPlan(null)} send={p=>{if(plan.retryId!==undefined)setTurns(ts=>ts.map(x=>x.id===plan.retryId&&x.live?{...x,live:{...x.live,resent:true}}:x));setPlan(null);if(LIVE)submit(p,true);else setValue(p)}}/>}
       {LIVE && (
         <HistorySheet
           open={historyOpen}
