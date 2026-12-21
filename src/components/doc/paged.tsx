@@ -250,7 +250,7 @@ export function usePhone() {
 
 const PrintCtx = createContext<{ html: () => string } | null>(null);
 
-export function printPages(stageHtml: string, title: string) {
+export function printPages(stageHtml: string, title: string, marginMm = 0) {
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
   Object.assign(frame.style, { position: "fixed", right: "0", bottom: "0", width: "0", height: "0", border: "0" });
@@ -259,7 +259,7 @@ export function printPages(stageHtml: string, title: string) {
   const styles = [...document.querySelectorAll('link[rel="stylesheet"], style')].map((n) => n.outerHTML).join("");
   doc.open();
   doc.write(
-    `<!doctype html><html><head><title>${title.replace(/</g, "")}</title>${styles}<style>@page{size:A4;margin:0}html,body{margin:0;background:#fff!important}[data-page]{break-after:page;page-break-after:always}[data-page]:last-child{break-after:auto}</style></head><body>${stageHtml}</body></html>`,
+    `<!doctype html><html><head><title>${title.replace(/</g, "")}</title>${styles}<style>@page{size:A4;margin:${marginMm}mm}html,body{margin:0;background:#fff!important}[data-page]{break-after:page;page-break-after:always}[data-page]:last-child{break-after:auto}</style></head><body>${stageHtml}</body></html>`,
   );
   doc.close();
   const go = () => {

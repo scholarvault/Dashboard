@@ -268,8 +268,8 @@ export function ConnectDialog({ c, role, trigger }: { c: Connector; role: Role; 
   return (
     <Sheet defaultOpen={import.meta.env.DEV && isWhatsApp && role==="organizer" && new URLSearchParams(location.search).get("pair")==="whatsapp"} onOpenChange={(o) => !o && setTimeout(reset, 300)}>
       <SheetTrigger render={<button type="button" className="block h-full w-full text-left" />}>{trigger}</SheetTrigger>
-      <SheetPopup showCloseButton={false} className="max-w-[540px] bg-surface">
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <SheetPopup showCloseButton={false} className="max-w-[540px] overflow-hidden bg-surface">
+        <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">
           <Handshake id={c.id} phase={phase} />
 
           <div className="px-6 pb-2 pt-5">
@@ -328,7 +328,7 @@ export function ConnectDialog({ c, role, trigger }: { c: Connector; role: Role; 
           </div>
         </div>
 
-        <div className="flex items-center gap-2 border-t border-line bg-paper/70 px-6 py-3">
+        <div className="flex shrink-0 items-center gap-2 border-t border-line bg-paper/70 px-6 pt-3 pb-[max(.75rem,env(safe-area-inset-bottom))]">
           {isOn(c) && c.status !== "worker" && phase === "idle" && (
             <Button variant="ghost" size="sm" className="mr-auto text-bad hover:bg-bad-wash">
               Disconnect

@@ -9,6 +9,27 @@ import { useSyncExternalStore } from "react";
 export type ThemePref = "light" | "dark" | "system";
 
 const KEY = "sv:theme";
+export const SWATCHES = {
+  Gold: "#e0a145", Cyan: "#00f2f5", Mint: "#5ee4b6", Blue: "#80baff", Violet: "#bf9fff", Rose: "#ff92b4",
+};
+type Accent = keyof typeof SWATCHES;
+let accent: Accent = "Gold";
+let oled = false;
+try {
+  const saved = localStorage.getItem("sv:highlight");
+  if (saved && Object.hasOwn(SWATCHES, saved)) accent = saved as Accent;
+  oled = localStorage.getItem("sv:oled") === "1";
+} catch { /* Storage is optional. */ }
+export function setPalette(color: Accent, black: boolean) {
+  accent = color;
+  oled = black;
+  try {
+    localStorage.setItem("sv:highlight", color);
+    localStorage.setItem("sv:oled", black ? "1" : "0");
+  } catch { /* Keep the choice for this visit. */ }
+  applyTheme();
+  listeners.forEach(l => l());
+}
 const listeners = new Set<() => void>();
 const media = typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 let pref: ThemePref = read();
@@ -28,7 +49,9 @@ export function applyTheme() {
   const dark = resolvedTheme() === "dark";
   document.documentElement.classList.toggle("dark", dark);
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#151412" : "#f7f5f0");
+  document.documentElement.classList.toggle("sv-oled", oled);
+  document.documentElement.dataset.highlight = accent;
+  document.querySelectorAll('meta[name="theme-color"]').forEach(meta => meta.setAttribute("content", dark ? oled ? "#000000" : "#151412" : "#f7f5f0"));
 }
 
 export function setTheme(p: ThemePref) {
@@ -52,13 +75,13 @@ media?.addEventListener("change", () => {
   listeners.forEach((l) => l());
 });
 
-export function useTheme(): { pref: ThemePref; shown: "light" | "dark" } {
+export function useTheme() {
   // One string, so a system switch (pref unchanged) still re-renders.
   const snap = useSyncExternalStore(
     (l) => (listeners.add(l), () => listeners.delete(l)),
-    () => `${pref}:${resolvedTheme()}`,
+    () => `${pref}:${resolvedTheme()}:${accent}:${oled}`,
     () => "light:light",
   );
   const [p, shown] = snap.split(":") as [ThemePref, "light" | "dark"];
-  return { pref: p, shown };
+  return { pref: p, shown, accent, oled };
 }

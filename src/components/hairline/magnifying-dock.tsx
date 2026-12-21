@@ -301,7 +301,7 @@ export function MagnifyingDock({
         className="absolute bottom-0 left-1/2 z-10 flex -translate-x-1/2 items-end select-none [-webkit-touch-callout:none]"
         style={{ padding: INSET, paddingTop: INSET + (open ? 0 : Math.ceil(S * (M - 1))), gap: GAP, touchAction: "none" }}
       >
-        <div ref={(el) => { lens.attachPad(el); }} hidden={match < 0} aria-hidden="true" className="absolute left-0 origin-bottom rounded-[12px] bg-muted" style={{ bottom: INSET, width: S, height: S }} />
+        <div ref={(el) => { lens.attachPad(el); }} hidden={match < 0} aria-hidden="true" className="sv-dock-pad absolute left-0 origin-bottom rounded-[12px] bg-muted" style={{ bottom: INSET, width: S, height: S }} />
 
         {items.map((item, index) => {
           const isSelected = index === match;
@@ -324,7 +324,7 @@ export function MagnifyingDock({
                 onBlur={() => lens.set({ focus: null })}
                 onKeyDown={(event) => onToolKey(event, index)}
                 className={`tap cursor-pointer disabled:cursor-default absolute inset-0 flex origin-bottom items-center justify-center rounded-[12px] transition-colors duration-200 disabled:opacity-35 ${
-                  isSelected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+                  isSelected ? 'sv-dock-current text-foreground' : 'text-muted-foreground hover:text-foreground'
                 } ${INTERACTION_FOCUS}`}
               >
                 <span key={live[index] ?? 0} aria-hidden="true" className={`flex size-[50%] items-center justify-center [&>svg]:size-full [&>svg]:stroke-[1.75] ${live[index] ? "sv-live" : ""}`}>

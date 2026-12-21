@@ -10,7 +10,7 @@ import {AiUsage} from "./AiUsage";
  * Only what works is here: anything not built yet says so in words, with no control.
  * Display, sounds and the sample are saved on this device, for every workspace.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Link, useParams } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -75,7 +75,7 @@ import { resetProfile, useProfile, useProfilePhoto } from "@/app/profile/profile
 import { useViewer } from "@/app/conference/viewer";
 import { hapticSupport } from "@/lib/haptics";
 import { resetDisplay, setDisplay, SIZES, useDisplay, type Display } from "@/app/display";
-import { setTheme, useTheme, type ThemePref } from "@/app/theme";
+import { setPalette, SWATCHES, setTheme, useTheme, type ThemePref } from "@/app/theme";
 import { seasonOn, setFestive, useFestiveSwitch } from "@/components/fx/festive";
 import { accountsOn, openAccount, signOut } from "@/app/account";
 import { shortcutsFor } from "@/app/shortcuts";
@@ -119,7 +119,7 @@ export function SettingsPage() {
   const [filter,setFilter] = useState("");
   const admin=useIsAdmin();
   const visible=SECTIONS.filter(s=>s.id!=="ai"||admin);
-  const filtered = visible.filter(s=>(s.label+" "+s.line+" "+({account:"password email two factor profile sessions",help:"guide tour",appearance:"dark font text contrast",sounds:"audio volume",privacy:"delete account"} as Record<string,string>)[s.id]).toLowerCase().includes(filter.trim().toLowerCase()));
+  const filtered = visible.filter(s=>(s.label+" "+s.line+" "+({account:"password email two factor profile sessions",help:"guide tour",appearance:"dark oled black gold cyan mint blue violet rose accent color font text contrast",sounds:"audio volume",privacy:"delete account"} as Record<string,string>)[s.id]).toLowerCase().includes(filter.trim().toLowerCase()));
   const shown = section==="ai"&&!admin?"account":section || "account";
   const S = SECTIONS.find((s) => s.id === shown)!;
 
@@ -337,6 +337,7 @@ const AIDS: { k: keyof Omit<Display, "size">; icon: typeof Contrast; title: stri
 ];
 
 function Appearance() {
+  const highlightGroup = useId();
   const d = useDisplay();
   const theme = useTheme();
   const festive = useFestiveSwitch();
@@ -383,6 +384,22 @@ function Appearance() {
               );
             })}
           </div>
+          <div className="mt-4 flex items-center justify-between gap-3">
+            <div><p className="text-[13px] font-medium">OLED black</p>
+              <p className="mt-1 text-xs text-ink-2">Use pure black backgrounds in dark mode.</p></div>
+            <Switch aria-label="OLED black" checked={theme.oled} onCheckedChange={on => setPalette(theme.accent, on)} />
+          </div>
+          <fieldset className="mt-4 min-w-0">
+            <legend className="text-[13px] font-medium">Accent color · {theme.accent}</legend>
+            <div className="mt-2 grid max-w-sm grid-cols-6">
+              {(Object.keys(SWATCHES) as (keyof typeof SWATCHES)[]).map(color => (
+                <label key={color} className="relative grid h-11 cursor-pointer place-items-center" title={color}>
+                  <input type="radio" name={highlightGroup} aria-label={color} checked={theme.accent===color} onChange={() => setPalette(color,theme.oled)} className="peer sr-only" />
+                  <span style={{background:SWATCHES[color]}} className="grid size-7 place-items-center rounded-full border border-black/15 text-sm font-bold text-black peer-checked:ring-2 peer-checked:ring-ink peer-checked:ring-offset-2 peer-checked:ring-offset-surface peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4">{theme.accent===color && "✓"}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
         </div>
         <div className="px-4 py-3">
           <p className="mb-1 flex items-center gap-1.5 text-[13px] font-medium text-ink">
@@ -425,7 +442,7 @@ function Appearance() {
         ))}
       </Group>
       <div className="flex justify-end">
-        <Button size="sm" variant="ghost" onClick={resetDisplay}>
+        <Button size="sm" variant="ghost" onClick={() => { resetDisplay(); setPalette("Gold",false); }}>
           <RotateCcw /> Reset appearance
         </Button>
       </div>

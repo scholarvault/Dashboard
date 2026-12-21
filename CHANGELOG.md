@@ -2,6 +2,19 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 21 December 2026 - Academic CV, appearance and mobile fixes
+
+- Academic CV includes ten layout previews, a photo cropper for PDF, and reviewed text PDF, DOCX and TXT imports. Confirmed entries and images stay in this browser, separate from public links and backups.
+- Appearance offers OLED black in dark mode and six accents across workspaces. Gold stays the default.
+- Ask AI can export a reference list in RIS, BibTeX, Word and print-to-PDF formats.
+- Master CV supports adding, naming and reusing summaries from the editor.
+- Ask AI keeps the balance ring and removes routine charge labels. RIS exports explain where to open references.
+- Saved checks scroll to their reports. Update cards illustrate each feature. CV fields use larger type on touch screens.
+- Installed phones respect the top safe area. Settings offers extra header space for devices with a blurred top edge.
+- Organizer connector sheets scroll independently above their fixed actions.
+- Haptics use native browser vibration where supported. Virtual Stage releases pending screen locks on exit.
+- Shared event links open for confirmation in SCVS. Shared text waits for review in Ask AI.
+
 ## 20 December 2026 — Conference discovery and a daily research briefing
 
 - **Explore conferences.** Search the upcoming catalogue by topic, organizer or place. Filter by discipline, format, month or deadline. Save results from Explore and Ask AI, including conference links found on the web.

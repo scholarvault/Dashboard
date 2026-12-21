@@ -265,7 +265,7 @@ function WidgetMenu({ ai = true, onAsk, onOpen, title, size, onSize, onHide, mov
           ))}
         </div>
         {move && (
-          <MenuItem onClick={() => move("top")} className={row}>
+          <MenuItem data-haptic="select" onClick={() => move("top")} className={row}>
             {pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
             {pinned ? "Unpin from top" : "Pin to top"}
           </MenuItem>

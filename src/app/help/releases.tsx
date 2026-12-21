@@ -36,7 +36,7 @@ export type Highlight = {
   title: string;
   line: string;
   cta: string;
-  art: "sources" | "credits" | "foil" | "ask" | "voice" | "rate" | "stage" | "money";
+  art: "cv" | "display" | "explorer" | "stories" | "guide" | "checks" | "individuals" | "desk" | "sources" | "credits" | "foil" | "ask" | "voice" | "rate" | "stage" | "money";
   /** Which workspace it belongs to. A highlight is only shown there. */
   space: Space;
   /** Only the platform admin has it (Money, the WhatsApp engine). */
@@ -45,17 +45,19 @@ export type Highlight = {
 
 /** The latest update. `notify` puts it in the after-update notice. */
 export const RELEASE = {
-  id: "2026-12-20-discovery",
-  date: "2026-12-20",
-  name: "Conference discovery and a daily research briefing",
+  id: "2026-12-21-studio",
+  date: "2026-12-21",
+  name: "Academic CV and new display options",
   notify: true,
   highlights: [
-    {id:"explorer",space:"research",page:"conferences",icon:CalendarClock,title:"Explore conferences",line:"Filter upcoming events by field, month or country. Save a shortlist from Explore or Ask AI and check the evidence before paying.",cta:"Open My conferences",art:"sources"},
-    {id:"stories",space:"research",page:"home",icon:Globe,title:"Research Stories",line:"Follow new ideas between projects. Choose topics and save stories from Home.",cta:"Open Home",art:"sources"},
-    {id:"guide",space:"research",page:"help",icon:Eye,title:"See a tool in 15 seconds",line:"Watch a sample run before using your own references, manuscript or credits.",cta:"Explore guides",art:"ask"},
-    {id:"checks",space:"research",page:"venue",icon:BadgeCheck,title:"Revisit conference checks",line:"Open earlier checks and inspect indexing warnings alongside the overall verdict.",cta:"View checks",art:"foil"},
-    {id:"individuals",space:"organize",page:"messages",icon:CalendarClock,title:"Notify selected people",line:"In Broadcast, choose Individuals to preview an in-app message for specific accounts.",cta:"Open Messages",art:"sources"},
-    {id:"desk",space:"review",page:"assignments",icon:Eye,title:"Review with more context",line:"Check the paper title, deadline and conflict status. Retry an interrupted load without resubmitting a review.",cta:"See assignments",art:"foil"},
+    {id:"cv",space:"research",page:"cv",icon:Eye,title:"Bring your CV with you",line:"Review entries from an existing CV. Try ten layouts with your own details and crop a photo for the PDF.",cta:"Open Academic CV",art:"cv"},
+    ...(["research","review","organize"] as const).map(space=>({id:"display-"+space,space,page:"settings",icon:Eye,title:"Choose your colors",line:"Find OLED black and six accent colors under Appearance. Your choice follows you across workspaces on this device.",cta:"Open Settings",art:"display" as const})),
+    {id:"explorer",space:"research",page:"conferences",icon:CalendarClock,title:"Explore conferences",line:"Filter upcoming events by field, month or country. Save a shortlist from Explore or Ask AI and check the evidence before paying.",cta:"Open My conferences",art:"explorer"},
+    {id:"stories",space:"research",page:"home",icon:Globe,title:"Research Stories",line:"Follow new ideas between projects. Choose topics and save stories from Home.",cta:"Open Home",art:"stories"},
+    {id:"guide",space:"research",page:"help",icon:Eye,title:"See a tool in 15 seconds",line:"Watch a sample run before using your own references, manuscript or credits.",cta:"Explore guides",art:"guide"},
+    {id:"checks",space:"research",page:"venue",icon:BadgeCheck,title:"Revisit conference checks",line:"Open earlier checks and inspect indexing warnings alongside the overall verdict.",cta:"View checks",art:"checks"},
+    {id:"individuals",space:"organize",page:"messages",icon:CalendarClock,title:"Notify selected people",line:"In Broadcast, choose Individuals to preview an in-app message for specific accounts.",cta:"Open Messages",art:"individuals"},
+    {id:"desk",space:"review",page:"assignments",icon:Eye,title:"Review with more context",line:"Check the paper title, deadline and conflict status. Retry an interrupted load without resubmitting a review.",cta:"See assignments",art:"desk"},
   ] satisfies Highlight[],
 };
 
@@ -65,10 +67,16 @@ export function highlightsFor(space: Space, admin: boolean) {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
-  {id:RELEASE.id,date:RELEASE.date,title:"Explore, save and check conferences",tags:["new"],body:<><p>Choose Explore in My conferences to search upcoming events by topic, organizer or location. Save results from Ask AI or Explore. Open Check with SCVS to confirm the website before starting an audit, or revisit a report under Checks.</p><Try page="conferences">Open My conferences</Try></>},
-  {id:"2026-12-20-authors",date:RELEASE.date,title:"Request a revision",tags:["new"],body:<><p>Open My events to read your submitted abstract and ask the organizers to reopen the paper. Once they request changes, you can update the abstract with your revised PDF.</p><Try page="conferences">View your events</Try></>},
-  {id:"2026-12-20-home",date:RELEASE.date,title:"Your daily briefing",tags:["new"],body:<><p>Find today’s stories, approaching deadlines and your monthly activity on Home. Resized widgets remember their dimensions when you reload in the same tab.</p><Try page="home">Open Home</Try></>},
-  {id:"2026-12-20-scvs",date:RELEASE.date,title:"Before you pay",tags:["new"],body:<><p>Review fee and publication evidence, estimate the total cost and prepare questions for organizers. Conference checks now distinguish event pages and editions on shared websites.</p><Try page="venue">Open Conference Check</Try></>},
+  {id:RELEASE.id,date:RELEASE.date,title:"Academic CV templates and import",tags:["new"],body:<><p>Review entries from a text PDF, DOCX or TXT before saving. Reuse selected lines and preview ten templates. Crop a portrait for the PDF. Imported entries and photos stay in this browser and are excluded from shared links and backup files.</p><Try page="cv">Build your CV</Try></>},
+  {id:"2026-12-21-display",date:RELEASE.date,title:"OLED black and accent colors",tags:["new"],body:<p>Under Settings, open Appearance to choose Gold, Cyan, Mint, Blue, Violet or Rose. OLED black applies in dark mode.</p>},
+  {id:"2026-12-21-mobile",date:"2026-12-21",title:"More room on your phone",tags:["improved"],body:<p>The installed app keeps the header compact. If it looks blurry, turn on Extra header space in Settings under App. Supported phones can vibrate for selections and results. Virtual Stage requests screen wake again when you return.</p>},
+  {id:"2026-12-21-research",date:"2026-12-21",title:"Easier reading and editing",tags:["fixed"],body:<p>Opening a saved conference check brings the report into view. Ask AI keeps the credit ring and exports references as RIS, BibTeX, Word or a printable PDF list. Academic CV fields use larger text on touch screens. Open Master CV to save and reuse summaries.</p>},
+  {id:"2026-12-21-connectors",date:"2026-12-21",title:"Scroll through connector settings",tags:["fixed"],body:<p>Swipe through the WhatsApp setup form while Done stays within reach.</p>},
+  {id:"2026-12-21-share",date:"2026-12-21",title:"Review shared links before checking",tags:["improved"],body:<p>Share a conference link to ScholarVault on supported phones to review it in Conference Check. Shared text opens as a draft in Ask AI.</p>},
+  {id:"2026-12-20-discovery",date:"2026-12-20",title:"Explore, save and check conferences",tags:["new"],body:<><p>Choose Explore in My conferences to search upcoming events by topic, organizer or location. Save results from Ask AI or Explore. Open Check with SCVS to confirm the website before starting an audit, or revisit a report under Checks.</p><Try page="conferences">Open My conferences</Try></>},
+  {id:"2026-12-20-authors",date:"2026-12-20",title:"Request a revision",tags:["new"],body:<><p>Open My events to read your submitted abstract and ask the organizers to reopen the paper. Once they request changes, you can update the abstract with your revised PDF.</p><Try page="conferences">View your events</Try></>},
+  {id:"2026-12-20-home",date:"2026-12-20",title:"Your daily briefing",tags:["new"],body:<><p>Find today’s stories, approaching deadlines and your monthly activity on Home. Resized widgets remember their dimensions when you reload in the same tab.</p><Try page="home">Open Home</Try></>},
+  {id:"2026-12-20-scvs",date:"2026-12-20",title:"Before you pay",tags:["new"],body:<><p>Review fee and publication evidence, estimate the total cost and prepare questions for organizers. Conference checks now distinguish event pages and editions on shared websites.</p><Try page="venue">Open Conference Check</Try></>},
   {id:"2026-12-19-workspace",date:"2026-12-19",title:"Welcome back to Research",tags:["new"],body:<><p>Find papers, certificates and recent conference checks from Search. Open your guide again from Settings → Help. Add Research Stories and Running for you from the widget library. Refresh stories in Story preferences. Watch a 15-second demo from each tool. In Ask AI, filter citation results and review individual sources.</p><Try page="help">Explore the guides</Try></>},
   {id:"2026-12-19-broadcast",date:"2026-12-19",title:"In-app notices for selected accounts",tags:["new"],body:<><p>Go to Messages → Broadcast → Individuals. Search by name, choose the accounts and check the preview. This option sends only in the app.</p><Try page="messages" space="organize">Open Messages</Try></>},
   {id:"2026-12-19-review",date:"2026-12-19",title:"A clearer review desk",tags:["new"],body:<><p>Check the paper title and conflict status on a small screen. Retry a failed paper load from the same page.</p><Try page="assignments" space="review">Open assignments</Try></>},
@@ -520,6 +528,9 @@ export const ENTRIES: ChangelogEntry[] = [
 
 /** Which workspaces an entry is about. Not listed: the researcher workspace only. */
 const ENTRY_SPACES: Record<string, Space[]> = {
+  "2026-12-21-display": ["research", "review", "organize"],
+  "2026-12-21-mobile": ["research", "review", "organize"],
+  "2026-12-21-connectors": ["organize"],
   "2026-12-19-broadcast":["organize"],"2026-12-19-review":["review"],
   "2026-12-11-rate": ["review"],
   "2026-12-11-stage": ["organize"],

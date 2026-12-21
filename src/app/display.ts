@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from "react";
 
 export type UiSize = "compact" | "default" | "large" | "largest";
-export type Display = { size: UiSize; contrast: boolean; spacing: boolean; links: boolean; motion: boolean; noHaptics: boolean };
+export type Display = { size: UiSize; contrast: boolean; spacing: boolean; links: boolean; motion: boolean; headerClearance: boolean; noHaptics: boolean };
 
 export const SIZES: { id: UiSize; label: string; hint: string; zoom: number }[] = [
   { id: "compact", label: "Compact", hint: "More on screen", zoom: 0.9 },
@@ -17,7 +17,7 @@ export const SIZES: { id: UiSize; label: string; hint: string; zoom: number }[] 
 ];
 
 const KEY = "sv:display";
-const DEFAULT: Display = { size: "default", contrast: false, spacing: false, links: false, motion: false, noHaptics: false };
+const DEFAULT: Display = { size: "default", contrast: false, spacing: false, links: false, motion: false, headerClearance: false, noHaptics: false };
 const listeners = new Set<() => void>();
 let current: Display = read();
 
@@ -31,6 +31,7 @@ function read(): Display {
 
 export function applyDisplay(d: Display = current) {
   const root = document.documentElement;
+  root.classList.toggle("sv-header-clearance", d.headerClearance);
   const zoom = SIZES.find((s) => s.id === d.size)?.zoom ?? 1;
   root.style.zoom = zoom === 1 ? "" : String(zoom);
   root.style.setProperty("--ui-zoom", String(zoom));

@@ -155,7 +155,7 @@ function PicksRail({ cards: all, top, field }: { cards: ComingPick[]; top: boole
   }, [measure, cards.length]);
   const go = (dir: 1 | -1) => row.current?.scrollBy({ left: dir * (row.current.clientWidth - 40), behavior: "smooth" });
   return (
-    <div className={cn("group/rail", top && "mt-2 border-t border-line pt-3")}>
+    <div className={cn("sv-picks group/rail", top && "mt-2 border-t border-line pt-3")}>
       <p className="mb-2 flex items-center gap-1.5 text-[11.5px] font-medium text-ink-3">
         <Sparkles className="size-3.5 text-brand" /> Picked for you{field ? ` · ${field}` : ""}
         {edge.pages > 1 && (
@@ -204,25 +204,25 @@ export function PickCard({ c, expanded=false }: { c: ComingPick; expanded?: bool
   const featured = Boolean(c.badge);
   const left = c.deadline ? daysTo(c.deadline) : null;
   const body = (
-    <span className={cn("flex h-full w-[208px] flex-col gap-2 rounded-xl border p-3 text-left transition-colors", featured ? "border-[#2a2620] bg-[#1c1b18] text-[#f4efe4] hover:bg-[#24221e] dark:border-[#e0a145]/45 dark:bg-[#2a2317] dark:hover:bg-[#30281b]" : "border-line bg-paper hover:bg-sunken/60")}>
+    <span className={cn("flex h-full w-[208px] flex-col gap-2 rounded-xl border p-3 text-left transition-colors", featured ? "sv-featured border-[#2a2620] bg-[#1c1b18] text-[#f4efe4] hover:bg-[#24221e] dark:border-[#e0a145]/45 dark:bg-[#2a2317] dark:hover:bg-[#30281b]" : "border-line bg-paper hover:bg-sunken/60")}>
       <span className="relative -mx-3 -mt-3 h-16 overflow-hidden rounded-t-xl">
         <img alt="" loading="lazy" className="size-full object-cover" src={"/stories/"+(/health|medic|biolog/i.test(c.title)?"lab":/comput|machine|artificial/i.test(c.title)?"compute":c.online?"models":"campus")+".webp"}/>
         <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/90 to-transparent px-3 pb-1 pt-5 text-[11px] font-medium text-white">{c.place|| (c.online?"Online":"Conference")}</span>
       </span>
       <span className="flex items-center justify-between gap-2">
         {left !== null ? (
-          <span className={cn("rounded-full px-2 py-0.5 text-[10.5px] font-semibold", featured ? "bg-[#f1d27a] text-ink" : left <= 7 ? "bg-bad-wash text-bad" : left <= 21 ? "bg-warn-wash text-warn" : "bg-ok-wash text-ok")}>
+          <span className={cn("rounded-full px-2 py-0.5 text-[10.5px] font-semibold", featured ? "sv-deadline bg-[#f1d27a] text-[#171512]" : left <= 7 ? "bg-bad-wash text-bad" : left <= 21 ? "bg-warn-wash text-warn" : "bg-ok-wash text-ok")}>
             {left <= 0 ? "Call closes today" : `Call closes in ${left} d`}
           </span>
         ) : (
           <span className={cn("rounded-full px-2 py-0.5 text-[10.5px] font-medium", featured ? "bg-white/10 text-[#f4efe4]" : "bg-sunken text-ink-2")}>Starts {shortDay(c.startsOn)}</span>
         )}
-        {featured && <Crown className="size-3.5 shrink-0 text-[#f1d27a]" />}
+        {featured && <Crown className="size-3.5 shrink-0 sv-feature-label text-[#f1d27a]" />}
       </span>
       <span className={cn(!expanded && "line-clamp-2","min-h-[2.5em] text-[12.5px] font-semibold leading-snug", featured ? "text-[#f4efe4]" : "text-ink")}>{c.title}</span>
       <span className={cn("mt-auto flex flex-col gap-0.5 text-[11px]", featured ? "text-[#f4efe4]/70" : "text-ink-3")}>
         <span className="truncate">{c.deadline ? "Starts "+shortDay(c.startsOn) : (c.discipline || "View details")}</span>
-        <span className={cn("inline-flex items-center gap-1",!expanded&&"truncate", featured ? "font-medium text-[#f1d27a]" : "")}>
+        <span className={cn("inline-flex items-center gap-1",!expanded&&"truncate", featured ? "font-medium sv-feature-label text-[#f1d27a]" : "")}>
           <ShieldCheck className={cn("size-3 shrink-0", featured ? "" : "text-ok")} />
           <span className={expanded?"":"truncate"}>{featured ? c.badge : expanded?"Check with SCVS":"Check evidence before paying"}</span>
         </span>

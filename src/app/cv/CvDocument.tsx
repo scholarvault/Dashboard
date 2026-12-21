@@ -1,5 +1,5 @@
 /**
- * The CV as pieces for the A4 pages, in one of four templates:
+ * The CV as pieces for A4 pages. The original four layouts:
  *
  *   classic   centred name, years in a left column, ruled small-caps headings
  *   modern    name on the left, an accent bar on each heading, years on the right
@@ -31,7 +31,7 @@ export function visibleItems(v: Version, items: Item[]) {
   return items.filter((i) => !v.off.includes(i.id));
 }
 
-export function cvBlocks(v: Version, items: Item[], profile: Profile, email: string): DocBlock[] {
+export function cvBlocks(v: Version, items: Item[], profile: Profile, email: string, portrait?: import("./Studio").Portrait): DocBlock[] {
   const t = v.template;
   const a = v.look.accent;
   const k = v.look.density === "airy" ? 1.3 : v.look.density === "tight" ? 0.7 : 1;
@@ -44,7 +44,21 @@ export function cvBlocks(v: Version, items: Item[], profile: Profile, email: str
   const blocks: DocBlock[] = [];
 
   /* Header */
+  const titleStyle = {fontWeight:700, fontSize:s*2.35, lineHeight:1.12, letterSpacing:"-0.035em"};
+  const subtitle = <div style={{marginTop:5,color:MUTED,fontSize:s*.92}}>{role}<div>{contact}</div></div>;
   const header: ReactNode =
+    t === "folio" ? <div style={{padding:"16px 20px",borderLeft:"6px solid "+a,background:"#f6f5f2"}}>
+      <div style={{...titleStyle, fontFamily:FONT.serif,color:a}}>{name}</div>{subtitle}</div> :
+    t === "ledger" ? <div style={{borderBlock:"3px double "+a,paddingBlock:12,textAlign:"center"}}>
+      <div style={{...titleStyle,fontSize:s*1.8,letterSpacing:".12em",textTransform:"uppercase"}}>{name}</div>{subtitle}</div> :
+    t === "column" ? <div style={{display:"grid",gridTemplateColumns:"2fr 3fr",gap:18,alignItems:"center",paddingBottom:14,borderBottom:"1px solid "+a}}>
+      <div style={{...titleStyle,color:a}}>{name}</div><div style={{borderLeft:"1px solid "+RULE,paddingLeft:18}}>{subtitle}</div></div> :
+    t === "journal" ? <div style={{borderTop:"5px solid "+a,paddingTop:10}}>
+      <div style={{...titleStyle,fontFamily:FONT.serif,fontSize:s*2.9,fontWeight:500}}>{name}</div>{subtitle}</div> :
+    t === "studio" ? <div style={{display:"flex",alignItems:"center",gap:14,paddingBottom:8}}>
+      <div style={{border:"2px solid "+a,padding:10,color:a,fontSize:s*1.6,fontWeight:700}}>{name.split(/\s+/).slice(0,2).map(n=>n[0]).join("")}</div>
+      <div><div style={titleStyle}>{name}</div>{subtitle}</div></div> :
+    t === "minimal" ? <div style={{paddingBottom:12,textAlign:"right"}}><div style={{...titleStyle,fontWeight:450}}>{name}</div>{subtitle}</div> :
     t === "classic" ? (
       <div style={{ textAlign: "center", paddingBottom: 18 * k }}>
         <div style={{ fontSize: s * 2.1, fontWeight: 650, letterSpacing: "-0.02em", lineHeight: 1.1 }}>{name}</div>
@@ -78,7 +92,9 @@ export function cvBlocks(v: Version, items: Item[], profile: Profile, email: str
         <div style={{ marginTop: 10, background: "#f3efe6", borderRadius: 3, padding: "5px 10px", textAlign: "center", fontSize: s * 0.82, color: MUTED }}>Arranged for the UGC Career Advancement Scheme: teaching, research, service</div>
       </div>
     );
-  blocks.push({ id: "header", node: header });
+  blocks.push({ id: "header", node: portrait ? <div style={{display:"grid",gridTemplateColumns:"82px minmax(0,1fr)",alignItems:"center",gap:18,overflowWrap:"anywhere"}}>
+    <img alt="" width={82} height={82} style={{borderRadius:portrait.radius+"%"}} src={portrait.image}/>{header}
+  </div> : header });
 
   /* Sections */
   sections.forEach((key) => {
@@ -124,6 +140,11 @@ export function cvBlocks(v: Version, items: Item[], profile: Profile, email: str
 
 function Heading({ t, a, s, k, text }: { t: Version["template"]; a: string; s: number; k: number; text: string }) {
   const base: CSSProperties = { marginTop: 14 * k, marginBottom: 7 * k };
+  if (t==="journal" || t==="folio") return <div style={{...base,fontFamily:FONT.serif,fontSize:s*1.34,color:a,fontStyle:t==="journal"?"italic":"normal",borderBottom:"1px solid "+RULE}}>{text}</div>;
+  if (t==="ledger") return <div style={{...base,textAlign:"center",textTransform:"uppercase",letterSpacing:2,fontSize:s*.88,color:a}}>{text}</div>;
+  if (t==="studio" || t==="column" || t==="minimal") return <div style={{...base,display:"flex",alignItems:"center",gap:10,color:a,fontSize:s,fontWeight:650}}>
+    {t==="minimal" && <span style={{flex:1,borderTop:"1px solid "+RULE}}/>}{text}
+    {t!=="minimal" && <span style={{flex:1,borderTop:"1px solid "+RULE}}/>}</div>;
   if (t === "modern")
     return (
       <div style={{ ...base, display: "flex", alignItems: "center", gap: 8 }}>
@@ -177,7 +198,7 @@ function Line({ t, v, i, n, k, s, name }: { t: Version["template"]; v: Version; 
       {details && <RichDoc value={details} style={{ fontSize: s * 0.9, color: "#3d3a34", marginTop: 2 }} />}
     </div>
   );
-  if (t === "modern")
+  if (t === "modern" || t === "studio" || t === "folio" || t === "minimal")
     return (
       <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 14, fontSize: s, lineHeight: 1.42, paddingBottom: 7 * k }}>
         {body}

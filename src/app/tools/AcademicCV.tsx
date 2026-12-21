@@ -116,7 +116,8 @@ import {
   type Template,
   type Version,
 } from "@/app/cv/cv";
-import { cvBlocks, cvSetup } from "@/app/cv/CvDocument";
+import { Intake, Picture, useLibrary } from "@/app/cv/Studio";
+import { cvBlocks, cvSetup, FONT } from "@/app/cv/CvDocument";
 import { cvBackup, cvBibtex, cvDocx, cvLatex, cvTxt } from "@/app/cv/cv-export";
 
 type Tab = "content" | "design" | "check" | "share";
@@ -156,14 +157,18 @@ export function AcademicCV() {
   const email = viewer.email || (demo ? "shyam@example.edu" : "");
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const items = useMemo(() => buildItems(cv.master, profile, email, demo), [cv.master, profile, email, demo, flow, realCerts.data]);
-  const blocks = useMemo(() => (v ? cvBlocks(v, items, profile, email) : []), [v, items, profile, email]);
+  const library = useLibrary(demo ? "demo" : email || "guest");
+  const portrait = v && library.photos[v.id];
+  const baseItems = useMemo(() => buildItems(cv.master, profile, email, demo), [cv.master, profile, email, demo, flow, realCerts.data]);
+  const items = useMemo(() => [...baseItems,...library.entries.filter(e=>v?.libraryIds?.includes(e.id))], [baseItems,library.entries,v?.libraryIds]);
+  const blocks = useMemo(() => (v ? cvBlocks(v, items, profile, email,portrait) : []), [v, items, profile, email,portrait]);
   const checks = useMemo(() => (v ? runChecks(v, items, profile, email, handle?.pageCount ?? 1, orcidOk) : []), [v, items, profile, email, handle?.pageCount]);
 
   if (!v)
     return (
       <div className="flex flex-col items-center gap-4 rounded-2xl border border-line bg-surface p-6 shadow-card">
         <EmptyState scene="inbox" title="Your academic CV" description="One master record, a CV for each purpose, and lines anyone can check. Your papers, talks, reviewing and awards from ScholarVault fill it in." />
+        <Intake store={library} items={items} />
         <NewVersion trigger={<Button>Make your first CV</Button>} />
       </div>
     );
@@ -181,7 +186,7 @@ export function AcademicCV() {
   const title = `${profile.printName || "Your"} · ${v.name}`;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="sv-cv-editor flex flex-col gap-4">
       <Versions active={v.id} />
 
       <div className="grid gap-4 xl:grid-cols-[400px_minmax(0,1fr)]">
@@ -246,8 +251,8 @@ export function AcademicCV() {
           </div>
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} className="flex flex-col gap-3">
-              {tab === "content" && <ContentTab v={v} items={items} />}
-              {tab === "design" && <DesignTab v={v} />}
+              {tab === "content" && <><Intake store={library} items={items} v={v} /><ContentTab v={v} items={items} /></>}
+              {tab === "design" && <DesignTab key={v.id} v={v} store={library} items={items} profile={profile} email={email} />}
               {tab === "check" && <CheckTab v={v} items={items} checks={checks} go={setTab} />}
               {tab === "share" && <ShareTab v={v} name={profile.printName || "you"} email={email} />}
             </motion.div>
@@ -396,6 +401,12 @@ const TEMPLATES: { id: Template; label: string; hint: string }[] = [
   { id: "classic", label: "Classic", hint: "Centred, years on the left" },
   { id: "modern", label: "Modern", hint: "Accent bars, years on the right" },
   { id: "compact", label: "Compact", hint: "Dense, for industry" },
+  { id:"folio",label:"Folio",hint:"Academic portfolio" },
+  { id:"journal",label:"Journal",hint:"Research papers" },
+  { id:"column",label:"Column",hint:"Two-part heading" },
+  { id:"studio",label:"Studio",hint:"Personal monogram" },
+  { id:"ledger",label:"Ledger",hint:"Centred sections" },
+  { id:"minimal",label:"Minimal",hint:"Right-aligned headings" },
   { id: "cas", label: "UGC CAS", hint: "In the Scheme's categories" },
 ];
 
@@ -403,7 +414,7 @@ function MiniPage({ template, accent, className }: { template: Template; accent:
   const bar = (w: string, c = "#d9d3c6", h = 2) => <span className="block rounded-full" style={{ width: w, height: h, background: c }} />;
   return (
     <span className={cn("flex h-[52px] w-[38px] shrink-0 flex-col gap-[3px] rounded-[3px] bg-white p-[5px] shadow-[0_1px_2px_rgba(0,0,0,.12)] ring-1 ring-black/5", className)} aria-hidden>
-      {template === "classic" && (
+      {["classic","ledger","journal","minimal"].includes(template) && (
         <>
           <span className="mx-auto">{bar("16px", "#1f1d1a", 3)}</span>
           <span className="mx-auto">{bar("20px")}</span>
@@ -418,7 +429,7 @@ function MiniPage({ template, accent, className }: { template: Template; accent:
           ))}
         </>
       )}
-      {template === "modern" && (
+      {["modern","studio","folio","column"].includes(template) && (
         <>
           {bar("18px", "#1f1d1a", 3)}
           {bar("14px", accent)}
@@ -485,10 +496,17 @@ function ContentTab({ v, items }: { v: Version; items: Item[] }) {
           aside={
             <Menu>
               <MenuTrigger render={<Button size="xs" variant="ghost" />}>
-                From the master <ChevronDown />
+                Master CV <ChevronDown />
               </MenuTrigger>
               <MenuPopup align="end">
-                {cv.master.summaries.map((s) => (
+                <MenuItem onClick={() => setMaster(true)}>Edit master CV</MenuItem>
+                {richPlain(v.summary).trim() && !cv.master.summaries.some(s => s.text === v.summary) && (
+                  <MenuItem onClick={() => {
+                    updateMaster({ summaries: [...cv.master.summaries, { id: crypto.randomUUID(), tag: v.name, text: v.summary }] });
+                    toast.success("Summary copied to master CV");
+                  }}>Save this summary to master CV</MenuItem>
+                )}
+                {cv.master.summaries.filter(s => richPlain(s.text).trim()).map((s) => (
                   <MenuItem key={s.id} onClick={() => updateVersion(v.id, { summary: plainToRich(s.text) })}>
                     {s.tag} summary
                   </MenuItem>
@@ -659,8 +677,8 @@ function MasterSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
   );
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetPopup side={narrow ? "bottom" : "right"} className={cn(narrow ? "max-h-[92dvh] rounded-t-2xl" : "max-w-lg")}>
-        <div className="flex flex-col gap-5 overflow-y-auto p-5">
+      <SheetPopup side={narrow ? "bottom" : "right"} className={cn("sv-cv-editor overflow-hidden", narrow ? "max-h-[92dvh] rounded-t-2xl" : "max-w-lg")}>
+        <div className="relative flex min-h-0 flex-col gap-5 overflow-y-auto overscroll-y-contain p-5">
           <div>
             <SheetTitle className="text-[16px] font-semibold">Your master record</SheetTitle>
             <p className="mt-1 text-[12.5px] text-ink-3">Everything a CV could hold. Every version picks from here. Papers, talks and certificates come from ScholarVault and your works, so they aren't typed in here.</p>
@@ -669,10 +687,20 @@ function MasterSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
             <h3 className="text-[12px] font-semibold uppercase tracking-wide text-ink-3">Summaries</h3>
             {m.summaries.map((s) => (
               <div key={s.id} className="flex flex-col gap-1">
-                <span className="text-[11.5px] font-medium text-ink-2">{s.tag}</span>
+                <div className="flex items-center gap-2">
+                  <HInput aria-label="Summary name" size="sm" value={s.tag} onValueChange={tag => updateMaster({ summaries: m.summaries.map(x => x.id === s.id ? { ...x, tag } : x) })} />
+                  <Button size="xs" variant="ghost" aria-label={`Remove ${s.tag} summary`} onClick={() => {
+                    updateMaster({ summaries: m.summaries.filter(x => x.id !== s.id) });
+                    toast.success("Summary removed", { action: { label: "Undo", onClick: () => updateMaster({ summaries: [...cvState().master.summaries, s] }) } });
+                  }}><Trash2 /></Button>
+                </div>
                 <RichText value={s.text} onChange={(html) => updateMaster({ summaries: m.summaries.map((x) => (x.id === s.id ? { ...x, text: html } : x)) })} label={`${s.tag} summary`} words={[35, 120]} minHeight={72} />
               </div>
             ))}
+            <Button size="xs" variant="ghost" className="self-start" onClick={() => {
+              const tag = ["Faculty", "Industry", "Grant"].find(t => !m.summaries.some(s => s.tag === t)) ?? "New summary";
+              updateMaster({ summaries: [...m.summaries, { id: crypto.randomUUID(), tag, text: "" }] });
+            }}><Plus /> Add summary</Button>
           </section>
           {entries("teaching", "Teaching and supervision", ["Course or supervision", "Where, and for whom"])}
           {entries("grants", "Grants", ["Grant, amount and your role", "Funder · what it's for"])}
@@ -712,20 +740,32 @@ function MasterSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
 
 /* ── Design ───────────────────────────────────────────────── */
 
-function DesignTab({ v }: { v: Version }) {
+function DesignTab({ v,store,items,profile,email }: { v: Version; store:ReturnType<typeof useLibrary>;items:Item[];profile:Parameters<typeof cvBlocks>[2];email:string }) {
+  const [all,expand] = useState(false);
+  const layouts = all ? TEMPLATES : TEMPLATES.slice(0,4);
+  if (!all && !layouts.some(t=>t.id===v.template)) layouts[3]=TEMPLATES.find(t=>t.id===v.template) ?? TEMPLATES[3];
   const l = v.look;
   return (
     <>
-      <Card title="Template">
-        <RadioGroup
-          label="Template"
-          variant="cards"
-          value={v.template}
-          onValueChange={(t) => updateVersion(v.id, { template: t as Template })}
-          className="[&>div]:grid [&>div]:grid-cols-2 [&_label]:p-2.5"
-          options={TEMPLATES.map((t) => ({ value: t.id, label: <span className="text-[12.5px]">{t.label}</span>, description: <span className="text-[10.5px]">{t.hint}</span>, aside: <MiniPage template={t.id} accent={l.accent} /> }))}
-        />
+      <Card title="Templates" aside={<Button variant="ghost" size="xs" onClick={()=>expand(!all)}>{all?"Show fewer":"View all 10"}</Button>}>
+        <div className="grid grid-cols-2 gap-2">
+          {layouts.map(t=>{
+            const candidate = {...v,template:t.id};
+            const preview = cvBlocks(candidate,items,profile,email,store.photos[v.id]).slice(0,6);
+            return <button key={t.id} type="button" aria-pressed={t.id===v.template} aria-label={t.label} data-haptic="select" onClick={()=>updateVersion(v.id,{template:t.id})}
+              className="min-w-0 rounded-xl border border-line bg-sunken p-2 text-left aria-pressed:border-brand aria-pressed:ring-1 aria-pressed:ring-brand">
+              <div aria-hidden inert className="relative aspect-[1.6] overflow-hidden rounded-md bg-white text-[#171717] shadow-sm [container-type:inline-size]">
+                <div style={{width:720,padding:38,transformOrigin:"top left",transform:"scale(calc(100cqw / 720px))",fontFamily:FONT[l.font],fontSize:l.size}}>
+                  {preview.map(b=><div key={b.id}>{b.node}</div>)}
+                </div>
+              </div>
+              <span className="mt-2 flex items-center justify-between text-xs font-medium">{t.label}{t.id===v.template&&<span className="text-brand-ink">&#10003;</span>}</span>
+              <span className="block text-[11px] text-ink-2">{t.hint}</span>
+            </button>;
+          })}
+        </div>
       </Card>
+      <Card title="Photo"><Picture store={store} v={v}/></Card>
       <Card title="Look">
         <div className="flex flex-col gap-3.5">
           <Field label="Accent">

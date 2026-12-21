@@ -25,7 +25,7 @@ import { credentialsFor, papersFor, type Credential } from "@/app/public/records
 import { years, type Profile } from "@/app/profile/profile";
 import { DEMO_ALLOWED } from "@/app/demo";
 
-export type Template = "classic" | "modern" | "compact" | "cas";
+export type Template = "classic" | "modern" | "compact" | "cas" | "folio" | "ledger" | "column" | "journal" | "studio" | "minimal";
 export type Purpose = "faculty" | "industry" | "grant" | "cas";
 export type SectionKey =
   | "summary"
@@ -137,6 +137,8 @@ export type Look = {
 export type Share = { slug: string; owner: string; on: boolean; expires: "7d" | "30d" | "never" | "date"; /** The last day the link opens, when expires is "date" (YYYY-MM-DD). */ until?: string; at: string; views: number; lastView?: string };
 
 export type Version = {
+  /** References into this reader's private, local CV library. */
+  libraryIds?: string[];
   id: string;
   name: string;
   purpose: Purpose;
@@ -418,6 +420,7 @@ export function buildItems(master: Master, profile: Profile, email: string, demo
 
 /** Author line for a paper. Co-author names are not in the sample, so it never invents them. */
 export function citation(item: Item, style: Look["pubStyle"], name: string) {
+  if (item.id.startsWith("import-")) return item.title;
   const w = WORKS.find((x) => x.id === item.id);
   const others = w && w.authors > 1 ? " et al." : "";
   const venue = item.sub ?? "";

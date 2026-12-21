@@ -587,17 +587,18 @@ html:not(.dark) body[data-festive="christmas-old"] .sv-widget::before {
 @keyframes sv-sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
 @keyframes sv-flicker { 0%, 100% { transform: scale(1, 1); opacity: 1; } 40% { transform: scale(0.92, 1.08); opacity: 0.9; } 70% { transform: scale(1.05, 0.95); opacity: 0.95; } }
 
-/* Installed on an iPhone (17 Dec 2026): iOS 26 blurs and fades a band at the top of a home-screen web app, about
-   22 pt below the status bar, which smeared the header's small top line. On an iPhone 11 the header started right
-   under the status bar, so its top line sat in that band. In the installed app (the sv-installed class, set in
-   index.html) the header grows so its words start below it. Both headers carry sv-app-header: the app's
-   (router.tsx) and the boards' (BoardPage.tsx, Home), which had been missed before. */
+/* Keep iPhone editing at reading scale without disabling pinch zoom. */
+@media (pointer: coarse) {
+  .sv-cv-editor :is(input, textarea, select, [contenteditable="true"]) { font-size: max(16px, 1rem) !important; }
+}
+
+/* Respect the actual inset. Older installed browsers with a blurred top band can opt into extra clearance. */
 @media (max-width: 767px) {
-  /* 1.5rem taller, all of it on top: the words move down by exactly that (Research from about 61 to 85 pt). */
-  .sv-installed .sv-app-header { height: 5rem; padding-top: 1.5rem; }
-  .sv-installed .sv-under-header { top: 5rem; }
-  /* The phone sidebar's top row lines up with the header's: about 20 pt lower, out of the band (measured on an iPhone 11). */
-  .sv-installed .sv-app-sidebar { padding-top: 1.25rem; }
+  .sv-installed { --sv-head-inset: env(safe-area-inset-top, 0px); }
+  .sv-installed.sv-header-clearance { --sv-head-inset: calc(env(safe-area-inset-top, 0px) + 1.5rem); }
+  .sv-installed .sv-app-header { height: calc(3.5rem + var(--sv-head-inset)); padding-top: var(--sv-head-inset); }
+  .sv-installed .sv-under-header { top: calc(3.5rem + var(--sv-head-inset)); }
+  .sv-installed .sv-app-sidebar { padding-top: var(--sv-head-inset); }
 }
 
 /* The profile card steps out of the way while the sidebar drawer or any sheet is open (17 Dec 2026). */
@@ -688,3 +689,31 @@ body[data-festival-theme="confetti"], body[data-festival-theme="fireworks"] { --
   .sv-audio-spotlight { display: none; }
 }
 body:has([aria-modal="true"], [role="menu"], [role="listbox"], input:focus, textarea:focus) .sv-back-top { display: none; }
+
+/* The highlight palette leaves validation and risk colors independent. */
+:root.dark.sv-oled {
+  --paper:#000; --surface:#000; --sunken:#101012; --accent:#18181a;
+  --ink:#fafafa; --primary-foreground:#000;
+}
+:root.dark.sv-oled:not([data-a11y-contrast]) {
+  --ink-2:#d0d0d3; --ink-3:#aaaab1; --line:#303034; --line-strong:#505055;
+}
+:root[data-highlight="Cyan"] { --tone-day:#006c75; --tone-night:#00f2f5; }
+:root[data-highlight="Mint"] { --tone-day:#006b4b; --tone-night:#5ee4b6; }
+:root[data-highlight="Blue"] { --tone-day:#2459ad; --tone-night:#80baff; }
+:root[data-highlight="Violet"] { --tone-day:#6941ad; --tone-night:#bf9fff; }
+:root[data-highlight="Rose"] { --tone-day:#a12d58; --tone-night:#ff92b4; }
+:root[data-highlight]:not([data-highlight="Gold"]) {
+  --brand:var(--tone-day,#935806); --brand-ink:var(--brand);
+  --brand-wash:color-mix(in srgb,var(--brand) 12%,var(--surface));
+}
+:root.dark[data-highlight]:not([data-highlight="Gold"]) { --brand:var(--tone-night,#e0a145); }
+:root:is(.dark.sv-oled,[data-highlight]:not([data-highlight="Gold"])) {
+  & .sv-picks button[aria-pressed="true"], & .sv-dock-pad, & .sv-phone-dock [data-dock-index][aria-pressed="true"] { background:var(--brand); color:var(--surface); }
+  & .sv-picks button[aria-pressed="true"], & .sv-dock-current { color:var(--surface); }
+  & .sv-picks .w-4.bg-ink-2 { background:var(--brand); }
+  & .sv-widget > header > span:first-child { color:var(--brand); }
+  & .sv-featured { background:#080809; border-color:var(--tone-night,#e0a145); }
+  & .sv-feature-label { color:var(--tone-night,#e0a145); }
+  & .sv-deadline { background:var(--tone-night,#e0a145); }
+}

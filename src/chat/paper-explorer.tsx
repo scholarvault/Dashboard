@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ArrowUpRight, BookOpen, Check, ChevronDown, Columns2, Download, List, X } from "lucide-react";
 import { CopyButton } from "@/components/hairline/copy-button";
 import { cn } from "@/lib/utils";
+import { saveFile } from "@/lib/zip";
 
 export type Paper = {
   id?: string;
@@ -36,7 +37,37 @@ const doiUrl = (doi: string) => "https://doi.org/" + doi.split("/").map(encodeUR
 const reference = (p: Entry) =>
   [p.authors.join(", "), p.year && "(" + p.year + ")", p.title, p.venue, p.doi && doiUrl(p.doi)].filter(Boolean).join(" · ");
 
-function exportPapers(rows: Entry[]) {
+async function exportPapers(rows: Entry[], format: string) {
+  if (format === "Word") {
+    const { docx, DOCX_TYPE } = await import("@/lib/docx");
+    const file = docx({title:"References",font:"Cambria",size:11,marginMm:20,
+      blocks:rows.map((row,i)=>({kind:"p",after:10,runs:[{text:(i+1)+". ",bold:true},{text:reference(row)}]}))});
+    return saveFile("ScholarVault-references.docx",file,DOCX_TYPE);
+  }
+  if (format === "PDF") {
+    const {printPages} = await import("@/components/doc/paged");
+    const list = document.createElement("section");
+    list.style.cssText="font:12pt/1.55 Georgia,serif;color:#111;overflow-wrap:anywhere";
+    const heading = document.createElement("h1");
+    heading.textContent="References";
+    list.append(heading);
+    rows.forEach((row,i)=>{
+      const p = document.createElement("p");
+      p.style.cssText="break-inside:avoid;margin-top:12pt";
+      p.textContent=(i+1)+". "+reference(row);
+      list.append(p);
+    });
+    printPages(list.outerHTML,"ScholarVault references",18);
+    return;
+  }
+  if (format === "BibTeX") {
+    const clean = (value:string) => value.replace(/[{}\\\r\n]/g," ").replace(/[%&#_$]/g,"\\$&");
+    const bib = rows.map((row,i)=>{
+      const fields = {title:row.title,author:row.authors.join(" and "),year:row.year,howpublished:row.venue,doi:row.doi};
+      return "@misc{sv"+(i+1)+",\n"+Object.entries(fields).filter(([,val])=>val).map(([key,val])=>"  "+key+" = {"+clean(String(val))+"}").join(",\n")+"\n}";
+    });
+    return saveFile("ScholarVault-references.bib",bib.join("\n\n"),"application/x-bibtex;charset=utf-8");
+  }
   const field = (tag: string, value?: string) => (value ? tag + "  - " + value.replace(/[\r\n]+/g, " ") : "");
   const text = rows
     .map((p) =>
@@ -72,6 +103,7 @@ export function PaperExplorer({ list, answer = "", sample }: { list: Paper[]; an
   const [ids, setIds] = useState<string[]>([]);
   const [compare, setCompare] = useState(false);
   const [more, setMore] = useState(false);
+  const [format,setFormat] = useState("RIS");
   const [expanded, setExpanded] = useState<string[]>([]);
   const seen = new Set<string>();
   const entries: Entry[] = [];
@@ -332,11 +364,17 @@ export function PaperExplorer({ list, answer = "", sample }: { list: Paper[]; an
         ) : (
           <span className="px-2 text-[11px] text-ink-2">{comparing ? "Source excerpts" : "Returned metadata"}</span>
         )}
-        <button type="button" disabled={!output.length} className={control} onClick={() => exportPapers(output)}>
+        <div className="flex flex-wrap items-center gap-1">
+        <select className="min-h-10 rounded-md border border-line bg-surface px-1 text-base text-ink sm:text-xs" aria-label="Citation format" value={format} onChange={e=>setFormat(e.target.value)}>
+          {["RIS","BibTeX","Word","PDF"].map(f=><option key={f}>{f}</option>)}
+        </select>
+        <button type="button" disabled={!output.length} className={control} onClick={() => void exportPapers(output,format)}>
           <Download className="size-3.5" />
-          Export {output.length} · RIS
+          Export citations ({output.length})
         </button>
+        </div>
       </footer>
+      <p className="px-4 py-2 text-xs text-ink-2">{format==="RIS"?"Import references into Zotero or EndNote.":format==="PDF"?"Choose Save as PDF to print the reference list.":format==="Word"?"Edit your reference list in Word.":"Use this bibliography in LaTeX or Overleaf."} Full papers are separate.</p>
     </section>
   );
 }

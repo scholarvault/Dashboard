@@ -13,18 +13,21 @@ export const ATTACH_ACCEPT = ".pdf,.docx,.txt,.md,.tex,.bib,.ris,.csv";
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_CHARS = 30000;
 
-async function readPdf(file: File): Promise<{ text: string; pages: number }> {
+async function readPdf(file: File, lines = false): Promise<{ text: string; pages: number }> {
   const pdfjs = await import("pdfjs-dist");
   const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-  const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-  let text = "";
-  for (let i = 1; i <= doc.numPages && text.length < MAX_CHARS; i++) {
-    const page = await doc.getPage(i);
-    const content = await page.getTextContent();
-    text += content.items.map((it) => ("str" in it ? it.str : "")).join(" ") + "\n\n";
-  }
-  return { text, pages: doc.numPages };
+  const task = pdfjs.getDocument({ data: await file.arrayBuffer() });
+  try {
+    const doc = await task.promise;
+    let text = "";
+    for (let i = 1; i <= doc.numPages && text.length < MAX_CHARS; i++) {
+      const page = await doc.getPage(i);
+      const content = await page.getTextContent();
+      text += content.items.map((it) => ("str" in it ? it.str + (lines && it.hasEOL ? "\n" : "") : "")).join(" ") + "\n\n";
+    }
+    return { text, pages: doc.numPages };
+  } finally { await task.destroy(); }
 }
 
 async function readDocx(file: File): Promise<string> {
@@ -42,13 +45,13 @@ async function readDocx(file: File): Promise<string> {
     .replace(/&#39;/g, "'");
 }
 
-export async function readAttachment(file: File): Promise<Attached> {
+export async function readAttachment(file: File, options?: { preserveLines: boolean }): Promise<Attached> {
   const base = { id: `${file.name}-${file.size}-${file.lastModified}`, name: file.name, size: file.size, kind: file.name.split(".").pop()?.toLowerCase() ?? "" };
   if (file.size > MAX_BYTES) return { ...base, text: "", error: "Over 20 MB. Attach a smaller file or the chapter you need." };
   if (/^image\//.test(file.type)) return { ...base, text: "", error: "Images can't be read yet. Attach the PDF, or paste the text." };
   try {
     if (base.kind === "pdf") {
-      const { text, pages } = await readPdf(file);
+      const { text, pages } = await readPdf(file, options?.preserveLines);
       if (!text.trim()) return { ...base, pages, text: "", error: "This PDF is a scan with no text layer. Attach the original document." };
       return { ...base, pages, text: text.slice(0, MAX_CHARS) };
     }

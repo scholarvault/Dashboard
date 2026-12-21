@@ -21,6 +21,8 @@
       // The saved theme, before the first paint (src/app/theme.ts keeps it after).
       try {
         var t = localStorage.getItem("sv:theme");
+        if (localStorage.getItem("sv:oled") === "1") document.documentElement.classList.add("sv-oled");
+        document.documentElement.dataset.highlight = localStorage.getItem("sv:highlight") || "Gold";
         if (t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
       } catch (e) {}
       // Opened from the Home Screen: iOS 26 doesn't always match (display-mode: standalone), so we mark it here too.
@@ -31,6 +33,7 @@
          back to the app never shows a blank screen. React replaces it as soon as it starts. */
       html, body { background: #f7f5f0; }
       html.dark, html.dark body { background: #151412; }
+      html.dark.sv-oled, html.dark.sv-oled body { background: #000; }
       .sv-boot { position: fixed; inset: 0; display: grid; place-items: center; font: 500 13px/1.4 Inter, system-ui, -apple-system, sans-serif; color: #6b655c; }
       html.dark .sv-boot { color: #b4ada0; }
       .sv-boot-in { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; animation: sv-boot-in .3s ease-out both; }

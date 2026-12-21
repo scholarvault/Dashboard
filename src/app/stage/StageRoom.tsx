@@ -1,3 +1,4 @@
+import { keepStageAwake } from "./wake-lock";
 /**
  * The Virtual Stage room, at /meet/$room.
  *
@@ -415,18 +416,7 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice }: 
 
 /** Keeps the screen on while on stage, as Meet does on phones (iOS 16.4+, Android Chrome). Taken again after the tab comes back. */
 function useWakeLock() {
-  useEffect(() => {
-    let lock: WakeLockSentinel | null = null;
-    const take = () => {
-      if (document.visibilityState === "visible") navigator.wakeLock?.request("screen").then((l) => (lock = l)).catch(() => {});
-    };
-    take();
-    document.addEventListener("visibilitychange", take);
-    return () => {
-      document.removeEventListener("visibilitychange", take);
-      void lock?.release();
-    };
-  }, []);
+  useEffect(keepStageAwake, []);
 }
 
 /**

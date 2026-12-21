@@ -42,9 +42,9 @@ import { RUNS, type Run, type ScriptStep } from "./script";
 
 export const MODES = [
   { value: "ask", label: "Ask", icon: <AiMark className="size-3.5" />, description: "Answers from papers, every claim cited" },
-  { value: "advanced", label: "Advanced", icon: <BookOpenCheck className="size-3.5" />, description: "Extended reasoning · 3–5 credits" },
-  { value: "deep", label: "Deep Research", icon: <BookOpenCheck className="size-3.5" />, description: "Gold · Multiple searches · 10–25 credits" },
-  { value: "review", label: "Literature review", icon: <BookOpenCheck className="size-3.5" />, description: "Compare papers · 5–8 credits" },
+  { value: "advanced", label: "Advanced", icon: <BookOpenCheck className="size-3.5" />, description: "Extended reasoning for complex questions" },
+  { value: "deep", label: "Deep Research", icon: <BookOpenCheck className="size-3.5" />, description: "Gold · Search across multiple sources" },
+  { value: "review", label: "Literature review", icon: <BookOpenCheck className="size-3.5" />, description: "Compare papers and identify gaps" },
   { value: "cite", label: "Check citations", icon: <Quote className="size-3.5" />, description: "Resolve every reference, flag retractions" },
   { value: "venue", label: "Verify venue", icon: <ShieldCheck className="size-3.5" />, description: "11 checks on a conference or journal" },
   { value: "integrity", label: "Integrity", icon: <ScanSearch className="size-3.5" />, description: "References, retracted work and repeated phrasing before you submit" },
@@ -175,7 +175,7 @@ function LiveTurn({ turn, credits, onResend, onAsk, history, retry }: { history:
           )
         ) : (
           <>
-            <ResearchProgress steps={live.tools} labels={LIVE_TOOL_LABEL} streaming={!!turn.streaming} estimate={live.cost} charged={live.charged} retry={retry}/>
+            <ResearchProgress steps={live.tools} labels={LIVE_TOOL_LABEL} streaming={!!turn.streaming} retry={retry}/>
             {live.text &&
               (hasDraft(live.text) ? (
                 <AnswerWithDrafts text={live.text} streaming={Boolean(turn.streaming)} limit={wordLimit(turn.prompt)} />
@@ -333,6 +333,12 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
         return v;
       }
     };
+    const shared = p.get("shared");
+    if (shared) {
+      setValue((draft) => draft ? draft + "\n\n" + shared : shared);
+      window.history.replaceState(null, "", window.location.pathname);
+      return;
+    }
     const q = unq(p.get("q"));
     const m = unq(p.get("mode"));
     // From the phone's Ask sheet about a widget: its text comes along as an attachment.
@@ -479,7 +485,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   /** Read up to three files on this device; only their text goes with the question. */
   async function attach(list: File[]) {
     setReading(true);
-    const read = await Promise.all(list.slice(0, 3).map(readAttachment));
+    const read = await Promise.all(list.slice(0, 3).map(file => readAttachment(file)));
     setFiles((fs) => [...fs, ...read].filter((f, i, all) => all.findIndex((x) => x.id === f.id) === i).slice(0, 3));
     setReading(false);
   }
@@ -660,7 +666,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
               ) : undefined
             }
             // The only credit indicator in the chat (13 Dec 2026): a small ring right beside the send button.
-            beforeSend={LIVE ? <><span className="text-xs text-ink-2">{aboutRef.current&&value.trim()===aboutQuestion(aboutRef.current.title)?0:quote(value)} cr</span><CreditRing wallet={credits.wallet} onTopUp={() => setTopUp(true)} /></> : undefined}
+            beforeSend={LIVE ? <CreditRing wallet={credits.wallet} onTopUp={() => setTopUp(true)} /> : undefined}
             toolbar={
               <>
                 {LIVE && <VoiceButton onText={(t) => setValue((v) => (v ? `${v} ${t}` : t))} />}

@@ -134,8 +134,6 @@ export default function Examples() {
               { name: "papers", status: "done", detail: "3 papers" },
               { name: "doi", status: "done", detail: "Record found" },
             ]}
-            estimate={1}
-            charged={1}
             streaming={false}
           />
         )}

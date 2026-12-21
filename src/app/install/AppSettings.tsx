@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/hairline/toast-stack";
 import { useDisplay, setDisplay } from "@/app/display";
-import { haptic, hapticSupport } from "@/lib/haptics";
+import { hapticSupport } from "@/lib/haptics";
 import { cue } from "@/app/flow/sound";
 import { openInstall } from "./InstallSheet";
 import { useInstall } from "./pwa";
@@ -57,7 +57,7 @@ export function AppSettings() {
     return () => window.removeEventListener("sv:push-changed", refreshPush);
   }, [p.notifications]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sound, setSound] = useState(notifySoundOn);
-  const buzz = !useDisplay().noHaptics;
+  const { noHaptics, headerClearance } = useDisplay();
   const support = hapticSupport();
   const where = DEVICE[s.os] ?? "this device";
   return (
@@ -168,27 +168,21 @@ export function AppSettings() {
             aria-label="Sound for new notifications"
           />
         </Row>
-        <Row
-          icon={<Vibrate />}
-          title="Haptics"
-          line={support === "unavailable"
-            ? "Vibration is unavailable here. Visual feedback stays on."
-            : support === "switch"
-              ? "Some taps may feel different depending on iPhone settings. Visual feedback stays on."
-              : "Light taps when supported by your phone. Visual feedback stays on."}
-        >
-          {support === "unavailable" ? <span className="text-xs font-medium text-ink-2">Visual only</span> : (
-            <Switch
-              checked={buzz}
-              onCheckedChange={(v) => {
-                setDisplay({ noHaptics: !v });
-                if (v) haptic("success");
-                toast.success(v ? "Haptics enabled" : "Haptics off");
-              }}
-              aria-label="Haptics"
-            />
-          )}
-        </Row>
+        {s.installed && (
+          <div className="md:hidden">
+            <Row icon={<Smartphone />} title="Extra header space" line="Move the header down if the top of your screen looks blurry.">
+              <Switch aria-label="Extra header space" checked={headerClearance} onCheckedChange={(v) => setDisplay({ headerClearance: v })} />
+            </Row>
+          </div>
+        )}
+        {support === "vibration" && (
+          <Row icon={<Vibrate />} title="Haptics" line="Feel selections, confirmations and warnings on your phone.">
+            <Switch checked={!noHaptics} aria-label="Haptics" onCheckedChange={(v) => {
+              setDisplay({ noHaptics: !v });
+              toast.success(v ? "Haptics enabled" : "Haptics off");
+            }} />
+          </Row>
+        )}
       </Group>
     </>
   );

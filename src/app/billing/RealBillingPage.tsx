@@ -323,7 +323,7 @@ export function RealBillingPage() {
                   label={`Slide to pay ${packPrice(chosen)}`}
                   doneLabel="Opening checkout"
                   disabled={!chosen.ready || buying !== null}
-                  onConfirm={() => (haptic("success"), void buy(chosen))}
+                  onConfirm={() => (haptic("select"), void buy(chosen))}
                 />
               </div>
             </div>

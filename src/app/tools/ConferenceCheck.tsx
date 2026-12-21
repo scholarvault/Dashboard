@@ -39,6 +39,7 @@ import { useTokenGetter } from "@/app/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { askExpert, useExpertReviews, useMyChecks } from "@/app/real/researcher";
 import { AuditCard, type Audit } from "@/chat/audit-card";
+import { haptic } from "@/lib/haptics";
 import { useNavigate } from "@tanstack/react-router";
 import { askTeam, saveCall, savedCalls, teamRequests, useFlow } from "@/app/flow/store";
 import { Ring, VerdictPill, type Verdict } from "@/widgets/kit";
@@ -95,6 +96,7 @@ export function ConferenceCheck() {
         setOffset(0);
         task.finish(j.audit,"Report ready");
         setAudit(j.audit);
+        if (!j.audit.reused && j.audit.verdict === "avoid") haptic("warning");
         setRun({ q: t, at: j.audit.checkedAt });
         void qc.invalidateQueries({ queryKey: ["real-researcher", "checks"] });
       } else { task.fail(); setAuditErr({ text: j.error ?? "The audit didn't finish. Try again in a minute.", limit: j.code === "limit" }); }
@@ -107,8 +109,20 @@ export function ConferenceCheck() {
   };
 
   /** A past audit from history, reopened as the card: no new audit, nothing counted. */
+  const result = useRef<HTMLDivElement>(null);
+  function revealHistoryResult() {
+    requestAnimationFrame(() => {
+      const panel = result.current;
+      if (!panel) return;
+      panel.focus({ preventScroll: true });
+      const main = panel.closest<HTMLElement>("[data-workspace-scroll]");
+      if (!main) return panel.scrollIntoView({ block: "start" });
+      main.scrollTop += panel.getBoundingClientRect().top - main.getBoundingClientRect().top - 12;
+    });
+  }
   const openReal = async (r: Run) => {
     if (busy !== null) return;
+    revealHistoryResult();
     setQ(r.q);
     setAuditErr(null);
     setAudit(null);
@@ -218,6 +232,9 @@ export function ConferenceCheck() {
             </div>
           </div>
           {initialTarget===q && eventName && <p className="mt-3 rounded-lg bg-sunken p-3 text-xs [overflow-wrap:anywhere]"><strong>{eventName}</strong><br/>Confirm the official event page before checking. A new audit counts toward your monthly allowance on Free.</p>}
+          {initialTarget && initialTarget === q && incoming.get("shared") === "1" && (
+            <p className="mt-3 rounded-lg bg-sunken p-3 text-xs">Shared link. Confirm this is the official event website before using a conference check.</p>
+          )}
           <form onSubmit={submit} className="mt-4 flex flex-col gap-2 sm:flex-row">
             <div className="relative min-w-0 flex-1">
               <Globe className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-ink-3" />
@@ -239,7 +256,7 @@ export function ConferenceCheck() {
           )}
         </section>
 
-        {
+        <div ref={result} tabIndex={-1} aria-label="Conference check result" role="region" className="scroll-mt-3 outline-none empty:hidden">
           <AnimatePresence mode="wait">
             {busy !== null ? (
               <Working key="working" step={demo ? busy : null} q={q} />
@@ -281,10 +298,10 @@ export function ConferenceCheck() {
               <Explainer key="explain" />
             )}
           </AnimatePresence>
-        }
+        </div>
       </div>
       <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:self-start">
-        <History offset={offset} onPage={setOffset} runs={history} onOpen={(r) => (demo ? (setQ(r.q), setRun(r)) : void openReal(r))} sample={demo} total={demo ? undefined : mine.data?.total} loading={!demo && mine.isLoading} unavailable={!demo && Boolean(mine.error)} />
+        <History offset={offset} onPage={setOffset} runs={history} onOpen={(r) => (demo ? (setQ(r.q), setRun(r), revealHistoryResult()) : void openReal(r))} sample={demo} total={demo ? undefined : mine.data?.total} loading={!demo && mine.isLoading} unavailable={!demo && Boolean(mine.error)} />
         <ExpertReviews />
       </aside>
     </div>

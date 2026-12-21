@@ -133,28 +133,17 @@ export function ResearchProgress({
   steps,
   streaming,
   labels,
-  estimate,
-  charged,
   retry,
 }: {
   steps: Step[];
   streaming: boolean;
   labels: Record<string, string>;
-  estimate?: number;
-  charged?: number;
   retry?: () => void;
 }) {
   const finished = steps.filter((s) => s.status === "done").length;
   const failed = steps.some((s) => s.failed || (!streaming && s.status !== "done"));
   const [expanded, setExpanded] = useState<boolean>();
-  if (!steps.length && charged === undefined) return null;
-  const costs =
-    charged !== undefined
-      ? "Charged " + charged + (charged === 1 ? " credit" : " credits")
-      : estimate !== undefined
-        ? "Estimated " + estimate + (estimate === 1 ? " credit" : " credits")
-        : "";
-  if (!steps.length) return <p className="text-xs text-ink-2">{costs}</p>;
+  if (!steps.length) return null;
   const open = expanded ?? (streaming || failed || steps.length > 1);
   return (
     <section className="rounded-2xl border border-line bg-surface p-3 text-xs shadow-card">
@@ -192,15 +181,9 @@ export function ResearchProgress({
           })}
         </ol>
       )}
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-line pt-2 text-ink-2">
-        {estimate !== undefined && charged !== undefined && <span>Estimate · {estimate}</span>}
-        <span>{costs}</span>
-        {failed && !streaming && retry && (
-          <button className={btn} onClick={retry}>
-            Review retry
-          </button>
-        )}
-      </div>
+      {failed && !streaming && retry && (
+        <button className={btn} onClick={retry}>Review retry</button>
+      )}
     </section>
   );
 }

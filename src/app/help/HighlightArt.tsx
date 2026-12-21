@@ -3,7 +3,7 @@
  * parts rather than stock art: the source marks the Vault imports from, a
  * week of credit bars, the gold foil of the invite card.
  */
-import { Link2, Radio, ShieldCheck, Star } from "lucide-react";
+import { Bookmark, CheckCircle2, FileText, Link2, Mail, PlayCircle, Radio, ShieldCheck, Star } from "lucide-react";
 import { SourceTile } from "@/widgets/sources";
 import { AiMark } from "@/components/brand/ai-mark";
 import { BRAND_ICONS } from "@/widgets/brand-icons.generated";
@@ -15,6 +15,57 @@ const BARS = [[40, 30, 20], [105, 20, 25], [120, 40, 20], [40, 30, 25], [60, 30,
 const BG = "bg-[radial-gradient(120%_90%_at_50%_0%,var(--surface),var(--sunken))]";
 
 export function HighlightArt({ art, className }: { art: Highlight["art"]; className?: string }) {
+  if (art === "cv") return <div aria-hidden className={cn("flex items-center justify-center overflow-hidden", BG, className)}>
+    {["#745329","#195350","#445486"].map((color,i)=><div key={color} style={{color,rotate:(i-1)*9+"deg",zIndex:i===1?1:0}} className="-mx-1 h-28 w-20 rounded border border-black/10 bg-white p-2 shadow-lg">
+      <div className="mb-2 h-4 w-4 rounded-full" style={{background:color}}/>
+      <p className="text-[8px] font-bold">A. Rao</p>
+      {["Education","Publications"].map(s=><div key={s} className="mt-1 border-t border-current text-[6px]">{s}<div className="my-1 h-0.5 bg-stone-300"/><div className="h-0.5 w-2/3 bg-stone-300"/></div>)}
+    </div>)}
+  </div>;
+  if (art === "display") return <div aria-hidden className={cn("grid place-items-center",BG,className)}>
+    <div className="rounded-2xl border border-white/20 bg-black p-4 text-white"><p className="mb-3 text-xs font-medium">OLED black</p>
+      <div className="flex gap-2">{["#e0a145","#00f2f5","#5ee4b6","#80baff","#bf9fff","#ff92b4"].map(color=><span key={color} style={{background:color}} className="size-5 rounded-full"/>)}</div>
+    </div>
+  </div>;
+  if (art === "explorer" || art === "stories") {
+    const explore = art === "explorer";
+    return (
+      <div aria-hidden className={cn("grid place-items-center overflow-hidden px-4", BG, className)}>
+        <div className="w-full max-w-64 rounded-xl border border-line bg-surface p-2 shadow-card">
+          <div className="mb-2 flex items-center gap-2 text-[10px] font-medium">
+            <span className="rounded-full bg-ink px-2 py-1 text-paper">{explore ? "Explore" : "For you"}</span>
+            {explore ? "India　 Online　 Closing soon" : "Research　 AI　 Funding"}
+          </div>
+          <div className="relative overflow-hidden rounded-lg bg-black">
+            <img alt="" src={explore ? "/stories/compute.webp" : "/stories/research.webp"} className="h-20 w-full object-cover opacity-75" />
+            <Bookmark className="absolute right-2 top-2 size-4 fill-white text-white" />
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black to-transparent px-2 pb-2 pt-4 text-xs font-semibold text-white">
+              {explore ? "SVACS 2027 · Online" : "From preprint to published paper"}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (art === "guide" || art === "checks" || art === "individuals" || art === "desk") {
+    const [Icon, title, line, status] = ({
+      guide: [PlayCircle, "Citation audit", "Checking references", "00:08 / 00:15"],
+      checks: [ShieldCheck, "Saved check", "Indexing claim", "Needs review"],
+      individuals: [Mail, "Individuals", "Selected recipients", "2 people"],
+      desk: [FileText, "Assigned paper", "Conflict declaration", "Complete"],
+    } as const)[art];
+    return (
+      <div aria-hidden className={cn("grid place-items-center px-4", BG, className)}>
+        <div className="w-full max-w-64 rounded-xl border border-line bg-surface p-3 shadow-card">
+          <div className="flex items-center gap-2 text-sm font-semibold"><Icon className="size-5 text-brand" />{title}</div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-1 border-t border-line pt-2 text-[11px]">
+            {line}<span className="inline-flex items-center gap-1 rounded-full bg-sunken px-2 py-1">{art === "desk" && <CheckCircle2 className="size-3 text-ok" />}{status}</span>
+          </div>
+          {art === "guide" && <div className="mt-2 h-1 rounded-full bg-sunken"><div className="h-full w-[53%] rounded-full bg-brand" /></div>}
+        </div>
+      </div>
+    );
+  }
   if (art === "ask")
     return (
       <div className={cn("relative grid place-items-center overflow-hidden px-6", BG, className)}>
