@@ -1,4 +1,3 @@
-import {AiUsage} from "./AiUsage";
 /**
  * Settings: how the app behaves for you. Who you are lives in Profile.
  *
@@ -80,9 +79,8 @@ import { seasonOn, setFestive, useFestiveSwitch } from "@/components/fx/festive"
 import { accountsOn, openAccount, signOut } from "@/app/account";
 import { shortcutsFor } from "@/app/shortcuts";
 
-type SectionId = "ai" | "account" | "app" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
+type SectionId = "account" | "app" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
 const SECTIONS: { id: SectionId; label: string; icon: typeof Bell; line: string }[] = [
-  { id: "ai", label:"AI usage",icon:Bell,line:"Admin · Spend, limits and contribution" },
   { id: "account", label: "Account", icon: UserRound, line: "Sign-in, security and devices" },
   { id: "app", label: "App", icon: Smartphone, line: "Install, permissions, sound and haptics" },
   { id: "appearance", label: "Appearance", icon: Palette, line: "Theme, size and reading aids" },
@@ -117,10 +115,9 @@ function useSection(): [SectionId | "", (id: SectionId | "") => void] {
 export function SettingsPage() {
   const [section, go] = useSection();
   const [filter,setFilter] = useState("");
-  const admin=useIsAdmin();
-  const visible=SECTIONS.filter(s=>s.id!=="ai"||admin);
+  const visible=SECTIONS;
   const filtered = visible.filter(s=>(s.label+" "+s.line+" "+({account:"password email two factor profile sessions",help:"guide tour",appearance:"dark oled black gold cyan mint blue violet rose accent color font text contrast",sounds:"audio volume",privacy:"delete account"} as Record<string,string>)[s.id]).toLowerCase().includes(filter.trim().toLowerCase()));
-  const shown = section==="ai"&&!admin?"account":section || "account";
+  const shown = section || "account";
   const S = SECTIONS.find((s) => s.id === shown)!;
 
   return (
@@ -198,7 +195,6 @@ function Body({ id }: { id: SectionId }) {
   switch (id) {
     case "account":
       return <Account />;
-    case "ai": return <AiUsage/>;
     case "app":
       return <AppSettings />;
     case "appearance":

@@ -1,3 +1,7 @@
+import { Scan, isScannable } from "./Scan";
+import { useDemo } from "@/app/demo";
+import { useViewer } from "@/app/conference/viewer";
+import { saveFile } from "@/lib/zip";
 import { useEffect, useRef, useState } from "react";
 import { FileUp, ImagePlus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,8 +41,22 @@ export function useLibrary(owner: string) {
 type Store = ReturnType<typeof useLibrary>;
 const field = "min-w-0 w-full rounded-lg border border-line bg-paper px-2 py-2 text-ink text-sm";
 const fingerprint = (row: Candidate | Item) => row.title.trim().replace(/\s+/g," ").toLowerCase();
-export function Intake({store,v,items}:{store:Store; v?:Version; items:Item[]}) {
-  const [open,show] = useState(false);
+type Chat = {initial?:File;cv:boolean;close:()=>void;attach:(text:string)=>void;capacity:number};
+export function ChatIntake(chat:Chat){
+  const [demo]=useDemo();
+  const viewer=useViewer();
+  const store=useLibrary(demo?"demo":viewer.email||"guest");
+  return <Intake store={store} items={[]} chat={chat}/>;
+}
+export function Intake({store,v,items,chat}:{chat?:Chat;store:Store; v?:Version; items:Item[]}) {
+  const [open,show] = useState(!!chat);
+  const [source,setSource]=useState<File>();
+  const [locked,lock]=useState(false);
+  const [plain,setPlain]=useState(!!chat&&!chat.cv);
+  const [text,setText]=useState("");
+  const [ready,setReady]=useState(false);
+  const initial=chat?.initial;
+  useEffect(()=>{if(initial)void load(initial)},[initial]);
   const [rows,setRows] = useState<Candidate[]>([]);
   const [busy,setBusy] = useState(false);
   const [note,message] = useState("");
@@ -62,13 +80,18 @@ export function Intake({store,v,items}:{store:Store; v?:Version; items:Item[]}) 
   async function load(file:File) {
     const id = ++request.current;
     setBusy(true); message(""); setRows([]); setManual("");
+    setReady(false);setSource(isScannable(file)?file:undefined);setText("");
+    if(/\.(png|jpe?g|webp)$/i.test(file.name)){setBusy(false);return}
     const result = await readAttachment(file,{preserveLines:true});
     if (request.current !== id) return;
     setBusy(false);
-    if (result.error) message(result.error);
-    else review(result.text);
+    setText(result.text);
+    if (result.error) message(isScannable(file)?"No readable text found on this device.":result.error);
+    else {setManual(result.text);if(!plain)review(result.text)}
   }
   function close() {
+    if(locked)return;
+    setReady(false);setSource(undefined);setText("");chat?.close();
     request.current++; show(false); setBusy(false); setRows([]); pick([]); message(""); setManual("");
   }
   function apply() {
@@ -80,25 +103,37 @@ export function Intake({store,v,items}:{store:Store; v?:Version; items:Item[]}) 
     const keys = include.map(e=>e.id);
     updateVersion(version.id,{libraryIds:[...ids,...keys],order:[...new Set([...version.order,...sections])],
       hidden:version.hidden.filter(k=>!sections.includes(k)),off:version.off.filter(k=>!keys.includes(k))});
-    close(); toast.success("Entries added to this CV");
+    close(); toast.success("Entries added to this CV");if(chat)window.location.assign("/research/cv");
   }
   return <>
-    <button type="button" className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left shadow-card hover:bg-sunken" onClick={()=>show(true)}>
+    {!chat && <button type="button" className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left shadow-card hover:bg-sunken" onClick={()=>show(true)}>
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-wash text-brand-ink"><FileUp size={17}/></span>
       <span className="flex-1 text-sm font-medium">Import a CV<span className="block text-xs font-normal text-ink-2">PDF, Word or text · Review before adding</span></span>
       {store.entries.length>0 && <span className="text-xs text-ink-2">{store.entries.length} saved</span>}
-    </button>
+    </button>}
     <Sheet open={open} onOpenChange={on=>on?show(true):close()}>
       <SheetPopup showCloseButton={false} className="sv-cv-editor max-w-lg overflow-hidden">
-        <div className="flex items-center justify-between border-b border-line px-4 py-2"><SheetTitle>Import to Master CV</SheetTitle>
-          <Button variant="ghost" aria-label="Close import" onClick={close}><X/></Button></div>
+        <div className="flex items-center justify-between border-b border-line px-4 py-2"><SheetTitle>{plain?"Read document":"Import to Master CV"}</SheetTitle>
+          <Button variant="ghost" disabled={locked} aria-label="Close import" onClick={close}><X/></Button></div>
         <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 text-sm">
-          <p className="text-xs leading-relaxed text-ink-2">Read on this device. Only confirmed entries are saved in this browser. They appear in this CV and can be reused in other versions. Private imports stay out of shared links and backup files.</p>
+          <p className="text-xs leading-relaxed text-ink-2">Readable PDFs, DOCX and TXT open free on this device. Scanned pages and photos need a paid scan. CV entries are saved in this browser only.</p>
+          {chat&&!ready&&<div className="flex gap-2">{["Read text","Build CV"].map((label,i)=><Button key={label} size="sm" variant={plain===(i===0)?"default":"outline"} disabled={locked} onClick={()=>{setPlain(i===0);if(i===1&&text)review(text)}}>{label}</Button>)}</div>}
           <label className="relative grid cursor-pointer justify-items-center gap-1 rounded-xl border border-dashed border-line-strong bg-paper p-5 focus-within:ring-2">
-            <FileUp className="mb-1 text-brand"/><b>{busy?"Reading…":"Choose an existing CV"}</b>
-            <span className="text-xs text-ink-2">Text PDF, DOCX or TXT · First 30,000 characters</span>
-            <input aria-label="Choose an existing CV" className="absolute inset-0 size-full cursor-pointer opacity-0" type="file" accept=".pdf,.docx,.txt" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void load(f);e.target.value=""}}/>
+            <FileUp className="mb-1 text-brand"/><b>{busy?"Reading…":plain?"Choose a document":"Choose an existing CV"}</b>
+            <span className="text-xs text-ink-2">PDF, image, DOCX or TXT · First 30,000 characters</span>
+            <input aria-label="Choose an existing CV" className="absolute inset-0 size-full cursor-pointer opacity-0" type="file" accept=".pdf,.docx,.txt,.jpg,.jpeg,.png,.webp" disabled={busy||locked} onChange={e=>{const f=e.target.files?.[0];if(f)void load(f);e.target.value=""}}/>
           </label>
+          {source&&!busy&&(!plain||!text)&&<Scan key={source.name+source.lastModified+plain} file={source} mode={plain?"parse":"extract"} lock={lock} onResult={(result,cost)=>{
+            setReady(true);setSource(undefined);
+            if(plain){setText(result.text);message("")}
+            else {setText("");setRows(result.entries.map(r=>({...r,selected:false})));message("Review the extracted details before selecting entries.")}
+            toast.success("Scan complete · "+cost+" credits");
+          }}/>}
+          {plain ? !ready&&!text&&!manual ? <p role="status" className="text-xs">{note}</p> : <>
+            <textarea className={field} rows={9} aria-label="Document text" value={text} onChange={e=>setText(e.target.value)}/>
+            <Button size="sm" variant="outline" onClick={()=>saveFile("document.txt", new Blob([text],{type:"text/plain"}))}>Save full text</Button>
+            <p className="text-xs">Attach up to {chat?.capacity} characters. Sending a chat message is billed separately.</p>
+          </> : <fieldset className="min-w-0 space-y-3" disabled={locked}>
           <p role="status" className="text-xs text-ink-2">{note}</p>
           {!rows.length && !busy && <div className="space-y-2">
             <textarea aria-label="Paste CV" className={field} rows={3} placeholder={"Education\n2023 MSc in Physics\nAwards\n2025 Research fellowship"} value={manual} onChange={e=>setManual(e.target.value)} maxLength={30000}/>
@@ -120,8 +155,9 @@ export function Intake({store,v,items}:{store:Store; v?:Version; items:Item[]}) 
             <label className="flex min-w-0 flex-1 items-center gap-2 [overflow-wrap:anywhere]"><input type="checkbox" className="size-4 shrink-0" disabled={ids.includes(e.id)} checked={ids.includes(e.id)||picked.includes(e.id)} onChange={ev=>pick(ev.target.checked?[...picked,e.id]:picked.filter(id=>id!==e.id))}/>{e.title}</label>
             <Button size="sm" variant="ghost" aria-label="Remove saved entry" onClick={()=>{if(confirm("Remove this entry from every local version?"))store.save({entries:store.entries.filter(x=>x.id!==e.id)})}}><Trash2/></Button>
           </div>)}
+          </fieldset>}
         </div>
-        <div className="border-t border-line p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"><Button className="w-full" disabled={!total||busy} onClick={apply}>Add {total} to {v?"this CV":"a new CV"}</Button></div>
+        <div className="border-t border-line p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{plain&&chat?<Button className="w-full" disabled={locked||!text.slice(0,chat.capacity).trim()} onClick={()=>{chat.attach(text.slice(0,chat.capacity));close()}}>{text.length>chat.capacity?"Attach first "+chat.capacity+" characters":"Attach to Ask AI"}</Button>:<Button className="w-full" disabled={!total||busy||locked} onClick={apply}>Add {total} to {v?"this CV":"a new CV"}</Button>}</div>
       </SheetPopup>
     </Sheet>
   </>;

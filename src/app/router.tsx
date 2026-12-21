@@ -24,7 +24,7 @@ import { ToolExample } from "./help/ToolExamples";
 import { FirstRun } from "./onboarding/FirstRun";
 import { signOut } from "./account";
 import { createRootRoute, createRoute, createRouter, Navigate, Outlet, redirect, useNavigate, useParams, lazyRouteComponent } from "@tanstack/react-router";
-import { AFTER, type AuthRole } from "@/auth/AuthCard";
+import { signInDestination, type AuthRole } from "@/auth/AuthCard";
 import { SignedInHandler } from "@/auth/driver";
 import { GuestLogin, OrganizerLogin, ResearcherLogin, ReviewerLogin } from "@/auth/LoginScreens";
 import { WORKSPACES } from "@/shell/nav";
@@ -139,9 +139,9 @@ function SignInScreen({ role, children }: { role: AuthRole; children: ReactNode 
   const { isSignedIn } = useAuthState();
   // Development only: /sign-in?look shows the page while signed in (or with sign-in off), to design and check it.
   const look = import.meta.env.DEV && typeof window !== "undefined" && new URLSearchParams(window.location.search).has("look");
-  if (isSignedIn && role !== "guest" && !look) return <Navigate to={AFTER[role]} />;
+  if (isSignedIn && role !== "guest" && !look) return <Navigate to={signInDestination(role)} />;
   return (
-    <SignedInHandler value={() => navigate({ to: AFTER[role] })}>
+    <SignedInHandler value={() => navigate({ to: signInDestination(role) })}>
       <div className="h-app overflow-hidden">{children}</div>
     </SignedInHandler>
   );
@@ -268,7 +268,7 @@ function Workspace() {
       <BackToTop key={`${role}/${page}/${params.item ?? ""}`} />
       <FestiveLayer />
       <FestivalLayer />
-      <InstallLayer />
+      <InstallLayer offerAlerts={!demo && (page==="home" || page==="overview")} />
       {/* Gold in one tap, from anywhere (src/app/billing/gold.tsx), and the welcome back from the checkout. */}
       <GoldSheet />
       <GoldReturn />
@@ -301,7 +301,7 @@ function DemoNotice({ on, onChange }: { on: boolean; onChange: (on: boolean) => 
 function SsoCallback() {
   const navigate = useNavigate();
   const after = sessionStorage.getItem("sv:after") ?? "/research";
-  const back = after.startsWith("/review") ? "/review/sign-in" : after.startsWith("/organize") ? "/organize/sign-in" : "/sign-in";
+  const back = /^\/c\/[a-z0-9_-]+$/i.test(after) ? "/sign-in?conference="+after.slice(3) : after.startsWith("/review") ? "/review/sign-in" : after.startsWith("/organize") ? "/organize/sign-in" : "/sign-in";
   return (
     <div className="grid h-app place-items-center text-sm text-ink-3">
       Finishing sign-in…

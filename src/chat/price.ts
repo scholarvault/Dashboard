@@ -22,8 +22,8 @@ export function creditQuote(mode:string,text:string,files:number,chars:number) {
 }
 
 export function freeHelp(text:string) {
-  const q=text.trim().toLowerCase().replace(/[?.!]+$/, "");
-  if (/^(who are you|what is scholarvault ai|what model are you)$/.test(q))return "I’m ScholarVault AI, a research assistant. I use DeepSeek Flash and Sarvam models through Sarvam, depending on the task. I can help with research code, literature, citations and conference checks.";
+  const q=text.trim().toLowerCase().replace(/[?.!]+$/, "").trim();
+  if (/^(who are you|what is scholarvault ai|what(?: is|'s) your (?:name|model)|(?:what|which) (?:(?:ai|language) )?(?:ai|model|llm|chatbot) (?:are you(?: using)?|is this|do you use))$/.test(q))return "I’m ScholarVault AI, your research assistant.";
   if (/^(where (are|can i find) my|how (can|do) i (download|share|find) my) certificates?$/.test(q))return "Open Certificates in your research workspace. Choose the issued certificate to preview, download or share it. If it is missing, check which email you used to register.";
   if (/^(how (can|do) i (buy|add|check) (ai )?credits|where are my credits)$/.test(q))return "Tap the credit ring beside Send in Ask AI to review your balance and available packs. You can also open Plan and billing in Settings.";
   if (/^(where (is|are) (my )?(profile|settings)|how (can|do) i edit my profile)$/.test(q))return "Open your account menu, then Settings → Account → Edit profile.";

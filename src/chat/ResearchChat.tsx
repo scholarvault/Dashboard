@@ -13,6 +13,7 @@ import { takeAbstract } from "./handoff";
 import { useKeptText } from "@/lib/kept-text";
 import { AuditWorking } from "./audit-card";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+const ChatIntake=lazy(()=>import("@/app/cv/Studio").then(m=>({default:m.ChatIntake})));
 import { useAuth } from "@clerk/react";
 import { BookOpenCheck, CalendarSearch, Check, ChevronDown, ChevronRight, FileSearch, Quote, ScanSearch, ShieldCheck } from "lucide-react";
 import { DropdownMenu } from "@/components/hairline/dropdown-menu";
@@ -240,7 +241,9 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   const [plan,setPlan]=useState<{initial:string;planning:boolean;retryId?:Turn["id"]}|null>(null);
   const [topUp, setTopUp] = useState(false);
   const [out, setOut] = useState(false);
-  const [files, setFiles] = useState<Attached[]>([]);
+  const [files, setFiles] = useState<(Attached & {source?:File})[]>([]);
+  const [scan,setScan]=useState<{initial?:File;cv:boolean}|null>(null);
+  const capacity=Math.max(0,30000-files.reduce((n,f)=>n+(f.source&&f.source===scan?.initial?0:f.text.length),0));
   const [reading, setReading] = useState(false);
   const credits = useCredits(LIVE);
   const me=useMe();
@@ -485,7 +488,9 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   /** Read up to three files on this device; only their text goes with the question. */
   async function attach(list: File[]) {
     setReading(true);
-    const read = await Promise.all(list.slice(0, 3).map(file => readAttachment(file)));
+    const read = await Promise.all(list.slice(0, 3-files.length).map(async source => ({...await readAttachment(source),source})));
+    const index=read.findIndex(f=>/\.(png|jpe?g|webp)$/i.test(f.name)||(f.error&&/\.pdf$/i.test(f.name)));
+    if(index!==-1)setScan({initial:read.splice(index,1)[0].source,cv:/\b(cv|resume)\b/i.test(value)});
     setFiles((fs) => [...fs, ...read].filter((f, i, all) => all.findIndex((x) => x.id === f.id) === i).slice(0, 3));
     setReading(false);
   }
@@ -515,6 +520,10 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   }
   function submit(prompt: string, confirmed=false) {
     if (!prompt.trim() || busy || reading) return;
+    const source=files.length===1?files[0].source:undefined;
+    if(source&&/\b(cv|resume)\b/i.test(prompt)&&/\b(create|build|make|extract|import)\b/i.test(prompt)){
+      setScan({initial:source,cv:true});return;
+    }
     if(LIVE&&!(aboutRef.current&&prompt.trim()===aboutQuestion(aboutRef.current.title))&&mode==="deep"&&!["gold","institution"].includes(me.data?.plan??"")){setValue(prompt);setTopUp(true);return;}
     if(!confirmed&&LIVE&&quote(prompt)>1&&!(aboutRef.current&&prompt.trim()===aboutQuestion(aboutRef.current.title))){setPlan({initial:prompt,planning:false});return;}
     setValue("");
@@ -629,7 +638,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
       </div>
       <div className={cn("shrink-0 pb-3 pt-2", compact ? "px-3" : "")}>
         <div className="@container mx-auto max-w-3xl">
-          {!compact && <div className="mb-1 flex justify-end"><button disabled={busy||reading} onClick={()=>setPlan({initial:value,planning:true})} className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium disabled:opacity-50"><FileText className="size-3.5"/>Plan research</button></div>}
+          {!compact && <div className="mb-1 flex justify-end gap-2"><button className="min-h-8 rounded-full border border-line bg-surface px-3 text-xs font-medium disabled:opacity-50" disabled={busy||reading||files.length>=3||!capacity} onClick={()=>setScan({cv:false})}>Scan document</button><button disabled={busy||reading} onClick={()=>setPlan({initial:value,planning:true})} className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium disabled:opacity-50"><FileText className="size-3.5"/>Plan research</button></div>}
           <PromptComposer
             value={value}
             onValueChange={setValue}
@@ -638,7 +647,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
             status={status}
             placeholder="Ask, check or draft"
             onFilesSelected={(fs) => void attach(fs)}
-            accept={ATTACH_ACCEPT}
+            accept={ATTACH_ACCEPT+",.jpg,.jpeg,.png,.webp"}
             attachments={
               files.length > 0 || reading ? (
                 <div className="flex flex-wrap items-center gap-1.5 px-1 pb-1">
@@ -709,6 +718,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
           <ComposerNote live={LIVE} wallet={credits.wallet} out={out} onTopUp={() => setTopUp(true)} />
         </div>
       </div>
+      {scan&&<Suspense fallback={<span role="status">Opening document tools…</span>}><ChatIntake {...scan} capacity={capacity} close={()=>setScan(null)} attach={text=>setFiles(fs=>[...fs.filter(f=>!scan.initial||f.source!==scan.initial),{id:crypto.randomUUID(),name:"Document.txt",size:text.length,kind:"txt",text}])}/></Suspense>}
       {plan&&<PlanDialog quote={quote} initial={plan.initial} planning={plan.planning} live={LIVE} files={files.filter(f=>!f.error&&f.text).map(f=>f.name)} remaining={credits.wallet?.remaining} topUp={request=>{setValue(request);setPlan(null);setTopUp(true)}} close={()=>setPlan(null)} send={p=>{if(plan.retryId!==undefined)setTurns(ts=>ts.map(x=>x.id===plan.retryId&&x.live?{...x,live:{...x.live,resent:true}}:x));setPlan(null);if(LIVE)submit(p,true);else setValue(p)}}/>}
       {LIVE && (
         <HistorySheet

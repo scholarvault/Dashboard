@@ -1,3 +1,4 @@
+import {paid,registrations,stageDate,eligible,roomKey,closedRoom} from "../../registration-access";
 import { mountCatalogue } from "../../conference-catalogue";
 /**
  * Real-data routes for the researcher area (designed UI on real data, 12 Dec 2026). Owned by the researcher rework.
@@ -132,15 +133,40 @@ async function readSavedConferences(d:SupabaseClient,user:string) {
 
 export function mountResearcherReal(app: Hono<any>) {
   mountCatalogue(app);
+  app.get("/real/researcher/confirmed",async(c:C)=>{
+    c.header("Cache-Control","private, no-store");
+    const rows=await registrations(db(c),uid(c),c.env);
+    return c.json(rows.data.filter(paid).map(r=>({slug:r.edition?.slug,number:r.registration_number,payment:r.payment_status,mode:r.participation_mode})));
+  });
+  app.get("/real/researcher/stages",async(c:C)=>{
+    c.header("Cache-Control","private, no-store");
+    const d=db(c);
+    const regs=await registrations(d,uid(c),c.env);
+    const editions=new Map(regs.data.flatMap(r=>r.edition&&eligible(r)&&stageDate(r.edition)?[[r.edition.id,r.edition] as const]:[]));
+    if(!editions.size)return c.json([]);
+    const sessions=await d.from("conference_live_sessions").select("conference_edition_id,is_main_room,livekit_room_name,status")
+      .in("conference_edition_id",[...editions.keys()]).order("id");
+    if(sessions.error)return c.json({error:"Cannot load sessions"},503);
+    const entries=[...editions.values()].flatMap(e=>{
+      const rooms=(sessions.data??[]).filter(s=>s.conference_edition_id===e.id);
+      const main=rooms.find(s=>s.is_main_room)??rooms[0];
+      if(main&&closedRoom(main.status))return [];
+      const room=roomKey(main?.livekit_room_name||e.slug);
+      if(!room)return [];
+      return [{slug:e.slug,name:e.short_name||e.name,starts:e.starts_at,room,today:stageDate(e)==="today"}];
+    });
+    return c.json(entries);
+  });
   app.get("/real/researcher/overview", async (c: C) => {
     const d = db(c);
     const me = uid(c);
+    c.header("Cache-Control","private, no-store");
     // Calls that still leave time to write: closing tomorrow or later.
     const today = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
     const [saved, subs, regs, subDrafts, absDrafts, checks, checkCount, calls, members, open, items] = await Promise.all([
       d.from("saved_conference_editions").select(`created_at,edition:conference_editions(${ED})`).eq("user_id", me).order("created_at", { ascending: false }),
       d.from("conference_submissions").select(`id,submission_number,title,submission_type,screening_status,decision_status,revision_due_at,updated_at,edition:conference_editions(${ED})`).eq("owner_user_id", me).order("updated_at", { ascending: false }),
-      d.from("conference_registrations").select(`id,registration_number,payment_status,registration_status,amount_due,currency,created_at,edition:conference_editions(${ED})`).eq("user_id", me).order("created_at", { ascending: false }),
+      registrations(d,me,c.env),
       d.from("conference_submission_drafts").select(`id,title,step,updated_at,edition:conference_editions(${ED})`).eq("user_id", me).is("submitted_submission_id", null).order("updated_at", { ascending: false }).limit(10),
       d.from("scholar_abstract_drafts").select("id,title,word_count,target_format,kind,updated_at").eq("user_id", me).order("updated_at", { ascending: false }).limit(10),
       d.from("verification_history").select("id,url_checked,url_domain,result,trust_score,report_id,checked_at,report_data->targetTitle").eq("user_id", me).or(CONF_ONLY).order("checked_at", { ascending: false }).limit(6),

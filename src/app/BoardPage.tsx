@@ -1,3 +1,4 @@
+import {StageEntry} from "@/app/conferences/StageEntry";
 import { Link } from "@tanstack/react-router";
 import { useResearchJobs } from "./research-jobs";
 /**
@@ -227,6 +228,7 @@ export function BoardPage({
       )}
 
       <div data-workspace-scroll="" tabIndex={-1} className="@container min-h-0 flex-1 overflow-y-auto px-3 pb-44 pt-3 sm:px-5 sm:pt-5 md:pb-24">
+        {role==="researcher"&&empty && <StageEntry />}
         {banner && scenario.banner && (
           <Alert variant={scenario.banner.tone} className="mb-4">
             <BellRing />

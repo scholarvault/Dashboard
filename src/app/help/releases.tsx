@@ -45,12 +45,13 @@ export type Highlight = {
 
 /** The latest update. `notify` puts it in the after-update notice. */
 export const RELEASE = {
-  id: "2026-12-21-studio",
+  id: "2026-12-21-registrations",
   date: "2026-12-21",
-  name: "Academic CV and new display options",
+  name: "Find your registration and join the conference",
   notify: true,
   highlights: [
-    {id:"cv",space:"research",page:"cv",icon:Eye,title:"Bring your CV with you",line:"Review entries from an existing CV. Try ten layouts with your own details and crop a photo for the PDF.",cta:"Open Academic CV",art:"cv"},
+    {id:"registration",space:"research",page:"conferences",icon:CalendarClock,title:"Already paid as a guest?",line:"Verify the email you registered with to find your payment and join Virtual Stage on the day.",cta:"Open My conferences",art:"explorer"},
+    {id:"cv",space:"research",page:"cv",icon:Eye,title:"Bring your CV with you",line:"Scan a photo or PDF from Ask AI or Academic CV. Review the credit price, then choose the entries to keep.",cta:"Open Academic CV",art:"cv"},
     ...(["research","review","organize"] as const).map(space=>({id:"display-"+space,space,page:"settings",icon:Eye,title:"Choose your colors",line:"Find OLED black and six accent colors under Appearance. Your choice follows you across workspaces on this device.",cta:"Open Settings",art:"display" as const})),
     {id:"explorer",space:"research",page:"conferences",icon:CalendarClock,title:"Explore conferences",line:"Filter upcoming events by field, month or country. Save a shortlist from Explore or Ask AI and check the evidence before paying.",cta:"Open My conferences",art:"explorer"},
     {id:"stories",space:"research",page:"home",icon:Globe,title:"Research Stories",line:"Follow new ideas between projects. Choose topics and save stories from Home.",cta:"Open Home",art:"stories"},
@@ -67,7 +68,11 @@ export function highlightsFor(space: Space, admin: boolean) {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
-  {id:RELEASE.id,date:RELEASE.date,title:"Academic CV templates and import",tags:["new"],body:<><p>Review entries from a text PDF, DOCX or TXT before saving. Reuse selected lines and preview ten templates. Crop a portrait for the PDF. Imported entries and photos stay in this browser and are excluded from shared links and backup files.</p><Try page="cv">Build your CV</Try></>},
+  {id:RELEASE.id,date:RELEASE.date,title:"Already registered as a guest?",tags:["improved"],body:<p>Verify your registration email on your account to see guest registrations and payment status in My conferences. Shared conference rooms check access before you enter. <Try page="conferences">Find my registration</Try></p>},
+  {id:"2026-12-21-stage-entry",date:"2026-12-21",title:"Join your conference from Home",tags:["improved"],body:<p>Confirmed online and hybrid attendees can join Virtual Stage from Research Home, My conferences or the event page on conference days. Sign in from the public page to return to the same event. Choose whether to enable alerts when you start the app.</p>},
+  {id:"2026-12-21-documents",date:"2026-12-21",title:"Read a scanned document or import a CV",tags:["improved"],body:<p>In Ask AI, choose Scan document to read text for 2 credits per page or build a CV for 4 per page. Check the price before sending. Readable text imports stay free. Share from CV preview opens Word and PDF options. <Try page="ask">Open Ask AI</Try></p>},
+  {id:"2026-12-21-event-details",date:"2026-12-21",title:"Clearer conference details",tags:["improved"],body:<p>Public conference pages show the host and organizers instead of a setup score. Open the details to review the checklist.</p>},
+  {id:"2026-12-21-studio",date:RELEASE.date,title:"Academic CV templates and import",tags:["new"],body:<><p>Review entries from a text PDF, DOCX or TXT before saving. Reuse selected lines and preview ten templates. Crop a portrait for the PDF. Imported entries and photos stay in this browser and are excluded from shared links and backup files.</p><Try page="cv">Build your CV</Try></>},
   {id:"2026-12-21-display",date:RELEASE.date,title:"OLED black and accent colors",tags:["new"],body:<p>Under Settings, open Appearance to choose Gold, Cyan, Mint, Blue, Violet or Rose. OLED black applies in dark mode.</p>},
   {id:"2026-12-21-mobile",date:"2026-12-21",title:"More room on your phone",tags:["improved"],body:<p>The installed app keeps the header compact. If it looks blurry, turn on Extra header space in Settings under App. Supported phones can vibrate for selections and results. Virtual Stage requests screen wake again when you return.</p>},
   {id:"2026-12-21-research",date:"2026-12-21",title:"Easier reading and editing",tags:["fixed"],body:<p>Opening a saved conference check brings the report into view. Ask AI keeps the credit ring and exports references as RIS, BibTeX, Word or a printable PDF list. Academic CV fields use larger text on touch screens. Open Master CV to save and reuse summaries.</p>},
@@ -528,6 +533,7 @@ export const ENTRIES: ChangelogEntry[] = [
 
 /** Which workspaces an entry is about. Not listed: the researcher workspace only. */
 const ENTRY_SPACES: Record<string, Space[]> = {
+  "2026-12-21-event-details": ["research","organize"],
   "2026-12-21-display": ["research", "review", "organize"],
   "2026-12-21-mobile": ["research", "review", "organize"],
   "2026-12-21-connectors": ["organize"],

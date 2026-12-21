@@ -315,7 +315,8 @@ function realActions(ov: ResearcherOverview): Action[] {
     const ref = s.number ?? s.title;
     if (s.screening === "revision_required" || /revision/.test(s.decision ?? "")) out.push({ kind: "action", title: "Send the revised file", sub: `${s.edition?.name ?? ""} · ${ref}${s.revisionDue ? ` · due ${new Date(s.revisionDue).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}`, cta: "Open", href: s.number ? `/p/${s.number}` : "/research/papers" });
   }
-  for (const r of ov.registrations) if (r.payment && !["paid", "completed", "waived"].includes(r.payment)) out.push({ kind: "action", title: "Complete conference payment", sub: `${r.edition?.name ?? ""} · registration started ${ago(r.at)}`, cta: "Pay", href: "/research/papers" });
+  const settled=new Set(ov.registrations.filter(r=>r.status==="confirmed"&&["paid","completed","waived"].includes(r.payment??"")).map(r=>r.edition?.id));
+  for (const r of ov.registrations) if (r.status==="pending"&&r.edition&&!settled.has(r.edition.id)&&["not_started","awaiting_payment","failed"].includes(r.payment??"")) out.push({ kind: "action", title: "Complete conference payment", sub: `${r.edition?.name ?? ""} · registration started ${ago(r.at)}`, cta: "Pay", href: "/research/papers" });
   for (const d of ov.drafts.filter((x) => x.kind === "submission")) out.push({ kind: "action", title: "Finish your abstract", sub: `${d.edition?.name ?? ""} · saved ${ago(d.updatedAt)}`, cta: "Continue", href: d.edition ? `/c/${d.edition.slug}/submit` : undefined });
   for (const s of ov.submissions) if (!s.decision || s.decision === "pending") if (!(s.screening === "revision_required")) out.push({ kind: "waiting", title: s.screening === "passed" ? "In peer review" : "Waiting for screening", sub: `${s.edition?.name ?? ""} · sent ${ago(s.updatedAt)}`, cta: "Open", href: s.number ? `/p/${s.number}` : "/research/papers" });
   return out.slice(0, 4);

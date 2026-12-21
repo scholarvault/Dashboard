@@ -72,7 +72,7 @@ import { PagedPreview, type PagedHandle } from "@/components/doc/paged";
 import { Card, Field, Seg } from "@/components/doc/bits";
 import { InfoTip } from "@/components/hint";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogPopup, DialogTitle } from "@/components/ui/dialog";
+import { DialogClose, Dialog, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
@@ -118,7 +118,7 @@ import {
 } from "@/app/cv/cv";
 import { Intake, Picture, useLibrary } from "@/app/cv/Studio";
 import { cvBlocks, cvSetup, FONT } from "@/app/cv/CvDocument";
-import { cvBackup, cvBibtex, cvDocx, cvLatex, cvTxt } from "@/app/cv/cv-export";
+import { cvBackup, cvBibtex, cvDocx, cvWordFile, cvLatex, cvTxt } from "@/app/cv/cv-export";
 
 type Tab = "content" | "design" | "check" | "share";
 const TABS: { id: Tab; label: string }[] = [
@@ -140,6 +140,11 @@ export function AcademicCV() {
   const cv = useCv();
   // Demo off: your real certificates fill talks, reviewing and awards (records.ts holds them); re-read when they arrive.
   const realCerts = useMyCertificates();
+  const tools=useRef<HTMLDivElement>(null);
+  const showShare=()=>{
+    setTab("share");
+    requestAnimationFrame(()=>tools.current?.scrollIntoView({block:"nearest"}));
+  };
   const [tab, setTab] = useState<Tab>("content");
   // A summary drafted in Ask AI arrives as a new summary on the master profile, tagged so it is easy to find.
   useEffect(() => {
@@ -201,7 +206,7 @@ export function AcademicCV() {
                 <FileType2 /> Word
               </Button>
               <ExportMenu ctx={ctx} />
-              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setTab("share")}>
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={showShare}>
                 <Share2 /> {v.share?.on ? "Shared" : "Share"}
               </Button>
             </div>
@@ -219,9 +224,7 @@ export function AcademicCV() {
                   <Button size="sm" variant="outline" className="border-white/20 bg-transparent text-white hover:bg-white/10" onClick={word}>
                     <FileType2 /> Word
                   </Button>
-                  <Button size="sm" variant="outline" className="border-white/20 bg-transparent text-white hover:bg-white/10" onClick={() => setTab("share")}>
-                    <Share2 /> Share
-                  </Button>
+                  <DialogClose render={<Button size="sm" variant="outline" className="border-white/20 bg-transparent text-white hover:bg-white/10" />} onClick={showShare}><Share2 /> Share</DialogClose>
                 </>
               }
             />
@@ -238,7 +241,7 @@ export function AcademicCV() {
         </section>
 
         <aside className="order-2 flex min-w-0 flex-col gap-3 xl:order-1">
-          <div className="sticky top-2 z-10 flex gap-0.5 overflow-x-auto rounded-xl border border-line bg-surface/90 p-1 shadow-card backdrop-blur [scrollbar-width:none]" role="tablist" aria-label="CV tools">
+          <div className="sticky top-2 z-10 flex gap-0.5 overflow-x-auto rounded-xl border border-line bg-surface/90 p-1 shadow-card backdrop-blur [scrollbar-width:none]" ref={tools} role="tablist" aria-label="CV tools">
             {TABS.map((t) => (
               <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className="relative flex-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 pointer-coarse:min-h-11 text-[12.5px] font-medium text-ink-3 transition-colors aria-selected:text-paper sm:px-2">
                 {tab === t.id && <motion.span layoutId="cv-tab" className="absolute inset-0 rounded-lg bg-ink" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
@@ -254,7 +257,22 @@ export function AcademicCV() {
               {tab === "content" && <><Intake store={library} items={items} v={v} /><ContentTab v={v} items={items} /></>}
               {tab === "design" && <DesignTab key={v.id} v={v} store={library} items={items} profile={profile} email={email} />}
               {tab === "check" && <CheckTab v={v} items={items} checks={checks} go={setTab} />}
-              {tab === "share" && <ShareTab v={v} name={profile.printName || "you"} email={email} />}
+              {tab === "share" && <>
+                <Card title="Share your CV">
+                  <p className="text-xs leading-relaxed text-ink-2">For the exact layout and photo, open Print and share or save the PDF. Word includes your entries without the photo. Check your contact details before sharing.</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button size="sm" onClick={pdf}><FileDown/>Print / PDF</Button>
+                    <Button size="sm" variant="outline" onClick={async()=>{
+                      try {
+                        const files=[cvWordFile(ctx)];
+                        if(navigator.canShare?.({files}))await navigator.share({files,title});
+                        else word();
+                      } catch(err){if(!(err instanceof Error && err.name==="AbortError"))toast.error("Sharing unavailable. Download Word or save a PDF instead.")}
+                    }}><Share2/> {typeof navigator.canShare==="function"?"Share Word":"Download Word"}</Button>
+                  </div>
+                </Card>
+                {demo && <details><summary className="cursor-pointer text-xs">Demo link · Only opens in this browser</summary><ShareTab v={v} name={profile.printName || "you"} email={email} /></details>}
+              </>}
             </motion.div>
           </AnimatePresence>
         </aside>

@@ -56,7 +56,8 @@ export function useCredits(live: boolean) {
     if(!live)return;
     const onFocus=()=>{if(!document.hidden)void refresh()};
     window.addEventListener("focus",onFocus);
-    return ()=>window.removeEventListener("focus",onFocus);
+    window.addEventListener("sv:scan-wallet",onFocus);
+    return ()=>{window.removeEventListener("focus",onFocus);window.removeEventListener("sv:scan-wallet",onFocus)};
   }, [refresh,live]);
 
   /** The Worker sends the wallet after every turn, so the meter never guesses. */

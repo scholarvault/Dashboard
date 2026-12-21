@@ -723,7 +723,7 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
     const ids = eds.map((e) => e.id);
     const [full, sessions, meetings] = await Promise.all([
       ids.length ? db.from("conference_editions").select("id,starts_at,ends_at").in("id", ids) : Promise.resolve({ data: [] }),
-      ids.length ? db.from("conference_live_sessions").select("conference_edition_id,status,scheduled_at,host_name,is_main_room,livekit_room_name,recording_url,peak_participants").in("conference_edition_id", ids) : Promise.resolve({ data: [] }),
+      ids.length ? db.from("conference_live_sessions").select("conference_edition_id,status,scheduled_at,host_name,is_main_room,livekit_room_name,recording_url,peak_participants").in("conference_edition_id", ids).order("id") : Promise.resolve({ data: [] }),
       db.from("stage_meetings").select("id,name,room_key,status,created_at,ended_at,metadata").eq("owner_user_id", c.get("userId")).neq("status", "hidden").order("created_at", { ascending: false }).limit(100),
     ]);
     const dates = new Map(((full.data ?? []) as { id: string; starts_at: string | null; ends_at: string | null }[]).map((d) => [d.id, d]));

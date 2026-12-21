@@ -2,6 +2,20 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 21 December 2026 - Guest registration and Virtual Stage
+
+- Verified account emails now resolve existing guest checkouts across conferences without reassigning records or reprocessing payments.
+- My conferences shows the payment state and registration reference. A confirmed registration takes precedence over older pending attempts.
+- Shared conference links check room, edition, day, registration and participation mode before issuing attendee tokens. Active speakers and conference staff retain scoped entry.
+
+## 21 December 2026 - Document scans and sharing
+
+- Optional alerts prompt on Home. Confirmed virtual and hybrid attendees can reach the stage from Home, My conferences and the event page on conference days (IST). Public visitors can sign in or create an account and return to that event.
+- Ask AI and Academic CV support optional Sarvam scans. Text costs 2 credits per page and CV extraction costs 4. Review entries before adding them locally. Readable text still imports for free.
+- CV preview opens file sharing, with Word sharing on supported devices and a PDF print option. Demo links stay in demo mode.
+- Conference pages identify the host without presenting setup progress as an audit score.
+- Platform admins can find AI usage under Organizer → Connectors. Ask AI introduces itself as ScholarVault AI.
+
 ## 21 December 2026 - Academic CV, appearance and mobile fixes
 
 - Academic CV includes ten layout previews, a photo cropper for PDF, and reviewed text PDF, DOCX and TXT imports. Confirmed entries and images stay in this browser, separate from public links and backups.

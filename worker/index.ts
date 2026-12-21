@@ -1,3 +1,4 @@
+import {registrations,canEnter,roomKey} from "./registration-access";
 import {creditQuote, freeHelp, prepareFiles} from "../src/chat/price";
 import {overview as aiOverview, reserve as reserveAI} from "./ai-budget";
 /**
@@ -43,6 +44,7 @@ import { checkVideo, openSecret, publicVideo, sealVideo, type VideoInput } from 
 import { auditCitations } from "./tools";
 import { creditPacks, goldProduct } from "./credit-packs";
 import { addCredits, getWallet, recordFree, recordTurn, spendCredits } from "./credits";
+import { documentScan } from "./document-scan";
 import { mountAiLearn, saveTurn } from "./ai-learn";
 import { mountPush, withPush, type PushEnv } from "./push";
 import { mountAudit } from "./audit/routes";
@@ -522,6 +524,19 @@ async function stageWho(c: Context<{ Bindings: Env; Variables: Vars }>, body: { 
   return { userId, name, picture: u.hasImage ? u.imageUrl : undefined };
 }
 
+// Short-lived waiting-room visibility only. Every token request rechecks current entitlement.
+const admittedPresence=new Map<string,number>();
+async function stageAllowed(c:Context<{Bindings:Env;Variables:Vars}>,room:unknown,presence=false){
+  if(typeof room!=="string"||!roomKey(room))return false;
+  const user=c.get("userId"),key=user+":"+roomKey(room);
+  const now=Date.now();
+  if(presence&&(admittedPresence.get(key)??0)>now)return true;
+  if(!presence)admittedPresence.delete(key);
+  if(!await canEnter(c.get("db"),user,c.env,room))return false;
+  for(const [k,until] of admittedPresence)if(until<=now)admittedPresence.delete(k);
+  admittedPresence.set(key,now+60000);
+  return true;
+}
 app.post("/stage/token", async (c) => {
   const userId = c.get("userId");
   const body = await c.req.json().catch(() => ({}));
@@ -529,6 +544,7 @@ app.post("/stage/token", async (c) => {
   // The platform's stage (its Cloudflare account): the admin and STAGE_HOSTS open rooms and host. Other organizers
   // bring their own provider (/organizer/video); on this stage they join as audience like anyone else.
   const host = who.userId === userId && (await isStageHost(c));
+  if(!host&&!await stageAllowed(c,body.room))return c.json({error:"This room requires a confirmed online registration for today’s event or a speaker or organizer invitation. Sign in with the verified email used for registration."},403);
   const reply = await stageToken(c.env, body, who, host);
   return c.json(reply.body, reply.status);
 });
@@ -547,6 +563,7 @@ app.post("/stage/attendance", async (c) => {
 
 app.post("/stage/presence", async (c) => {
   const body = await c.req.json().catch(() => ({}));
+  if(!await isStageHost(c)&&!await stageAllowed(c,body.room,true))return c.json({error:"Stage access required."},403);
   const reply = await stagePresence(c.env, body);
   return c.json(reply.body, reply.status);
 });
@@ -624,12 +641,12 @@ app.get("/real/banners", async (c) => {
   if (!live.length) return c.json({ banner: null });
   const [dismissed, regs, staff] = await Promise.all([
     db.from("conference_banner_events").select("banner_id").eq("user_id", userId).eq("event_type", "dismiss"),
-    db.from("conference_registrations").select("conference_edition_id,payment_status").eq("user_id", userId).eq("registration_status", "confirmed"),
+    registrations(db,userId,c.env),
     db.from("conference_members").select("id").eq("user_id", userId).eq("status", "active").in("role", ["chair", "organizer", "certificate_manager"]).limit(1),
   ]);
   const gone = new Set((dismissed.data ?? []).map((r) => r.banner_id));
   const organizer = Boolean(staff.data?.length);
-  const mine = (regs.data ?? []) as { conference_edition_id: string; payment_status: string | null }[];
+  const mine = regs.data.filter(r=>r.registration_status==="confirmed") as { conference_edition_id: string; payment_status: string | null }[];
   const visible = live.filter((x) => {
     if (gone.has(x.id)) return false;
     if (x.audience === "all") return true;
@@ -1453,7 +1470,7 @@ app.get("/research", async (c) => {
     db.from("user_profiles").select("plan_tier").eq("clerk_id", userId).maybeSingle(),
     db.from("conference_submissions").select(`id,title,submission_number,conference_edition_id,submission_status,screening_status,review_status,decision_status,updated_at,${ed}`).eq("owner_user_id", userId).order("updated_at", { ascending: false }),
     db.from("conference_credentials").select(`id,credential_number,credential_type,title,status,issued_at,conference_edition_id,${ed}`).eq("user_id", userId).order("created_at", { ascending: false }),
-    db.from("conference_registrations").select("id", { count: "exact", head: true }).eq("user_id", userId),
+    registrations(db,userId,c.env),
     db.from("vault_documents").select("name,size_bytes,updated_at").eq("user_id", userId).order("updated_at", { ascending: false }),
   ]);
   const failed = [subs, creds, regs, docs].find((r) => r.error);
@@ -1472,7 +1489,7 @@ app.get("/research", async (c) => {
   return c.json({
     submissions,
     credentials: issued.map((x) => ({ id: x.id as string, number: x.credential_number as string, type: x.credential_type as string, title: (x.title as string | null) ?? null, conference: editionLabel(x.edition as unknown as EditionJoin), issuedAt: (x.issued_at as string | null) ?? null })),
-    registrations: regs.count ?? 0,
+    registrations: regs.data.length,
     vault: {
       count: rows.length,
       usedBytes: rows.reduce((n, d) => n + Number(d.size_bytes || 0), 0),
@@ -1736,6 +1753,19 @@ app.post("/chat/about", async (c) => {
   }
   return c.json({ answer, credits: 0 });
   } finally { permit.release(); }
+});
+
+// Require a real authenticated account. The local chat identity shortcut cannot authorize paid scans.
+app.post("/document-scan", async c => {
+  const db=c.get("db"), user=c.get("userId");
+  if(!db||!user)return c.json({error:"Sign in first."},401);
+  if(c.req.header("X-SV-Document")!=="confirm")return c.json({error:"Confirmation required."},400);
+  return documentScan(c.req.raw,user,c.env.SARVAM_API_KEY,{
+    affordable:async cost=>(await getWallet(db,user)).remaining>=cost,
+    reserve:paise=>reserveAI(db,c.env,user,paise),
+    debit:cost=>spendCredits(db,user,cost),
+    record:(mode,paise,charged)=>recordTurn(db,user,{mode:"document-"+mode,model:"sarvam-vision-"+mode,effort:"basic",prompt:0,completion:0,cached:0,paise},charged)
+  });
 });
 
 app.post("/chat", async (c) => {

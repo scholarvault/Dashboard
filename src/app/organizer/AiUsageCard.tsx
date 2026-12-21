@@ -1,3 +1,4 @@
+import {useTokenGetter} from "@/app/api";
 "use client";
 
 /**
@@ -30,25 +31,26 @@ type Payload = { summary: Summary; byUser: Row[]; alerts: Alert[]; grantPaise: n
 const inr = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 export function AiUsageCard({ className }: { className?: string }) {
+  const token=React.useRef(useTokenGetter());
   const [data, setData] = React.useState<Payload | null>(null);
   const [failed, setFailed] = React.useState(false);
 
   React.useEffect(() => {
     let alive = true;
-    fetch("/api/organizer/ai-usage")
+    token.current().then(t=>fetch("/api/organizer/ai-usage",{headers:t?{Authorization:"Bearer "+t}:{}}))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((d: Payload) => alive && setData(d))
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [token]);
 
   if (failed) {
     return (
       <div className={cn("rounded-xl border border-line bg-surface p-4", className)}>
         <p className="text-[13px] font-semibold text-ink">AI spend</p>
-        <p className="mt-1 text-xs text-ink-3">Only an organizer can read this.</p>
+        <p className="mt-1 text-xs text-ink-3">The usage breakdown is temporarily unavailable.</p>
       </div>
     );
   }

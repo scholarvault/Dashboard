@@ -1,3 +1,4 @@
+import {roomKey as slugOf} from "./registration-access";
 /**
  * Virtual Stage tokens: Cloudflare RealtimeKit, ported from production's
  * /api/conferences/[slug]/live/rtk-token route.
@@ -82,7 +83,7 @@ async function tokenFor(cfg: Cfg, meetingId: string, who: { id: string; name: st
   return { token: fresh.token, name: mine.name || who.name };
 }
 
-const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 48);
+
 
 /**
  * Mints a token. `who.userId` is the Clerk user, or "local-dev" when the app runs

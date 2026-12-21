@@ -1,3 +1,4 @@
+import {StageEntry,useConfirmation} from "@/app/conferences/StageEntry";
 /**
  * The public page of a hosted conference (a ScholarVault series edition), at
  * /c/:slug. It is made the moment an organizer creates the edition, from what
@@ -47,8 +48,11 @@ export function ConferencePage() {
   const e = useEdition();
   const viewer = useViewer();
   const ended = e.ends && new Date(e.ends+"T23:59:59.999").getTime() < Date.now();
+  const stageAvailable=e.live && e.mode!=="In person" && e.starts && !/^(cancelled|canceled|completed|draft|archived)$/i.test(e.live.status)
+    && new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"})<=new Date(e.live.ends||e.live.starts||"").toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});
   const canSubmit = !ended && e.open.abstracts;
-  const canRegister = !ended && e.open.registration;
+  const {registration,pending}=useConfirmation(viewer.signedIn&&e.live?e.slug:undefined);
+  const canRegister = !ended && e.open.registration && !registration && !pending;
   const close = e.dates.find((d) => d.id === "abs");
   const left = close ? daysTo(close.date) : null;
   return (
@@ -73,11 +77,18 @@ export function ConferencePage() {
             <p className="mt-2 max-w-xl text-[15px] text-ink-2">{e.tagline}</p>
             <div className="mt-4 flex flex-wrap gap-2 text-xs">
               <Meta icon={<CalendarDays />}>
-                {day(e.starts, { day: "numeric", month: "short" })} to {day(e.ends)}
+                {e.starts===e.ends?day(e.starts):day(e.starts, { day: "numeric", month: "short" })+" to "+day(e.ends)}
               </Meta>
               <Meta icon={<Video />}>{e.mode}</Meta>
               {e.venue !== e.mode && <Meta icon={<MapPin />}>{e.venue}</Meta>}
             </div>
+            {registration&&<p className="mt-4 break-words text-sm font-medium text-ok">Registered · {registration.payment==="waived"?"Fee waived":"Paid"} · {registration.number}</p>}
+            {stageAvailable && registration?.mode!=="physical" && (viewer.signedIn?<StageEntry slug={e.slug} publicPage/>:
+              <div className="mt-4 rounded-xl border border-line bg-surface p-4 text-ink">
+                <h2 className="flex items-center gap-2 text-sm font-semibold"><Video className="size-4 text-brand-ink"/>Virtual Stage</h2>
+                <p className="my-2 text-xs leading-relaxed text-ink-2">Use the email you registered with. Confirmed attendees can join here on conference days.</p>
+                <a className="inline-flex min-h-11 items-center rounded-xl bg-ink px-4 text-sm font-medium text-paper" href={"/sign-in?conference="+encodeURIComponent(e.slug)}>Sign in or create an account</a>
+              </div>)}
             <div className="mt-6 flex flex-wrap items-center gap-2">
               {ended && <Tag>Conference concluded</Tag>}
               {canSubmit && (
@@ -265,26 +276,16 @@ function Section({ id, icon, title, line, children }: { id: string; icon: ReactN
 }
 
 function TrustCard({ edition: e }: { edition: Edition }) {
-  const r = 26;
-  const c = 2 * Math.PI * r;
+  const { live } = useEdition();
   return (
     <aside className="self-start rounded-2xl border border-line bg-surface p-4 shadow-card">
-      <div className="flex items-center gap-3">
-        <svg viewBox="0 0 64 64" className="size-16 shrink-0 -rotate-90" aria-hidden>
-          <circle cx="32" cy="32" r={r} fill="none" stroke="var(--line)" strokeWidth="6" />
-          <circle cx="32" cy="32" r={r} fill="none" stroke="var(--ok, #2f7d4f)" strokeWidth="6" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - e.health.score / 100)} />
-        </svg>
-        <div>
-          <p className="num text-2xl font-semibold">
-            {e.health.score}
-            <span className="text-sm font-normal text-ink-3">/100</span>
-          </p>
-          <p className="text-xs text-ink-3">Setup completeness{"live" in e && e.live ? " · from the record" : " · sample"}</p>
-        </div>
+      <div className="inline-flex items-center gap-2 rounded-full bg-brand-wash px-3 py-1.5 text-sm font-semibold text-brand-ink">
+        <CalendarDays className="size-4" />{live ? e.host : "Sample conference"}
       </div>
-      <p className="mt-3 text-xs leading-relaxed text-ink-2">This measures how much of the conference setup is complete. SCVS assesses conference evidence separately.</p>
+      {e.organizers.length > 0 && <p className="mt-3 text-sm">Organized by {e.organizers.map(o=>o.name).join(" · ")}</p>}
+      <p className="mt-2 text-xs leading-relaxed text-ink-2">Check the dates, fees and organizer details before registering.</p>
       <a href="#trust" className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-brand-ink">
-        See the checks <ArrowRight className="size-3" />
+        View conference details <ArrowRight className="size-3" />
       </a>
     </aside>
   );

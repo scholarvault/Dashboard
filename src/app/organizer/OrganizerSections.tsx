@@ -1,3 +1,5 @@
+import { useIsAdmin } from "@/app/api";
+import { AiUsage } from "../settings/AiUsage";
 /**
  * Organizer pages that hold more than one job, each as coss Tabs:
  *  - Abstracts: Screening (the first step), Submissions, Acceptance letter.
@@ -94,10 +96,11 @@ export function ConferenceSettingsPage({ tab }: { tab?: string }) {
  * its site's analytics property, the forms on its site. */
 
 export function OrganizerConnectors() {
+  const admin = useIsAdmin();
   return (
     <div className="flex flex-col gap-5">
       <TwoLevels />
-      <AiUsageCard />
+      {admin && <details className="rounded-xl border border-line bg-surface p-4"><summary className="cursor-pointer text-sm font-medium">AI usage · Platform admin</summary><div className="mt-4 grid min-w-0 gap-4"><AiUsage /><AiUsageCard /></div></details>}
       <ConnectorsDirectory role="organizer" />
     </div>
   );

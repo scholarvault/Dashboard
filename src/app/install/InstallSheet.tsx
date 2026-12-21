@@ -218,7 +218,9 @@ export function InstallSheet() {
  * Mounted once in the app shell: the sheet, the reminder toast (at most three times, three days apart, from the
  * second visit), and, the first time the installed app opens, a welcome that offers notifications.
  */
-export function InstallLayer() {
+export function InstallLayer({offerAlerts=false}:{offerAlerts?:boolean}) {
+  const [offer,setOffer]=useState(false);
+  const [asking,setAsking]=useState(false);
   const s = useInstall();
   const getToken = useTokenGetter();
   // Alerts already allowed: keep this device's push subscription current (it can be renewed by the browser).
@@ -245,25 +247,32 @@ export function InstallLayer() {
       ),
     [],
   );
-  useEffect(() => {
-    if (!s.installed) return;
-    try {
-      if (localStorage.getItem("sv:installed-welcomed")) return;
-      localStorage.setItem("sv:installed-welcomed", "1");
-    } catch {
-      return;
-    }
-    if (typeof Notification === "undefined" || Notification.permission !== "default") return;
-    return whenCalm(
-      "installed-welcome",
-      () =>
-        toast("Welcome to the ScholarVault app", {
-          description: "Get a quiet alert when a decision, a review or a payment needs you.",
-          action: { label: "Turn on alerts", onClick: () => void getToken().then((t) => askNotifications(t)) },
-          duration: 14_000,
-        }),
-      { after: 8_000, holdFor: 14_000 },
-    );
-  }, [s.installed]);
-  return <InstallSheet />;
+  useEffect(()=>{
+    if(!offerAlerts||(s.os==="ios"&&!s.installed)||typeof Notification==="undefined"||Notification.permission!=="default"||!("PushManager" in window)||!("serviceWorker" in navigator))return;
+    const key="sv:alerts-offered:1";
+    try {if(localStorage.getItem(key))return}catch{return}
+    return whenCalm("alerts-offer",()=>{
+      if(Notification.permission!=="default")return;
+      try {localStorage.setItem(key,"1")}catch{return}
+      setOffer(true);
+    },{after:8000,holdFor:14000});
+  },[s.installed,s.os,offerAlerts]);
+  return <><InstallSheet />
+    <Dialog open={offer&&offerAlerts} onOpenChange={v=>{if(!asking)setOffer(v)}}>
+      <DialogPopup className="max-w-sm p-5">
+        <DialogTitle>Get alerts on this device?</DialogTitle>
+        <DialogDescription className="mt-2 text-sm text-ink-2">Find out when a submission decision, review or payment needs you. You can also enable alerts later in Settings → App.</DialogDescription>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <Button disabled={asking} variant="ghost" onClick={()=>setOffer(false)}>Not now</Button>
+          <Button disabled={asking} onClick={async()=>{
+            setAsking(true);
+            const state=await askNotifications(getToken);
+            setAsking(false);setOffer(false);
+            if(state==="granted")toast.success("Alerts are on");
+            if(state==="unlinked")toast.error("Alerts couldn’t connect. Try again in Settings → App.");
+            if(state==="denied")toast.info("Alerts are off. You can change this in device settings.");
+          }}>{asking?"Connecting…":"Enable alerts"}</Button>
+        </div>
+      </DialogPopup>
+    </Dialog></>;
 }

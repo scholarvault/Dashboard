@@ -51,6 +51,13 @@ const COPY: Record<AuthRole, { eyebrow: string; title: string; order: SourceId[]
 /** Where each sign-in screen lands after Clerk finishes. */
 export const AFTER: Record<AuthRole, string> = { researcher: "/research", reviewer: "/review", organizer: "/organize", guest: "/research" };
 
+/** Only a conference slug may override the research destination. */
+export function signInDestination(role:AuthRole) {
+  const slug=role==="researcher"&&typeof window!=="undefined"&&window.location.pathname==="/sign-in"
+    ?new URLSearchParams(window.location.search).get("conference"):null;
+  return slug&&/^[a-z0-9_-]+$/i.test(slug)?"/c/"+slug:AFTER[role];
+}
+
 const NAME: Partial<Record<SourceId, string>> = { google: "Google", orcid: "ORCID", linkedin: "LinkedIn" };
 
 type Read =
@@ -99,7 +106,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
   async function oauth(id: string) {
     setBusy(id);
     setError(null);
-    const res = await driver.oauth(id as Provider, after ?? AFTER[role]);
+    const res = await driver.oauth(id as Provider, after ?? signInDestination(role));
     // A live sign-in leaves the page for the provider; only errors come back here.
     if (res.error || !driver.live) setBusy(null);
     if (res.error) setError(res.error);

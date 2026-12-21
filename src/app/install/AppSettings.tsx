@@ -97,7 +97,7 @@ export function AppSettings() {
       <Group title="Permissions" foot="Asked only when you press. To undo a block, use the site settings in your browser (the icon beside the address).">
         <Row icon={<Bell />} title="Alerts" line={`${STATE[p.notifications]}. A decision, a review or a payment that needs you.`}>
           {p.notifications === "prompt" && (
-            <Button size="sm" variant="outline" onClick={async () => (await askNotifications(await getToken()), p.refresh(), refreshPush())}>
+            <Button size="sm" variant="outline" onClick={async () => (await askNotifications(getToken), p.refresh(), refreshPush())}>
               Allow
             </Button>
           )}

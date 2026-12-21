@@ -1,3 +1,4 @@
+import {useConfirmation} from "../conferences/StageEntry";
 /**
  * Public conference pages on real data (12 Dec 2026).
  *
@@ -152,6 +153,7 @@ export function OfficialForm({ kind }: { kind: keyof typeof FORMS }) {
   const { slug } = useParams({ strict: false }) as { slug?: string };
   const q = usePublicConference(slug);
   const f = FORMS[kind];
+  const {registration,pending}=useConfirmation(kind==="register"?slug:undefined);
   const p = q.data;
   const site = p?.website?.replace(/\/$/, "");
   const closed = p && ((kind === "submit" && !p.open.abstracts) || (kind === "register" && !p.open.registration));
@@ -160,10 +162,10 @@ export function OfficialForm({ kind }: { kind: keyof typeof FORMS }) {
       <f.icon className="size-6 text-brand" />
       <p className="text-[17px] font-semibold text-ink">{f.title}</p>
       {p && <p className="text-[13px] font-medium text-ink-2">{p.short ?? p.name}</p>}
-      <p className="text-[13px] leading-relaxed text-ink-2">{closed ? "This is closed for the edition. The organizers can reopen it." : f.line}</p>
+      <p className="text-[13px] leading-relaxed text-ink-2">{registration ? "Registration confirmed · "+registration.number+". No further payment is needed." : pending ? "Checking registration…" : closed ? "This is closed for the edition. The organizers can reopen it." : f.line}</p>
       {p && kind === "submit" && p.submissionCloses && <p className="text-xs text-ink-3">Closes {new Date(p.submissionCloses).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</p>}
       <div className="mt-2 flex flex-wrap justify-center gap-2">
-        {site && !closed && (
+        {site && !closed && !registration && !pending && (
           <Button render={<a href={`${site}/${f.page}`} />}>
             Open the official form <ArrowUpRight />
           </Button>

@@ -1,3 +1,4 @@
+import {StageEntry} from "@/app/conferences/StageEntry";
 /**
  * My conferences (/research/conferences): every conference you're part of,
  * as a journey. Designed fresh from the job production's page does (saved,
@@ -67,6 +68,7 @@ type Journey = {
   mode: string;
   roles: Role[];
   stage: number;
+  registration?:string;
   next?: Step;
   papers: Paper[];
   certs: Credential[];
@@ -132,15 +134,17 @@ function realJourneys(ov: ResearcherOverview, papers: Paper[], certs: Credential
     if (end && new Date(end).getTime() < now - 86_400_000) continue;
     const subs = ov.submissions.filter((s) => s.edition?.slug === slug);
     const mine = papers.filter((p) => p.edition.slug === slug && subs.some(s=>s.number===p.reference));
-    const reg = ov.registrations.find((r) => r.edition?.slug === slug);
+    const records=ov.registrations.filter(r=>r.edition?.slug===slug);
+    const confirmed=records.find(r=>r.status==="confirmed"&&["paid","completed","waived"].includes(r.payment??""));
+    const reg=confirmed??records.find(r=>r.status!=="cancelled"&&!/refund|cancel/.test(r.payment??""))??records[0];
     const changes = subs.find((s) => s.screening === "revision_required" || /revision/.test(s.decision ?? ""));
     const accepted = subs.find((s) => s.decision === "accepted");
     const waiting = subs.find((s) => !s.decision || s.decision === "pending");
     const ref = (id: string) => mine.find((p) => p.reference === subs.find((s) => s.id === id)?.number)?.reference ?? subs.find((s) => s.id === id)?.number ?? "";
-    const paid = reg?.payment === "paid" || reg?.payment === "completed";
+    const paid = !!confirmed;
     const next: Step | undefined = changes
       ? { label: "Send the revised file", detail: `${ref(changes.id)} · changes asked`, href: `/p/${ref(changes.id)}`, due: changes.revisionDue ?? undefined, urgent: true }
-      : reg && !paid
+      : reg && !paid && reg.status==="pending" && ["not_started","awaiting_payment","failed"].includes(reg.payment??"")
         ? { label: "Complete your registration payment", detail: reg.number ?? "Registration started", href: "/research/papers", urgent: true }
         : accepted && !reg
           ? { label: "Register to present", detail: ref(accepted.id), href: `/p/${ref(accepted.id)}/register` }
@@ -158,6 +162,7 @@ function realJourneys(ov: ResearcherOverview, papers: Paper[], certs: Credential
       mode: e.place ? `${modeLabel(e.mode)}, ${e.place}` : modeLabel(e.mode),
       roles: [...(roles.get(slug) ?? [])],
       // Reviewing only: no author steps to mark (-1), and the next step is the review itself.
+      registration:confirmed?[confirmed.payment==="waived"?"Fee waived":"Paid",confirmed.number].filter(Boolean).join(" · "):undefined,
       stage: paid ? 3 : accepted ? 2 : subs.length ? 1 : reg ? 3 : ov.saved.some((x) => x.edition.slug === slug) ? 0 : -1,
       next: next ?? (roles.get(slug)?.has("Reviewer") ? { label: "Your reviews for this conference", detail: "Open them in the Review workspace", href: "/review/assignments" } : undefined),
       papers: mine,
@@ -470,7 +475,7 @@ function JourneyCard({ j }: { j: Journey }) {
             <p className="mt-0.5 truncate text-xs text-ink-3">{j.series}</p>
             <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-2">
               <span className="inline-flex items-center gap-1">
-                <Clock3 className="size-3" /> {j.dates} · in {days(j.start)} days
+                <Clock3 className="size-3" /> {j.dates} · {days(j.start)===0?"today":days(j.start)<0?"underway":"in "+days(j.start)+(days(j.start)===1?" day":" days")}
               </span>
               <span className="inline-flex items-center gap-1">
                 {j.mode === "Virtual" ? <Video className="size-3" /> : <MapPin className="size-3" />} {j.mode}
@@ -486,7 +491,9 @@ function JourneyCard({ j }: { j: Journey }) {
           </HintGroup>
         </div>
 
-        {j.stage>=0 && <Stepper stage={j.stage} />}
+        {j.registration&&<p className="break-words text-xs font-medium text-ok">Registered · {j.registration}</p>}
+        {j.roles.includes("Attendee") && <StageEntry slug={j.id}/> }
+        {j.stage>=0 && (!j.roles.includes("Attendee")||j.roles.some(r=>r==="Author"||r==="Co-author")) && <Stepper stage={j.stage} />}
         {j.roles.includes("Reviewer") && j.next?.href!=="/review/assignments" && <Link to="/$space/$page" params={{space:"review",page:"assignments"}} className="text-xs underline">Review assignments</Link>}
 
         {j.next && (

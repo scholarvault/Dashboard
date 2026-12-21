@@ -35,15 +35,14 @@ export function usePermissions(): Record<PermName, PermState> & { refresh: () =>
   return { ...s, refresh };
 }
 
-/** Ask for notifications; when allowed, show a first one so the person sees what they'll look like. */
-export async function askNotifications(token?: string | null): Promise<PermState> {
+/** Request from the actual tap, before waiting for an auth token. */
+export async function askNotifications(getToken:()=>Promise<string|null>): Promise<PermState|"unlinked"> {
   if (typeof Notification === "undefined") return "unsupported";
-  const r = await Notification.requestPermission();
-  if (r === "granted") {
-    void showSystem("Alerts are on", "You'll hear from ScholarVault when something needs you.", "/research/inbox");
-    void subscribePush(token);
-  }
-  return r === "default" ? "prompt" : (r as PermState);
+  try {
+    const r=await Notification.requestPermission();
+    if(r==="granted")return await subscribePush(await getToken())?"granted":"unlinked";
+    return r==="default"?"prompt":"denied";
+  } catch {return "unlinked"}
 }
 
 /* ── push: alerts with the app closed ───────────────────── */

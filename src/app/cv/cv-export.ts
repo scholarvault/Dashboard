@@ -43,6 +43,10 @@ function richDocx(value: string, base: Omit<Run, "text"> = {}, align?: "both"): 
 /* ── Word ─────────────────────────────────────────────────── */
 
 export function cvDocx(c: Ctx) {
+  const file=cvWordFile(c);
+  saveFile(file.name,file);
+}
+export function cvWordFile(c: Ctx) {
   const h = head(c);
   const accent = c.v.look.accent;
   const size = Math.round(c.v.look.size * 0.82 * 2) / 2; // px → pt
@@ -81,7 +85,7 @@ export function cvDocx(c: Ctx) {
   });
   if (c.v.look.checks) blocks.push({ kind: "p", before: 10, align: "center", runs: [{ text: "Lines marked “check” open a live record at ScholarVault.", size: size - 2, color: "8A8378" }] });
   const blob = docx({ title: `${h.name}, CV`, font: c.v.look.font === "serif" ? "Cambria" : "Calibri", size, marginMm: c.v.template === "compact" ? 14 : 17, blocks });
-  saveFile(`${slugName(`${h.name} cv ${c.v.purpose}`)}.docx`, new Blob([blob], { type: DOCX_TYPE }));
+  return new File([blob], `${slugName(`${h.name} cv ${c.v.purpose}`)}.docx`, {type:DOCX_TYPE});
 }
 
 /* ── LaTeX ────────────────────────────────────────────────── */
