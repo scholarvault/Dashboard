@@ -18,13 +18,13 @@ export function useMutedReminder(meeting: Meeting | null, active: boolean) {
   function toggle() {
     if(enabled){setEnabled(false);setHint(false);return;}
     if(!navigator.mediaDevices?.getUserMedia||!window.AudioContext) {
-      toast.info("Muted microphone reminders are not supported here");return;
+      toast.info("Muted mic alerts are not supported in this browser.");return;
     }
     try{
       context.current??=new AudioContext();
       void context.current.resume().catch(()=>{});
       setFailure("");setEnabled(true);
-    }catch{toast.info("Muted microphone reminders are not supported here");}
+    }catch{toast.info("Muted mic alerts are not supported in this browser.");}
   }
   useEffect(()=>{
     if(!enabled&&context.current){void context.current.close().catch(()=>{});context.current=null;}
@@ -81,7 +81,7 @@ export function useMutedReminder(meeting: Meeting | null, active: boolean) {
           },{once:true}));
         }catch{stop();setFailure("Could not check the microphone");setEnabled(false);}
       }).catch(()=>{
-        if(current()){pending=false;setFailure("Microphone permission is needed for reminders");setEnabled(false);}
+        if(current()){pending=false;setFailure("Allow microphone access to use muted mic alerts");setEnabled(false);}
       });
     };
     sync();

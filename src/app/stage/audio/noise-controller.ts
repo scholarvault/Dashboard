@@ -37,12 +37,12 @@ export class LocalNoiseController {
   private micOn = () => !!(this.meeting.self.audioEnabled && this.meeting.self.rawAudioTrack?.enabled && this.meeting.self.rawAudioTrack.readyState === "live");
   private snapshot = (): NoiseView => {
     const micOn=this.micOn();
-    if (!this.supported || !this.permitted() || this.leaving) return {mode:"unavailable",selected:false,micOn,message:!this.supported ? "Enhanced noise control is not supported by this browser." : "Noise cancellation is available when you can speak on stage."};
+    if (!this.supported || !this.permitted() || this.leaving) return {mode:"unavailable",selected:false,micOn,message:!this.supported ? "Not available in this browser." : "Noise cancellation is available when you can speak on stage."};
     if (this.error) return {mode:"error",selected:false,micOn,message:this.error};
-    if (!this.selected) return {mode:"off",selected:false,micOn,message:"Filter background noise from your microphone on this device."};
+    if (!this.selected) return {mode:"off",selected:false,micOn,message:"Reduces background noise while you speak."};
     if (!micOn) return {mode:"waiting",selected:true,micOn,message:"Ready when you turn on your microphone. Your microphone stays muted."};
-    if (this.instance?.enabled) return {mode:"active",selected:true,micOn,message:"Enhanced noise cancellation is active on your microphone."};
-    return {mode:"loading",selected:true,micOn,message:"Preparing local noise cancellation…"};
+    if (this.instance?.enabled) return {mode:"active",selected:true,micOn,message:"Noise cancellation is on."};
+    return {mode:"loading",selected:true,micOn,message:"Preparing noise cancellation…"};
   };
   private emit = () => { this.current=this.snapshot(); if(!this.dead)this.publish(this.current); };
   get view() { return this.current; }

@@ -17,7 +17,7 @@ What changed in the ScholarVault Dashboard, newest first. The same notes appear 
 - **Recording archive.** Only the host or a co-host can explicitly start a meeting recording. Participants see a notice. The private recording archive shows retention and availability; recording never starts automatically.
 
 ## 25 December 2026 - Virtual Stage microphone and return
-- **Muted microphone reminder.** Optional local-only sound detection warns a muted speaker without publishing audio or unmuting automatically.
+- **Muted mic alert.** Under Settings, opt in to a warning when you may be speaking while muted. The check never sends or saves your audio.
 - **Workspace return.** Leaving or ending a meeting returns to the originating workspace; shared links default to Research.
 
 ## 25 December 2026 - Virtual Stage meeting experience
