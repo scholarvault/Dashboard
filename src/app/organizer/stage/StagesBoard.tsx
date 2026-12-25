@@ -5,6 +5,7 @@
  * real /meet/<room>; tokens come from /api/stage/token when the room opens.
  */
 import { useState } from "react";
+import { withStageWorkspace } from "@/app/stage/return-workspace";
 import { useNavigate } from "@tanstack/react-router";
 import { CalendarDays, Check, CircleDot, Copy, FileText, Mic, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -56,7 +57,7 @@ function RealStages() {
     void navigator.clipboard?.writeText(`${window.location.origin}/meet/${roomOf(e)}`).catch(() => undefined);
     toast("Join link copied");
   };
-  const open = (room: string) => window.open(`/meet/${room}`, "_blank", "noopener");
+  const open = (room: string) => window.open(withStageWorkspace(`/meet/${room}`), "_blank", "noopener");
   const onTheDay = (e: StageEdition) => {
     if (e.live) return true;
     if (!e.starts) return false;

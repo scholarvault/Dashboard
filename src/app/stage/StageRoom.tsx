@@ -21,6 +21,8 @@ import { keepStageAwake } from "./wake-lock";
  */
 import { canFloatVideo, floatVideo, useAutoFloat, preferNativeVideoPip } from "./video-pip";
 import { cameraQuality } from "./media-quality";
+import { useMutedReminder, MutedReminderHint, type MutedReminder } from "./muted-reminder";
+import { stageReturn, withStageWorkspace } from "./return-workspace";
 import { Toaster, toast } from "@/components/hairline/toast-stack";
 import { FestiveLoading } from "@/components/fx/festival-looks";
 import { useEffect, useRef, useState } from "react";
@@ -100,6 +102,7 @@ export function StageRoom() {
   const me = useStageIdentity();
   const scope=useStageIntentScope();
   const title = titleOf(room);
+  useEffect(()=>{const target=stageReturn(location.search,document.referrer,location.origin);const next=withStageWorkspace(location.pathname+location.search,target.path);if(next!==location.pathname+location.search)history.replaceState(history.state,"",next+location.hash);},[room]);
   // The same seasonal loading scene as the rest of the app (festival-looks.tsx).
   if (!me.loaded || (me.signedIn&&scope.loading))
     return (
@@ -132,6 +135,7 @@ function Room({ room, title, me, owner }: { room: string; title: string; me: Sta
   const [states, setStates] = useState<Partial<States>>({});
   const root = useRef<HTMLDivElement>(null);
   const bg = useBackground(meeting);
+  const reminder=useMutedReminder(meeting,phase==="green"||phase==="live");
 
   // Our tokens on this subtree only, plus the few rules tokens can't reach.
   useEffect(() => {
@@ -312,14 +316,14 @@ function Room({ room, title, me, owner }: { room: string; title: string; me: Sta
         // our green room. We render no RtkSetupScreen; the green room is ours.
         <RtkUiProvider meeting={meeting ?? null} iconPack={stageIcons} showSetupScreen onRtkStatesUpdate={(e) => setStates(e.detail)} className="flex min-h-dvh flex-col">
           {phase === "live" ? (
-            <Live meeting={meeting!} title={title} room={room} sidebar={{ open: !!states.activeSidebar, name: states.activeSidebar ? (states.sidebar as string | undefined) : undefined, chat: !!states.activeSidebar && states.sidebar === "chat", polls: !!states.activeSidebar && states.sidebar === "polls" }} me={me} bg={bg} prefs={states.prefs} originalParticipant={originalParticipant} onEnd={endForAll} onSelfRenamed={next=>reconnect(`Your meeting name is now "${next}". Reconnecting.`)} />
+            <Live meeting={meeting!} title={title} room={room} sidebar={{ open: !!states.activeSidebar, name: states.activeSidebar ? (states.sidebar as string | undefined) : undefined, chat: !!states.activeSidebar && states.sidebar === "chat", polls: !!states.activeSidebar && states.sidebar === "polls" }} me={me} bg={bg} reminder={reminder} prefs={states.prefs} originalParticipant={originalParticipant} onEnd={endForAll} onSelfRenamed={next=>reconnect(`Your meeting name is now "${next}". Reconnecting.`)} />
           ) : phase === "waiting" ? (
             <main className="grid flex-1 place-items-center p-4 sm:p-8">
               <WaitingRoom meeting={meeting!} title={title} name={name} picture={me.picture} room={room} post={me.post} />
             </main>
           ) : (
             <main className="grid flex-1 place-items-center p-4 sm:p-8">
-              <GreenRoom meeting={meeting} title={title} name={name} role={role} joining={phase === "joining"} onJoin={join} bg={bg} notice={notice} />
+              <GreenRoom meeting={meeting} title={title} name={name} role={role} joining={phase === "joining"} onJoin={join} bg={bg} notice={notice} reminder={reminder} />
             </main>
           )}
           <RtkParticipantsAudio />
@@ -404,7 +408,7 @@ function StageSignIn({ room, title }: { room: string; title: string }) {
             </p>
           </motion.section>
           <motion.div {...rise(0.15)} className="w-full max-w-[400px]">
-            <AuthCard role="guest" after={`/meet/${room}`} />
+            <AuthCard role="guest" after={withStageWorkspace(`/meet/${room}`,stageReturn(location.search,document.referrer,location.origin).path)} />
           </motion.div>
         </main>
       </div>
@@ -420,7 +424,7 @@ function Step({ n }: { n: number }) {
 
 type Meeting = ReturnType<typeof useRealtimeKitClient>[0];
 
-function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice }: { meeting: Meeting; title: string; name: string; role: Role; joining: boolean; onJoin: () => void; bg: BackgroundState; notice: string }) {
+function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice, reminder }: { meeting: Meeting; title: string; name: string; role: Role; joining: boolean; onJoin: () => void; bg: BackgroundState; notice: string; reminder:MutedReminder }) {
   const [pickBg, setPickBg] = useState(false);
   const camera = role !== "audience";
   return (
@@ -452,6 +456,7 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice }: 
             <button type="button" className={greenActionClass} aria-label="Settings" onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent("rtkStateUpdate",{detail:{activeSettings:true},bubbles:true,composed:true}))}><Settings2 className="size-5"/>Settings</button>
           </div>
         )}
+        {camera&&reminder.available&&<div className="flex flex-col gap-2"><label className="flex cursor-pointer items-start gap-2 text-xs text-ink-2"><input type="checkbox" className="mt-0.5 accent-[var(--sv-stage-accent)]" checked={reminder.enabled} onChange={reminder.toggle}/><span><span className="font-medium text-ink">Muted microphone reminders</span><br/>Optional local sound check while muted. Nothing is sent or recorded.</span></label><MutedReminderHint reminder={reminder}/></div>}
         {camera && pickBg && <BackgroundPicker bg={bg} className="rounded-2xl border border-line bg-surface p-3" />}
       </div>
       <div className="flex min-w-0 flex-col gap-3 rounded-3xl border border-line bg-surface p-5">
@@ -628,7 +633,7 @@ function useFullscreen(el: React.RefObject<HTMLElement | null>) {
   return { on, can, toggle };
 }
 
-function Live({ meeting, title, room, sidebar, me, bg, prefs, originalParticipant, onEnd, onSelfRenamed }: { meeting: NonNullable<Meeting>; title: string; room: string; sidebar: { open: boolean; name?: string; chat: boolean; polls: boolean }; me: StageIdentity; bg: BackgroundState; prefs: States["prefs"] | undefined;originalParticipant:string|null;onEnd:()=>Promise<void>;onSelfRenamed:(name:string)=>void }) {
+function Live({ meeting, title, room, sidebar, me, bg, reminder, prefs, originalParticipant, onEnd, onSelfRenamed }: { meeting: NonNullable<Meeting>; title: string; room: string; sidebar: { open: boolean; name?: string; chat: boolean; polls: boolean }; me: StageIdentity; bg: BackgroundState; reminder:MutedReminder; prefs: States["prefs"] | undefined;originalParticipant:string|null;onEnd:()=>Promise<void>;onSelfRenamed:(name:string)=>void }) {
   const [copied, setCopied] = useState(false);
   const [more, setMore] = useState(false);
   const [pickBg, setPickBg] = useState(false);
@@ -786,6 +791,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, originalParticipan
           {presenting && <PresentingBar meeting={meeting} pip={pip} onPresentFile={() => setPresentFile(true)} />}
           <HandsStrip hands={stage.hands} selfId={meeting.self.userId} onLower={canHost && stage.ready ? (ids) => void stage.del(ids.map((id) => `hand:${id}`)) : undefined} />
           <ReactionLayer items={reactions.items} />
+          {reminder.hint&&<div className="absolute inset-x-3 top-3 z-40 mx-auto w-fit max-w-[calc(100%-1.5rem)]"><MutedReminderHint reminder={reminder}/></div>}
           <RtkNotifications {...(phone ? { config: (sidebar.name==="participants"?PHONE_ROSTER_NOTIFICATIONS:PHONE_NOTIFICATIONS) as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end" />
           </div>
         </div>
@@ -897,6 +903,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, originalParticipan
                 <Settings2 /> Audio and video settings
               </MenuItem>
               <MenuSeparator className="bg-white/10" />
+              {reminder.available&&<MenuCheckboxItem variant="switch" checked={reminder.enabled} onCheckedChange={reminder.toggle}>Muted mic reminders (local only)</MenuCheckboxItem>}
               <MenuCheckboxItem variant="switch" checked={sounds} onCheckedChange={setSounds}>
                 Meeting sounds
               </MenuCheckboxItem>
@@ -939,6 +946,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, originalParticipan
             <StageAction onClick={()=>{setMore(false);setImmersive(true)}}><Maximize className="size-5"/>Immersive view</StageAction>
             {camera&&<StageAction onClick={()=>setPickBg(true)}><ImageIcon className="size-5"/>Background and blur</StageAction>}
             <StageAction onClick={copyLink}><Copy className="size-5"/>{copied?"Link copied":"Copy meeting link"}</StageAction>
+            {reminder.available&&<StageAction active={reminder.enabled} onClick={reminder.toggle}><Mic className="size-5"/>Muted mic reminders {reminder.enabled?"on":"off"} (local only)</StageAction>}
             <StageAction active={sounds} onClick={()=>setSounds(!sounds)}>{sounds?<Volume2 className="size-5"/>:<VolumeX className="size-5"/>}Meeting sounds {sounds?"on":"off"}</StageAction>
           </DrawerPanel>
         </DrawerPopup>

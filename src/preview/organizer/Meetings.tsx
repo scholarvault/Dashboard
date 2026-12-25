@@ -24,6 +24,7 @@ import { MeetingComposer, type CreatedMeeting } from "./MeetingComposer";
 import { usePlatformPost, useStage, type StageMeetingRow } from "@/app/real/platform";
 import { useMe,usePost } from "@/app/api";
 import { useStageIntentScope } from "@/app/stage/prejoin-intent";
+import { withStageWorkspace } from "@/app/stage/return-workspace";
 
 type Meeting = { id: string; name: string; path: string; state: "live" | "scheduled" | "ended"; start: Date; mins: number; people: string[] };
 
@@ -201,7 +202,7 @@ function LiveCard({ m, onEnd,samples }: { m: Meeting; onEnd: () => Promise<void>
             <MenuItem variant="destructive" disabled={ending} onClick={()=>void end()}>{ending?"Ending meeting…":"End for everyone"}</MenuItem>
           </MenuPopup>
         </Menu>
-        <Button className="rounded-full bg-[#f1ede5] text-[#161513] hover:bg-white" onClick={() => window.open(m.path, "_blank", "noopener")}>
+        <Button className="rounded-full bg-[#f1ede5] text-[#161513] hover:bg-white" onClick={() => window.open(withStageWorkspace(m.path), "_blank", "noopener")}>
           Rejoin <ArrowRight />
         </Button>
       </div>
@@ -259,7 +260,7 @@ function DiaryRow({ m, onCancel, samples }: { m: Meeting; onCancel: () => void; 
               </MenuItem>
             ) : (
               <>
-                <MenuItem onClick={() => !samples && window.open(m.path, "_blank", "noopener")}>Open the room early</MenuItem>
+                <MenuItem onClick={() => !samples && window.open(withStageWorkspace(m.path), "_blank", "noopener")}>Open the room early</MenuItem>
                 {samples && <MenuItem>Reschedule</MenuItem>}
                 <MenuSeparator />
                 <MenuItem variant="destructive" onClick={onCancel}>

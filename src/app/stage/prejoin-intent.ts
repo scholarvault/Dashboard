@@ -1,4 +1,5 @@
 import { useAccountScope, useMe } from "@/app/api";
+import { withStageWorkspace } from "./return-workspace";
 
 export type DeviceIntent={mic:boolean;camera:boolean};
 type Handoff=DeviceIntent&{room:string;owner:string;nonce:string;expires:number};
@@ -13,12 +14,12 @@ export function useStageIntentScope(){
 /** The explicit Enter action creates a one-time, same-tab capability; never place device choices in the URL. */
 export function stageEntryPath(path:string,owner:string|null,intent:DeviceIntent){
   const match=/^\/meet\/([a-z0-9-]{2,80})$/.exec(path);
-  if(!owner||!match)return path;
+  if(!owner||!match)return withStageWorkspace(path);
   try{
     const nonce=crypto.randomUUID();
     sessionStorage.setItem(KEY,JSON.stringify({...intent,room:match[1],owner,nonce,expires:Date.now()+120000} satisfies Handoff));
-    return path+"?setup="+encodeURIComponent(nonce);
-  }catch{return path;}
+    return withStageWorkspace(path+"?setup="+encodeURIComponent(nonce));
+  }catch{return withStageWorkspace(path);}
 }
 /** Always clear on consumption; a copied link, different room/account, refresh, expiry or invalid object defaults to both off. */
 export function consumeStageIntent(room:string,owner:string|null,search:string){

@@ -23,6 +23,7 @@ import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
+import { stageReturn } from "./return-workspace";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
 type Post = <T>(path: string, body: unknown) => Promise<T>;
@@ -214,10 +215,12 @@ function useOnline() {
 }
 
 const rejoin = () => location.reload();
-const home = () => location.assign("/");
+
 
 export function Farewell({ title, ending, room, post }: { title: string; ending: Ending; room: string; post: Post }) {
   const e = ENDINGS[ending];
+  const target=stageReturn(location.search,document.referrer,location.origin);
+  const home=()=>location.assign(target.path);
   const online = useOnline();
   const [busy, setBusy] = useState(false); // rating: hold the clock
   const [stayOut, setStayOut] = useState(false);
@@ -261,11 +264,11 @@ export function Farewell({ title, ending, room, post }: { title: string; ending:
                 <LogIn /> Rejoin
               </Button>
               {/* The minute runs down inside the button that it ends in. */}
-              <Button variant="outline" className="rounded-full pl-2" onClick={home} aria-label={busy ? "Back to ScholarVault" : `Back to ScholarVault, automatically in ${homeIn} seconds`}>
+              <Button variant="outline" className="rounded-full pl-2" onClick={home} aria-label={busy ? target.label : `${target.label}, automatically in ${homeIn} seconds`}>
                 <Ring left={homeIn} total={60} size={22}>
                   <ArrowLeft className="size-3" />
                 </Ring>
-                Back to ScholarVault
+                {target.label}
                 <span className="font-mono text-xs tabular-nums text-ink-3">{busy ? "paused" : mmss(homeIn)}</span>
               </Button>
             </>
@@ -281,7 +284,7 @@ export function Farewell({ title, ending, room, post }: { title: string; ending:
                 </Button>
               ) : (
                 <Button variant="outline" className="rounded-full" onClick={home}>
-                  Back to ScholarVault
+                  {target.label}
                 </Button>
               )}
             </>
@@ -292,19 +295,19 @@ export function Farewell({ title, ending, room, post }: { title: string; ending:
                 <RotateCw /> Ask again
               </Button>
               <Button variant="outline" className="rounded-full" onClick={home}>
-                Back to ScholarVault
+                {target.label}
               </Button>
             </>
           )}
           {ending === "role-changed" && (
             <>
               <Button className="rounded-full" onClick={rejoin}><LogIn /> Rejoin with new role</Button>
-              <Button variant="outline" className="rounded-full" onClick={home}>Back to ScholarVault</Button>
+              <Button variant="outline" className="rounded-full" onClick={home}>{target.label}</Button>
             </>
           )}
           {(ending === "ended" || ending === "kicked") && (
             <Button className="rounded-full" onClick={home}>
-              <ArrowLeft /> Back to ScholarVault
+              <ArrowLeft /> {target.label}
             </Button>
           )}
         </div>

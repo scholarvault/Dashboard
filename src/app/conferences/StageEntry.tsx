@@ -1,6 +1,7 @@
 import {useQuery} from "@tanstack/react-query";
 import {Video} from "lucide-react";
 import {useMe,useTokenGetter} from "@/app/api";
+import {withStageWorkspace} from "@/app/stage/return-workspace";
 
 type Confirmation={slug:string;number:string;payment:string;mode:string};
 export function useConfirmation(slug?:string){
@@ -37,6 +38,6 @@ export function StageEntry({slug,publicPage}:{slug?:string;publicPage?:boolean})
       <p className="font-semibold">{slug?"Virtual Stage":e.name}</p>
       <p className="mt-1 text-xs leading-relaxed text-ink-2">{e.today?"Check your devices, then wait for the host to admit you.":"Registration confirmed. Join here on "+new Date(e.starts).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"})+" (IST)."}</p>
     </div>
-    {e.today&&<a href={"/meet/"+encodeURIComponent(e.room)} className="inline-flex min-h-11 items-center rounded-xl bg-ink px-4 font-medium text-paper">Join Virtual Stage</a>}
+    {e.today&&<a href={withStageWorkspace("/meet/"+encodeURIComponent(e.room))} className="inline-flex min-h-11 items-center rounded-xl bg-ink px-4 font-medium text-paper">Join Virtual Stage</a>}
   </div>)}</div>
 }

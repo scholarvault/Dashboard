@@ -2,6 +2,10 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 25 December 2026 - Virtual Stage microphone and return
+- **Muted microphone reminder.** Optional local-only sound detection warns a muted speaker without publishing audio or unmuting automatically.
+- **Workspace return.** Leaving or ending a meeting returns to the originating workspace; shared links default to Research.
+
 ## 25 December 2026 - Virtual Stage meeting experience
 - **Participants and waiting room.** One role-aware Participants panel for admission, meeting-only display names and host/co-host actions. The room creator alone is the original host; admitted co-hosts keep their room-scoped role when the original host leaves.
 - **Mobile layout.** Full-width Chat and Participants; header and dock visibility use compositor-only motion without moving or replacing the video.
