@@ -32,6 +32,63 @@ const WHAT: Record<string, string> = { browser: "a tab", window: "a window", mon
 const glass = "border border-white/10 bg-[var(--sv-stage-control,#151412)]/90 text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl";
 const iconBtn = "grid size-7 shrink-0 sm:size-8 place-items-center rounded-full text-ink-2 hover:bg-white/10 hover:text-ink disabled:opacity-40";
 
+type ShareAudioState = "none" | "not-sent" | "source-muted" | "off" | "on";
+export function shareAudioState(published?: MediaStreamTrack | null, captured?: MediaStreamTrack | null): ShareAudioState {
+  if (!published) return captured ? "not-sent" : "none";
+  if (published.readyState === "ended" || captured?.readyState === "ended") return "not-sent";
+  if (!published.enabled) return "off";
+  if (published.muted || captured?.muted) return "source-muted";
+  return "on";
+}
+/** Re-check the actual SDK audio track, not the picker request. Muting a
+ * source is different from explicitly disabling it; a live track by itself
+ * does not establish that audible media is being played or received. */
+function useShareAudio(meeting: Meeting, captured: MediaStreamTrack | null) {
+  const read = () => {
+    const track = meeting.self.screenShareTracks?.audio as MediaStreamTrack | undefined;
+    return { track, status: shareAudioState(track, captured) };
+  };
+  const [sound, setSound] = useState(read);
+  useEffect(() => {
+    let observed: MediaStreamTrack | undefined;
+    const events = ["mute", "unmute", "ended"] as const;
+    const sync = () => {
+      const next = read();
+      if (observed !== next.track) {
+        events.forEach(e => observed?.removeEventListener(e, sync));
+        observed = next.track;
+        events.forEach(e => observed?.addEventListener(e, sync));
+      }
+      setSound(prev => prev.track === next.track && prev.status === next.status ? prev : next);
+    };
+    events.forEach(e => captured?.addEventListener(e, sync));
+    meeting.self.on("screenShareUpdate", sync);
+    sync();
+    // enabled is a writable property with no corresponding DOM event.
+    const timer = window.setInterval(sync, 500);
+    return () => {
+      window.clearInterval(timer);
+      events.forEach(e => observed?.removeEventListener(e, sync));
+      events.forEach(e => captured?.removeEventListener(e, sync));
+      meeting.self.removeListener("screenShareUpdate", sync);
+    };
+  }, [meeting, captured]);
+  const toggle = () => {
+    const track = meeting.self.screenShareTracks?.audio;
+    if (!track || track.readyState === "ended") return;
+    track.enabled = !track.enabled;
+    setSound(read());
+  };
+  return { ...sound, toggle };
+}
+const AUDIO_LABEL: Record<ShareAudioState, string> = {
+  none: "No shared audio track",
+  "not-sent": "Shared audio unavailable",
+  "source-muted": "Shared audio temporarily unavailable",
+  off: "Shared audio muted",
+  on: "Shared audio track on",
+};
+
 export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meeting; pip: boolean; onPresentFile?: () => void }) {
   const shared = useShared();
   // A file presented from a phone (doc-present.ts) rather than a shared screen.
@@ -39,10 +96,10 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
   const isDoc = doc.status === "presenting";
   // Scrolling the shared tab from your preview runs here, for as long as you present.
   const scroll = useSharedScroll(shared);
-  const audio = meeting.self.screenShareTracks?.audio as MediaStreamTrack | undefined;
-  const [sound, setSound] = useState(true);
+  const audio = useShareAudio(meeting, shared.audioTrack);
   const [switching, setSwitching] = useState(false);
-  useEffect(() => setSound(audio?.enabled ?? true), [audio]);
+  const audioLabel = AUDIO_LABEL[audio.status];
+  const guidance = audio.status === "none" ? "To include sound, share again and select audio in the picker." : audio.status === "not-sent" ? "Audio is not being sent. Try sharing again with audio selected." : audio.status === "source-muted" ? "Open the original shared tab or window and resume playback." : audio.status === "off" ? "Use the speaker control to unmute shared audio." : "For media playback, open the original shared tab or window and press play.";
   const popOut = () => {
     const p = meeting.participants.pip;
     try {
@@ -61,7 +118,7 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
   };
   const Icon = isDoc ? FileText : shared.surface === "browser" ? AppWindow : MonitorUp;
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3">
+    <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-1.5 px-3">
       <div role="status" className={cn("pointer-events-auto flex max-w-full items-center gap-0.5 rounded-full p-0.5 pl-2.5 text-xs sm:p-1 sm:pl-3 sm:text-[13px]", glass)}>
         <span className="relative mr-1.5 flex size-2 shrink-0">
           <span className="absolute inset-0 animate-ping rounded-full bg-[#6CC08F] opacity-60" />
@@ -83,21 +140,20 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
           </span>
         )}
         <span className="mx-1 h-5 w-px shrink-0 bg-white/15" />
-        {audio && (
+        {!isDoc && (audio.track?.readyState === "live" ? (
           <button
             type="button"
-            aria-pressed={sound}
-            aria-label={sound ? "Mute the shared tab's sound" : "Unmute the shared tab's sound"}
-            title={sound ? "Sound is shared" : "Sound not shared"}
-            onClick={() => {
-              audio.enabled = !audio.enabled;
-              setSound(audio.enabled);
-            }}
+            aria-pressed={audio.track.enabled}
+            aria-label={audio.track.enabled ? "Mute the shared audio" : "Unmute the shared audio"}
+            title={audioLabel}
+            onClick={audio.toggle}
             className={iconBtn}
           >
-            {sound ? <Volume2 className="size-4" /> : <VolumeX className="size-4 text-bad" />}
+            {audio.status === "on" ? <Volume2 className="size-4" /> : <VolumeX className="size-4 text-bad" />}
           </button>
-        )}
+        ) : (
+          <span aria-label={audioLabel} title={audioLabel} className={cn(iconBtn,"pointer-events-none text-ink-3")}><VolumeX className="size-4" /></span>
+        ))}
         {isDoc ? (
           <button type="button" aria-label="Present another file" title="Present another file" onClick={onPresentFile} className={iconBtn}>
             <FileUp className="size-4" />
@@ -116,6 +172,12 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
           Stop presenting
         </button>
       </div>
+      {!isDoc && (
+        <p role="status" data-share-audio-status={audio.status} className={cn("pointer-events-auto max-w-full rounded-xl px-2.5 py-1.5 text-center text-[11px] leading-tight sm:text-xs", glass)}>
+          <span className={cn("font-semibold", audio.status === "on" ? "text-ink" : "text-ink-2")}>{audioLabel}</span>
+          {" · "}{guidance}
+        </p>
+      )}
     </div>
   );
 }
@@ -179,20 +241,25 @@ export function PresentationViewport({ children, identity }: {children:ReactNode
   useEffect(()=>{let video:HTMLVideoElement|null=null;const sync=()=>{const current=body.current?.querySelector('rtk-screenshare-view')?.shadowRoot?.querySelector('video')??null;if(current!==video){video?.removeEventListener('resize',read);video=current;video?.addEventListener('resize',read);}read();};const read=()=>{if(video&&video.videoWidth&&video.videoHeight){const aspect=video.videoWidth/video.videoHeight;setRatio(old=>Math.abs(old-aspect)<.005?old:aspect);}};const poll=setInterval(sync,350);sync();return()=>{clearInterval(poll);video?.removeEventListener('resize',read);};},[identity]);
   useEffect(()=>{const frame=body.current?.closest<HTMLElement>('[data-present-frame]');if(!frame)return;frame.toggleAttribute('data-present-immersive',immersive);if(!immersive)return;const css={position:frame.style.position,inset:frame.style.inset,zIndex:frame.style.zIndex,borderRadius:frame.style.borderRadius};Object.assign(frame.style,{position:'fixed',inset:'env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)',zIndex:'80',borderRadius:'0'});const key=(e:KeyboardEvent)=>{if(e.key==='Escape')setImmersive(false);};window.addEventListener('keydown',key);return()=>{Object.assign(frame.style,css);frame.removeAttribute('data-present-immersive');window.removeEventListener('keydown',key);};},[immersive]);
   const width=(wide?size.width:Math.min(size.width,size.height*ratio))*zoom,height=width/ratio;
-  const controls='grid size-8 shrink-0 place-items-center rounded-full hover:bg-white/10 disabled:opacity-40';
+  const controls='grid size-8 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-ink/8 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand disabled:opacity-40';
+  const mode='h-8 shrink-0 whitespace-nowrap rounded-full px-2.5 text-xs font-medium text-ink-2 hover:bg-ink/8 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand aria-pressed:bg-brand-wash aria-pressed:text-brand-ink';
   return <div className="flex h-full min-h-0 w-full flex-col bg-[var(--sv-stage-bg,#000)]" data-local-presentation>
     <div ref={viewport} data-presentation-scroll className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain [touch-action:pan-x_pan-y]" style={{scrollbarWidth:'thin'}}>
       <div className="grid min-h-full min-w-full place-items-center" style={{width:Math.max(size.width,width),height:Math.max(size.height,height)}}>
         <div ref={body} data-presentation-content className="relative shrink-0 overflow-hidden" style={{width,height}}>{children}</div>
       </div>
     </div>
-    <div className="relative z-20 flex shrink-0 items-center justify-center gap-1 border-t border-white/10 bg-[var(--sv-stage-control,#101012)] px-1 py-0.5 text-white/90" role="group" aria-label="Presentation viewing controls">
-      <button type="button" aria-pressed={!wide&&zoom===1} onClick={()=>{setWide(false);setZoom(1);viewport.current?.scrollTo(0,0);}} className="rounded-md px-2 py-1 text-xs" style={!wide&&zoom===1?{color:'var(--sv-stage-accent,#e0a145)'}:{}}>Fit page</button>
-      <button type="button" aria-pressed={wide&&zoom===1} onClick={()=>{setWide(true);setZoom(1);viewport.current?.scrollTo(0,0);}} className="rounded-md px-2 py-1 text-xs" style={wide&&zoom===1?{color:'var(--sv-stage-accent,#e0a145)'}:{}}>Full width</button>
-      <button type="button" aria-label="Decrease viewing zoom" disabled={zoom<=1} onClick={()=>setZoom(v=>Math.max(1,v-.25))} className={controls}><ZoomOut size={15}/></button>
-      <span className="min-w-9 text-center font-mono text-[11px]" aria-live="polite">{Math.round(zoom*100)}%</span>
-      <button type="button" aria-label="Increase viewing zoom" disabled={zoom>=3} onClick={()=>setZoom(v=>Math.min(3,v+.25))} className={controls}><ZoomIn size={15}/></button>
-      <button type="button" aria-label={immersive?'Exit immersive presentation':'Expand presentation'} aria-pressed={immersive} onClick={()=>setImmersive(v=>!v)} className={controls}>{immersive?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button>
+    <div className="relative z-20 flex shrink-0 items-center justify-center px-1 py-1">
+      <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-line bg-[var(--sv-stage-surface,#000)] p-0.5 text-ink [scrollbar-width:none]" role="group" aria-label="Presentation viewing controls">
+      <button type="button" aria-pressed={!wide&&zoom===1} title="Fit the whole page" onClick={()=>{setWide(false);setZoom(1);viewport.current?.scrollTo(0,0);}} className={mode}>Fit page</button>
+      <button type="button" aria-pressed={wide&&zoom===1} title="Fill the available width" onClick={()=>{setWide(true);setZoom(1);viewport.current?.scrollTo(0,0);}} className={mode}>Full width</button>
+      <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-line"/>
+      <button type="button" aria-label="Decrease viewing zoom" title="Zoom out" disabled={zoom<=1} onClick={()=>setZoom(v=>Math.max(1,v-.25))} className={controls}><ZoomOut size={15}/></button>
+      <span className="min-w-9 shrink-0 text-center font-mono text-[11px] tabular-nums text-ink-2" aria-live="polite">{Math.round(zoom*100)}%</span>
+      <button type="button" aria-label="Increase viewing zoom" title="Zoom in" disabled={zoom>=3} onClick={()=>setZoom(v=>Math.min(3,v+.25))} className={controls}><ZoomIn size={15}/></button>
+      <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-line"/>
+      <button type="button" aria-label={immersive?'Exit immersive presentation':'Expand presentation'} aria-pressed={immersive} title={immersive?'Exit expanded view':'Expand presentation'} onClick={()=>setImmersive(v=>!v)} className={controls}>{immersive?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button>
+      </div>
     </div>
   </div>;
 }

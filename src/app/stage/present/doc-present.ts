@@ -26,6 +26,7 @@ type Deck = {
   dimensions: (i: number) => Promise<{width:number;height:number}>;
   /** Draws page i (0-based) to fit inside w by h on ctx, centred. */
   draw: (i: number, ctx: CanvasRenderingContext2D, w: number, h: number) => Promise<void>;
+  thumbnail?: (i: number, ctx: CanvasRenderingContext2D, w: number, h: number) => Promise<void>;
   destroy?: () => void;
 };
 
@@ -37,9 +38,10 @@ export type DocShow = {
   page: number;
   count: number;
   error: string;
+  revision: number;
 };
 
-const IDLE: DocShow = { status: "idle", busy: false, name: "", kind: null, page: 0, count: 0, error: "" };
+const IDLE: DocShow = { status: "idle", busy: false, name: "", kind: null, page: 0, count: 0, error: "", revision: 0 };
 
 /** Preserve native page aspect; never bake a portrait into a 16:9 letterbox.
  * Cap long side and pixel count to keep mobile memory and encoder usage bounded. */
@@ -142,6 +144,16 @@ async function readPdf(file: File): Promise<Deck> {
       }
       fit(ctx, c, w, h);
     },
+    async thumbnail(i, ctx, w, h) {
+      const cached = cache.get(i);
+      if (cached) { fit(ctx, cached, w, h); return; }
+      const page = await doc.getPage(i + 1);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(w / base.width, h / base.height) });
+      const c = canvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+      try { await page.render({ canvas:c, canvasContext:c.getContext("2d")!, viewport, background:"#fff" }).promise; fit(ctx,c,w,h); }
+      finally { c.width=0; c.height=0; }
+    },
     destroy: () => { for(const c of cache.values()){c.width=0;c.height=0;} cache.clear(); void doc.loadingTask.destroy(); },
   };
 }
@@ -211,14 +223,15 @@ async function readImages(files:File[]):Promise<Deck>{
 }
 /* ---------------------------------------------------------------- session */
 // Each tab/participant owns its own local stream; no room-global document state or upload.
-type Session={meeting:Meeting;deck:Deck;out:HTMLCanvasElement;shown:HTMLCanvasElement;stream:MediaStream|null;tick:ReturnType<typeof setInterval>|null;detach:()=>void;live:boolean;queue:Promise<void>;requested:number};
+type Session={meeting:Meeting;deck:Deck;out:HTMLCanvasElement;shown:HTMLCanvasElement;stream:MediaStream|null;tick:ReturnType<typeof setInterval>|null;detach:()=>void;live:boolean;queue:Promise<void>;requested:number;thumbnails:Map<number,string>;revision:number};
 let session:Session|null=null;
 let generation=0;
 let starting=false;
+let revision=0;
 const permitted=(m:Meeting)=>m.self.permissions.canProduceScreenshare==="ALLOWED"&&!['OFF_STAGE','REQUESTED_TO_JOIN_STAGE'].includes(String(m.stage?.status??'ON_STAGE'));
 const ERRORS={old:"This is an older Office file. Save it as .pptx or .docx (or PDF), then try again.",none:"That file can't be presented. Choose a PDF, PowerPoint (.pptx), Word (.docx) or photos.",many:"Choose one PDF, PowerPoint or Word file at a time. Several files work for photos.",empty:"That file has no pages to show.",read:"That file couldn't be opened. If it's protected or damaged, try saving it as PDF.",share:"Presenting didn't start. Check that you're on stage, then try again."};
 function dispose(s:Session){
-  s.live=false;s.detach();if(s.tick)clearInterval(s.tick);s.tick=null;s.stream?.getTracks().forEach(t=>t.stop());s.stream=null;
+  s.live=false;s.thumbnails.clear();s.detach();if(s.tick)clearInterval(s.tick);s.tick=null;s.stream?.getTracks().forEach(t=>t.stop());s.stream=null;
   // In-flight rendering may still be using a deck. Destroy it only when its draw settles.
   void s.queue.catch(()=>{}).then(()=>{s.deck.destroy?.();s.out.width=0;s.out.height=0;s.shown.width=0;s.shown.height=0;});
   if(session===s){session=null;set(IDLE);}
@@ -256,9 +269,9 @@ function publishFrame(s:Session,c:HTMLCanvasElement){
 function show(s:Session,i:number){
   const d=s.deck;s.requested=i;
   s.queue=s.queue.catch(()=>{}).then(async()=>{
-    if(!s.live||s.deck!==d||s.requested!==i)return;
+    if(!s.live||!permitted(s.meeting)||s.deck!==d||s.requested!==i)return;
     const next=await renderPage(d,i);
-    if(!s.live||s.deck!==d||s.requested!==i){next.width=0;next.height=0;return;}
+    if(!s.live||!permitted(s.meeting)||s.deck!==d||s.requested!==i){next.width=0;next.height=0;return;}
     publishFrame(s,next);set({page:i});
   });return s.queue;
 }
@@ -279,9 +292,9 @@ export async function presentFiles(meeting:Meeting,files:File[]):Promise<boolean
     first=await renderPage(next,0);if(!current())return false;
     const name=images&&files.length>1?`${files.length} photos`:files[0].name;
     const old=session?.meeting===meeting?session:null;
-    if(old){await old.queue.catch(()=>{});if(!current()||!old.live)return false;old.deck.destroy?.();old.deck=next;next=null;old.requested=0;publishFrame(old,first);first=null;set({name,kind,count:old.deck.count,page:0,status:'presenting',busy:false,error:''});return true;}
+    if(old){await old.queue.catch(()=>{});if(!current()||!old.live)return false;old.deck.destroy?.();old.deck=next;next=null;old.requested=0;old.thumbnails.clear();old.revision=++revision;publishFrame(old,first);first=null;set({name,kind,count:old.deck.count,page:0,revision:old.revision,status:'presenting',busy:false,error:''});return true;}
     if(meeting.self.screenShareEnabled){await meeting.self.disableScreenShare();if(!current())return false;}
-    const out=canvas(first.width,first.height),s:Session={meeting,deck:next,out,shown:first,stream:null,tick:null,detach:()=>{},live:true,queue:Promise.resolve(),requested:0};next=null;first=null;session=s;
+    const out=canvas(first.width,first.height),s:Session={meeting,deck:next,out,shown:first,stream:null,tick:null,detach:()=>{},live:true,queue:Promise.resolve(),requested:0,thumbnails:new Map(),revision:++revision};next=null;first=null;session=s;
     publishFrame(s,s.shown);
     if(typeof out.captureStream!=='function')throw new Error('share');
     const stream=out.captureStream(15);s.stream=stream;const track=stream.getVideoTracks()[0];if(!track)throw new Error('share');track.contentHint='detail';
@@ -295,11 +308,41 @@ export async function presentFiles(meeting:Meeting,files:File[]):Promise<boolean
     const trackEnd=()=>{if(s.live)void stopDocPresentation(meeting);};
     meeting.self.on('screenShareUpdate',ended);track.addEventListener('ended',trackEnd);
     s.detach=()=>{meeting.self.removeListener('screenShareUpdate',ended);track.removeEventListener('ended',trackEnd);};
-    set({name,kind,count:s.deck.count,page:0,status:'presenting',busy:false,error:''});return true;
+    set({name,kind,count:s.deck.count,page:0,revision:s.revision,status:'presenting',busy:false,error:''});return true;
   }catch(e){if(session?.meeting===meeting&&state.status!=='presenting'){dispose(session);if(meeting.self.screenShareEnabled)await meeting.self.disableScreenShare().catch(()=>{});}return token===generation?fail(e instanceof Error&&e.message==='empty'?ERRORS.empty:e instanceof Error&&e.message==='share'?ERRORS.share:ERRORS.read):false;}
   finally{starting=false;next?.destroy?.();if(first){first.width=0;first.height=0;}if(token===generation&&state.busy)set({busy:false});}
 }
-export const goToPage=(i:number)=>{const s=session;if(!s?.live||state.status!=='presenting'||state.busy)return;const p=Math.max(0,Math.min(s.deck.count-1,i));if(p!==s.requested)void show(s,p);};
+export const goToPage=(i:number)=>{const s=session;if(!s?.live||!permitted(s.meeting)||state.status!=='presenting'||state.busy||!Number.isFinite(i))return;const p=Math.max(0,Math.min(s.deck.count-1,Math.trunc(i)));if(p!==s.requested)void show(s,p);};
 export const nextPage=()=>goToPage((session?.requested??state.page)+1);
 export const prevPage=()=>goToPage((session?.requested??state.page)-1);
 export const clearDocError=()=>set({error:''});
+/** Genuine local previews. Render one at a time through the deck's existing renderer so
+ * thumbnail work cannot race the shared PPTX canvas or Word/image cache. UI only requests
+ * a visible batch while the navigator is open; an aborted request never starts new work.
+ * JPEG data is bounded, purely in memory, and cleared on swap/stop. */
+export function getPageThumbnail(index:number, deckRevision:number, signal:AbortSignal):Promise<string|null> {
+  const s=session;
+  if(!s?.live||s.revision!==deckRevision||state.busy||!permitted(s.meeting)||signal.aborted||index<0||index>=s.deck.count) return Promise.resolve(null);
+  const cached=s.thumbnails.get(index);
+  if(cached) return Promise.resolve(cached);
+  const d=s.deck;
+  const current=()=>s.live&&session===s&&s.deck===d&&s.revision===deckRevision&&!state.busy&&permitted(s.meeting)&&!signal.aborted;
+  const task=s.queue.catch(()=>{}).then(async()=>{
+    if(!current())return null;
+    const c=canvas(240,150);
+    try {
+      const g=c.getContext('2d')!;
+      if(index===state.page)fit(g,s.shown,c.width,c.height);
+      else if(d.thumbnail)await d.thumbnail(index,g,c.width,c.height);
+      else await d.draw(index,g,c.width,c.height);
+      if(!current())return null;
+      const url=c.toDataURL('image/jpeg',0.82);
+      s.thumbnails.set(index,url);
+      if(s.thumbnails.size>36)s.thumbnails.delete(s.thumbnails.keys().next().value!);
+      return url;
+    }catch{return null;}
+    finally{c.width=0;c.height=0;}
+  });
+  s.queue=task.then(()=>{});
+  return task;
+}

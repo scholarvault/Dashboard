@@ -201,7 +201,7 @@ function Composer({ onClose, onCreate, owner, inputRef,onSaving }: { onClose: ()
 
   return (
     <LayoutGroup id={layoutGroup}>
-    <div className="grid min-w-0 md:min-h-[560px] md:grid-cols-[minmax(0,1fr)_380px]">
+    <div className={cn("grid min-w-0 md:grid-cols-[minmax(0,1fr)_380px]", scheduled && "md:min-h-[560px]")}>
       {/* ---------------- left: the sentence ---------------- */}
       <div className="flex min-w-0 flex-col gap-4 p-4 md:gap-5 md:p-6">
         <div className="flex items-center justify-between">

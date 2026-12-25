@@ -22,24 +22,42 @@ import { AnimatePresence, motion } from "motion/react";
 import { Columns2, LayoutGrid, MicOff, MonitorUp, Pin, PinOff, Presentation, ScreenShareOff, UserRound } from "lucide-react";
 import { roleOf, TimerPill, type StageTimer } from "./host/HostPanel";
 import { askToStop } from "./host/stop-share";
-import { CameraStrip, CameraGallery, galleryCapacity, useCompactStage, useStageSize } from "./CameraLayout";
+import { CameraStrip, CameraGallery, CameraFocus, galleryCapacity, useCompactStage, useStageSize } from "./CameraLayout";
 import { configureSdkPage, changeSdkPage } from "./kit/pagination";
 import { PresentTools, PresentationViewport } from "./present/Presenting";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { RtkAudioVisualizer, RtkAvatar, RtkParticipantTile, RtkScreenshareView } from "@cloudflare/realtimekit-react-ui";
 import { cn } from "@/lib/utils";
+import { PhotoSelfPreview } from "./backgrounds/PhotoSelfPreview";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
 type Peer = Meeting["self"] | ReturnType<Meeting["participants"]["joined"]["toArray"]>[number];
 
 export type View = "auto" | "side" | "speaker" | "gallery";
 export const VIEWS: { id: View; label: string; line: string; icon: React.ElementType }[] = [
-  { id: "auto", label: "Auto", line: "Newest presentation in front, others stacked", icon: Presentation },
-  { id: "side", label: "Side by side", line: "Every presentation the same size", icon: Columns2 },
+  { id: "auto", label: "Auto", line: "Adapts to presentations and active speakers", icon: Presentation },
+  { id: "side", label: "Side by side", line: "Two people or presentations, equally sized", icon: Columns2 },
   { id: "speaker", label: "Speaker", line: "Whoever is talking, large", icon: UserRound },
   { id: "gallery", label: "Gallery", line: "Everyone the same size", icon: LayoutGrid },
 ];
 
+/** Arrow keys move through the radio group; touch selects and returns to the room. */
+export function StageViewPicker({view,onChange}:{view:View;onChange:(v:View)=>void}) {
+  const buttons=useRef<Array<HTMLButtonElement|null>>([]);
+  return <div className="mb-1 space-y-1">
+    <div className="grid grid-cols-4 gap-1 rounded-2xl border border-line p-1" role="radiogroup" aria-label="View">
+      {VIEWS.map((v,i)=><button key={v.id} ref={el=>{buttons.current[i]=el}} type="button" role="radio" aria-checked={view===v.id} tabIndex={view===v.id?0:-1}
+        onClick={()=>onChange(v.id)} onKeyDown={event=>{
+          const rtl=getComputedStyle(event.currentTarget).direction==="rtl";
+          const next=event.key==="Home"?0:event.key==="End"?VIEWS.length-1:event.key==="ArrowRight"?(i+(rtl?-1:1)+VIEWS.length)%VIEWS.length:event.key==="ArrowLeft"?(i+(rtl?1:-1)+VIEWS.length)%VIEWS.length:event.key==="ArrowDown"?(i+1)%VIEWS.length:event.key==="ArrowUp"?(i-1+VIEWS.length)%VIEWS.length:-1;
+          if(next<0)return;event.preventDefault();event.stopPropagation();onChange(VIEWS[next].id);buttons.current[next]?.focus();
+        }} className={cn("flex h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center text-[11px] font-medium leading-tight focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)]",view===v.id?"text-[var(--sv-stage-accent)] bg-[var(--sv-stage-control)]":"text-ink-2")}>
+        <v.icon className="size-4 shrink-0"/>{v.label}
+      </button>)}
+    </div>
+    <p className="px-1 text-[11px] leading-snug text-ink-3" aria-live="polite">{VIEWS.find(v=>v.id===view)?.line}. Views may look alike when only one person is on stage.</p>
+  </div>;
+}
 const KEY = "sv:stage-view";
 export function useView(): [View, (v: View) => void] {
   const [view, setView] = useState<View>(() => {
@@ -105,11 +123,13 @@ function useStageRoster(meeting: Meeting) {
 }
 
 /** One person's tile, as the kit's grids draw it. */
-function Tile({ p, meeting }: { p: Peer; meeting: Meeting }) {
+function Tile({ p, meeting, unmirrorSelf = false, photoPreview }: { p: Peer; meeting: Meeting; unmirrorSelf?: boolean; photoPreview?: HTMLCanvasElement|null }) {
+  const localPreview=p.id===meeting.self.id?photoPreview:null;
   return (
-    <RtkParticipantTile participant={p} meeting={meeting} nameTagPosition="bottom-left" className="sv-fit-camera !h-full !w-full">
+    <RtkParticipantTile participant={p} meeting={meeting} nameTagPosition="bottom-left" className={cn("sv-fit-camera !h-full !w-full",localPreview && "sv-photo-preview",unmirrorSelf && p.id === meeting.self.id && !localPreview && "sv-unmirror-camera")}>
       <RtkAvatar participant={p} size="sm" />
-      <RtkAudioVisualizer participant={p} className="absolute bottom-1 right-1" size="sm" />
+      <PhotoSelfPreview canvas={localPreview}/>
+      <RtkAudioVisualizer participant={p} className="absolute bottom-1 right-1 z-10" size="sm" />
     </RtkParticipantTile>
   );
 }
@@ -221,8 +241,8 @@ function ShareStack({ shares, meeting, onPick, control }: { shares: Peer[]; meet
 }
 
 /** People beside a presentation: a column on wide screens, a row on phones. */
-function PeopleRail({ people, meeting }: { people: Peer[]; meeting: Meeting }) {
-  return <CameraStrip people={people} self={meeting.self.id} tile={p => <Tile p={p} meeting={meeting} />} />;
+function PeopleRail({ people, meeting, unmirrorSelf = false, photoPreview }: { people: Peer[]; meeting: Meeting; unmirrorSelf?: boolean;photoPreview?: HTMLCanvasElement|null }) {
+  return <CameraStrip people={people} self={meeting.self.id} tile={p => <Tile p={p} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} />} />;
 }
 
 const BACK: Record<View, string> = { auto: "auto", side: "side by side", speaker: "speaker", gallery: "gallery" };
@@ -290,7 +310,7 @@ function AudioSpotlight({ person, title, timer }: { person: Peer; title: string;
   );
 }
 
-export function Stage({ meeting, view, control, title, timer }: { meeting: Meeting; view: View; control: ShareControl; title: string; timer: StageTimer }) {
+export function Stage({ meeting, view, control, title, timer, unmirrorSelf = false, photoPreview }: { meeting: Meeting; view: View; control: ShareControl; title: string; timer: StageTimer; unmirrorSelf?: boolean;photoPreview?: HTMLCanvasElement|null }) {
   const compact = useCompactStage();
   const { ref: frame, width, height } = useStageSize();
   const { people, shares, speaker, selfOnStage, total } = useStageRoster(meeting);
@@ -317,11 +337,11 @@ export function Stage({ meeting, view, control, title, timer }: { meeting: Meeti
   const waiting = useMemo(() => shares.filter((s) => !presenting || s.id !== front?.id), [shares, presenting, front]);
   // Keep SDK active-speaker priority while presenting or using Speaker view. Gallery pages are subscribed by the
   // SDK (including off-page audio). Reserve one of the phone's six places for the local on-stage card.
-  const paginated = !sideBySide && !presenting && view !== "speaker";
+  const paginated = !sideBySide && !presenting && view !== "speaker" && view !== "side";
   const pagination = useStagePagination(meeting, paginated, capacity - Number(selfOnStage));
   const pageIds = paginated && meeting.participants.viewMode === "PAGINATED" ? new Set(meeting.participants.getPeerIdsForCurrentPage()) : null;
   const pagePeople = pageIds ? people.filter(p => p.id === meeting.self.id || pageIds.has(p.id)) : people;
-  const tile = (p: Peer) => <Tile p={p} meeting={meeting} />;
+  const tile = (p: Peer) => <Tile p={p} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} />;
   const pick = (id: string) => setPicked(id);
   // While you present, your presenting bar (Presenting.tsx) sits at the top: these buttons go below it.
   const top = shares.some((s) => s.id === meeting.self.id) ? "top-12 sm:top-16" : "top-3";
@@ -340,10 +360,11 @@ export function Stage({ meeting, view, control, title, timer }: { meeting: Meeti
             </div>
           ))}
         </div>
-        <PeopleRail people={people} meeting={meeting} />
+        <PeopleRail people={people} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} />
       </div>
     );
 
+  const pairedSpeaker = presenting && view==="side" && !pinned && !picked && shares.length===1 ? (people.find(p=>p.id===speaker?.id && p.id!==front?.id) ?? people.find(p=>p.id!==front?.id) ?? speaker) : null;
   if (presenting && front)
     return (
       <div ref={frame} className="flex h-full min-h-0 gap-2 max-sm:flex-col">
@@ -365,21 +386,18 @@ export function Stage({ meeting, view, control, title, timer }: { meeting: Meeti
             <ShareActions p={front} meeting={meeting} control={control} />
           </div>
         </div>
-        <PeopleRail people={people} meeting={meeting} />
+        {pairedSpeaker && <div className="flex min-h-0 min-w-0 flex-1"><CameraGallery people={[pairedSpeaker]} self={meeting.self.id} tile={tile} width={width} height={height} compact={compact}/></div>}
+        <PeopleRail people={pairedSpeaker ? people.filter(p=>p.id!==pairedSpeaker.id) : people} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} />
       </div>
     );
 
   return (
     <div ref={frame} className="relative h-full min-h-0 w-full">
-      {view === "speaker" && people.length > 1 && speaker ? (
-        <div className="flex h-full min-h-0 gap-2 max-sm:flex-col">
-          <div className="min-h-0 min-w-0 flex-1">
-            <CameraGallery people={[speaker]} self={meeting.self.id} tile={tile} width={width} height={height} compact={compact} />
-          </div>
-          <PeopleRail people={people.filter(p => p.id !== speaker.id)} meeting={meeting} />
-        </div>
+      {(view === "speaker" || view === "side") && people.length > 1 && speaker ? (
+        <CameraFocus people={people} primary={speaker} paired={view==="side"} self={meeting.self.id} tile={tile}/>
       ) : (
         <CameraGallery people={pagePeople} self={meeting.self.id} tile={tile} width={width} height={height} compact={compact}
+          featured={view==="auto" ? (pagePeople.find(p=>p.id===speaker?.id) ?? pagePeople[0])?.id : null}
           page={paginated ? { current: pagination.current, count: pagination.count, total, busy: pagination.busy, error: pagination.error, onChange: pagination.change } : undefined} />
       )}
       {shares.length === 0 && people.length === 1 && speaker?.videoEnabled === false && (

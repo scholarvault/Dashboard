@@ -77,13 +77,15 @@ export function CameraStrip<T extends Member>({ people, self, tile }: LayoutProp
 }
 
 /** Displays just the current subscribed SDK page. Paging is owned by the real SDK, not slicing this list. */
-export function CameraGallery<T extends Member>({ people, self, tile, width, height, compact, page }: LayoutProps<T> & { width: number; height: number; compact: boolean; page?: GalleryPage }) {
-  const ordered = [...people].sort((a,b) => Number(b.id === self) - Number(a.id === self));
-  const columns = columnsFor(ordered.length, width, height, compact);
+export function CameraGallery<T extends Member>({ people, self, tile, width, height, compact, page, featured }: LayoutProps<T> & { width: number; height: number; compact: boolean; page?: GalleryPage; featured?: string | null }) {
+  const ordered = [...people].sort((a,b) => Number(b.id === featured) - Number(a.id === featured) || Number(b.id === self) - Number(a.id === self));
+  const mosaic = !!featured && ordered.length >= 3 && ordered.length <= 6;
+  const columns = mosaic ? (compact && width < height ? 3 : Math.min(ordered.length - 1, 4)) : columnsFor(ordered.length, width, height, compact);
   const rows = Math.max(1, Math.ceil(ordered.length / columns));
-  return <section data-camera-gallery aria-label="Stage gallery" className="flex h-full min-h-0 w-full flex-col gap-1.5 p-1.5 sm:gap-2 sm:p-1">
-    <div className="grid min-h-0 flex-1 gap-1.5 sm:gap-2" style={{ gridTemplateColumns: "repeat(" + columns + ", minmax(0, 1fr))", gridTemplateRows: "repeat(" + rows + ", minmax(0, 1fr))" }}>
-      {ordered.map(p => <CameraCard key={p.id} person={p} self={self} tile={tile}/>)}
+  const layoutRows = mosaic ? "minmax(0, 2fr) " + "minmax(0, 1fr) ".repeat(Math.ceil((ordered.length-1)/columns)).trim() : "repeat(" + rows + ", minmax(0, 1fr))";
+  return <section data-camera-gallery data-camera-layout={mosaic?"auto":"gallery"} aria-label={mosaic?"Adaptive stage":"Stage gallery"} className="flex h-full min-h-0 w-full flex-col gap-1.5 p-1.5 sm:gap-2 sm:p-1">
+    <div className="grid min-h-0 flex-1 gap-1.5 sm:gap-2" style={{ gridTemplateColumns: "repeat(" + columns + ", minmax(0, 1fr))", gridTemplateRows: layoutRows }}>
+      {ordered.map((p,i) => <CameraCard key={p.id} person={p} self={self} tile={tile} className={mosaic && i===0?"col-span-full":""}/>)}
       {!ordered.length && <div role="status" className="grid place-items-center rounded-xl bg-[var(--sv-stage-tile,#000)] text-center text-sm text-white/65">
         <span className="flex flex-col items-center gap-2"><Users size={24}/>{page?.busy || (page?.total ?? 0) > 0 ? "Loading cameras" : "Waiting for someone to come on stage"}</span>
       </div>}
@@ -110,4 +112,18 @@ export function PhoneGallery<T extends Member>({ people, self, tile }: LayoutPro
   const current = Math.min(index, count);
   const visible = [...(local ? [local] : []), ...others.slice((current - 1)*per, current*per)];
   return <div ref={ref} className="h-full min-h-0"><CameraGallery people={visible} self={self} tile={tile} width={width} height={height} compact page={{ current, count, total: people.length, onChange: go }} /></div>;
+}
+
+/** Speaker and paired views share the rail; pairs are equal, not a miniature gallery. */
+export function CameraFocus<T extends Member>({ people, self, tile, primary, paired = false }: LayoutProps<T> & { primary: T; paired?: boolean }) {
+  const rest = people.filter(p=>p.id!==primary.id);
+  const second = paired ? rest[0] : undefined;
+  const rail = rest.filter(p=>p.id!==second?.id);
+  return <div data-camera-layout={paired?"side":"speaker"} className="flex h-full min-h-0 gap-2 max-sm:flex-col">
+    <div className={"grid min-h-0 min-w-0 flex-1 gap-2 "+(second?"grid-rows-2 sm:grid-cols-2 sm:grid-rows-1":"grid-cols-1")}>
+      <CameraCard person={primary} self={self} tile={tile}/>
+      {second && <CameraCard person={second} self={self} tile={tile}/>}
+    </div>
+    <CameraStrip people={rail} self={self} tile={tile}/>
+  </div>;
 }

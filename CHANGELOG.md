@@ -2,6 +2,20 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 25 December 2026 - Virtual Stage audio and presentation controls
+- **Meeting audio.** Independent playback of remote microphones and shared presentation audio, with an explicit reconnect action if playback is interrupted.
+- **Audio devices.** Distinguish system defaults and physical speakers; show selection and speaker-test failures instead of silently changing output.
+- **Screen sharing.** Show whether shared audio is captured, muted or unavailable. The presenter can keep their microphone on while sharing audio; use the browser's supported audio sharing option.
+- **Camera effects.** Supported desktop WebGPU devices use locally processed optical-flow matting to stabilize face and hair edges while retaining the actual camera resolution. Other browsers retain the compatible effects engine and its adaptive capture budget. Choose either blur level or upload a personal photo; on supported WebGPU desktops, the local selfie stays mirrored while photo text and logos remain readable; attendees see the original orientation. No built-in presets or camera uploads. The camera menu reports actual local resolution.
+- **Present a file.** A larger desktop control and accessible tooltip explain the action. The presentation viewing controls use a compact, theme-aware pill. The file picker explains that embedded PowerPoint video and audio require screen sharing.
+- **Stage dashboard.** An animated, OLED-friendly status filter replaces the bulky filled selector and supports keyboard selection and narrow phones. Immediate meeting setup now fits its content rather than reserving height for the scheduling timeline. In live rooms, Auto, Side by side, Speaker and Gallery offer distinct layouts with accessible selection.
+
+- **Present slides.** The presenter can open a thumbnail navigator and jump directly to a page or slide; previews are generated locally on demand.
+- **Moderation and connection.** The mobile participant action sheet groups role-aware actions, confirms removals, and reports failed actions. Connection health reports actual available microphone, video, loss and shared-audio statistics, never an invented quality score. Host room-policy messages validate the sender.
+- **Audio accessibility.** Optional on-device noise suppression on supported microphones. Captions can display organizer-enabled transcription; they do not start a paid transcription service or unmute the microphone.
+- **Breakout rooms.** Hosts create rooms and move invited participants between a breakout and the main meeting; assigned participants join the destination automatically, retain their authorized role, and see which room they are in. Hosts manage returns and close rooms. Initial main-room admission remains required.
+- **Recording archive.** Host-confirmed provider recording, participant notice, private host-only recording archive and download, with retention and availability shown. A recording is not started automatically.
+
 ## 25 December 2026 - Virtual Stage microphone and return
 - **Muted microphone reminder.** Optional local-only sound detection warns a muted speaker without publishing audio or unmuting automatically.
 - **Workspace return.** Leaving or ending a meeting returns to the originating workspace; shared links default to Research.

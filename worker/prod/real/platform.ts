@@ -748,6 +748,7 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
           peak: Math.max(0, ...xs.map((s) => s.peak_participants ?? 0)),
           host: main?.host_name ?? null,
           room: main?.livekit_room_name ?? null,
+          rooms: xs.filter(s=>typeof s.livekit_room_name==="string"&&!!s.livekit_room_name).map(s=>({room:s.livekit_room_name,main:s.is_main_room,scheduledAt:s.scheduled_at})),
         };
       })
       .filter((e) => e.sessions > 0 || (e.ends && Date.parse(e.ends) > Date.now()));

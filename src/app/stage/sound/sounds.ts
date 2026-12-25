@@ -190,8 +190,52 @@ function playInRoom(c: AudioContext, name: CallSound) {
   window.dispatchEvent(new CustomEvent("sv:call-sound", { detail: name }));
 }
 
-/** Meeting sounds follow the speaker chosen in the room (Chrome 110+; elsewhere, the default output). */
-export function setSoundOutput(deviceId: string) {
-  const c = audio() as (AudioContext & { setSinkId?: (id: string) => Promise<void> }) | null;
-  void c?.setSinkId?.(deviceId === "default" ? "" : deviceId).catch(() => {});
+/** Meeting sounds follow the speaker chosen in this room (with browser-supported routing). */
+type RoutedContext = AudioContext & { setSinkId?: (id: string) => Promise<void>; sinkId?: string };
+async function setContextOutput(c: RoutedContext, deviceId: string) {
+  const id = deviceId === "default" ? "" : deviceId;
+  if (!c.setSinkId) {
+    if (id) throw new Error("This browser manages the speaker through system settings.");
+    return;
+  }
+  if (c.sinkId !== id) await c.setSinkId(id);
+}
+export async function setSoundOutput(deviceId: string) {
+  const c=audio() as RoutedContext|null;
+  if (!c) throw new Error("Audio output is unavailable in this browser.");
+  await setContextOutput(c,deviceId);
+}
+
+function withTimeout<T>(work: Promise<T>, milliseconds: number, message: string): Promise<T> {
+  return new Promise((resolve,reject)=>{
+    const timer=window.setTimeout(()=>reject(new Error(message)),milliseconds);
+    work.then(value=>{window.clearTimeout(timer);resolve(value);},error=>{window.clearTimeout(timer);reject(error);});
+  });
+}
+
+/** Explicit speaker test runs independently of notification preferences. A running
+ * output clock confirms submission to the audio engine, not audibility at the ear. */
+export async function testSpeaker(deviceId: string): Promise<void> {
+  const c=audio() as RoutedContext|null;
+  if(!c) throw new Error("Audio output is unavailable in this browser.");
+  try {
+    // Must be called in the click handler, before waiting for any other promise.
+    if(c.state!=="running") await withTimeout(c.resume(),2500,"Audio playback could not start. Tap Test speaker again.");
+    if(c.state!=="running") throw new Error("Audio playback is suspended. Check browser sound settings.");
+    await withTimeout(setContextOutput(c,deviceId),2500,"Could not connect to the selected speaker.");
+    if(c.state!=="running") await withTimeout(c.resume(),1500,"The selected speaker could not start.");
+    if(c.state!=="running") throw new Error("The selected speaker is not playing audio.");
+    const at=c.currentTime;
+    playInRoom(c,"admitted");
+    const deadline=performance.now()+1500;
+    // Advancing time is observable in real WebAudio even when the physical output is muted.
+    while(c.currentTime-at<0.35 && performance.now()<deadline) {
+      await new Promise(resolve=>window.setTimeout(resolve,80));
+      if(c.state!=="running") break;
+    }
+    if(c.state!=="running"||c.currentTime-at<0.35) throw new Error("The audio output is not advancing. Check the speaker, Bluetooth connection, and system sound.");
+  }catch(e){
+    if(e instanceof Error && (e.name==="NotAllowedError"||e.name==="NotFoundError"||e.name==="AbortError")) throw new Error("Could not use this speaker. Check the browser and system sound settings, then retry.");
+    throw e;
+  }
 }

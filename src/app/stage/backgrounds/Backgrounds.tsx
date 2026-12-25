@@ -1,7 +1,7 @@
 /**
- * Camera backgrounds: blur, a few of ours, or a photo you upload.
+ * Camera backgrounds: blur or a photo you upload.
  *
- * Cloudflare's own @cloudflare/realtimekit-virtual-background does the work:
+ * On compatible desktop WebGPU devices Longpipe provides temporal optical-flow matting. On other browsers Cloudflare's @cloudflare/realtimekit-virtual-background does the work:
  * it finds the person in each frame (a small TensorFlow Lite model it loads
  * from Cloudflare's CDN) and paints the rest. It is loaded only when someone
  * enters the green room; model processing starts only when an effect is requested.
@@ -10,8 +10,7 @@
  * and kept in this browser (localStorage), never sent anywhere. Each person
  * has their own photo and choice there, keyed by their account id, so two
  * people signed in on one browser don't see each other's; only the
- * finished video goes out, as with any camera. Our backgrounds are painted on
- * a canvas here, so there are no image files to host.
+ * finished video goes out, as with any camera.
  *
  * Needs supported WebGL and WebAssembly (isSupported): current Chrome, Edge, Firefox and
  * Safari 17+ on a Mac. The installed SDK rejects iOS; the picker says so.
@@ -21,12 +20,13 @@ import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { Ban, ImagePlus, Loader2, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { deviceHints } from "../media-quality";
+import type { OpticalFlowEffect } from "./OpticalFlow";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
 type Middleware = Parameters<Meeting["self"]["addVideoMiddleware"]>[0];
 type Transformer = Awaited<ReturnType<(typeof import("@cloudflare/realtimekit-virtual-background"))["default"]["init"]>>;
 
-export type BgChoice = "none" | "soft-blur" | "blur" | "paper" | "study" | "dusk" | "upload";
+export type BgChoice = "none" | "soft-blur" | "blur" | "upload";
 
 /**
  * Storage keys for one person. The call's participant id is "<account id>:<role>", so the
@@ -38,35 +38,6 @@ const keysFor = (meeting: Meeting) => {
   return { choice: `sv:stage-bg:${who}`, upload: `sv:stage-bg-upload:${who}` };
 };
 const LEGACY = ["sv:stage-bg", "sv:stage-bg-upload"];
-
-/** Our backgrounds, painted at 1280×720 in the app's colours: quiet, so the speaker stays the subject. */
-function paint(kind: "paper" | "study" | "dusk") {
-  const c = document.createElement("canvas");
-  c.width = 1280;
-  c.height = 720;
-  const g = c.getContext("2d")!;
-  const glow = (x: number, y: number, r: number, from: string, to: string) => {
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, from);
-    grad.addColorStop(1, to);
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 1280, 720);
-  };
-  if (kind === "paper") {
-    glow(420, 260, 1100, "#FBF9F5", "#E9E5DD");
-    // A shelf line low on the wall, as in a reading room.
-    g.fillStyle = "rgba(27,26,23,0.06)";
-    g.fillRect(0, 560, 1280, 6);
-  } else if (kind === "study") {
-    glow(900, 200, 1200, "#3A3630", "#141310");
-    g.fillStyle = "rgba(250,248,244,0.035)";
-    for (let x = 80; x < 1280; x += 160) g.fillRect(x, 0, 2, 720);
-  } else {
-    glow(1040, 120, 1000, "#6B4A22", "#1B1A17");
-    glow(1040, 120, 380, "rgba(224,161,69,0.35)", "rgba(224,161,69,0)");
-  }
-  return c.toDataURL("image/jpeg", 0.9);
-}
 
 /** Shrinks a photo to at most 1280 px on either side, as JPEG, so it fits in this browser's storage. */
 async function shrink(file: File) {
@@ -107,12 +78,77 @@ const loadLib = () => (lib ??= import("@cloudflare/realtimekit-virtual-backgroun
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const rawId = (m: Meeting) => m.self.videoEnabled && m.self.rawVideoTrack?.readyState === "live" ? m.self.rawVideoTrack.id : null;
 const processed = (m: Meeting) => Boolean(rawId(m) && m.self.videoTrack?.readyState === "live" && m.self.videoTrack.id !== rawId(m));
-type Session = { meeting: Meeting; live: boolean; desired: BgChoice; photo: string | null; middleware: Middleware | null; transformer: Transformer | null; enhanced: boolean; applied: BgChoice; track: string | null; queue: Promise<void>; running: boolean; failedTrack: string | null };
-export function backgroundQuality(pipeline: "webgl2"|"canvas2dCpu", hints = deviceHints()) {
-  const enhanced = pipeline === "webgl2" && !hints.mobile && hints.cores >= 6 && (hints.memory === undefined || hints.memory >= 4);
-  return { enhanced, segmentationConfig: { model: "mlkit" as const, inputResolution: "256x256" as const, backend: "wasmSimd" as const, pipeline, targetFps: enhanced ? 30 : pipeline === "canvas2dCpu" ? 18 : 24, deferInputResizing: true }, postProcessingConfig: enhanced ? { smoothSegmentationMask: true, jointBilateralFilter: { sigmaSpace: 1.5, sigmaColor: 0.08 }, coverage: [0.45, 0.82] as [number,number], lightWrapping: 0.15, blendMode: "screen" as const } : { smoothSegmentationMask: true, jointBilateralFilter: { sigmaSpace: 1, sigmaColor: 0.1 }, coverage: [0.5, 0.75] as [number,number], lightWrapping: 0.3, blendMode: "screen" as const } };
+type CaptureBudget = { track: MediaStreamTrack; previous: MediaTrackConstraints };
+type Session = { meeting: Meeting; live: boolean; desired: BgChoice; photo: string | null; middleware: Middleware | null; optical: OpticalFlowEffect | null; transformer: Transformer | null; profileKey: string | null; enhanced: boolean; applied: BgChoice; track: string | null; queue: Promise<void>; running: boolean; failedTrack: string | null; budget: CaptureBudget | null };
+
+/** The full landscape mask stays the same; only the camera-sized processing surface
+ * is lighter on modest desktops. Leave low-resolution, mobile, portrait and
+ * high-resource cameras alone. Never change screen-share or microphone tracks. */
+export function effectCaptureConstraints(settings: MediaTrackSettings, hints = deviceHints()): Pick<MediaTrackConstraints, "width" | "height"> | null {
+  const {width=0,height=0}=settings;
+  const aspect = width && height ? width/height : 0;
+  if (hints.mobile || (hints.cores > 8 && (hints.memory === undefined || hints.memory > 8)) || width < 1600 || height < 900 || aspect < 1.7 || aspect > 1.85) return null;
+  return {width:{ideal:1280,max:1280},height:{ideal:720,max:720}};
 }
-const knownChoices: BgChoice[] = ["none", "soft-blur", "blur", "paper", "study", "dusk", "upload"];
+
+async function restoreCapture(s: Session) {
+  const b=s.budget;
+  if (!b) return;
+  // Restore only the previously capped track, never the newly selected one.
+  if (b.track.readyState!=="live") {s.budget=null;return;}
+  try {
+    await b.track.applyConstraints(b.previous);
+    s.budget=null;
+  } catch {
+    // Keep the restoration snapshot so another explicit None can retry.
+    throw new Error("restore-capture");
+  }
+}
+
+async function lightenCapture(s: Session) {
+  const track=s.meeting.self.rawVideoTrack;
+  if (!track || track.readyState!=="live") return false;
+  if (s.budget?.track===track) return true;
+  if (s.budget) { // Camera changed: restore the prior track if it is still held by the SDK.
+    await restoreCapture(s).catch(()=>{s.budget=null;});
+  }
+  const settings=track.getSettings();
+  const cap=effectCaptureConstraints(settings);
+  if (!cap || typeof track.applyConstraints!=="function" || typeof track.getConstraints!=="function") return false;
+  const original=track.getConstraints();
+  // When the browser didn't report original width/height constraints, restore the
+  // original camera's dimensions as an ideal, avoiding an unintended quality drop.
+  const previous={...original,width:original.width??{ideal:settings.width},height:original.height??{ideal:settings.height}};
+  try {
+    await track.applyConstraints({...original,...cap});
+    if (s.meeting.self.rawVideoTrack!==track || track.readyState!=="live") return false;
+    const changed=track.getSettings();
+    if ((changed.width??settings.width??0)>1280 || (changed.height??settings.height??0)>720) {
+      await track.applyConstraints(previous).catch(()=>{s.budget={track,previous};});
+      return false;
+    }
+    s.budget={track,previous};return true;
+  } catch {
+    // Unsupported/overconstrained camera: preserve the original capture and effect.
+    return false;
+  }
+}
+/** The bundled MLKit model is square. On capable 16:9 desktops the bundled Meet full model
+ * better preserves landscape proportions. Wait for the resized GPU frame before inference:
+ * async/deferred readback can apply an older mask to the current camera frame. */
+export function backgroundQuality(pipeline: "webgl2"|"canvas2dCpu", hints = deviceHints(), aspect = 16/9, forceSquare = false) {
+  const enhanced = pipeline === "webgl2" && !hints.mobile && hints.cores >= 6 && (hints.memory === undefined || hints.memory >= 4);
+  const landscape = enhanced && !forceSquare && Number.isFinite(aspect) && aspect >= 1.45 && aspect <= 2.4;
+  const model = landscape ? "meet" as const : "mlkit" as const;
+  const inputResolution = landscape ? "256x144" as const : "256x256" as const;
+  const postProcessingConfig = landscape
+    ? { smoothSegmentationMask: true, jointBilateralFilter: { sigmaSpace: 1.25, sigmaColor: 0.08 }, coverage: [0.78, 0.97] as [number,number], lightWrapping: 0.1, blendMode: "screen" as const }
+    : enhanced ? { smoothSegmentationMask: true, jointBilateralFilter: { sigmaSpace: 1.5, sigmaColor: 0.08 }, coverage: [0.45, 0.82] as [number,number], lightWrapping: 0.15, blendMode: "screen" as const }
+    : { smoothSegmentationMask: true, jointBilateralFilter: { sigmaSpace: 1, sigmaColor: 0.1 }, coverage: [0.5, 0.75] as [number,number], lightWrapping: 0.3, blendMode: "screen" as const };
+  return { enhanced, segmentationConfig: { model, inputResolution, backend: "wasmSimd" as const, pipeline, targetFps: pipeline === "canvas2dCpu" ? 18 : landscape ? 24 : enhanced ? 30 : 24, deferInputResizing: !enhanced }, postProcessingConfig };
+}
+function profileKey(q: ReturnType<typeof backgroundQuality>) {const c=q.segmentationConfig;return `${c.pipeline}:${c.model}:${c.inputResolution}:${c.targetFps}:${c.deferInputResizing}`;}
+function cameraAspect(meeting:Meeting) {const s=meeting.self.rawVideoTrack?.getSettings();return s?.width&&s?.height?s.width/s.height:s?.aspectRatio??16/9;}const knownChoices: BgChoice[] = ["none", "soft-blur", "blur", "upload"];
 
 export function useBackground(meeting: Meeting | undefined) {
   const [choice, setChoice] = useState<BgChoice>("none");
@@ -122,8 +158,10 @@ export function useBackground(meeting: Meeting | undefined) {
   const [error, setError] = useState("");
   const [supported, setSupported] = useState<boolean | null>(null);
   const [edgeProfile, setEdgeProfile] = useState<"enhanced"|"balanced"|null>(null);
+  const [motionQuality,setMotionQuality]=useState(false);
+  const [effectEngine,setEffectEngine]=useState<"optical-flow"|"cloudflare"|null>(null);
+  const [photoPreview,setPhotoPreview]=useState<HTMLCanvasElement|null>(null);
   const session = useRef<Session | null>(null);
-  const urls = useRef<Partial<Record<"paper" | "study" | "dusk", string>>>({});
 
   function enqueue(s: Session, explicit = false) {
     if (!s.live || (!explicit && s.running)) return s.queue;
@@ -133,7 +171,7 @@ export function useBackground(meeting: Meeting | undefined) {
       const next = s.desired, id = rawId(s.meeting);
       if (next !== "none" && !id) { setChoice("none"); return; }
       if (!explicit && s.failedTrack === id) return;
-      if (!explicit && s.middleware && s.applied === next && processed(s.meeting)) {
+      if (!explicit && s.middleware && s.track === id && s.applied === next && processed(s.meeting)) {
         s.track = id; setChoice(next); return;
       }
       setBusy(true); setError("");
@@ -141,31 +179,79 @@ export function useBackground(meeting: Meeting | undefined) {
         if (s.middleware) {
           const removed = await s.meeting.self.removeVideoMiddleware(s.middleware);
           if (!removed.success) throw new Error("remove");
-          s.middleware = null; s.applied = "none"; s.track = null;
-          if (s.live) { setChoice("none"); setEdgeProfile(null); }
+          s.middleware = null; s.optical?.dispose(); s.optical = null; s.applied = "none"; s.track = null;
+          if (s.live) { setChoice("none"); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null); }
         }
-        if (!s.live || next === "none") return;
+        if (!s.live) return;
+        if (next === "none") {await restoreCapture(s);setMotionQuality(false);return;}
         const { default: VB } = await loadLib();
         if (!VB.isSupported()) throw new Error("unsupported");
         if (!rawId(s.meeting)) return;
-        const pipelines = s.transformer ? [null, "canvas2dCpu"] as const : ["webgl2", "canvas2dCpu"] as const;
+        const hints = deviceHints(), aspect = cameraAspect(s.meeting);
+        const webkit = /Safari/i.test(navigator.userAgent) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(navigator.userAgent);
+        const opticalCandidate = !hints.mobile && "gpu" in navigator && !!s.meeting.self.rawVideoTrack;
+        let reducedCapture=false;
+        // The GPU compositor retains the actual camera resolution. The 720p budget is
+        // only for the old inference pipeline, not the new optical-flow path.
+        if (opticalCandidate) { if(s.budget) await restoreCapture(s); } else reducedCapture=await lightenCapture(s);
+        if (!s.live || !rawId(s.meeting)) return;
+        const primary = backgroundQuality(webkit ? "canvas2dCpu" : "webgl2", hints, aspect);
+        const profiles = [primary];
+        if(primary.segmentationConfig.model === "meet") profiles.push(backgroundQuality("webgl2", hints, aspect, true));
+        if(!webkit) profiles.push(backgroundQuality("canvas2dCpu", hints, aspect));
         let applied = false;
-        for (const pipeline of pipelines) {
+        let appliedRawId:string|null=null;
+        // Optical-flow matting is only selected where WebGPU is present. Keep the
+        // existing tested compatibility path on iOS, mobile and non-WebGPU browsers.
+        if (opticalCandidate && s.meeting.self.rawVideoTrack) {
+          let optical: OpticalFlowEffect | null = null;
+          try {
+            const track = s.meeting.self.rawVideoTrack;
+            const { createOpticalFlowEffect } = await import("./OpticalFlow");
+            await s.meeting.self.setVideoMiddlewareGlobalConfig({disablePerFrameCanvasRendering:true});
+            optical = await createOpticalFlowEffect(track, next, s.photo, () => {
+              if (!s.live || s.optical !== optical) return;
+              s.failedTrack = rawId(s.meeting); setChoice("none"); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);
+              setError("The enhanced effect stopped. The video is blanked; choose None or reapply the effect to retry.");
+            }, hints.cores <= 4 && hints.memory !== undefined && hints.memory <= 4 ? "xs" : "medium");
+            if (!s.live || rawId(s.meeting) !== track.id) { optical.dispose(); return; }
+            const mw: Middleware = optical.middleware;
+            const result = await s.meeting.self.addVideoMiddleware(mw);
+            if (!result.success) throw new Error("attach-optical");
+            s.middleware = mw; s.optical = optical;
+            for (let n=0;n<30 && s.live && rawId(s.meeting)===track.id && !processed(s.meeting);n++) await delay(100);
+            if (!s.live) return;
+            if (!processed(s.meeting) || optical.failed() || rawId(s.meeting) !== track.id) throw new Error("optical-track");
+            s.enhanced = true; appliedRawId=track.id; applied=true;
+          } catch {
+            // If the runtime cannot start, fall back to the existing effects engine.
+            // Do not leave an attached, failed canvas or camera clone behind.
+            if (s.optical && s.middleware) {
+              const removed = await s.meeting.self.removeVideoMiddleware(s.middleware);
+              if (!removed.success) throw new Error("remove");
+              s.middleware=null; s.optical=null;
+            }
+            optical?.dispose();
+          }
+        }
+        if (!applied && !VB.isSupported()) throw new Error("unsupported");
+        if (!applied && opticalCandidate) reducedCapture=await lightenCapture(s);
+        for (const q of applied ? [] : profiles) {
           if (!s.live || !rawId(s.meeting)) return;
           try {
-            if (pipeline !== null) {
-              s.transformer?.destruct(); s.transformer = null;
+            const key=profileKey(q);
+            if (!s.transformer || s.profileKey!==key) {
+              s.transformer?.destruct(); s.transformer = null; s.profileKey=null;
               await s.meeting.self.setVideoMiddlewareGlobalConfig({ disablePerFrameCanvasRendering: true });
-              const actualPipeline = /Safari/i.test(navigator.userAgent) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(navigator.userAgent) ? "canvas2dCpu" : pipeline;
-              const q = backgroundQuality(actualPipeline);
               s.transformer = await VB.init({ meeting: s.meeting, segmentationConfig: q.segmentationConfig, postProcessingConfig: q.postProcessingConfig });
-              s.enhanced = q.enhanced;
+              s.profileKey=key; s.enhanced = q.enhanced;
             }
+            appliedRawId=rawId(s.meeting);
             if (!s.live) return;
             const t = s.transformer!;
             const mw = next === "soft-blur" ? await t.createBackgroundBlurVideoMiddleware(30)
               : next === "blur" ? await t.createBackgroundBlurVideoMiddleware(70)
-              : await t.createStaticBackgroundVideoMiddleware(next === "upload" ? s.photo! : (urls.current[next] ??= paint(next)));
+              : await t.createStaticBackgroundVideoMiddleware(s.photo!);
             if (!s.live || !rawId(s.meeting)) return;
             const result = await s.meeting.self.addVideoMiddleware(mw);
             if (!result.success) throw new Error("attach");
@@ -185,18 +271,19 @@ export function useBackground(meeting: Meeting | undefined) {
           }
         }
         if (!applied) throw new Error("effect");
-        s.applied = next; s.track = rawId(s.meeting); s.failedTrack = null;
-        if (s.live) { setChoice(next); setEdgeProfile(s.enhanced ? "enhanced" : "balanced"); }
+        s.applied = next; s.track = appliedRawId; s.failedTrack = null;
+        if (s.live) { setChoice(next); setEffectEngine(s.optical ? "optical-flow" : "cloudflare");setPhotoPreview(s.optical?.photoPreview??null); setEdgeProfile(s.enhanced ? "enhanced" : "balanced");setMotionQuality(reducedCapture); }
       } catch (e) {
         if (!s.live) return;
         s.failedTrack = rawId(s.meeting);
         const reason = e instanceof Error ? e.message : "effect";
+        if(!s.middleware){try{await restoreCapture(s);setMotionQuality(false);}catch{/* explicit None can retry */}}
         if (reason === "unsupported") setSupported(false);
-        setError(reason === "remove" ? "Could not remove the current effect. Turn the camera off and retry." : "The effect could not be applied to the live camera. Try again or turn the camera off for privacy.");
+        setError(reason === "restore-capture" ? "Could not restore the camera quality. Select None again or restart your camera." : reason === "remove" ? "Could not remove the current effect. Turn the camera off and retry." : "The effect could not be applied to the live camera. Try again or turn the camera off for privacy.");
       } finally {
         if (s.live) setBusy(false);
       }
-    }).finally(() => { s.running = false; });
+    }).finally(() => { s.running = false; if(s.live && s.desired!=="none" && rawId(s.meeting) && s.track!==rawId(s.meeting) && s.failedTrack!==rawId(s.meeting)) void enqueue(s); });
     return s.queue;
   }
 
@@ -205,15 +292,17 @@ export function useBackground(meeting: Meeting | undefined) {
     LEGACY.forEach(k => write(k, null));
     const keys = keysFor(meeting), photo = read(keys.upload), stored = read(keys.choice) as BgChoice;
     const saved = knownChoices.includes(stored) && (stored !== "upload" || photo) ? stored : "none";
-    const s: Session = { meeting, live: true, desired: saved, photo, middleware: null, transformer: null, enhanced: false, applied: "none", track: null, queue: Promise.resolve(), running: false, failedTrack: null };
+    // Retired presets resolve to None; preserve the independently stored personal photo.
+    if (stored && stored !== saved) write(keys.choice, saved);
+    const s: Session = { meeting, live: true, desired: saved, photo, middleware: null, optical: null, transformer: null, profileKey: null, enhanced: false, applied: "none", track: null, queue: Promise.resolve(), running: false, failedTrack: null, budget: null };
     session.current = s;
-    setUpload(photo); setEdgeProfile(null); setChoice("none"); setDesired(saved); setBusy(false); setError(""); setSupported(null);
+    setUpload(photo); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);setMotionQuality(false); setChoice("none"); setDesired(saved); setBusy(false); setError(""); setSupported(null);
     void loadLib().then(({default: VB}) => { if (s.live) { const ok = VB.isSupported() && typeof WebAssembly !== "undefined"; setSupported(ok); if (ok && saved !== "none") void enqueue(s, true); } }).catch(() => { if (s.live) setSupported(false); });
     let timer: ReturnType<typeof setTimeout>;
     const sync = () => {
       clearTimeout(timer);
       if (!s.live) return;
-      if (!rawId(meeting)) { setChoice("none"); s.failedTrack = null; return; }
+      if (!rawId(meeting)) { s.optical?.dispose(); setChoice("none"); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);setMotionQuality(false); s.track=null; s.failedTrack = null; return; }
       if (s.desired !== "none") timer = setTimeout(() => void enqueue(s), 350);
     };
     meeting.self.on("videoUpdate", sync); meeting.self.on("roomJoined", sync);
@@ -221,7 +310,7 @@ export function useBackground(meeting: Meeting | undefined) {
       s.live = false; clearTimeout(timer);
       meeting.self.off("videoUpdate", sync); meeting.self.off("roomJoined", sync);
       void s.queue.catch(() => {}).then(async () => {
-        try { if (s.middleware) await meeting.self.removeVideoMiddleware(s.middleware); } finally { s.transformer?.destruct(); }
+        try { if (s.middleware) await meeting.self.removeVideoMiddleware(s.middleware); await restoreCapture(s); } finally { s.optical?.dispose(); s.transformer?.destruct(); }
       }).catch(() => {});
     };
   }, [meeting]);
@@ -251,7 +340,7 @@ export function useBackground(meeting: Meeting | undefined) {
     if (!s.live || s.applied === "upload") return;
     setUpload(null); s.photo = null; write(keysFor(s.meeting).upload, null);
   }
-  return { choice, desired, edgeProfile, pending: desired !== "none" && desired !== choice, upload, busy, error, supported, apply, uploadPhoto, removePhoto };
+  return { choice, desired, edgeProfile, effectEngine, photoPreview, motionQuality, pending: desired !== "none" && desired !== choice, upload, busy, error, supported, apply, uploadPhoto, removePhoto };
 }
 export type BackgroundState = ReturnType<typeof useBackground>;
 
@@ -259,15 +348,11 @@ const TILES: { id: Exclude<BgChoice, "upload">; label: string }[] = [
   { id: "none", label: "None" },
   { id: "soft-blur", label: "Slight blur" },
   { id: "blur", label: "Blur" },
-  { id: "paper", label: "Reading room" },
-  { id: "study", label: "Study" },
-  { id: "dusk", label: "Dusk" },
 ];
 
 /** The picker: one row of tiles that wraps; the chosen one has an ink ring. */
 export function BackgroundPicker({ bg, className }: { bg: BackgroundState; className?: string }) {
   const file = useRef<HTMLInputElement>(null);
-  const [thumbs] = useState(() => ({ paper: paint("paper"), study: paint("study"), dusk: paint("dusk") }));
   if (bg.supported === false) {
     const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     return <section className={cn("space-y-2 text-sm", className)} aria-live="polite">
@@ -285,12 +370,10 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
           <Tile key={t.id} label={t.label} on={bg.choice === t.id} disabled={bg.busy || (t.id !== "none" && bg.supported === null)} onClick={() => void bg.apply(t.id)}>
             {t.id === "none" ? (
               <Ban className="size-4 text-ink-3" />
-            ) : t.id === "soft-blur" || t.id === "blur" ? (
+            ) : (
               <span className={cn("grid size-full place-items-center bg-[linear-gradient(135deg,#D9D3C7,#8E897E)]", t.id === "blur" && "bg-[linear-gradient(135deg,#C9C2B4,#5E5A51)]")}>
                 <Sparkles className="size-4 text-white/90" />
               </span>
-            ) : (
-              <img src={thumbs[t.id]} alt="" className="size-full object-cover" />
             )}
           </Tile>
         ))}
@@ -311,7 +394,7 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
             </button>
           </div>
         )}
-        <Tile label={bg.upload ? "Replace photo" : "Upload"} on={false} disabled={bg.busy || bg.supported === null} onClick={() => file.current?.click()}>
+        <Tile label={bg.upload ? "Replace photo" : "Upload your own"} on={false} disabled={bg.busy || bg.supported === null} onClick={() => file.current?.click()}>
           <ImagePlus className="size-4 text-ink-2" />
         </Tile>
       </div>
@@ -334,7 +417,7 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
         ) : bg.error ? (
           <span className="text-bad">{bg.error}</span>
         ) : (
-          bg.pending ? "Camera off or effect pending. Turn the camera on to check the live preview." : bg.choice !== "none" && bg.edgeProfile === "enhanced" ? "Enhanced desktop edge refinement is active. Your photo stays on this device." : "Done on this device. Your photo isn't uploaded anywhere."
+          bg.pending ? "Camera off or effect pending. Turn the camera on to check the live preview." : bg.choice === "upload" && bg.photoPreview ? "Your mirrored self-view keeps photo text readable. The photo stays on this device." : bg.choice === "upload" && bg.effectEngine === "cloudflare" ? "This browser shows the photo as other participants see it. Separate mirrored photo previews require supported WebGPU." : bg.choice !== "none" && bg.effectEngine === "optical-flow" ? "Enhanced optical-flow blur is active. Camera effects stay on your device." : bg.choice !== "none" && bg.motionQuality ? "Smoother effects mode (up to 720p). Normal camera quality returns when effects are off." : bg.choice !== "none" && bg.edgeProfile === "enhanced" ? "Enhanced desktop background effects are active. Your photo stays on this device." : "Done on this device. Your photo isn't uploaded anywhere."
         )}
       </p>
     </div>
@@ -354,7 +437,7 @@ function Tile({ children, label, on, disabled, onClick }: { children: React.Reac
       className="group flex flex-col items-center gap-1 text-[11px] text-ink-2 disabled:opacity-50"
     >
       <span className={cn("grid aspect-video w-full place-items-center overflow-hidden rounded-lg border border-line bg-sunken transition", on ? "ring-2 ring-ink ring-offset-2 ring-offset-surface" : "group-hover:border-line-strong")}>{children}</span>
-      <span className="w-full truncate text-center">{label}</span>
+      <span className="w-full text-center">{label}</span>
     </button>
   );
 }

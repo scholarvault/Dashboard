@@ -181,6 +181,9 @@ importers:
       '@clerk/react':
         specifier: ^6.20.1
         version: 6.20.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@cloudflare/realtimekit-noise-cancellation':
+        specifier: 0.1.1
+        version: 0.1.1(@cloudflare/realtimekit@2.2.0)
       '@cloudflare/realtimekit-react':
         specifier: ^2.2.0
         version: 2.2.0(react@19.3.1)
@@ -262,6 +265,9 @@ importers:
       jszip:
         specifier: ^3.10.2
         version: 3.10.2
+      longpipe:
+        specifier: 0.0.29
+        version: 0.0.29
       lucide-react:
         specifier: ^1.87.0
         version: 1.87.0(@types/react@19.3.3)(react@19.3.1)
@@ -488,6 +494,11 @@ packages:
   '@cloudflare/kv-asset-handler@0.5.1':
     resolution: {integrity: sha512-48OysfSW3MkQY1XjkhkpPkgrEkOvgfoyHzA2eyX5wpzFpijC02uWigv3hkNdJdT3C7ybW/U17yYHXeR68pLeww==}
     engines: {node: '>=22.0.0'}
+
+  '@cloudflare/realtimekit-noise-cancellation@0.1.1':
+    resolution: {integrity: sha512-//RK9lxPyQhZJQIeOdH/J7URzCczNNX6aZ85yk8F1O/yJNOyHPgtEImejfTXBHQ6keWpwXJ2GEYiEUVHzlMVoQ==}
+    peerDependencies:
+      '@cloudflare/realtimekit': '*'
 
   '@cloudflare/realtimekit-react-ui@2.2.0':
     resolution: {integrity: sha512-GtgEGmlY5XlUAHOEtL1O2deG7vwEDqsCcgx2Zjv4jDgnR664QsMLFCMZGU9df1mbSYlcR75wRrp4iemc1P5PTA==}
@@ -2514,6 +2525,9 @@ packages:
   lodash-es@4.18.1:
     resolution: {integrity: sha512-J8xewKD/Gk22OZbhpOVSwcs60zhd95ESDwezOFuA3/099925PdHJ7OFHNTGtajL3AlZkykD32HykiMo+BIBI8A==}
 
+  longpipe@0.0.29:
+    resolution: {integrity: sha512-Bxx8LgsNQ7OtA25m+6kSnOjChu5A0Jl91sxR2KeS6EBCHCxvvpw5ye7x7NeatqT9oGwMEej/KN58oO6luxbXYg==}
+
   lru-cache@11.6.0:
     resolution: {integrity: sha512-YkzBl7mf6lJnQyG73hQg/cP4ScPVne3glI5MWlBRdHawpugolNHSQE6hQQ98JhSLldiMpC0JC38DUgZsKqXrDQ==}
     engines: {node: 20 || >=22}
@@ -3326,6 +3340,10 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
 
   '@cloudflare/kv-asset-handler@0.5.1': {}
+
+  '@cloudflare/realtimekit-noise-cancellation@0.1.1(@cloudflare/realtimekit@2.2.0)':
+    dependencies:
+      '@cloudflare/realtimekit': 2.2.0
 
   '@cloudflare/realtimekit-react-ui@2.2.0':
     dependencies:
@@ -4921,6 +4939,8 @@ snapshots:
   linkifyjs@4.4.0: {}
 
   lodash-es@4.18.1: {}
+
+  longpipe@0.0.29: {}
 
   lru-cache@11.6.0: {}
 

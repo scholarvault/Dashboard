@@ -66,7 +66,7 @@ async function meetingFor(cfg: Cfg, title: string): Promise<string> {
 }
 
 type Participant = {id:string;name?:string;custom_participant_id?:string;preset_name?:string;created_at?:string};
-type Reply = {status:200|400|403|404|502|503;body:Record<string,unknown>};
+export type Reply = {status:200|400|403|404|502|503;body:Record<string,unknown>};
 export type Who={userId:string;name:string;picture?:string};
 /** The caller's ability to create an RTK room is not a room role. Personal owners are authoritative. */
 export type StageTokenAuthority={canOpen:boolean;ownerId?:string};
@@ -125,6 +125,18 @@ async function addParticipant(cfg:Cfg,meetingId:string,who:Who,customId:string,p
     return {...existing,token:""};
   }
 }
+/** Opaque provider preset identifiers (not tokens). Only current room moderators
+ * need the dedicated child presets for a host-authorized transfer. */
+async function breakoutPresets(cfg:Cfg){
+  try {
+    const names={host:"sv_stage_host",attendee:"sv_stage_attendee",speaker:"sv_stage_speaker",breakoutAttendee:"sv_breakout_attendee",breakoutSpeaker:"sv_breakout_speaker"} as const;
+    const rows=await rtk<{id:string;name:string}[]>(cfg,"/presets?per_page=100");
+    if(!Array.isArray(rows))return null;
+    const values=Object.fromEntries(Object.entries(names).map(([k,name])=>[k,rows.filter(p=>p.name===name).length===1?rows.find(p=>p.name===name)?.id:null]));
+    if(Object.values(values).some(v=>typeof v!=="string")||new Set(Object.values(values)).size!==5)return null;
+    return values;
+  }catch{return null;} // Stage entry must not fail because breakouts are unavailable.
+}
 /**
  * New entrants always receive the attendee preset (SKIP_ON_ACCEPT). A persisted co-host role belongs only
  * to that room and same account's provider record; a global platform privilege is not a co-host grant.
@@ -178,11 +190,11 @@ export async function stageToken(env:StageEnv,body:{room?:string;role?:string},w
     }
     const fresh=createdToken?{token:createdToken}:await rtk<{token:string}>(cfg,`/meetings/${meetingId}/participants/${mine.id}/token`,{method:"POST"});
     if(!fresh.token)throw Error("RealtimeKit did not return a token.");
-    return {status:200,body:{token:fresh.token,meetingId,role,name:mine.name||name,participant:mine.custom_participant_id,originalHost:isOriginal,originalParticipant:original?.custom_participant_id??null}};
+    return {status:200,body:{token:fresh.token,meetingId,role,name:mine.name||name,participant:mine.custom_participant_id,originalHost:isOriginal,originalParticipant:original?.custom_participant_id??null,breakoutPresets:role==="host"?await breakoutPresets(cfg):null}};
   }catch(e){return {status:502,body:{error:e instanceof Error?e.message:"RealtimeKit did not answer."}};}
 }
 
-type RoomAccess={cfg:Cfg;meetingId:string;list:Participant[];original:Participant|undefined};
+export type RoomAccess={cfg:Cfg;meetingId:string;list:Participant[];original:Participant|undefined};
 async function roomAccess(env:StageEnv,roomRaw:string|undefined,ownerId?:string):Promise<RoomAccess|Reply>{
   const {CLOUDFLARE_ACCOUNT_ID:account,REALTIMEKIT_APP_ID:app,CLOUDFLARE_API_TOKEN:token}=env;
   if(!account||!app||!token)return {status:503,body:{error:"The server is missing its RealtimeKit settings."}};
@@ -197,11 +209,30 @@ function isRoomHost(access:RoomAccess,userId:string){
   return access.list.some(p=>belongs(p,userId)&&earnedRole(p,access.original)==="host");
 }
 /** Authorization comes only from current persisted role of an exact room-specific account record. */
-async function roomHost(env:StageEnv,roomRaw:string|undefined,userId:string,ownerId?:string):Promise<RoomAccess|Reply>{
+export async function roomHost(env:StageEnv,roomRaw:string|undefined,userId:string,ownerId?:string):Promise<RoomAccess|Reply>{
   const access=await roomAccess(env,roomRaw,ownerId);
   if("status" in access)return access;
   if(!isRoomHost(access,userId))return {status:403,body:{error:"Only this room's hosts can do that."}};
   return access;
+}
+/** A current moderator may resolve only exact requested parent roster identities.
+ * The connected-meeting SDK roster may omit preset identity; never infer role from suffix. */
+export async function stageBreakoutRoles(env:StageEnv,body:{room?:string;participantIds?:unknown},userId:string,ownerId?:string):Promise<Reply>{
+  if(!Array.isArray(body.participantIds)||body.participantIds.length<1||body.participantIds.length>200||
+    body.participantIds.some(id=>typeof id!=="string"||!id.trim()||id.length>200))
+    return {status:400,body:{error:"Choose exact room participants."}};
+  try{
+    const access=await roomHost(env,body.room,userId,ownerId);
+    if("status" in access)return access;
+    const roles:Record<string,StageRole>=Object.create(null);
+    for(const id of new Set(body.participantIds as string[])){
+      const matches=access.list.filter(p=>p.custom_participant_id===id);
+      if(matches.length!==1||!Object.values(PRESET).includes(matches[0].preset_name??""))
+        return {status:403,body:{error:"Could not verify a participant's original room role."}};
+      roles[id]=earnedRole(matches[0],access.original);
+    }
+    return {status:200,body:{roles}};
+  }catch{return {status:502,body:{error:"Could not verify parent room roles."}};}
 }
 function targetRecord(access:RoomAccess,participant:unknown){
   return typeof participant==="string"&&participant.trim()?access.list.find(p=>p.custom_participant_id===participant):undefined;
@@ -319,21 +350,40 @@ export async function conferenceCollision(db: SupabaseClient, room: string): Pro
   return false;
 }
 
-/** End an active provider session, tolerating a concurrent end only if the session is no longer live. */
+/** Confirm the exact provider parent session and its associated breakout sessions.
+ * The documented parent kick-all operation also ends all connected breakout participants.
+ * Never infer closure from a parent-only session list or an acknowledgement alone. */
+async function liveStageFamily(cfg: Cfg, meetingId: string): Promise<boolean> {
+  const got = await rtk<{sessions?:Session[]}>(cfg, `/sessions?associated_id=${meetingId}&per_page=3`);
+  if(!Array.isArray(got?.sessions))throw Error("Could not verify the meeting's active sessions.");
+  for(const session of got.sessions){
+    if(!session.id)throw Error("Could not verify the meeting session identity.");
+    const detail=await rtk<Session&{associated_id?:string;breakout_rooms?: Session[]}>(cfg,`/sessions/${session.id}?include_breakout_rooms=true`);
+    if(detail?.id!==session.id||detail.associated_id!==meetingId||!Array.isArray(detail.breakout_rooms))
+      throw Error("Could not verify the meeting's connected breakout sessions.");
+    const active=(item:Session&{breakout_rooms?:Session[]}):boolean=>item.status==="LIVE"||(item.breakout_rooms??[]).some(active);
+    if(active(detail))return true;
+  }
+  return false;
+}
+/** End an active provider parent and its breakout family, confirming none remain live. */
 async function endProviderSession(cfg: Cfg, meetingId: string, permanent: boolean): Promise<void> {
-  const live = async () => {
-    const got = await rtk<{ sessions?: Session[] }>(cfg, `/sessions?associated_id=${meetingId}&per_page=3`);
-    return (got?.sessions ?? []).some((s) => s.status === "LIVE");
-  };
-  if (await live()) {
+  if (await liveStageFamily(cfg,meetingId)) {
     try {
       await rtk(cfg, `/meetings/${meetingId}/active-session/kick-all`, { method: "POST" });
     } catch (e) {
-      if (await live()) throw e;
+      if (await liveStageFamily(cfg,meetingId)) throw e;
     }
+    // The provider's final session status can arrive shortly after the kick acknowledgement.
+    let active=true;
+    for(let attempt=0;attempt<8;attempt++){
+      active=await liveStageFamily(cfg,meetingId);
+      if(!active)break;
+      await new Promise(resolve=>setTimeout(resolve,500));
+    }
+    if(active)throw Error("The provider has not confirmed the meeting and its breakout sessions ended. Retry End for everyone.");
   }
-  // A personal meeting's permanent end also revokes entry for previously issued RTK tokens.
-  // For reusable conference rooms only end this active session, not the whole meeting.
+  // Personal meetings cannot be reopened with previously issued tokens.
   if (permanent) await rtk(cfg, `/meetings/${meetingId}`, { method: "PATCH", body: { status: "INACTIVE" } });
 }
 

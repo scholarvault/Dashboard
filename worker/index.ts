@@ -35,7 +35,8 @@ import { mountOrganizerReal } from "./prod/real/organizer";
 import { mountPlatformReal } from "./prod/real/platform";
 import { mountWorkspaceApplications } from "./workspace-applications";
 import { Hono, type Context } from "hono";
-import { stageAttendance, stagePresence, stageRename, stageRole, stageSelfRole, stageToken, stageEnd, stageMeetingRow, personalClosed, conferenceCollision, deactivateEndedRoom, type StageEnv, type Who } from "./stage";
+import { stageAttendance, stagePresence, stageRename, stageRole, stageSelfRole, stageBreakoutRoles, stageToken, stageEnd, stageMeetingRow, personalClosed, conferenceCollision, deactivateEndedRoom, type StageEnv, type Who } from "./stage";
+import { stageRecordings, stageRecordingDownload } from "./stage-recordings";
 import { buildConferenceIcs, resolveWhatsAppConfig, testOrganizerConnector, type ConnectorEnv } from "./connectors";
 import { createWhatsAppAdapter, type WhatsAppProviderKind } from "./whatsapp";
 import { costPaise, runChat, ROUTES, type AiEnv, type ChatMode } from "./ai";
@@ -602,6 +603,21 @@ app.post("/stage/role", async (c) => {
   }catch(e){return c.json({error:e instanceof Error?e.message:"Could not check the meeting record."},502);}
 });
 
+app.post("/stage/breakout-roles", async (c) => {
+  const body=await c.req.json().catch(()=>({}));
+  if(typeof body?.room!=="string"||!roomKey(body.room))return c.json({error:"Give the room."},400);
+  c.header("Cache-Control","no-store");
+  try{
+    const row=await checkedStageMeeting(c,body.room);
+    if(personalClosed(row))return c.json({error:"This meeting has ended."},403);
+    const actor=stageActorId(c,body);
+    const devFixture=c.get("userId")==="local-dev"&&actor!=="local-dev"&&roomKey(body.room)==="stage-branding-test";
+    if(!row&&!devFixture&&!(actor===c.get("userId")&&await isStageHost(c))&&!await stageAllowed(c,body.room))return c.json({error:"Stage access required."},403);
+    const reply=await stageBreakoutRoles(c.env,body,actor,row?.owner_user_id);
+    return c.json(reply.body,reply.status);
+  }catch{return c.json({error:"Could not verify parent room roles."},502);}
+});
+
 app.post("/stage/self-role", async (c) => {
   const body=await c.req.json().catch(()=>({}));
   if(typeof body?.room!=="string"||!roomKey(body.room))return c.json({error:"Give the room."},400);
@@ -616,6 +632,24 @@ app.post("/stage/self-role", async (c) => {
   }catch(e){return c.json({error:e instanceof Error?e.message:"Could not verify your room role."},502);}
 });
 
+app.post("/stage/recordings", async c=>{
+  const body=await c.req.json().catch(()=>({}));
+  if(typeof body.room!=="string"||!roomKey(body.room))return c.json({error:"Give the room."},400);
+  c.header("Cache-Control","no-store");
+  try{
+    const row=await checkedStageMeeting(c,body.room);
+    const reply=await stageRecordings(c.env,body,stageActorId(c,body),row?.owner_user_id);
+    return c.json(reply.body,reply.status);
+  }catch{return c.json({error:"Recordings are unavailable or you do not have permission."},502);}
+});
+app.post("/stage/recording-download", async c=>{
+  const body=await c.req.json().catch(()=>({}));
+  if(typeof body.room!=="string"||!roomKey(body.room))return c.json({error:"Give the room."},400,{"Cache-Control":"no-store"});
+  try{
+    const row=await checkedStageMeeting(c,body.room);
+    return await stageRecordingDownload(c.env,body,stageActorId(c,body),row?.owner_user_id);
+  }catch{return c.json({error:"Recording unavailable or no longer authorized."},502,{"Cache-Control":"no-store"});}
+});
 app.post("/stage/attendance", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   try {

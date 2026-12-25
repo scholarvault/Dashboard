@@ -21,6 +21,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/compone
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/hairline/toast-stack";
 import { MeetingComposer, type CreatedMeeting } from "./MeetingComposer";
+import { RecordingArchiveLauncher } from "@/app/stage/host/RecordingPanel";
 import { usePlatformPost, useStage, type StageMeetingRow } from "@/app/real/platform";
 import { useMe,usePost } from "@/app/api";
 import { useStageIntentScope } from "@/app/stage/prejoin-intent";
@@ -142,7 +143,7 @@ export function MeetingsPanel({ samples = false }: { samples?: boolean }) {
           <>
             <p className="border-y border-line bg-paper px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Earlier</p>
             {past.map((m) => (
-              <DiaryRow key={m.id} m={m} samples={samples} onCancel={() => act(`Deleted "${m.name}"`, list.filter((x) => x.id !== m.id), { id: m.id, status: "hidden" })} />
+              <div key={m.id}><DiaryRow m={m} samples={samples} onCancel={() => act(`Deleted "${m.name}"`, list.filter((x) => x.id !== m.id), { id: m.id, status: "hidden" })} />{!samples&&<div className="px-4 pb-3"><RecordingArchiveLauncher room={m.path.slice("/meet/".length)}/></div>}</div>
             ))}
           </>
         )}

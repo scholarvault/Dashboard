@@ -14,14 +14,19 @@
  * Screen sharing follows the role, as in the presets: hosts and speakers may
  * share (up to 3 screens at once); an attendee shares once brought on stage.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
-import { RtkBreakoutRoomsToggle, RtkParticipantsStageQueue, RtkRecordingToggle } from "@cloudflare/realtimekit-react-ui";
+import { RtkParticipantsStageQueue } from "@cloudflare/realtimekit-react-ui";
 import { ClipboardList, Crown, Download, Hand, Loader2, Lock, LockOpen, MessageSquare, MessageSquareOff, MicOff, Power, SmilePlus, Timer, Users, VideoOff, X } from "lucide-react";
 import { HoldToConfirm } from "@/components/hairline/hold-to-confirm";
 import { Switch } from "@/components/ui/switch";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
+import { BreakoutPanel } from "./BreakoutPanel";
+import type { BreakoutPresets,BreakoutRole } from "./breakout-actions";
+import { RecordingPanel } from "./RecordingPanel";
+import { acceptPolicyMessage, isPolicyKey, mergePolicy, policyValues, validPolicyValue, type RoomPolicy } from "./room-policy";
+import { setAttendeePublicChat } from "./chat-authority";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
 type Store = Awaited<ReturnType<Meeting["stores"]["create"]>>;
@@ -66,40 +71,110 @@ export type Hand = { userId: string; name: string; at: number };
  *                    with who pinned it: their name, user id and role, as they were when they pinned
  */
 export function useStageStore(meeting: Meeting | undefined) {
-  const [store, setStore] = useState<Store | null>(null);
-  const [data, setData] = useState<Record<string, unknown>>({});
-  useEffect(() => {
-    if (!meeting) return;
-    let gone = false;
-    const sync = (s: Store) => () => !gone && setData({ ...(s.getAll() as Record<string, unknown>) });
-    openStage(meeting)
-      .then((made) => {
-        if (gone) return;
-        setStore(made);
-        sync(made)();
-        made.subscribe("*", sync(made));
-      })
-      .catch(() => {});
-    return () => {
-      gone = true;
+  type Binding = { meeting: Meeting; store: Store | null; policy: RoomPolicy; hands: Record<string,unknown>; error: string };
+  const binding=useRef<Binding|null>(null);
+  const [state,setState]=useState<Binding|null>(null);
+  useEffect(()=>{
+    if(!meeting){binding.current=null;setState(null);return;}
+    const scope:Binding={meeting,store:null,policy:{},hands:{},error:""};
+    binding.current=scope;setState({...scope});
+    let disposed=false,unsubscribe: (()=>void)|undefined,snapshotTimer:ReturnType<typeof setTimeout>|undefined;
+    const current=()=>!disposed&&binding.current===scope;
+    const refresh=()=>{if(current())setState({...scope})};
+    const isHost=()=>meeting.self.presetName==="sv_stage_host"&&meeting.self.permissions.kickParticipant;
+    const roster=meeting.participants.joined;
+    const findPeer=(id:string)=>roster.toArray().find(p=>p.id===id);
+    const syncHands=(store:Store)=>{
+      if(!current())return;
+      scope.hands=Object.fromEntries(Object.entries(store.getAll() as Record<string,unknown>).filter(([k,v])=>{
+        if(!k.startsWith("hand:")||!v||typeof v!=="object")return false;
+        const hand=v as Hand;
+        return typeof hand.userId==="string"&&k==="hand:"+hand.userId&&typeof hand.name==="string"&&Number.isFinite(hand.at)&&hand.name.length<=180;
+      }));refresh();
     };
-  }, [meeting]);
-  // subscribe() hears other people's changes, not our own: update our state too.
-  const put = async (key: string, value: unknown) => {
-    setData((d) => ({ ...d, [key]: value }));
-    await store?.set(key, value);
+    const sendSnapshot=()=>{
+      if(!current()||!isHost()||snapshotTimer)return;
+      snapshotTimer=setTimeout(()=>{
+        snapshotTimer=undefined;
+        if(current()&&isHost())void meeting.participants.broadcastMessage("sv-stage-policy-snapshot",{json:JSON.stringify({policy:scope.policy})}).catch(()=>{});
+      },250);
+    };
+    const onMessage=(event:{type:string;payload:unknown;peerId:string;timestamp:number})=>{
+      if(!current())return;
+      if(event.type==="sv-stage-policy-request"){sendSnapshot();return;}
+      const stamp=event.timestamp<1e12?event.timestamp*1000:event.timestamp;
+      const next=acceptPolicyMessage(scope.policy,{...event,timestamp:stamp},findPeer);
+      if(next!==scope.policy){scope.policy=next;refresh();}
+    };
+    meeting.participants.on("broadcastedMessage",onMessage);
+    const onJoin=(peer:ReturnType<typeof roster.toArray>[number])=>{
+      sendSnapshot();
+      if(current()&&isHost()&&scope.policy.chat?.value==="hosts"&&peer.presetName==="sv_stage_attendee"&&meeting.self.permissions.canChangeParticipantPermissions){
+        void setAttendeePublicChat(meeting,[peer],false).catch(()=>{if(current()){scope.error="Could not apply the chat restriction to a new attendee. Retry the chat control.";refresh();}});
+      }
+    };
+    roster.on("participantJoined",onJoin);
+    // Do not accept the old shared store's host-control keys: any attendee can
+    // write them. Current hosts provide a verified room-scoped snapshot.
+    void meeting.participants.broadcastMessage("sv-stage-policy-request",{}).catch(()=>{});
+    openStage(meeting).then((store)=>{
+      if(!current())return;
+      scope.store=store;syncHands(store);
+      const sync=()=>syncHands(store);
+      store.subscribe("*",sync);unsubscribe=()=>store.unsubscribe("*",sync);
+    }).catch(()=>{if(current()){scope.error="Could not load room controls. Rejoin to retry.";refresh();}});
+    return()=>{
+      disposed=true;clearTimeout(snapshotTimer);unsubscribe?.();
+      roster.removeListener("participantJoined",onJoin);
+      meeting.participants.removeListener("broadcastedMessage",onMessage);
+      if(binding.current===scope)binding.current=null;
+    };
+  },[meeting]);
+  // Never display or mutate the parent room's store while the provider is
+  // changing its active client (e.g. entering or returning from a breakout).
+  const active=state?.meeting===meeting?state:null;
+  const doAction=async(action:(scope:Binding)=>Promise<void>)=>{
+    const scope=binding.current;
+    if(!scope||scope.meeting!==meeting)return;
+    scope.error="";setState({...scope});
+    try{await action(scope);}
+    catch(e){if(binding.current===scope){scope.error=e instanceof Error?e.message:"The room action failed.";}}
+    finally{if(binding.current===scope)setState({...scope});}
   };
-  const del = async (keys: string[]) => {
-    setData((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !keys.includes(k))));
-    await Promise.all(keys.map((k) => store?.delete(k)));
-  };
-  const hands = Object.entries(data)
-    .filter(([k, v]) => k.startsWith("hand:") && v)
-    .map(([, v]) => v as Hand)
-    .sort((a, b) => a.at - b.at);
-  return { ready: !!store, put, del, timer: (data.timer as StageTimer) ?? null, locked: data.locked === true, chatOff: data.chat === "hosts", reactOff: data.react === "off", handsOff: data.hands === "off", hands, pinShare: (data.pinShare as PinnedShare | null) ?? null };
+  const put=(key:string,value:unknown)=>doAction(async scope=>{
+    const m=scope.meeting;
+    const host=m.self.presetName==="sv_stage_host"&&m.self.permissions.kickParticipant;
+    if(isPolicyKey(key)){
+      if(!host)throw Error("Only this room's host or co-host can change these controls.");
+      if(!validPolicyValue(key,value))throw Error("Invalid room control.");
+      // Native chat permission changes are real provider-enforced actions, not
+      // merely a CSS hiding of the chat input. Never modify speaker/host or private chat.
+      if(key==="chat"){
+        if(!m.self.permissions.canChangeParticipantPermissions)throw Error("This host preset cannot change chat permissions.");
+        const guests=m.participants.joined.toArray().filter(p=>p.presetName==="sv_stage_attendee");
+        if(guests.length)await setAttendeePublicChat(m,guests,value==="everyone");
+      }
+      const stamp=Date.now();
+      await m.participants.broadcastMessage("sv-stage-policy",{json:JSON.stringify({key,value})});
+      if(binding.current===scope)scope.policy=mergePolicy(scope.policy,key,value,stamp,m.self.id);
+      return;
+    }
+    if(key!=="hand:"+m.self.userId)throw Error("You can only raise your own hand.");
+    if(!scope.store)throw Error("Room controls are still loading.");
+    await scope.store.set(key,value);
+    if(binding.current===scope)scope.hands={...scope.hands,[key]:value};
+  });
+  const del=(keys:string[])=>doAction(async scope=>{
+    const m=scope.meeting,host=m.self.presetName==="sv_stage_host"&&m.self.permissions.kickParticipant;
+    if(keys.some(key=>!key.startsWith("hand:")||(!host&&key!=="hand:"+m.self.userId)))throw Error("Only a host can lower another person's hand.");
+    if(!scope.store)throw Error("Room controls are still loading.");
+    await Promise.all(keys.map(key=>scope.store!.delete(key)));
+    if(binding.current===scope)scope.hands=Object.fromEntries(Object.entries(scope.hands).filter(([k])=>!keys.includes(k)));
+  });
+  const data=active?policyValues(active.policy):{};
+  const hands=Object.values(active?.hands??{}).map(v=>v as Hand).sort((a,b)=>a.at-b.at);
+  return {ready:!!active?.store,put,del,error:active?.error??"",timer:(data.timer as StageTimer)??null,locked:data.locked===true,chatOff:data.chat==="hosts",reactOff:data.react==="off",handsOff:data.hands==="off",hands,pinShare:(data.pinShare as PinnedShare|null)??null};
 }
-
 export type StageStore = ReturnType<typeof useStageStore>;
 
 /**
@@ -109,7 +184,7 @@ export type StageStore = ReturnType<typeof useStageStore>;
  */
 export function roleOf(p: { customParticipantId?: string; presetName?: string }) {
   if (p.presetName === "sv_stage_host") return p.customParticipantId?.endsWith(":host") ? "Host" : "Co-host";
-  if (p.presetName === "sv_stage_speaker") return "Speaker";
+  if (p.presetName === "sv_stage_speaker" || p.presetName === "sv_breakout_speaker") return "Speaker";
   return null;
 }
 
@@ -203,11 +278,11 @@ export function TimerPill({ timer }: { timer: StageTimer }) {
 
 type Post = <T>(path: string, body: unknown) => Promise<T>;
 
-export function HostPanel({ meeting, room, post, stage, onClose,onPeople,onEnd }: { meeting: Meeting; room: string; post: Post; stage: StageStore; onClose: () => void;onPeople:()=>void;onEnd:()=>Promise<void> }) {
+export function HostPanel({ meeting, room, post, stage, onClose,onPeople,onEnd,inBreakout=false,devGuest,breakoutPresets }: { meeting: Meeting; room: string;breakoutPresets?:BreakoutPresets|null;inBreakout?:boolean;devGuest?:string; post: Post; stage: StageStore; onClose: () => void;onPeople:()=>void;onEnd:()=>Promise<void> }) {
   const { ready, put, del, timer, locked, chatOff, reactOff, handsOff, hands } = stage;
   const people = useRoster(meeting);
   const [showAttendance, setShowAttendance] = useState(false);
-  const canBreakout = meeting.self.permissions.connectedMeetings?.canAlterConnectedMeetings;
+
   const waiting = useWaiting(meeting);
   const now = useNow(!!timer);
   const [allowUnmute, setAllowUnmute] = useState(true);
@@ -229,6 +304,7 @@ export function HostPanel({ meeting, room, post, stage, onClose,onPeople,onEnd }
 
       {/* relative: hidden screen-reader text (Hold to confirm) is positioned inside this scroller, not against the page. */}
       <div className="relative min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+        {stage.error && <p role="alert" className="rounded-xl border border-bad/30 bg-bad/10 p-3 text-xs text-bad">{stage.error}</p>}
         {/* Timer */}
         <section className="space-y-2">
           <Label>Timer</Label>
@@ -247,7 +323,7 @@ export function HostPanel({ meeting, room, post, stage, onClose,onPeople,onEnd }
               ))}
             </div>
           )}
-          <p className="text-xs text-ink-3">Everyone sees it next to the title.</p>
+          <p className="text-xs text-ink-3">Everyone sees it next to the title. Room controls reset if all hosts leave.</p>
         </section>
 
         {/* Everyone */}
@@ -286,9 +362,9 @@ export function HostPanel({ meeting, room, post, stage, onClose,onPeople,onEnd }
                 <span className="flex items-center gap-1.5 text-[13px] font-medium">
                   {chatOff ? <MessageSquareOff className="size-3.5" /> : <MessageSquare className="size-3.5 text-ink-3" />} Attendees can chat
                 </span>
-                <span className="block text-xs text-ink-3">{chatOff ? "Attendees read the chat but can't write. Hosts and speakers still can." : "Everyone can write in the chat."}</span>
+                <span className="block text-xs text-ink-3">{chatOff ? "Connected attendees cannot send chat messages. Hosts and speakers still can." : "Everyone can write in the chat."}</span>
               </span>
-              <Switch checked={!chatOff} disabled={!ready} onCheckedChange={(on) => void put("chat", on ? "everyone" : "hosts")} />
+              <Switch checked={!chatOff} disabled={!ready || !meeting.self.permissions.canChangeParticipantPermissions} onCheckedChange={(on) => void put("chat", on ? "everyone" : "hosts")} />
             </label>
             <label className="flex min-w-0 items-start justify-between gap-3 px-3 py-2.5 [&>span:first-child]:min-w-0 [&>span:first-child]:flex-1 [&>*:last-child]:shrink-0">
               <span className="min-w-0">
@@ -363,21 +439,8 @@ export function HostPanel({ meeting, room, post, stage, onClose,onPeople,onEnd }
         {/* Session */}
         <section className="space-y-2">
           <Label>Session</Label>
-          {meeting.self.permissions.canRecord && (
-            <div className="flex items-center justify-between rounded-2xl border border-line px-3 py-1.5 text-[13px]">
-              Recording
-              <RtkRecordingToggle size="sm" variant="horizontal" />
-            </div>
-          )}
-          {canBreakout && (
-            <div className="flex items-center justify-between rounded-2xl border border-line px-3 py-1.5 text-[13px]">
-              <span>
-                Breakout rooms
-                <span className="block text-xs text-ink-3">Split people into rooms, e.g. one per poster</span>
-              </span>
-              <RtkBreakoutRoomsToggle size="sm" variant="horizontal" />
-            </div>
-          )}
+          {inBreakout?<p className="rounded-xl border border-line p-3 text-xs text-ink-2">Return to the main meeting to manage room-wide recordings and end the session.</p>:<RecordingPanel meeting={meeting} room={room} post={post} devGuest={devGuest}/>}
+          <BreakoutPanel meeting={meeting} presets={breakoutPresets} resolveRoles={async participantIds=>(await post<{roles:Record<string,BreakoutRole>}>('/stage/breakout-roles',{room,participantIds})).roles}/>
           <button type="button" onClick={() => setShowAttendance((o) => !o)} aria-expanded={showAttendance} className="flex w-full items-center justify-between rounded-2xl border border-line px-3 py-2.5 text-left text-[13px] hover:bg-sunken">
             <span className="flex items-center gap-2">
               <ClipboardList className="size-4 text-ink-3" /> Who came
@@ -385,7 +448,7 @@ export function HostPanel({ meeting, room, post, stage, onClose,onPeople,onEnd }
             <span className="text-xs text-ink-3">{showAttendance ? "Hide" : "Show"}</span>
           </button>
           {showAttendance && <Attendance room={room} post={post} />}
-          <HoldToConfirm className="w-full" duration={1200} icon={<Power />} labels={{ idle: "Hold to end for everyone", holding: "Keep holding", pending: "Ending", success: "Ended" }} onConfirm={onEnd} />
+          {!inBreakout&&<HoldToConfirm className="w-full" duration={1200} icon={<Power />} labels={{ idle: "Hold to end for everyone", holding: "Keep holding", pending: "Ending", success: "Ended" }} onConfirm={onEnd} />}
         </section>
       </div>
     </aside>

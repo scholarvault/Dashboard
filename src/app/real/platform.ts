@@ -91,7 +91,7 @@ export function useOutbox(scope: string) {
 
 /* ── Virtual Stage ───────────────────────────────────────── */
 
-export type StageEdition = { slug: string; short: string; name: string; starts: string | null; ends: string | null; sessions: number; live: number; scheduled: number; recorded: number; peak: number; host: string | null; room: string | null };
+export type StageEdition = { slug: string; short: string; name: string; starts: string | null; ends: string | null; sessions: number; live: number; scheduled: number; recorded: number; peak: number; host: string | null; room: string | null; rooms?: {room:string;main:boolean;scheduledAt:string|null}[] };
 export type StageMeetingRow = { id: string; name: string; room_key: string; status: string; created_at: string; ended_at: string | null; metadata: { start?: string; mins?: number; guests?: { name: string }[] } };
 export function useStage() {
   return useRead<{ editions: StageEdition[]; meetings: StageMeetingRow[] }>(["stage"], "/stage");

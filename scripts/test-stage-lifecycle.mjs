@@ -9,10 +9,10 @@ registerHooks({resolve(specifier,context,next) {
 }});
 const {stageEnd, stageMeetingRow, personalClosed}=await import("../worker/stage.ts");
 const env={CLOUDFLARE_ACCOUNT_ID:"fixture", REALTIMEKIT_APP_ID:"fixture", CLOUDFLARE_API_TOKEN:"not-real"};
-let rows, conference, provider, active, host, calls, failKick, failUpdate;
+let rows, conference, provider, active, host, calls, failKick, failUpdate, childLive, childStuck;
 function reset(){
   rows=[{id:"m-1",room_key:"personal-call",owner_user_id:"owner",status:"live",ended_at:null}];
-  conference=[];provider=true;active=true;host="cohost";calls=[];failKick=false;failUpdate=false;
+  conference=[];provider=true;active=true;host="cohost";calls=[];failKick=false;failUpdate=false;childLive=false;childStuck=false;
 }
 const db={from(table){
   let selected=(table==="stage_meetings"?rows:table==="conference_editions"?conference:[]).slice(), patch;
@@ -30,8 +30,9 @@ globalThis.fetch=async(input,init)=>{
   let data;
   if(path==="/meetings")data=provider?[{id:"rtk",title:"next:personal-call"}]:[];
   else if(path==="/meetings/rtk/participants")data=[{id:"p1",custom_participant_id:`${host}:audience`,preset_name:"sv_stage_host"}];
-  else if(path==="/sessions")data={sessions:active?[{id:"s",status:"LIVE"}]:[]};
-  else if(path==="/meetings/rtk/active-session/kick-all"){if(failKick)return Response.json({success:false},{status:500});active=false;data={action:"kick-all"}}
+  else if(path==="/sessions")data={sessions:active||childLive?[{id:"s",status:active?"LIVE":"ENDED"}]:[]};
+  else if(path==="/sessions/s"){assert.equal(new URL(input).searchParams.get("include_breakout_rooms"),"true");data={id:"s",associated_id:"rtk",status:active?"LIVE":"ENDED",breakout_rooms:childLive?[{id:"child-session",associated_id:"child",status:"LIVE"}]:[]}}
+  else if(path==="/meetings/rtk/active-session/kick-all"){if(failKick)return Response.json({success:false},{status:500});active=false;if(!childStuck)childLive=false;data={action:"kick-all"}}
   else if(path==="/meetings/rtk"&&init.method==="PATCH"){assert.deepEqual(JSON.parse(init.body),{status:"INACTIVE"});active=false;data={status:"INACTIVE"}}
   else throw Error("Unexpected fixture fetch: "+path);
   return Response.json({success:true,data});
@@ -50,4 +51,7 @@ reset();failKick=true;assert.equal((await end()).status,502);assert.equal(rows[0
 reset();failUpdate=true;assert.equal((await end()).status,502);assert.equal(rows[0].status,"live");failUpdate=false;assert.equal((await end()).status,200);assert.equal(rows[0].status,"ended");
 reset();conference=[{id:"conference",slug:"personal-call"}];assert.equal((await end()).status,400);assert(!calls.length);
 reset();rows[0].status="scheduled";assert.equal(await stageMeetingRow(db,"personal-call").then(personalClosed),false);assert.equal(rows[0].status,"scheduled");
+reset();childLive=true;assert.equal((await end()).status,200);assert.equal(childLive,false);assert.equal(rows[0].status,"ended");
+reset();active=false;childLive=true;assert.equal((await end()).status,200);assert.equal(childLive,false);
+reset();childLive=true;childStuck=true;assert.equal((await end()).status,502);assert.equal(rows[0].status,"live");assert(!calls.includes("db-write"));assert(!calls.includes("PATCH /meetings/rtk"));
 console.log("Stage lifecycle fixtures passed: explicit owner/cohost end, unauthorized access, idempotent retry, provider failures, conference isolation and ordinary status read.");

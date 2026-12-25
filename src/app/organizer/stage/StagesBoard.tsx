@@ -10,7 +10,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { CalendarDays, Check, CircleDot, Copy, FileText, Mic, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/hairline/toast-stack";
-import { Seg, Tag } from "@/widgets/kit";
+import { Tag } from "@/widgets/kit";
+import { StageFilter } from "./StageFilter";
+import { RecordingArchiveLauncher } from "@/app/stage/host/RecordingPanel";
 import { useDemo } from "@/app/demo";
 import { MeetingsPanel } from "@/preview/organizer/Meetings";
 import { openConference } from "../conferences";
@@ -42,6 +44,20 @@ function Stat({ k, v, s, Icon }: { k: string; v: string; s: string; Icon: typeof
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }) : "No date yet");
 const roomOf = (e: StageEdition) => e.room || e.slug;
 
+function EditionArchive({edition}:{edition:StageEdition}) {
+  const rooms=edition.rooms?.length?[...new Map(edition.rooms.map(r=>[r.room,r])).values()]:(edition.room?[{room:edition.room,main:true,scheduledAt:null}]:[]);
+  const [selected,setSelected]=useState(rooms.find(r=>r.main)?.room??rooms[0]?.room??"");
+  const room=rooms.find(r=>r.room===selected)?.room??rooms[0]?.room;
+  if(!room)return null;
+  return <div className="space-y-2 border-t border-line pt-3">
+    {rooms.length>1&&<label className="block text-xs text-ink-2">Recording room
+      <select className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm" value={room} onChange={e=>setSelected(e.target.value)}>
+        {rooms.map((r,i)=><option key={r.room} value={r.room}>{r.main?"Main stage":`Session room ${i+1}`} · {r.room}</option>)}
+      </select>
+    </label>}
+    <RecordingArchiveLauncher key={room} room={room}/>
+  </div>;
+}
 function RealStages() {
   const [f, setF] = useState<F>("all");
   const q = useStage();
@@ -81,14 +97,14 @@ function RealStages() {
         <Stat k="Connected" v={live.length + liveMeetings ? "–" : "0"} s="delegates" Icon={CircleDot} />
       </div>
       <MeetingsPanel />
-      <Seg
+      <StageFilter
         value={f}
         onChange={setF}
         options={[
-          { value: "all", label: `All ${eds.length}` },
-          { value: "live", label: `Live ${live.length}` },
-          { value: "upcoming", label: `Upcoming ${upcoming.length}` },
-          { value: "done", label: `Concluded ${done.length}` },
+          { value: "all", label: "All", count: eds.length },
+          { value: "live", label: "Live", count: live.length },
+          { value: "upcoming", label: "Upcoming", count: upcoming.length },
+          { value: "done", label: "Concluded", count: done.length },
         ]}
       />
       {q.isLoading ? (
@@ -145,6 +161,7 @@ function RealStages() {
                     Credentials
                   </Button>
                 </div>
+                <EditionArchive edition={e}/>
               </div>
             ))}
         </div>
@@ -166,14 +183,14 @@ function SampleStages() {
         <Stat k="Connected" v="0" s="delegates" Icon={CircleDot} />
       </div>
       <MeetingsPanel samples />
-      <Seg
+      <StageFilter
         value={f}
         onChange={setF}
         options={[
-          { value: "all", label: "All 3" },
-          { value: "live", label: "Live 0" },
-          { value: "upcoming", label: "Upcoming 1" },
-          { value: "done", label: "Concluded 2" },
+          { value: "all", label: "All", count: 3 },
+          { value: "live", label: "Live", count: 0 },
+          { value: "upcoming", label: "Upcoming", count: 1 },
+          { value: "done", label: "Concluded", count: 2 },
         ]}
       />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">

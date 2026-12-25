@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 registerHooks({resolve(specifier,context,next){if(specifier.startsWith(".")&&!/\.[a-z]+$/i.test(specifier)){try{return next(specifier+".ts",context)}catch{}}return next(specifier,context)}});
-const {stageToken,stageRole,stageRename,stageAttendance,stageSelfRole,stagePresence}=await import("../worker/stage.ts");
+const {stageToken,stageRole,stageRename,stageAttendance,stageSelfRole,stagePresence,stageBreakoutRoles}=await import("../worker/stage.ts");
 const env={CLOUDFLARE_ACCOUNT_ID:"fixture",REALTIMEKIT_APP_ID:"fixture",CLOUDFLARE_API_TOKEN:"not-real"};
 const HOST="sv_stage_host",ATT="sv_stage_attendee",SPEAKER="sv_stage_speaker";
 let failKick=false;const livePreset=new Map(),kicks=[];
@@ -17,7 +17,8 @@ globalThis.fetch=async(input,init)=>{
  const url=new URL(input),path=url.pathname.replace(/^.*?\/realtime\/kit\/fixture/,""),method=init.method;
  requests.push({method,path,body:body(init)});
  let data;
- if(path==="/meetings"&&method==="GET")data=[...rooms.values()].filter(r=>r.title===url.searchParams.get("search")).map(r=>({id:r.id,title:r.title}));
+ if(path==="/presets")data=[HOST,ATT,SPEAKER,"sv_breakout_attendee","sv_breakout_speaker"].map(name=>({id:"fixture-"+name,name}));
+ else if(path==="/meetings"&&method==="GET")data=[...rooms.values()].filter(r=>r.title===url.searchParams.get("search")).map(r=>({id:r.id,title:r.title}));
  else if(path==="/meetings"&&method==="POST"){const r=makeRoom(body(init).title.replace(/^next:/,""));data={id:r.id};}
  else if(path==="/sessions"){const r=roomById(url.searchParams.get("associated_id"));data={sessions:r?.admitted.length?[{id:r.id+"-session",status:"LIVE",started_at:new Date(1700000000000).toISOString()}]:[]};}
  else if(path.startsWith("/sessions/")){const r=roomById(path.split("/")[2].replace(/-session$/,""));data={participants:r.admitted.map(id=>({custom_participant_id:id,joined_at:new Date(1700000000000).toISOString(),left_at:null,preset_name:livePreset.get(id)??r.people.find(p=>p.custom_participant_id===id)?.preset_name}))};}
@@ -39,6 +40,7 @@ const rename=(room,caller,participant,name,owner)=>stageRename(env,{room,partici
 const p="personal-room",owner="owner",attendee="attendee",stranger="unrelated-admin";
 assert.equal((await token(p,stranger,owner,true)).status,404);assert.equal(rooms.has(p),false);
 let t=await token(p,owner,owner,false,"audience");assert.equal(t.status,200);assert.equal(t.body.role,"host");assert.equal(t.body.originalHost,true);assert.equal(t.body.originalParticipant,"owner:host");
+assert.deepEqual(t.body.breakoutPresets,{host:"fixture-"+HOST,attendee:"fixture-"+ATT,speaker:"fixture-"+SPEAKER,breakoutAttendee:"fixture-sv_breakout_attendee",breakoutSpeaker:"fixture-sv_breakout_speaker"});
 const r=rooms.get(p);
 t=await token(p,attendee,owner,false,"host");assert.equal(t.body.role,"audience");assert.equal(t.body.originalHost,false);assert.equal(r.people.find(x=>x.custom_participant_id==="attendee:audience").preset_name,ATT);
 t=await token(p,stranger,owner,true,"speaker");assert.equal(t.body.role,"audience");assert.equal(t.body.originalHost,false);
@@ -60,6 +62,13 @@ assert.equal((await token(p,owner,owner,true)).body.name,"Renamed original");
 assert.equal((await promote(p,attendee,"owner:host","audience",owner)).status,403);
 assert.equal((await stageAttendance(env,{room:p},attendee,owner)).status,200);
 assert.equal((await stageAttendance(env,{room:p},stranger,owner)).status,403);
+const requested=["owner:host","attendee:audience","unrelated-admin:audience"];
+let mapping=await stageBreakoutRoles(env,{room:p,participantIds:requested},attendee,owner);
+assert.equal(mapping.status,200);
+assert.deepEqual({...mapping.body.roles},{"owner:host":"host","attendee:audience":"host","unrelated-admin:audience":"speaker"});
+assert.equal((await stageBreakoutRoles(env,{room:p,participantIds:requested},stranger,owner)).status,403);
+assert.equal((await stageBreakoutRoles(env,{room:p,participantIds:["other-room:audience"]},owner,owner)).status,403);
+assert.equal((await stageBreakoutRoles(env,{room:p,participantIds:[]},owner,owner)).status,400);
 // Same account's authority must never transfer to another room, or another provider record.
 const other="another-room";await token(other,owner,owner,true);await token(other,attendee,owner,false);
 assert.equal((await token(other,attendee,owner,false)).body.role,"audience");

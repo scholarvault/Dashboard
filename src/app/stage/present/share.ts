@@ -32,9 +32,12 @@ export type Shared = {
   /** "browser" (a tab), "window" or "monitor" (a whole screen). */
   surface: string | null;
   label: string;
+  /** Track actually granted by the picker; null means no captured audio. */
+  audioTrack: MediaStreamTrack | null;
 };
 
-let current: Shared = { controller: null, surface: null, label: "" };
+const emptyShare = (): Shared => ({ controller: null, surface: null, label: "", audioTrack: null });
+let current: Shared = emptyShare();
 const listeners = new Set<(s: Shared) => void>();
 const publish = (s: Shared) => {
   current = s;
@@ -43,22 +46,38 @@ const publish = (s: Shared) => {
 
 const ControllerCtor = typeof window !== "undefined" ? (window as unknown as { CaptureController?: new () => Controller }).CaptureController : undefined;
 
+/** Browser controls the actual picker permission and may return video only.
+ * If the SDK asks for audio, keep the captured tab audible locally where the
+ * browser supports that constraint. Never turn false/omitted audio into true
+ * (RealtimeKit retries failed captures with video only).
+ */
+export function shareOptions(constraints: DisplayMediaStreamOptions, controller: Controller | null, supported?: MediaTrackSupportedConstraints): DisplayMediaStreamOptions {
+  const localPlayback = (supported as (MediaTrackSupportedConstraints & { suppressLocalAudioPlayback?: boolean }) | undefined)?.suppressLocalAudioPlayback;
+  const audio = constraints.audio && localPlayback
+    ? { ...(typeof constraints.audio === "object" ? constraints.audio : {}), suppressLocalAudioPlayback: false }
+    : constraints.audio;
+  return {
+    selfBrowserSurface: "exclude",
+    surfaceSwitching: "include",
+    systemAudio: "include",
+    ...constraints,
+    ...(audio === undefined ? {} : { audio }),
+    ...(controller ? { controller } : {}),
+  } as DisplayMediaStreamOptions;
+}
+
 /** Wraps getDisplayMedia while mounted; restores the browser's own on unmount. */
 export function useShareStaysHere() {
   useEffect(() => {
     const md = navigator.mediaDevices;
     if (!md?.getDisplayMedia) return;
-    const original = md.getDisplayMedia.bind(md);
-    md.getDisplayMedia = async (constraints: DisplayMediaStreamOptions = {}) => {
+    const original = md.getDisplayMedia;
+    let disposed = false;
+    let clean = () => {};
+    const wrapped = async (constraints: DisplayMediaStreamOptions = {}) => {
       const controller = ControllerCtor ? new ControllerCtor() : null;
-      const asked = {
-        selfBrowserSurface: "exclude",
-        surfaceSwitching: "include",
-        systemAudio: "include",
-        ...constraints,
-        ...(controller ? { controller } : {}),
-      } as DisplayMediaStreamOptions;
-      const stream = await original(asked);
+      const stream = await original.call(md, shareOptions(constraints, controller, md.getSupportedConstraints?.()));
+      if (disposed) return stream;
       // Must run right after the share starts, before the browser moves focus.
       const track = stream.getVideoTracks()[0];
       const surface = (track?.getSettings() as { displaySurface?: string } | undefined)?.displaySurface ?? null;
@@ -66,15 +85,25 @@ export function useShareStaysHere() {
         try {
           controller.setFocusBehavior("no-focus-change");
         } catch {
-          /* too late or not allowed: the browser switches, as before */
+          /* too late or not allowed: normal browser focus behavior wins */
         }
       }
-      publish({ controller, surface, label: track?.label ?? "" });
-      track?.addEventListener("ended", () => publish({ controller: null, surface: null, label: "" }));
+      // A replaced share can emit ended after the new share has started.
+      // Unsubscribe the old track instead of clearing the new share's state.
+      clean();
+      const share = { controller, surface, label: track?.label ?? "", audioTrack: stream.getAudioTracks()[0] ?? null };
+      const ended = () => { if (current === share) publish(emptyShare()); };
+      track?.addEventListener("ended", ended);
+      clean = () => track?.removeEventListener("ended", ended);
+      publish(share);
       return stream;
     };
+    md.getDisplayMedia = wrapped;
     return () => {
-      md.getDisplayMedia = original;
+      disposed = true;
+      clean();
+      if (md.getDisplayMedia === wrapped) md.getDisplayMedia = original;
+      publish(emptyShare());
     };
   }, []);
 }

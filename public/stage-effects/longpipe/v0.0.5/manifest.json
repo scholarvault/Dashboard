@@ -1,0 +1,61 @@
+{
+  "generated": "2026-07-17T18:57:15+05:30",
+  "files": [
+    {
+      "name": "model_medium.bin",
+      "size": 14074452,
+      "sha256": "d6684cecaa1cf0570626872b89eef3690e41e3b861fc67f8916732b549d50945",
+      "dtype": "f32",
+      "kind": "tier",
+      "hasGru": false,
+      "blobs": [
+        "base",
+        "face",
+        "flow",
+        "wrapper"
+      ]
+    },
+    {
+      "name": "model_medium.f16.bin",
+      "size": 7040874,
+      "sha256": "7d8bf5d787da24e679193e70db1e7b9ca62f473ef79d8f14db1604dda8d99dd5",
+      "dtype": "f16",
+      "kind": "tier",
+      "hasGru": false,
+      "blobs": [
+        "base",
+        "face",
+        "flow",
+        "wrapper"
+      ]
+    },
+    {
+      "name": "model_xs.bin",
+      "size": 4300564,
+      "sha256": "501cd8fc26a260552c62d22cde4d5ab7b32087921f42ba2539a9b5300d3f8c9d",
+      "dtype": "f32",
+      "kind": "tier",
+      "hasGru": false,
+      "blobs": [
+        "base",
+        "face",
+        "flow",
+        "wrapper"
+      ]
+    },
+    {
+      "name": "model_xs.f16.bin",
+      "size": 2153062,
+      "sha256": "f1786bf9ffb03916fd265c253f4928ec4a7576855162aacc856aaf90908899e9",
+      "dtype": "f16",
+      "kind": "tier",
+      "hasGru": false,
+      "blobs": [
+        "base",
+        "face",
+        "flow",
+        "wrapper"
+      ]
+    }
+  ]
+}
