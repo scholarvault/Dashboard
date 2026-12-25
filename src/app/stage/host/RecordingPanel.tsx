@@ -24,16 +24,23 @@ export function RecordingNotice({meeting}:{meeting:Meeting}){
   if(!stateCopy[state])return null;
   return <span role="status" aria-live="polite" className="flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 px-2 py-1 text-xs font-semibold text-red-400" title={stateCopy[state]}><Circle className="size-2 fill-current" aria-hidden="true"/><span className="max-sm:hidden">{stateCopy[state]}</span><span className="sm:hidden" aria-hidden="true">REC</span><span className="sr-only sm:hidden">{stateCopy[state]}</span></span>;
 }
+/** The provider assigns the same preset to a host and a delegated co-host.
+ * Recheck live permissions at the point of action, not only on render. */
+export function mayRecord(self:Pick<Meeting["self"],"presetName"|"permissions">) {
+  return self.presetName==="sv_stage_host" && self.permissions.canRecord===true && self.permissions.kickParticipant===true;
+}
 export function RecordingPanel({meeting,room,post,devGuest}:{meeting:Meeting;room:string;post:Post;devGuest?:string}){
   const state=useRecordingState(meeting);
   const [confirm,setConfirm]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const lock=useRef(false);
-  const permitted=Boolean(meeting.self.permissions.canRecord);
+  const [,refreshPermission]=useState(0);
+  useEffect(()=>{const update=()=>refreshPermission(n=>n+1);meeting.self.permissions.on("permissionsUpdate",update);return()=>{meeting.self.permissions.off("permissionsUpdate",update);};},[meeting]);
+  const permitted=mayRecord(meeting.self);
   useEffect(()=>{if(state!=="IDLE"||!permitted)setConfirm(false);},[state,permitted]);
   async function change(start:boolean){
-    if(lock.current||!meeting.self.permissions.canRecord||(start&&(!confirm||meeting.recording.recordingState!=="IDLE")))return;
+    if(lock.current||!mayRecord(meeting.self)||(start&&(!confirm||meeting.recording.recordingState!=="IDLE")))return;
     lock.current=true;setBusy(true);setError("");setConfirm(false);
     try{if(start)await meeting.recording.start({allowMultiple:false});else await meeting.recording.stop();}
     catch{setError(start?"Recording could not be started. Check your recording permissions or try again.":"Recording could not be stopped. Please try again.");}
@@ -42,7 +49,7 @@ export function RecordingPanel({meeting,room,post,devGuest}:{meeting:Meeting;roo
   return <section className="space-y-2 rounded-2xl border border-line p-3 text-[13px]" aria-label="Meeting recording">
     <div className="flex items-center justify-between gap-2"><span className="font-semibold">Recording</span><span role="status" className={state==="IDLE"?"text-ink-3":"text-red-400"}>{stateCopy[state]??"Off"}</span></div>
     {permitted&&state==="IDLE"&&!confirm&&<button type="button" className={button+" w-full"} disabled={busy} onClick={()=>setConfirm(true)}><Circle className="size-4"/> Start recording</button>}
-    {permitted&&confirm&&<div className="space-y-2 rounded-xl bg-sunken p-3"><p className="font-medium">Record this meeting?</p><p className="text-xs text-ink-2">Tell participants before recording. Meeting audio, video and shared content may be captured. Recording uses provider resources. Recordings are normally retained for 7 days; download before expiry.</p><div className="flex gap-2"><button type="button" className={button+" flex-1"} onClick={()=>setConfirm(false)}>Cancel</button><button type="button" className={button+" flex-1 border-red-500/60 text-red-400"} onClick={()=>void change(true)}>Start recording</button></div></div>}
+    {permitted&&confirm&&<div className="space-y-2 rounded-xl bg-sunken p-3"><p className="font-medium">Record this meeting?</p><p className="text-xs text-ink-2">Tell participants before recording. Meeting audio, video and shared content may be captured. Cloudflare includes 100 export minutes per month across the account; additional usage may be billed. Recordings are normally retained for 7 days; download before expiry.</p><div className="flex gap-2"><button type="button" className={button+" flex-1"} onClick={()=>setConfirm(false)}>Cancel</button><button type="button" className={button+" flex-1 border-red-500/60 text-red-400"} onClick={()=>void change(true)}>Start recording</button></div></div>}
     {permitted&&(state==="RECORDING"||state==="PAUSED")&&<button type="button" className={button+" w-full"} disabled={busy} onClick={()=>void change(false)}><Square className="size-4"/> Stop recording</button>}
     {error&&<p role="alert" className="text-xs text-red-400">{error}</p>}
     <RecordingArchiveLauncher room={room} post={post} devGuest={devGuest}/>

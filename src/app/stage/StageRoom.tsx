@@ -69,7 +69,7 @@ import { BreakoutStatus } from "./host/BreakoutPanel";
 import { canManageBreakouts, closeAllBreakouts,type BreakoutPresets,type BreakoutRole } from "./host/breakout-actions";
 import { RecordingNotice } from "./host/RecordingPanel";
 import { ConnectionIndicator } from "./ConnectionIndicator";
-import { useStageAudioAccessibility, StageAudioAccessibilityPanel, StageLiveCaptions } from "./audio/StageAudioAccessibility";
+import { useStageAudioAccessibility, StageAudioAccessibilityPanel } from "./audio/StageAudioAccessibility";
 import { useStageIdentity, type StageIdentity } from "./identity";
 import { HandButton, HandsStrip, ReactButton, ReactionLayer, useReactions } from "./dock/Engage";
 import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger, MenuTrigger } from "@/components/ui/menu";
@@ -821,7 +821,6 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
           {presenting && <PresentingBar meeting={meeting} pip={pip} onPresentFile={() => setPresentFile(true)} />}
           <HandsStrip hands={stage.hands} selfId={meeting.self.userId} onLower={canHost && stage.ready ? (ids) => void stage.del(ids.map((id) => `hand:${id}`)) : undefined} />
           <ReactionLayer items={reactions.items} />
-          <StageLiveCaptions access={accessibility}/>
           {reminder.hint&&<div className="absolute inset-x-3 top-3 z-40 mx-auto w-fit max-w-[calc(100%-1.5rem)]"><MutedReminderHint reminder={reminder}/></div>}
           {audioPlayback.issue&&<div role="status" className="absolute inset-x-3 bottom-3 z-40 mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-xl border border-line bg-[var(--sv-stage-surface)] px-3 py-2 text-xs text-ink shadow-float"><VolumeX className="size-4 shrink-0 text-bad"/><span>{audioIssueText[audioPlayback.issue]}</span><Button size="sm" variant="outline" onClick={audioPlayback.retry} className="shrink-0 rounded-full">Retry audio</Button></div>}
           <RtkNotifications {...(phone ? { config: (sidebar.name==="participants"?PHONE_ROSTER_NOTIFICATIONS:PHONE_NOTIFICATIONS) as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end" />
@@ -932,7 +931,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
               </MenuSub>
               {canPresent&&<MenuItem onClick={()=>setPresentFile(true)}><FileUp/>Present a file</MenuItem>}
               <MenuItem onClick={audioPlayback.retry}><Volume2/>Reconnect audio</MenuItem>
-              <MenuItem onClick={()=>setAudioAccessOpen(true)}><Volume2/>Audio &amp; captions</MenuItem>
+              <MenuItem onClick={()=>setAudioAccessOpen(true)}><Volume2/>Noise cancellation</MenuItem>
               <MenuItem onClick={openSettings}>
                 <Settings2 /> Audio and video settings
               </MenuItem>
@@ -969,7 +968,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
               <RtkPollsToggle variant="horizontal" />
             </span>
             <StageAction onClick={audioPlayback.retry}><Volume2 className="size-5"/>Reconnect audio</StageAction>
-            <StageAction onClick={()=>setAudioAccessOpen(true)}><Volume2 className="size-5"/>Audio &amp; captions</StageAction>
+            <StageAction onClick={()=>setAudioAccessOpen(true)}><Volume2 className="size-5"/>Noise cancellation</StageAction>
             <StageAction onClick={openSettings}><Settings2 className="size-5"/>Settings</StageAction>
             {(pip||videoPip)&&<StageAction onClick={togglePip}><PictureInPicture2 className="size-5"/>Float the call</StageAction>}
             {full.can&&<StageAction onClick={full.toggle} active={full.on}>{full.on?<Minimize className="size-5"/>:<Maximize className="size-5"/>}{full.on?"Exit full screen":"Full screen"}</StageAction>}

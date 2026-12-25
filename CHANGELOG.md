@@ -12,9 +12,9 @@ What changed in the ScholarVault Dashboard, newest first. The same notes appear 
 
 - **Present slides.** The presenter can open a thumbnail navigator and jump directly to a page or slide; previews are generated locally on demand.
 - **Moderation and connection.** The mobile participant action sheet groups role-aware actions, confirms removals, and reports failed actions. Connection health reports actual available microphone, video, loss and shared-audio statistics, never an invented quality score. Host room-policy messages validate the sender.
-- **Audio accessibility.** Optional on-device noise suppression on supported microphones. Captions can display organizer-enabled transcription; they do not start a paid transcription service or unmute the microphone.
+- **Audio accessibility.** Optional on-device noise suppression on supported microphones. No cloud transcription or captions.
 - **Breakout rooms.** Hosts create rooms and move invited participants between a breakout and the main meeting; assigned participants join the destination automatically, retain their authorized role, and see which room they are in. Hosts manage returns and close rooms. Initial main-room admission remains required.
-- **Recording archive.** Host-confirmed provider recording, participant notice, private host-only recording archive and download, with retention and availability shown. A recording is not started automatically.
+- **Recording archive.** Only the host or a co-host can explicitly start a meeting recording. Participants see a notice. The private recording archive shows retention and availability; recording never starts automatically.
 
 ## 25 December 2026 - Virtual Stage microphone and return
 - **Muted microphone reminder.** Optional local-only sound detection warns a muted speaker without publishing audio or unmuting automatically.
