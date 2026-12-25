@@ -2,6 +2,12 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 25 December 2026 - Virtual Stage refinements
+- **Meeting setup.** Real local camera and microphone preview with confirmed device choices carried into the authorized green room. Phone dialogs avoid automatic keyboard focus; no media is transmitted until joining.
+- **Appearance and presentation.** Stage surfaces respect OLED black and selected accent; consistent controls, themed leave confirmation and stable stage layout during dock auto-hide. Explicit immersive mode and independent fit, zoom and pan preserve portrait and landscape presentations. Files are rendered in browser memory, not uploaded.
+- **Meeting lifecycle.** Explicit host end closes personal rooms and updates the organizer record; leaving does not end the meeting. Closed personal rooms cannot be reopened using old links.
+- **Money.** Admin-only horizontal tab navigation uses native phone scrolling and keyboard-accessible underline tabs. Payment logic is unchanged.
+
 ## 25 December 2026 - Academic CV, Virtual Stage and workspace access
 
 - **Academic CV.** Guided creation for personal details, education, experience, research and skills; choose the entries to keep. Advanced Design shows the live A4 page arrangement and supports section reorder, manual page breaks and Auto flow. Six sliders control line, letter, word, paragraph and section spacing, plus margins. Add custom sections, section styling and links; export PDF or Word.

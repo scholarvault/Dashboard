@@ -1,0 +1,46 @@
+/* Stage only: keep app preference and live SDK surfaces in the same palette. */
+.sv-stage-skin {
+  --sv-stage-bg: var(--paper);
+  --sv-stage-surface: var(--surface);
+  --sv-stage-tile: #24211d;
+  --sv-stage-control: var(--sunken);
+  --brand:var(--sv-stage-accent);
+  --brand-ink:var(--sv-stage-accent);
+  --brand-wash:color-mix(in srgb,var(--sv-stage-accent) 12%,var(--surface));
+  --ring:var(--sv-stage-accent);
+  --rtk-controlbar-button-background-color:transparent;
+}
+.sv-stage-skin[data-stage-skin="dark"] {
+  --sv-stage-bg:#0f0e0c; --sv-stage-surface:#151412;
+  --sv-stage-tile:#151412; --sv-stage-control:#23211d;
+}
+.sv-stage-skin[data-stage-skin="oled"] {
+  --paper:#000;--surface:#000;--sunken:#101012;--accent:#18181a;
+  --ink:#fafafa;--primary-foreground:#000;--ink-2:#d0d0d3;--ink-3:#aaaab1;
+  --line:#303034;--line-strong:#505055;
+  --sv-stage-bg:#000;--sv-stage-surface:#000;--sv-stage-tile:#000;--sv-stage-control:#101012;
+  --background:var(--paper);--foreground:var(--ink);--card:var(--surface);--card-foreground:var(--ink);
+  --popover:var(--surface);--popover-foreground:var(--ink);--primary:var(--ink);
+  --secondary:var(--sunken);--secondary-foreground:var(--ink);--muted:var(--sunken);
+  --muted-foreground:var(--ink-2);--accent-foreground:var(--ink);--border:var(--line);--input:var(--line-strong);
+}
+.sv-stage-skin[data-stage-contrast="true"] { --ink-2:var(--ink);--ink-3:var(--ink);--line:#757575;--line-strong:#a0a0a0; }
+.sv-stage-skin .sv-audio-spotlight {
+  background:radial-gradient(ellipse at center,color-mix(in srgb,var(--sv-stage-accent) 10%,var(--sv-stage-bg)),var(--sv-stage-bg) 70%) !important;
+}
+.sv-stage-skin .sv-audio-spotlight > svg {width:min(100cqw,86cqh);height:min(100cqw,86cqh);}
+.sv-stage-skin[data-stage-skin="oled"] .sv-audio-spotlight {
+  background:#000!important;
+}
+/* Theme native UI components through CSS variables rather than replacing their permission checks. */
+.sv-stage-skin .sv-stage-menu rtk-controlbar-button,
+.sv-stage-skin .sv-stage-menu rtk-chat-toggle,
+.sv-stage-skin .sv-stage-menu rtk-participants-toggle,
+.sv-stage-skin .sv-stage-menu rtk-polls-toggle,
+.sv-stage-skin .sv-stage-menu rtk-stage-toggle,
+.sv-stage-skin .sv-stage-menu rtk-settings-toggle,
+.sv-stage-skin .sv-stage-menu rtk-screen-share-toggle,
+.sv-stage-skin .sv-stage-menu rtk-pip-toggle { --rtk-controlbar-button-background-color:transparent; }
+.sv-stage-skin .sv-stage-menu [data-slot="drawer-panel"] { overscroll-behavior-y:contain; }
+
+.sv-stage-skin .sv-stage-menu { --rtk-space-5:12px;--rtk-space-6:20px;--rtk-space-3:10px;--rtk-space-12:44px;--rtk-controlbar-button-icon-size:20px; }

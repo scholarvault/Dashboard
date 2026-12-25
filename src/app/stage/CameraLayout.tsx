@@ -52,8 +52,8 @@ function columnsFor(n: number, width: number, height: number, compact: boolean) 
 /** A separate name footer never sits over the person's face or beneath the call controls. */
 function CameraCard<T extends Member>({ person, self, tile, className = "" }: { person: T; self: string; tile: (person: T) => ReactNode; className?: string }) {
   return (
-    <figure data-camera-card data-self={person.id === self ? "true" : undefined} className={"flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-white/[.06] bg-[#1C1A17] " + className}>
-      <div data-camera-frame className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[#151412]">{tile(person)}</div>
+    <figure data-camera-card data-self={person.id === self ? "true" : undefined} className={"flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-white/[.06] bg-[var(--sv-stage-tile,#000)] " + className}>
+      <div data-camera-frame className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--sv-stage-surface,#000)]">{tile(person)}</div>
       <figcaption data-camera-label className="shrink-0 truncate px-2 py-1.5 text-center text-xs font-medium text-white/90" title={person.name}>
         {person.id === self ? "You" : person.name}
       </figcaption>
@@ -84,7 +84,7 @@ export function CameraGallery<T extends Member>({ people, self, tile, width, hei
   return <section data-camera-gallery aria-label="Stage gallery" className="flex h-full min-h-0 w-full flex-col gap-1.5 p-1.5 sm:gap-2 sm:p-1">
     <div className="grid min-h-0 flex-1 gap-1.5 sm:gap-2" style={{ gridTemplateColumns: "repeat(" + columns + ", minmax(0, 1fr))", gridTemplateRows: "repeat(" + rows + ", minmax(0, 1fr))" }}>
       {ordered.map(p => <CameraCard key={p.id} person={p} self={self} tile={tile}/>)}
-      {!ordered.length && <div role="status" className="grid place-items-center rounded-xl bg-[#1C1A17] text-center text-sm text-white/65">
+      {!ordered.length && <div role="status" className="grid place-items-center rounded-xl bg-[var(--sv-stage-tile,#000)] text-center text-sm text-white/65">
         <span className="flex flex-col items-center gap-2"><Users size={24}/>{page?.busy || (page?.total ?? 0) > 0 ? "Loading cameras" : "Waiting for someone to come on stage"}</span>
       </div>}
     </div>

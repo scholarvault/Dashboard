@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {roomKey as slugOf} from "./registration-access";
 /**
  * Virtual Stage tokens: Cloudflare RealtimeKit, ported from production's
@@ -194,6 +195,109 @@ export async function stageRename(env: StageEnv, body: { room?: string; particip
   } catch (e) {
     return { status: 502, body: { error: e instanceof Error ? e.message : "RealtimeKit did not answer." } };
   }
+}
+
+/** Personal meeting lifecycle. Conference session rows and schedules are intentionally not changed. */
+const MEETING_COLS = "id,owner_user_id,name,room_key,status,created_at,ended_at,metadata";
+type PersonalMeeting = { id: string; owner_user_id: string; room_key: string; status: string; ended_at: string | null };
+export const personalClosed = (row: PersonalMeeting | null) => !!row && !["scheduled", "live"].includes(row.status);
+
+export async function stageMeetingRow(db: SupabaseClient, roomRaw: unknown): Promise<PersonalMeeting | null> {
+  const room = typeof roomRaw === "string" ? slugOf(roomRaw) : "";
+  if (!room) return null;
+  // Older dashboard room keys could be longer than the token issuer's 48-character limit.
+  // Resolve a legacy prefix only when unique; never select an arbitrary room on collision.
+  let query = db.from("stage_meetings").select(MEETING_COLS);
+  query = room.length === 48 ? query.like("room_key", room + "%") : query.eq("room_key", room);
+  const result = await query.limit(2);
+  if (result.error) throw Error("Could not check the meeting record.");
+  const rows = (result.data ?? []).filter((r) => slugOf(r.room_key) === room) as PersonalMeeting[];
+  if (rows.length > 1) throw Error("This meeting link is ambiguous. Please contact support.");
+  return rows[0] ?? null;
+}
+
+async function conferenceCollision(db: SupabaseClient, room: string): Promise<boolean> {
+  // Older conference/meeting room keys may normalize to the same provider title.
+  for (const [table, column] of [["conference_editions", "slug"], ["conference_live_sessions", "livekit_room_name"]] as const) {
+    for (let offset = 0; ; offset += 500) {
+      const result = await db.from(table).select("id," + column).order("id").range(offset, offset + 499);
+      if (result.error) throw Error("Could not distinguish this meeting from a conference room.");
+      const rows = (result.data ?? []) as unknown as Record<string, unknown>[];
+      if (rows.some((r) => typeof r[column] === "string" && slugOf(r[column] as string) === room)) return true;
+      if (rows.length < 500) break;
+    }
+  }
+  return false;
+}
+
+/** End an active provider session, tolerating a concurrent end only if the session is no longer live. */
+async function endProviderSession(cfg: Cfg, meetingId: string, permanent: boolean): Promise<void> {
+  const live = async () => {
+    const got = await rtk<{ sessions?: Session[] }>(cfg, `/sessions?associated_id=${meetingId}&per_page=3`);
+    return (got?.sessions ?? []).some((s) => s.status === "LIVE");
+  };
+  if (await live()) {
+    try {
+      await rtk(cfg, `/meetings/${meetingId}/active-session/kick-all`, { method: "POST" });
+    } catch (e) {
+      if (await live()) throw e;
+    }
+  }
+  // A personal meeting's permanent end also revokes entry for previously issued RTK tokens.
+  // For reusable conference rooms only end this active session, not the whole meeting.
+  if (permanent) await rtk(cfg, `/meetings/${meetingId}`, { method: "PATCH", body: { status: "INACTIVE" } });
+}
+
+/** Explicit End for everyone only. An ordinary roomLeft never calls this. */
+export async function stageEnd(env: StageEnv, db: SupabaseClient, body: { room?: string }, userId: string, expectedId?: string): Promise<Reply> {
+  const room = typeof body?.room === "string" ? slugOf(body.room) : "";
+  if (!room) return { status: 400, body: { error: "Give the room." } };
+  try {
+    const row = await stageMeetingRow(db, room);
+    if (expectedId && (!row || row.id !== expectedId || row.owner_user_id !== userId)) return { status: 404, body: { error: "Not your meeting." } };
+    if (row && await conferenceCollision(db, room)) return { status: 400, body: { error: "This meeting link overlaps a conference room. Contact support." } };
+    if (row && ["cancelled", "hidden"].includes(row.status)) return { status: 404, body: { error: "This meeting is closed." } };
+    const { CLOUDFLARE_ACCOUNT_ID: account, REALTIMEKIT_APP_ID: app, CLOUDFLARE_API_TOKEN: token } = env;
+    if (!account || !app || !token) return { status: 503, body: { error: "The server is missing its RealtimeKit settings." } };
+    let cfg = cfgOf(account, app, token);
+    let meetingId: string | null;
+    if (row?.owner_user_id === userId) {
+      meetingId = await findMeeting(cfg, `next:${room}`);
+    } else {
+      const host = await roomHost(env, room, userId);
+      if ("status" in host) return host;
+      cfg = host.cfg;
+      meetingId = host.meetingId;
+    }
+    if (meetingId) await endProviderSession(cfg, meetingId, !!row);
+    if (!row) return { status: 200, body: { ok: true, status: "ended" } };
+    const changed = await db.from("stage_meetings")
+      .update({ status: "ended", ended_at: new Date().toISOString() })
+      .eq("id", row.id).eq("room_key", row.room_key)
+      .in("status", ["scheduled", "live"])
+      .select(MEETING_COLS).maybeSingle();
+    if (changed.error) return { status: 502, body: { error: "The room ended but its record could not be saved. Retry End for everyone." } };
+    const ended = changed.data ?? await stageMeetingRow(db, room);
+    if (!ended || ended.id !== row.id || ended.status !== "ended") return { status: 502, body: { error: "The meeting changed while ending. Refresh your meetings." } };
+    // If a room was created concurrently with an end before its provider meeting existed,
+    // deactivate it now. All later token requests are rejected by the ended DB state.
+    if (!meetingId) {
+      const late = await findMeeting(cfg, `next:${room}`);
+      if (late) await endProviderSession(cfg, late, true);
+    }
+    const { owner_user_id: _owner, ...meeting } = ended;
+    return { status: 200, body: { ok: true, status: "ended", meeting } };
+  } catch (e) {
+    return { status: 502, body: { error: e instanceof Error ? e.message : "Could not end the meeting." } };
+  }
+}
+
+/** Token racing a successful end must never be returned to the browser. */
+export async function deactivateEndedRoom(env: StageEnv, db: SupabaseClient, room: string, meetingId: string): Promise<void> {
+  if (await conferenceCollision(db, slugOf(room))) return;
+  const { CLOUDFLARE_ACCOUNT_ID: account, REALTIMEKIT_APP_ID: app, CLOUDFLARE_API_TOKEN: token } = env;
+  if (!account || !app || !token) throw Error("The server is missing its RealtimeKit settings.");
+  await rtk(cfgOf(account, app, token), `/meetings/${meetingId}`, { method: "PATCH", body: { status: "INACTIVE" } });
 }
 
 type Session = { id: string; started_at: string; ended_at?: string | null; status?: string };

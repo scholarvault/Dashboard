@@ -24,7 +24,7 @@ import { roleOf, TimerPill, type StageTimer } from "./host/HostPanel";
 import { askToStop } from "./host/stop-share";
 import { CameraStrip, CameraGallery, galleryCapacity, useCompactStage, useStageSize } from "./CameraLayout";
 import { configureSdkPage, changeSdkPage } from "./kit/pagination";
-import { PresentTools } from "./present/Presenting";
+import { PresentTools, PresentationViewport } from "./present/Presenting";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { RtkAudioVisualizer, RtkAvatar, RtkParticipantTile, RtkScreenshareView } from "@cloudflare/realtimekit-react-ui";
 import { cn } from "@/lib/utils";
@@ -132,7 +132,7 @@ function PinnedBy({ by }: { by?: ShareControl["pinnedBy"] }) {
 }
 
 // Smaller on phones, where the stage is narrow.
-const pill = "inline-flex h-7 items-center gap-1 rounded-full border border-white/10 bg-[#151412]/80 px-2.5 text-[11px] font-medium text-ink backdrop-blur-xl sm:h-8 sm:gap-1.5 sm:px-3 sm:text-xs";
+const pill = "inline-flex h-7 items-center gap-1 rounded-full border border-white/10 bg-[var(--sv-stage-surface,#000)]/80 px-2.5 text-[11px] font-medium text-ink backdrop-blur-xl sm:h-8 sm:gap-1.5 sm:px-3 sm:text-xs";
 
 function ShareActions({ p, meeting, control, compact = false }: { p: Peer; meeting: Meeting; control: ShareControl; compact?: boolean }) {
   const isPinned = control.pinned === p.id;
@@ -208,7 +208,7 @@ function ShareStack({ shares, meeting, onPick, control }: { shares: Peer[]; meet
                 </button>
                 {/* Hosts can end a waiting share without bringing it forward first. */}
                 {depth === 0 && control.canHost && p.id !== meeting.self.id && (
-                  <button type="button" onClick={() => void askToStop(meeting, p.id)} aria-label={`Stop ${p.name}'s presentation`} title="Stop this presentation" className="absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-full bg-[#151412]/85 text-ink hover:bg-bad hover:text-white">
+                  <button type="button" onClick={() => void askToStop(meeting, p.id)} aria-label={`Stop ${p.name}'s presentation`} title="Stop this presentation" className="absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-full bg-[var(--sv-stage-surface,#000)]/85 text-ink hover:bg-bad hover:text-white">
                     <ScreenShareOff className="size-3.5" />
                   </button>
                 )}
@@ -271,13 +271,13 @@ function AudioSpotlight({ person, title, timer }: { person: Peer; title: string;
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl [container-type:size]">
       <div className="sv-audio-spotlight absolute inset-0 flex flex-col items-center justify-center bg-[radial-gradient(ellipse_at_center,#21352f,#111513_70%)] text-center text-[#f9f5e9]">
-        <svg viewBox="0 0 400 400" aria-hidden className="absolute size-[min(112cqw,86cqh)]" fill="none" stroke="#e7c589">
+        <svg viewBox="0 0 400 400" aria-hidden className="absolute size-[min(112cqw,86cqh)]" fill="none" stroke="var(--sv-stage-accent,#e7c589)">
           {Array.from({ length: 30 }, (_, i) => (
             <ellipse key={i} cx="200" cy="200" rx={134 + i * 1.65} ry={112 + i * 0.88} transform={`rotate(${i * 5.8} 200 200)`} opacity={0.12 + i / 140} strokeWidth=".65" />
           ))}
         </svg>
         <div className="relative flex w-[min(70cqw,43cqh)] flex-col items-center">
-          <div className="mb-[2cqh] flex items-center gap-2 text-[#f1d298]">
+          <div className="mb-[2cqh] flex items-center gap-2 text-[var(--sv-stage-accent,#f1d298)]">
             {person.audioEnabled ? <RtkAudioVisualizer participant={person} size="sm" /> : <MicOff className="size-4" aria-label="Muted" />}
             <span className="text-[11px] font-semibold uppercase tracking-[.15em]">{role ?? "On stage"}</span>
           </div>
@@ -331,8 +331,8 @@ export function Stage({ meeting, view, control, title, timer }: { meeting: Meeti
       <div ref={frame} className="flex h-full min-h-0 gap-2 max-sm:flex-col">
         <div className={cn("grid min-h-0 min-w-0 flex-1 gap-2", shares.length === 2 ? "sm:grid-cols-2" : "grid-cols-2")}>
           {shares.slice(0, 4).map((p) => (
-            <div key={p.id} data-present-frame className="relative min-h-0 overflow-hidden rounded-2xl bg-[#151412]">
-              <RtkScreenshareView participant={p} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" />
+            <div key={p.id} data-present-frame className="relative min-h-0 overflow-hidden rounded-2xl bg-[var(--sv-stage-surface,#000)]">
+              <PresentationViewport identity={p.id}><RtkScreenshareView participant={p} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" /></PresentationViewport>
               {p.id === meeting.self.id && <PresentTools />}
               <div className={cn("absolute right-14 z-10 flex gap-1.5", top)}>
                 <ShareActions p={p} meeting={meeting} control={control} compact />
@@ -347,10 +347,10 @@ export function Stage({ meeting, view, control, title, timer }: { meeting: Meeti
   if (presenting && front)
     return (
       <div ref={frame} className="flex h-full min-h-0 gap-2 max-sm:flex-col">
-        <div data-present-frame className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl bg-[#151412]">
+        <div data-present-frame className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl bg-[var(--sv-stage-surface,#000)]">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={front.id} initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }} className="h-full w-full">
-              <RtkScreenshareView participant={front} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" />
+              <PresentationViewport identity={front.id}><RtkScreenshareView participant={front} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" /></PresentationViewport>
             </motion.div>
           </AnimatePresence>
           {front.id === meeting.self.id && <PresentTools />}

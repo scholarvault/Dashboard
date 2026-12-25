@@ -25,6 +25,8 @@ import { resolveWhatsAppConfig } from "../../connectors";
 import { renderConferenceEmail } from "../src/features/conferences/emailOutbox";
 import { costPaise } from "../../ai";
 import { recordFree } from "../../credits";
+import { stageEnd } from "../../stage";
+import { roomKey } from "../../registration-access";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type C = Context<any>;
@@ -759,13 +761,13 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
     if (!(await helpers.isPlatformAdmin(c)) && !(await myEditions(c, helpers)).length) return c.json({ error: "Organizers only." }, 403);
     const b = (await c.req.json().catch(() => ({}))) as { name?: string; room?: string; start?: string | null; mins?: number; guests?: { name: string; email?: string }[] };
     const name = String(b.name ?? "").trim().slice(0, 120);
-    const room = String(b.room ?? "").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 60);
+    const room = roomKey(String(b.room ?? "")).replace(/-+$/, "");
     if (name.length < 2 || room.length < 2) return c.json({ error: "Give the meeting a name." }, 400);
     const start = b.start && !Number.isNaN(Date.parse(b.start)) ? new Date(b.start).toISOString() : null;
     const me = (await profiles(db, [userId])).get(userId);
     const row = { owner_user_id: userId, owner_name: me?.name ?? null, name, status: start ? "scheduled" : "live", metadata: { start: start ?? new Date().toISOString(), mins: Math.min(600, Math.max(5, Number(b.mins ?? 30) || 30)), guests: (b.guests ?? []).slice(0, 50).map((g) => ({ name: String(g.name).slice(0, 80) })) } };
     // The room key is unique: add a short suffix when the name is taken.
-    for (const key of [room, `${room}-${crypto.randomUUID().slice(0, 4)}`]) {
+    for (const key of [room, `${room.slice(0, 43)}-${crypto.randomUUID().slice(0, 4)}`]) {
       const ins = await db.from("stage_meetings").insert({ ...row, room_key: key }).select("id,name,room_key,status,created_at,ended_at,metadata").single();
       if (!ins.error) return c.json({ meeting: ins.data });
       if (!/duplicate|unique/i.test(ins.error.message)) return c.json({ error: ins.error.message }, 502);
@@ -779,9 +781,22 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
     const b = (await c.req.json().catch(() => ({}))) as { status?: string };
     const status = String(b.status ?? "");
     if (!["ended", "cancelled", "hidden", "live", "scheduled"].includes(status)) return c.json({ error: "Unknown change." }, 400);
+    const id = c.req.param("id") ?? "";
+    const owned = await db.from("stage_meetings").select("id,room_key,status").eq("id", id).eq("owner_user_id", c.get("userId")).maybeSingle();
+    if (owned.error) return c.json({ error: owned.error.message }, 502);
+    if (!owned.data) return c.json({ error: "Not your meeting." }, 404);
+    if (status === "ended") {
+      const ending = stageEnd(c.env, db, { room: owned.data.room_key }, c.get("userId"), id);
+      c.executionCtx.waitUntil(ending);
+      const reply = await ending;
+      return c.json(reply.body, reply.status);
+    }
+    if (owned.data.status === "ended" && status !== "hidden") return c.json({ error: "Ended meetings cannot be reopened. Create a new meeting." }, 400);
+    if (owned.data.status === "live" && status === "hidden") return c.json({ error: "End the meeting before deleting it." }, 400);
     const up = await db
       .from("stage_meetings")
-      .update({ status, ...(status === "ended" ? { ended_at: new Date().toISOString() } : {}) })
+      .update({ status })
+      .eq("status", owned.data.status)
       .eq("id", c.req.param("id") ?? "")
       .eq("owner_user_id", c.get("userId"))
       .select("id,name,room_key,status,created_at,ended_at,metadata")

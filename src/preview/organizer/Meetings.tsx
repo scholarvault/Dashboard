@@ -13,7 +13,7 @@
  * /real/platform/stage), New meeting saves one, End / Cancel / Delete change its status (with Undo), Copy link
  * copies the real address and Rejoin / Open the room early open /meet/<room>.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, Check, Copy, MoreHorizontal, Plus, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,8 @@ import { cn } from "@/lib/utils";
 import { toast } from "@/components/hairline/toast-stack";
 import { MeetingComposer, type CreatedMeeting } from "./MeetingComposer";
 import { usePlatformPost, useStage, type StageMeetingRow } from "@/app/real/platform";
-import { useMe } from "@/app/api";
+import { useMe,usePost } from "@/app/api";
+import { useStageIntentScope } from "@/app/stage/prejoin-intent";
 
 type Meeting = { id: string; name: string; path: string; state: "live" | "scheduled" | "ended"; start: Date; mins: number; people: string[] };
 
@@ -61,35 +62,42 @@ export function MeetingsPanel({ samples = false }: { samples?: boolean }) {
   const stage = useStage();
   const post = usePlatformPost();
   const me = useMe();
+  const scope=useStageIntentScope();
   const mine = initials(me.data?.name ?? "") || "You";
   const real = useMemo(() => (stage.data?.meetings ?? []).map((r) => fromRow(r, mine)), [stage.data, mine]);
   const list = samples ? local : real;
   const rowOf = (id: string) => stage.data?.meetings.find((r) => r.id === id);
-  const setStatus = (id: string, status: string) => post(`/stage/meetings/${id}`, { status }).catch((e: Error) => toast.error("Not changed", { description: e.message }));
+  const setStatus = async (id: string, status: string) => {
+    const saved=await post<{ok?:boolean;status?:string;meeting?:StageMeetingRow}>(`/stage/meetings/${id}`,{status});
+    if(status==="ended" ? saved.ok!==true||saved.status!=="ended" : saved.meeting?.status!==status)throw Error("The server did not confirm the change.");
+    await stage.refetch();
+  };
   // The app's shared toast: bottom right on desktop, just above the dock on phones, one line wide.
-  const act = (label: string, next: Meeting[], change?: { id: string; status: string }) => {
+  const act = async (label: string, next: Meeting[], change?: { id: string; status: string }) => {
     if (samples) {
       const restore = local;
       setLocal(next);
-      toast(label, { duration: 5000, action: { label: "Undo", onClick: () => setLocal(restore) } });
+      toast(label,change?.status==="ended"?undefined:{ duration: 5000, action: { label: "Undo", onClick: () => setLocal(restore) } });
       return;
     }
     if (!change) return;
     const before = rowOf(change.id)?.status ?? "scheduled";
-    void setStatus(change.id, change.status);
-    toast(label, { duration: 5000, action: { label: "Undo", onClick: () => void setStatus(change.id, before) } });
+    try{await setStatus(change.id,change.status);toast(label,change.status==="cancelled"?{duration:5000,action:{label:"Undo",onClick:()=>void setStatus(change.id,before).catch(e=>toast.error("Not restored",{description:e.message}))}}:undefined);}
+    catch(e){toast.error("Meeting not changed",{description:e instanceof Error?e.message:"Try again."});}
   };
   const live = list.filter((m) => m.state === "live");
   const next = list.filter((m) => m.state === "scheduled").sort((a, b) => +a.start - +b.start);
   const past = list.filter((m) => m.state === "ended");
 
-  function add(c: CreatedMeeting) {
+  async function add(c: CreatedMeeting):Promise<CreatedMeeting> {
     if (!samples) {
-      void post("/stage/meetings", { name: c.name, room: c.path.replace(/^\/meet\//, ""), start: c.start?.toISOString() ?? null, mins: c.mins, guests: c.guests.map((g) => ({ name: g.name })) }).catch((e: Error) => toast.error("Meeting not saved", { description: e.message }));
-      return;
+      const saved=await post<{meeting:StageMeetingRow}>("/stage/meetings", { name: c.name, room: c.path.replace(/^\/meet\//, ""), start: c.start?.toISOString() ?? null, mins: c.mins, guests: c.guests.map((g) => ({ name: g.name })) });
+      if(!saved.meeting?.id||!saved.meeting.room_key||! /^[a-z0-9-]{2,80}$/.test(saved.meeting.room_key))throw Error("The server did not confirm the room.");
+      return {...c,name:saved.meeting.name,path:`/meet/${saved.meeting.room_key}`};
     }
     const m: Meeting = { id: crypto.randomUUID(), name: c.name, path: c.path, state: c.start ? "scheduled" : "live", start: c.start ?? NOW, mins: c.mins, people: ["SR", ...c.guests.map((g) => g.name.replace(/^Dr\. /, "").slice(0, 2).toUpperCase())] };
     setLocal((l) => [m, ...l]);
+    return c;
   }
 
   return (
@@ -101,6 +109,7 @@ export function MeetingsPanel({ samples = false }: { samples?: boolean }) {
         </div>
         <MeetingComposer
           samples={samples}
+          owner={scope.owner}
           onCreate={add}
           trigger={
             <Button size="sm" className="rounded-full">
@@ -113,7 +122,7 @@ export function MeetingsPanel({ samples = false }: { samples?: boolean }) {
       <AnimatePresence initial={false}>
         {live.map((m) => (
           <motion.div key={m.id} layout initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98 }}>
-            <LiveCard m={m} onEnd={() => act(`Ended "${m.name}"`, list.map((x) => (x.id === m.id ? { ...x, state: "ended" } : x)), { id: m.id, status: "ended" })} onDelete={() => act(`Deleted "${m.name}"`, list.filter((x) => x.id !== m.id), { id: m.id, status: "hidden" })} />
+            <LiveCard key={scope.owner??"sample"} m={m} samples={samples} onEnd={() => act(`Ended "${m.name}"`, list.map((x) => (x.id === m.id ? { ...x, state: "ended" } : x)), { id: m.id, status: "ended" })} />
           </motion.div>
         ))}
       </AnimatePresence>
@@ -150,9 +159,13 @@ function useElapsed(from: Date) {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function LiveCard({ m, onEnd, onDelete }: { m: Meeting; onEnd: () => void; onDelete: () => void }) {
+function LiveCard({ m, onEnd,samples }: { m: Meeting; onEnd: () => Promise<void>;samples:boolean }) {
   const t = useElapsed(m.start);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState(false);const [ending,setEnding]=useState(false);
+  const [presence,setPresence]=useState<{live:boolean;here:number}|null>(null);
+  const api=usePost();const apiRef=useRef(api);apiRef.current=api;
+  useEffect(()=>{if(samples)return;let active=true,busy=false;const read=async()=>{if(busy||document.hidden)return;busy=true;try{const p=await apiRef.current<{live:boolean;here:number}>("/stage/presence",{room:m.path.replace(/^\/meet\//,"")});if(active)setPresence(typeof p.live==="boolean"&&Number.isFinite(p.here)?p:null)}catch{if(active)setPresence(null)}finally{busy=false}};void read();const timer=window.setInterval(read,20000);document.addEventListener("visibilitychange",read);return()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",read)}},[m.path,samples]);
+  async function end(){if(ending||!window.confirm("End this meeting for everyone? This cannot be undone."))return;setEnding(true);try{await onEnd()}finally{setEnding(false)}}
   return (
     <div className="relative flex flex-wrap items-center gap-4 overflow-hidden rounded-2xl bg-[#161513] p-4 text-[#f1ede5]">
       <div className="absolute -left-16 -top-16 size-48 rounded-full bg-bad/25 blur-3xl" />
@@ -163,20 +176,18 @@ function LiveCard({ m, onEnd, onDelete }: { m: Meeting; onEnd: () => void; onDel
         </span>
       </span>
       <div className="relative min-w-0 flex-1">
-        <p className="text-[11px] font-medium uppercase tracking-wider text-white/50">Live now</p>
+        <p className="text-[11px] font-medium uppercase tracking-wider text-white/50">{samples?"Live now · sample":presence?.live?"Live now":presence?"Room ready":"Room open"}</p>
         <p className="truncate text-base font-semibold">{m.name}</p>
         <p className="num text-xs text-white/55">
-          {t} · {m.people.length} in the room · <span className="font-mono">{m.path}</span>
+          Open for {t} · {samples?`${m.people.length} sample invitees`:presence?`${presence.here} in the room`:"Presence unavailable"} · <span className="font-mono">{m.path}</span>
         </p>
       </div>
       <div className="relative flex items-center gap-1.5 pointer-coarse:gap-2">
         <button
           type="button"
           aria-label="Copy link"
-          onClick={() => {
-            void navigator.clipboard?.writeText(`${window.location.origin}${m.path}`).catch(() => undefined);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1300);
+          onClick={async () => {
+            try{await navigator.clipboard.writeText(`${window.location.origin}${m.path}`);setCopied(true);setTimeout(()=>setCopied(false),1300)}catch{toast.error("Could not copy meeting link")}
           }}
           className="tap relative grid size-9 place-items-center rounded-full bg-white/10 hover:bg-white/15"
         >
@@ -187,11 +198,7 @@ function LiveCard({ m, onEnd, onDelete }: { m: Meeting; onEnd: () => void; onDel
             <MoreHorizontal className="size-4" />
           </MenuTrigger>
           <MenuPopup align="end">
-            <MenuItem onClick={onEnd}>End for everyone</MenuItem>
-            <MenuSeparator />
-            <MenuItem variant="destructive" onClick={onDelete}>
-              Delete meeting
-            </MenuItem>
+            <MenuItem variant="destructive" disabled={ending} onClick={()=>void end()}>{ending?"Ending meeting…":"End for everyone"}</MenuItem>
           </MenuPopup>
         </Menu>
         <Button className="rounded-full bg-[#f1ede5] text-[#161513] hover:bg-white" onClick={() => window.open(m.path, "_blank", "noopener")}>

@@ -24,7 +24,6 @@ import {
   Check,
   Clock3,
   Copy,
-  CornerDownLeft,
   FileText,
   Mic,
   MicOff,
@@ -44,8 +43,10 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { SourceTile } from "@/widgets/sources";
 import { DatePicker } from "@/components/hairline/date-picker";
+import { useLocalPrejoin } from "@/app/stage/local-prejoin";
+import { initialDeviceIntent, stageEntryPath, type DeviceIntent } from "@/app/stage/prejoin-intent";
 
-export type CreatedMeeting = { name: string; path: string; start: Date | null; mins: number; guests: Person[] };
+export type CreatedMeeting = { name: string; path: string; start: Date | null; mins: number; guests: Person[]; intent?:DeviceIntent };
 type Person = { id: string; name: string; sub: string; email: string; tz?: { city: string; offset: number } };
 
 const SAMPLE_NOW = new Date(2026, 11, 5, 15, 12); // the preview's "now": Sat 5 Dec 2026, 15:12 IST
@@ -118,27 +119,31 @@ const dayName = (d: Date) => d.toLocaleDateString("en-IN", { weekday: "short", d
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 32) || "meeting";
 
-export function MeetingComposer({ onCreate, trigger, samples = true }: { onCreate: (m: CreatedMeeting) => void; trigger: React.ReactElement; samples?: boolean }) {
+export function MeetingComposer({ onCreate, trigger, samples = true, owner=null }: { onCreate: (m: CreatedMeeting) => Promise<CreatedMeeting>; trigger: React.ReactElement; samples?: boolean;owner?:string|null }) {
   const [open, setOpen] = useState(false);
+  const [saving,setSaving]=useState(false);
+  const inputRef=useRef<HTMLInputElement>(null);const headingRef=useRef<HTMLHeadingElement>(null);
+  const [viewport,setViewport]=useState<{height:number;bottom:number}|null>(null);
+  useEffect(()=>{if(!open)return;const vv=window.visualViewport;const size=()=>{if(!vv||!window.matchMedia("(max-width: 767px)").matches||Math.abs(vv.scale-1)>.02){setViewport(null);return;}setViewport({height:Math.max(120,Math.floor(vv.height-16)),bottom:Math.max(0,Math.floor(window.innerHeight-vv.height-vv.offsetTop))})};size();vv?.addEventListener("resize",size);vv?.addEventListener("scroll",size);window.addEventListener("resize",size);return()=>{vv?.removeEventListener("resize",size);vv?.removeEventListener("scroll",size);window.removeEventListener("resize",size)}},[open]);
   SAMPLES = samples;
   NOW = samples ? SAMPLE_NOW : new Date();
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={next=>{if(next||!saving)setOpen(next)}}>
       <DialogTrigger render={trigger} />
       <DialogPopup
         showCloseButton={false}
-        className="overflow-x-hidden overflow-y-auto overscroll-contain p-0 sm:max-w-[920px] sm:rounded-3xl"
-        // Scrolls up and down only: the calendar popup's first frame overflows the right edge and would slide the dialog sideways.
-        onScroll={(e) => e.currentTarget.scrollLeft !== 0 && (e.currentTarget.scrollLeft = 0)}
+        initialFocus={type=>type==="touch"||window.matchMedia("(max-width: 767px), (pointer: coarse)").matches?headingRef.current:inputRef.current}
+        style={viewport?{maxHeight:viewport.height,marginBottom:viewport.bottom}:undefined}
+        className="overflow-x-hidden overflow-y-auto overscroll-contain p-0 max-sm:rounded-t-2xl sm:max-w-[920px] sm:rounded-3xl [&_input]:max-md:text-[16px] [&_textarea]:max-md:text-[16px] [&_select]:max-md:text-[16px]"
       >
-        <DialogTitle className="sr-only">New meeting</DialogTitle>
-        {open && <Composer onClose={() => setOpen(false)} onCreate={onCreate} />}
+        <DialogTitle ref={headingRef} tabIndex={-1} className="sr-only">New meeting</DialogTitle>
+        {open && <Composer key={owner??"sample"} inputRef={inputRef} onSaving={setSaving} owner={owner} onClose={() => {if(!saving)setOpen(false)}} onCreate={onCreate} />}
       </DialogPopup>
     </Dialog>
   );
 }
 
-function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: CreatedMeeting) => void }) {
+function Composer({ onClose, onCreate, owner, inputRef,onSaving }: { onClose: () => void; onCreate: (m: CreatedMeeting) => Promise<CreatedMeeting>;owner:string|null;inputRef:React.RefObject<HTMLInputElement|null>;onSaving:(saving:boolean)=>void }) {
   const [text, setText] = useState("");
   const [ph, setPh] = useState(0);
   const p = useMemo(() => parse(text), [text]);
@@ -149,7 +154,9 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
   const [picked, setPicked] = useState<Person[]>([]);
   const [material, setMaterial] = useState<string[]>([]);
   const [done, setDone] = useState<CreatedMeeting | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [saving,setSaving]=useState(false);const savingRef=useRef(false);
+  const [error,setError]=useState("");const mounted=useRef(true);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;onSaving(false)}},[onSaving]);
 
   useEffect(() => {
     if (text) return;
@@ -168,27 +175,33 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
   const title = p.title || "Untitled meeting";
   const guests = [...picked, ...p.emails.filter((e) => !picked.some((x) => x.email === e)).map((e) => ({ id: e, name: e, sub: "Email invite", email: e }))];
 
-  function submit() {
+  const prejoin=useLocalPrejoin(!scheduled&&!done&&!saving);
+  async function submit() {
+    if(savingRef.current)return;
+    savingRef.current=true;setSaving(true);onSaving(true);setError("");
+    const intent=scheduled?initialDeviceIntent():prejoin.intent();
+    prejoin.stopAll();
     const m: CreatedMeeting = {
       name: title,
       path: `/meet/${slug(title)}`,
       start: scheduled ? new Date(day!.getFullYear(), day!.getMonth(), day!.getDate(), Math.floor(start! / 60), start! % 60) : null,
       mins,
-      guests,
+      guests, intent,
     };
-    setDone(m);
-    onCreate(m);
+    try{const saved=await onCreate(m);if(mounted.current)setDone(saved);}
+    catch(e){if(mounted.current)setError(e instanceof Error?e.message:"Meeting could not be saved. Try again.");}
+    finally{savingRef.current=false;if(mounted.current){setSaving(false);onSaving(false);}}
   }
 
-  if (done) return <Ticket m={done} onClose={onClose} />;
+  if (done) return <Ticket m={done} owner={owner} onClose={onClose} />;
 
   return (
-    <div className="grid min-h-[560px] md:grid-cols-[minmax(0,1fr)_380px]">
+    <div className="grid min-w-0 md:min-h-[560px] md:grid-cols-[minmax(0,1fr)_380px]">
       {/* ---------------- left: the sentence ---------------- */}
-      <div className="flex min-w-0 flex-col gap-5 p-6">
+      <div className="flex min-w-0 flex-col gap-4 p-4 md:gap-5 md:p-6">
         <div className="flex items-center justify-between">
           <p className="text-xs font-medium text-ink-3">New meeting · Virtual Stage</p>
-          <button type="button" aria-label="Close" onClick={onClose} className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-ink">
+          <button type="button" aria-label="Close" disabled={saving} onClick={onClose} className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-ink">
             <X className="size-4" />
           </button>
         </div>
@@ -197,16 +210,15 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
           <div className="relative">
             <input
               ref={inputRef}
-              autoFocus
               value={text}
               onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && submit()}
+              onKeyDown={(e) => {if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();void submit();}}}
               aria-label="Describe the meeting"
-              className="w-full bg-transparent text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink outline-none"
+              className="w-full bg-transparent text-[20px] md:text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink outline-none"
             />
             {!text && (
               <AnimatePresence mode="wait">
-                <motion.span key={ph} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="pointer-events-none absolute inset-0 truncate text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink-3/50">
+                <motion.span key={ph} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="pointer-events-none absolute inset-0 truncate text-[20px] md:text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink-3/50">
                   {EXAMPLES[ph]}
                 </motion.span>
               </AnimatePresence>
@@ -244,7 +256,7 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
         <div className="flex flex-wrap items-center gap-1.5">
           {!text &&
             ["now", "in 15 min"].map((q) => (
-              <button key={q} type="button" onClick={() => { setDayPick(null); setText((t) => (t ? `${t} ${q}` : `Meeting ${q}`)); inputRef.current?.focus(); }} className="h-8 rounded-full bg-sunken px-3 text-xs text-ink-2 hover:bg-line">
+              <button key={q} type="button" onClick={() => { setDayPick(null); setText((t) => (t ? `${t} ${q}` : `Meeting ${q}`)); if(!window.matchMedia("(max-width: 767px), (pointer: coarse)").matches)inputRef.current?.focus(); }} className="h-8 rounded-full bg-sunken px-3 text-xs text-ink-2 hover:bg-line">
                 {q}
               </button>
             ))}
@@ -283,7 +295,7 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
         </section>
 
         ) : (
-          <p className="text-xs text-ink-3">Type a guest's email in the line to invite them.</p>
+          <p className="text-xs text-ink-3">Type guest email addresses to include in your meeting details. Share the room link after saving; no emails are sent automatically.</p>
         )}
 
         {/* material */}
@@ -312,32 +324,11 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
         </section>
         )}
 
-        <div className="mt-auto flex items-center gap-3 border-t border-line pt-4">
-          <span className="hidden items-center gap-1 text-[11px] text-ink-3 sm:flex">
-            <kbd className="rounded border border-line bg-paper px-1 font-sans">Ctrl</kbd>
-            <CornerDownLeft className="size-3" />
-          </span>
-          <p className="min-w-0 flex-1 truncate text-xs text-ink-3">
-            {guests.length ? `${guests.length} ${guests.length === 1 ? "person" : "people"} get ${scheduled ? "an invite with a calendar file" : "the link by email"}` : "No one invited yet: share the link after"}
-          </p>
-          <div>
-            <Button onClick={submit} className={cn("h-10 rounded-full px-5", scheduled ? "" : "bg-bad text-white hover:bg-bad/90")}>
-              {scheduled ? (
-                <>
-                  Send invites for {dayName(day!)}, {hhmm(start!)} <ArrowRight />
-                </>
-              ) : (
-                <>
-                  <Radio /> Go live
-                </>
-              )}
-            </Button>
-          </div>
-        </div>
+        <div className="mt-auto hidden md:block"><MeetingAction scheduled={scheduled} day={day} start={start} saving={saving} error={error} submit={submit} guests={guests}/></div>
       </div>
 
       {/* ---------------- right: what the time means ---------------- */}
-      <div className="relative border-l border-line bg-paper">
+      <div className="relative border-t border-line bg-paper md:border-l md:border-t-0">
         <AnimatePresence mode="wait" initial={false}>
           {scheduled ? (
             <motion.div key="day" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.25 }} className="h-full">
@@ -345,13 +336,18 @@ function Composer({ onClose, onCreate }: { onClose: () => void; onCreate: (m: Cr
             </motion.div>
           ) : (
             <motion.div key="room" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.25 }} className="h-full">
-              <GreenRoom path={`/meet/${slug(title)}`} />
+              <GreenRoom prejoin={prejoin} />
             </motion.div>
           )}
         </AnimatePresence>
       </div>
+      <div className="p-4 md:hidden"><MeetingAction scheduled={scheduled} day={day} start={start} saving={saving} error={error} submit={submit} guests={guests}/></div>
     </div>
   );
+}
+
+function MeetingAction({scheduled,day,start,saving,error,submit,guests}:{scheduled:boolean;day:Date|null;start:number|null;saving:boolean;error:string;submit:()=>Promise<void>;guests:Person[]}) {
+  return <div className="space-y-2 border-t border-line pt-4">{error&&<p role="alert" className="rounded-lg bg-bad-wash p-2 text-xs text-bad">{error}</p>}<p className="text-xs text-ink-3">{guests.length? `${guests.length} ${guests.length===1?"guest":"guests"} listed. Share the link once saved.`:"No guests listed yet. Share the link once saved."}</p><Button disabled={saving} onClick={()=>void submit()} className={cn("h-10 w-full rounded-full px-5",scheduled?"":"bg-bad text-white hover:bg-bad/90")}>{saving?"Saving meeting…":scheduled?<><CalendarDays/> Save for {dayName(day!)}, {hhmm(start!)}</>:<><Radio/>Create room</>}</Button></div>;
 }
 
 function Chip({ icon: Icon, children, tone }: { icon: typeof Clock3; children: React.ReactNode; tone?: "live" }) {
@@ -364,64 +360,36 @@ function Chip({ icon: Icon, children, tone }: { icon: typeof Clock3; children: R
 
 /* ------------------------------ green room ------------------------------ */
 
-function GreenRoom({ path }: { path: string }) {
-  const [mic, setMic] = useState(true);
-  const [cam, setCam] = useState(false);
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="flex h-full flex-col gap-4 p-5">
-      <p className="text-xs font-medium text-ink-3">Green room · check before you go live</p>
-      <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-[#161513]">
-        {cam ? (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,#5a4a36_0%,#2a241d_45%,#161513_100%)]">
-            <div className="absolute bottom-0 left-1/2 h-[62%] w-[46%] -translate-x-1/2 rounded-t-full bg-[#3a3026]" />
-            <div className="absolute left-1/2 top-[22%] size-[26%] -translate-x-1/2 rounded-full bg-[#4a3d30]" />
-          </motion.div>
-        ) : (
-          <div className="absolute inset-0 grid place-items-center">
-            <span className="grid size-16 place-items-center rounded-full bg-[#e0a145]/15 text-lg font-semibold text-[#e0a145]">SR</span>
-          </div>
-        )}
-        <div className="absolute bottom-3 left-3 flex items-end gap-[3px]" aria-label="Microphone level">
-          {Array.from({ length: 5 }, (_, i) => (
-            <motion.span key={i} className="w-[3px] rounded-full bg-[#7bd88f]" animate={mic ? { height: [4, 6 + ((i * 7) % 13), 4] } : { height: 3, backgroundColor: "#6b6760" }} transition={mic ? { duration: 0.5 + i * 0.09, repeat: Infinity, ease: "easeInOut" } : undefined} />
-          ))}
-        </div>
-        <span className="absolute right-3 top-3 rounded-full bg-black/40 px-2 py-0.5 text-[10px] text-white/80 backdrop-blur">{cam ? "Camera on" : "Camera off"}</span>
+function GreenRoom({prejoin}:{prejoin:ReturnType<typeof useLocalPrejoin>}) {
+  const {devices,level,meterReady,toggle}=prejoin;
+  const videoRef=useRef<HTMLVideoElement>(null);
+  const cam=devices.camera.status==="on",mic=devices.mic.status==="on";
+  useEffect(()=>{const el=videoRef.current;if(!el)return;el.srcObject=devices.camera.stream;void el.play().catch(()=>{});return()=>{el.srcObject=null}},[devices.camera.stream]);
+  const status=(kind:"mic"|"camera")=>{const d=devices[kind];const name=kind==="mic"?"Microphone":"Camera";return d.status==="on"?`${name} on · ${d.message||"Device connected"}`:d.status==="off"?`${name} off`:d.status==="requesting"?`${name}: waiting for permission`:`${name}: ${d.message}`;};
+  return <div className="flex h-full flex-col gap-4 p-4 md:p-5">
+    <p className="text-xs font-medium text-ink-3">Green room · local device check</p>
+    <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-[#161513]">
+      {cam?<video ref={videoRef} autoPlay muted playsInline aria-label="Local camera preview" className="absolute inset-0 h-full w-full object-cover [transform:scaleX(-1)]"/>:<div className="absolute inset-0 grid place-items-center"><VideoOff className="size-12 rounded-full bg-white/10 p-3 text-white/60"/></div>}
+      <div role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={mic&&meterReady?Math.round(level*100):0} className="absolute bottom-3 left-3 flex h-8 items-end gap-[3px]">
+        {Array.from({length:5},(_,i)=><span key={i} className={cn("w-[3px] rounded-full transition-[height]",mic&&meterReady?"bg-[#7bd88f]":"bg-[#6b6760]")} style={{height:mic&&meterReady?Math.max(3,Math.min(25,level*(32-i*4))):3}}/>)}
       </div>
-      <div className="flex justify-center gap-2">
-        <RoundToggle on={mic} onClick={() => setMic((v) => !v)} label={mic ? "Mute" : "Unmute"} icon={mic ? Mic : MicOff} />
-        <RoundToggle on={cam} onClick={() => setCam((v) => !v)} label={cam ? "Camera off" : "Camera on"} icon={cam ? Video : VideoOff} />
-      </div>
-      <div className="flex flex-col gap-1.5 text-xs text-ink-2">
-        <p className="flex items-center gap-2">
-          <Check className="size-3.5 text-ok" /> Built-in microphone · picking up sound
-        </p>
-        <p className="flex items-center gap-2">
-          <Check className="size-3.5 text-ok" /> Connection good for video
-        </p>
-      </div>
-      <button
-        type="button"
-        onClick={() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1300);
-        }}
-        className="mt-auto flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2.5 text-left hover:border-line-strong"
-      >
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-2">scholarvault.in{path}</span>
-        <span className="inline-flex items-center gap-1 text-xs font-medium text-ink">{copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />} {copied ? "Copied" : "Copy"}</span>
-      </button>
+      <span className="absolute right-3 top-3 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">{cam?"Camera on":devices.camera.status==="requesting"?"Waiting for permission":"Camera off"}</span>
     </div>
-  );
+    <div className="flex justify-center gap-2">
+      <RoundToggle on={mic} pending={devices.mic.status==="requesting"} onClick={()=>void toggle("mic")} label={mic?"Mute":devices.mic.status==="requesting"?"Cancel microphone request":"Unmute"} icon={mic?Mic:MicOff}/>
+      <RoundToggle on={cam} pending={devices.camera.status==="requesting"} onClick={()=>void toggle("camera")} label={cam?"Camera off":devices.camera.status==="requesting"?"Cancel camera request":"Camera on"} icon={cam?Video:VideoOff}/>
+    </div>
+    <div className="space-y-2 text-xs text-ink-2" aria-live="polite">
+      <p className="flex items-start gap-2"><Mic className="mt-0.5 size-3.5 shrink-0"/>{status("mic")}{mic&&!meterReady?" · Sound level unavailable":""}</p>
+      <p className="flex items-start gap-2"><Video className="mt-0.5 size-3.5 shrink-0"/>{status("camera")}</p>
+      <p className="text-ink-3">Preview stays on this device. The connection is checked in the actual room; nothing is shared until you join.</p>
+    </div>
+    <p className="mt-auto rounded-xl border border-line bg-surface p-3 text-xs text-ink-2">Your unique room link is available after the meeting is saved.</p>
+  </div>;
 }
 
-function RoundToggle({ on, onClick, label, icon: Icon }: { on: boolean; onClick: () => void; label: string; icon: typeof Mic }) {
-  return (
-    <button type="button" aria-label={label} onClick={onClick} className={cn("grid size-11 place-items-center rounded-full border transition", on ? "border-line bg-surface text-ink hover:bg-sunken" : "border-bad/20 bg-bad-wash text-bad")}>
-      <Icon className="size-4.5" />
-    </button>
-  );
+function RoundToggle({ on,pending,onClick,label,icon:Icon }: { on:boolean;pending:boolean;onClick:()=>void;label:string;icon:typeof Mic }) {
+  return <button type="button" aria-label={label} aria-pressed={on} aria-busy={pending} onClick={onClick} className={cn("grid size-11 place-items-center rounded-full border transition",on?"border-line bg-surface text-ink hover:bg-sunken":"border-bad/20 bg-bad-wash text-bad",pending&&"animate-pulse")}><Icon className="size-4.5"/></button>;
 }
 
 /* ------------------------------ day plan ------------------------------ */
@@ -547,8 +515,11 @@ function DayPlan({ day, start, mins, onMove, title, guests }: { day: Date; start
 
 /* ------------------------------ confirmation ------------------------------ */
 
-function Ticket({ m, onClose }: { m: CreatedMeeting; onClose: () => void }) {
+function Ticket({ m, onClose,owner }: { m: CreatedMeeting; onClose: () => void;owner:string|null }) {
   const live = !m.start;
+  const [copied,setCopied]=useState(false);
+  const [copyError,setCopyError]=useState("");
+  async function copyLink(){try{await navigator.clipboard.writeText(window.location.origin+m.path);setCopied(true);setCopyError("");}catch{setCopyError("Could not copy automatically. Select the room address above.");}}
   const days = m.start ? Math.round((new Date(m.start.getFullYear(), m.start.getMonth(), m.start.getDate()).getTime() - new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate()).getTime()) / 86400000) : 0;
   return (
     <div className="grid min-h-[460px] grid-cols-[minmax(0,1fr)] place-items-center bg-paper p-4 sm:p-8">
@@ -557,8 +528,8 @@ function Ticket({ m, onClose }: { m: CreatedMeeting; onClose: () => void }) {
           <div className={cn("flex w-20 shrink-0 flex-col items-center justify-center gap-1 text-white sm:w-28", live ? "bg-bad" : "bg-ink")}>
             {live ? (
               <>
-                <Radio className="size-6 animate-pulse" />
-                <span className="text-xs font-semibold uppercase tracking-wider">Live</span>
+                <Radio className="size-6" />
+                <span className="text-xs font-semibold uppercase tracking-wider">Ready</span>
               </>
             ) : (
               <>
@@ -573,7 +544,7 @@ function Ticket({ m, onClose }: { m: CreatedMeeting; onClose: () => void }) {
             <span className="absolute -bottom-2 -left-[9px] size-4 rounded-full bg-paper" />
             <p className="truncate text-base font-semibold text-ink">{m.name}</p>
             <p className="num mt-0.5 text-[13px] text-ink-2">{live ? `Room open · ${m.mins} min booked` : `${hhmm(m.start!.getHours() * 60 + m.start!.getMinutes())} IST · ${m.mins} min · in ${days} day${days === 1 ? "" : "s"}`}</p>
-            <p className="mt-2 truncate font-mono text-[11px] text-ink-3">scholarvault.in{m.path}</p>
+            <p className="mt-2 truncate font-mono text-[11px] text-ink-3">{window.location.host}{m.path}</p>
             <div className="mt-3 flex -space-x-1.5">
               {m.guests.slice(0, 5).map((g) => (
                 <span key={g.id} className="grid size-6 place-items-center rounded-full bg-brand-wash text-[9px] font-semibold text-brand-ink ring-2 ring-surface">
@@ -584,9 +555,11 @@ function Ticket({ m, onClose }: { m: CreatedMeeting; onClose: () => void }) {
             </div>
           </div>
         </div>
+        {copyError&&<p role="alert" className="mt-2 text-center text-xs text-bad">{copyError}</p>}
         <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {!SAMPLES&&<Button size="sm" variant="outline" className="rounded-full" onClick={()=>void copyLink()}>{copied?<Check/>:<Copy/>}{copied?"Copied":"Copy link"}</Button>}
           {live ? (
-            <Button className="rounded-full bg-bad text-white hover:bg-bad/90" onClick={() => (SAMPLES ? onClose() : window.open(m.path, "_blank", "noopener"))}>
+            <Button className="rounded-full bg-bad text-white hover:bg-bad/90" onClick={() => {if(SAMPLES){onClose();return;}window.location.assign(stageEntryPath(m.path,owner,m.intent??initialDeviceIntent()));}}>
               Enter the room <ArrowRight />
             </Button>
           ) : (

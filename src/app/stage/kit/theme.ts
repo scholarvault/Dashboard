@@ -7,6 +7,7 @@
  * active toggles, focus) is ink, not amber; amber stays rare. Video tiles sit
  * on warm near-black, like the green room in the meeting composer.
  */
+import {useEffect,useState} from "react";
 import type { provideRtkDesignSystem } from "@cloudflare/realtimekit-react-ui";
 
 type Tokens = Parameters<typeof provideRtkDesignSystem>[1];
@@ -54,6 +55,33 @@ export const LIVE_TOKENS: Tokens = {
   },
 };
 
+/** Read the user's existing appearance preference, including when it changes mid-call.
+ * Live rooms are video-first dark; the selected OLED/highlight still applies. */
+type Skin = "light" | "dark" | "oled";
+const HIGHLIGHTS:Record<string,[string,string]> = {Gold:["#b06e16","#e0a145"],Cyan:["#006c75","#00f2f5"],Mint:["#006b4b","#5ee4b6"],Blue:["#2459ad","#80baff"],Violet:["#6941ad","#bf9fff"],Rose:["#a12d58","#ff92b4"]};
+function readPreference() {
+  const root=typeof document!=="undefined"?document.documentElement:null;
+  return {dark:!!root?.classList.contains("dark"),oled:!!root?.classList.contains("sv-oled"),highlight:root?.dataset.highlight??"Gold",contrast:root?.hasAttribute("data-a11y-contrast")??false};
+}
+export function useStageAppearance(live:boolean) {
+  const [pref,setPref]=useState(readPreference);
+  useEffect(()=>{
+    const root=document.documentElement;
+    const sync=()=>setPref(prev=>{const next=readPreference();return Object.keys(next).every(k=>next[k as keyof typeof next]===prev[k as keyof typeof prev])?prev:next;});
+    const observer=new MutationObserver(sync);observer.observe(root,{attributes:true,attributeFilter:["class","data-highlight","data-accent","data-a11y-contrast"]});sync();return ()=>observer.disconnect();
+  },[]);
+  const dark=live||pref.dark;
+  const skin:Skin=dark?(pref.oled?"oled":"dark"):"light";
+  const accent=(HIGHLIGHTS[pref.highlight]??HIGHLIGHTS.Gold)[dark?1:0];
+  return {dark,skin,accent,contrast:pref.contrast};
+}
+export function stageTokens(skin:Skin,accent:string):Tokens {
+  const base=skin==="light"?STAGE_TOKENS:LIVE_TOKENS;
+  const colors={...base.colors!,brand:{...base.colors!.brand,400:accent,500:accent,600:accent}};
+  if(skin==="oled")Object.assign(colors,{background:{1000:"#000000",900:"#000000",800:"#101012",700:"#18181A",600:"#303034"},text:"#FAFAFA","text-on-brand":"#000000","video-bg":"#000000"});
+  return {...base,colors};
+}
+
 /**
  * The few places the tokens can't reach, as CSS added inside the UI Kit's
  * shadow roots (see shadow-patch.ts), keyed by the component that holds them.
@@ -73,9 +101,10 @@ export const STAGE_PATCHES: Record<string, string> = {
   // Use the green room's avatar from MeetingComposer: amber initials on a faint amber disc.
   // The grid slots the avatar into the tile, so ::slotted reaches it; the self preview renders it inside.
   "rtk-tooltip": "@media(hover:none) and (pointer:coarse){#tooltip{display:none!important}}",
-  "rtk-participant-tile": ":host(.sv-fit-camera) video{object-fit:contain!important}::slotted(rtk-avatar),rtk-avatar{background-color:rgb(224 161 69 / 0.15);color:#e0a145}",
+  "rtk-participant-tile": ":host(.sv-fit-camera) video{object-fit:contain!important}::slotted(rtk-avatar),rtk-avatar{background-color:color-mix(in srgb,var(--sv-stage-accent,#e0a145) 15%,transparent);color:var(--sv-stage-accent,#e0a145)}",
   // Phones: no device caret beside mic and camera (each button drops from 68 px to 40 px, so the
   // dock fits); choosing a microphone or camera is in Settings, under More. As Meet does on phones.
+  "rtk-controlbar-button": ":host([variant=horizontal]){width:100%;height:44px;min-height:44px;background:transparent!important;border-radius:12px}:host([variant=horizontal]) button{padding:0 12px;gap:10px;font-weight:500;background:transparent!important}:host([variant=horizontal]) .label{font-size:14px;font-weight:500}:host([variant=horizontal]) #icon{width:20px;height:20px}:host([variant=horizontal].active) button{color:var(--sv-stage-accent,#e0a145)!important}:host([variant=horizontal]) button:active{background:var(--sv-stage-control,#23211d)!important}",
   "rtk-mic-toggle": "@media (max-width: 639px){rtk-menu{display:none}}",
   "rtk-camera-toggle": "@media (max-width: 639px){rtk-menu{display:none}}",
   // The sharer's own view is a small preview over "Your screen is being shared" and three big
@@ -93,7 +122,7 @@ export const STAGE_PATCHES: Record<string, string> = {
   "rtk-participants": TOUCH_TEXT,
   "rtk-poll-form": TOUCH_TEXT,
   // Full names (see fullName below) end in an ellipsis when the tile is too narrow, not at 13 letters.
-  "rtk-name-tag": ":host{max-width:100%;min-width:0}.name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+  "rtk-name-tag": ":host{max-width:100%;min-width:0}:host(:not([variant=text])){background:rgba(0,0,0,.65)!important;color:#fff!important;border-radius:999px}.name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 };
 
 /**

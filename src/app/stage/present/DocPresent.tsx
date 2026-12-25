@@ -39,7 +39,7 @@ export function PresentFileButton({ onClick, className }: { onClick: () => void;
   const on = doc.status === "presenting";
   return (
     <button type="button" aria-label={on ? "Presenting a file: change or stop" : "Present a file"} aria-haspopup="dialog" onClick={onClick} className={cn(className, on && "bg-[#6CC08F]/20 text-[#9BD8B3]")}>
-      {doc.status === "loading" ? <Loader2 className="size-[18px] animate-spin sm:size-5" /> : <FileUp className="size-[18px] sm:size-5" />}
+      {doc.busy ? <Loader2 className="size-[18px] animate-spin sm:size-5" /> : <FileUp className="size-[18px] sm:size-5" />}
     </button>
   );
 }
@@ -56,7 +56,7 @@ const TYPES = [
 export function PresentFileSheet({ meeting, open, onOpenChange, container }: { meeting: Meeting; open: boolean; onOpenChange: (o: boolean) => void; container?: HTMLElement | null }) {
   const doc = useDocShow();
   const input = useRef<HTMLInputElement>(null);
-  const busy = doc.status === "loading";
+  const busy = doc.busy;
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerPopup showBar backdropClassName="backdrop-blur-none bg-black/45" portalProps={{ container }}>
@@ -91,7 +91,7 @@ export function PresentFileSheet({ meeting, open, onOpenChange, container }: { m
             ) : doc.status === "presenting" ? (
               <span className="block truncate text-ink-3">Now showing {doc.name}</span>
             ) : (
-              <span className="text-ink-3">Everyone sees it as your presentation. It opens on this phone and isn't uploaded.</span>
+              <span className="text-ink-3">Everyone sees it as your presentation. It opens on this device and isn't uploaded.</span>
             )}
           </p>
           <input
@@ -130,6 +130,8 @@ export function PageControls() {
     let y0 = 0;
     const down = (e: PointerEvent) => {
       if ((e.target as HTMLElement).closest("button")) return;
+      const viewer=(e.target as HTMLElement).closest<HTMLElement>("[data-presentation-scroll]");
+      if(viewer&&(viewer.scrollWidth>viewer.clientWidth+2||viewer.scrollHeight>viewer.clientHeight+2))return;
       x0 = e.clientX;
       y0 = e.clientY;
     };
@@ -158,8 +160,8 @@ export function PageControls() {
   if (doc.status !== "presenting") return <div ref={ref} hidden />;
   const btn = "grid size-8 place-items-center rounded-full text-ink hover:bg-white/10 disabled:opacity-30 sm:size-9";
   return (
-    <div ref={ref} className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
-      <div role="group" aria-label="Pages" data-doc={doc.name} className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/10 bg-[#151412]/85 p-0.5 text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl">
+    <div ref={ref} className="pointer-events-none absolute inset-x-0 bottom-12 z-20 flex justify-center">
+      <div role="group" aria-label="Pages" data-doc={doc.name} className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/10 bg-[var(--sv-stage-control,#101012)]/90 p-0.5 text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl">
         <button type="button" aria-label="Previous page" disabled={doc.page === 0} onClick={prevPage} className={btn}>
           <ChevronLeft className="size-4" />
         </button>

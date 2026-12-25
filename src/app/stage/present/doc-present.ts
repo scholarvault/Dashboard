@@ -23,6 +23,7 @@ export type DocKind = "pdf" | "pptx" | "docx" | "image";
 /** A file, as numbered pages that can each be drawn onto a canvas. */
 type Deck = {
   count: number;
+  dimensions: (i: number) => Promise<{width:number;height:number}>;
   /** Draws page i (0-based) to fit inside w by h on ctx, centred. */
   draw: (i: number, ctx: CanvasRenderingContext2D, w: number, h: number) => Promise<void>;
   destroy?: () => void;
@@ -30,6 +31,7 @@ type Deck = {
 
 export type DocShow = {
   status: "idle" | "loading" | "presenting";
+  busy: boolean;
   name: string;
   kind: DocKind | null;
   page: number;
@@ -37,13 +39,17 @@ export type DocShow = {
   error: string;
 };
 
-const IDLE: DocShow = { status: "idle", name: "", kind: null, page: 0, count: 0, error: "" };
+const IDLE: DocShow = { status: "idle", busy: false, name: "", kind: null, page: 0, count: 0, error: "" };
 
-/** The video the audience sees: 16:9 at 1080p, so slides fill it and pages sit on a dark ground. */
-const W = 1920;
-const H = 1080;
-const GROUND = "#1B1A17";
-
+/** Preserve native page aspect; never bake a portrait into a 16:9 letterbox.
+ * Cap long side and pixel count to keep mobile memory and encoder usage bounded. */
+const W = 1920, H = 1080;
+const ground = () => getComputedStyle(document.querySelector('[data-stage-usable]') ?? document.documentElement).getPropertyValue('--sv-stage-bg').trim() || '#000';
+export function streamSize(width:number,height:number) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return {width:W,height:H};
+  const scale=Math.min(1920/width,1920/height,Math.sqrt(2073600/(width*height)));
+  return {width:Math.max(2,Math.round(width*scale/2)*2),height:Math.max(2,Math.round(height*scale/2)*2)};
+}
 /* ------------------------------------------------------------------ store */
 
 let state: DocShow = IDLE;
@@ -86,7 +92,7 @@ export function kindOf(file: File): DocKind | "old" | null {
   if (n.endsWith(".pptx") || n.endsWith(".ppsx")) return "pptx";
   if (n.endsWith(".docx")) return "docx";
   if (n.endsWith(".ppt") || n.endsWith(".pps") || n.endsWith(".doc")) return "old";
-  if (file.type.startsWith("image/")) return "image";
+  if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i.test(n)) return "image";
   return null;
 }
 
@@ -94,7 +100,7 @@ export function kindOf(file: File): DocKind | "old" | null {
 
 /** Draws src to fit inside w by h on ctx, centred, over the dark ground. */
 function fit(ctx: CanvasRenderingContext2D, src: CanvasImageSource & { width: number; height: number }, w: number, h: number) {
-  ctx.fillStyle = GROUND;
+  ctx.fillStyle = ground();
   ctx.fillRect(0, 0, w, h);
   const s = Math.min(w / src.width, h / src.height);
   const dw = Math.round(src.width * s);
@@ -114,10 +120,12 @@ async function readPdf(file: File): Promise<Deck> {
   const pdfjs = await import("pdfjs-dist");
   const worker = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
   pdfjs.GlobalWorkerOptions.workerSrc = worker;
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const loading = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const doc = await loading.promise.catch(async e=>{await loading.destroy().catch(()=>{});throw e;});
   const cache = new Map<number, HTMLCanvasElement>();
   return {
     count: doc.numPages,
+    async dimensions(i) { const p = await doc.getPage(i+1); return p.getViewport({scale:1}); },
     async draw(i, ctx, w, h) {
       let c = cache.get(i);
       if (!c) {
@@ -130,29 +138,31 @@ async function readPdf(file: File): Promise<Deck> {
         g.fillRect(0, 0, c.width, c.height);
         await page.render({ canvas: c, canvasContext: g, viewport }).promise;
         cache.set(i, c);
-        if (cache.size > 6) cache.delete(cache.keys().next().value!);
+        if (cache.size > 2) { const key = cache.keys().next().value!; const old = cache.get(key); cache.delete(key); if(old) {old.width=0;old.height=0;} }
       }
       fit(ctx, c, w, h);
     },
-    destroy: () => void doc.loadingTask.destroy(),
+    destroy: () => { for(const c of cache.values()){c.width=0;c.height=0;} cache.clear(); void doc.loadingTask.destroy(); },
   };
 }
 
 async function readPptx(file: File): Promise<Deck> {
-  const { PPTXViewer } = await import("pptxviewjs");
-  const c = canvas(W, H);
-  const viewer = new PPTXViewer({ canvas: c, slideSizeMode: "fit", backgroundColor: GROUND });
-  await viewer.loadFile(await file.arrayBuffer());
+  const [{ PPTXViewer }, {default: JSZip}] = await Promise.all([import("pptxviewjs"),import("jszip")]);
+  const bytes=await file.arrayBuffer();
+  const zip=await JSZip.loadAsync(bytes);
+  const xml=await zip.file('ppt/presentation.xml')?.async('text');
+  const size=xml && new DOMParser().parseFromString(xml,'application/xml').getElementsByTagNameNS('*','sldSz')[0];
+  const native={width:Number(size && size.getAttribute('cx'))||W,height:Number(size && size.getAttribute('cy'))||H};
+  const dims=streamSize(native.width,native.height);
+  const c=canvas(dims.width,dims.height);
+  const viewer = new PPTXViewer({canvas:c,slideSizeMode:"fit",backgroundColor:ground()});
+  try { await viewer.loadFile(bytes); } catch(e){viewer.destroy();c.width=0;c.height=0;throw e;}
   return {
-    count: viewer.getSlideCount(),
-    async draw(i, ctx, w, h) {
-      await viewer.renderSlide(i, c, { quality: "high" });
-      fit(ctx, c, w, h);
-    },
-    destroy: () => viewer.destroy(),
+    count:viewer.getSlideCount(), dimensions:async()=>native,
+    async draw(i,ctx,w,h) {await viewer.renderSlide(i,c,{quality:"high"});fit(ctx,c,w,h);},
+    destroy:()=>{viewer.destroy();c.width=0;c.height=0;},
   };
 }
-
 /**
  * Word lays out as one long flow, broken only where the document breaks a page or section, so
  * each section is cut into page-sized pieces (its own page height, from docx-preview).
@@ -163,181 +173,133 @@ async function readDocx(file: File): Promise<Deck> {
   // Laid out off screen, at its real width, so pages measure true.
   host.style.cssText = "position:fixed;left:-20000px;top:0;width:1000px;pointer-events:none";
   document.body.append(host);
-  await renderAsync(file, host, undefined, { inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: false, renderHeaders: true, renderFooters: true });
+  try { await renderAsync(file, host, undefined, { inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: false, renderHeaders: true, renderFooters: true }); } catch(e){host.remove();throw e;}
   const sections = [...host.querySelectorAll<HTMLElement>("section.docx")];
-  if (!sections.length) throw new Error("empty");
+  if (!sections.length) {host.remove();throw new Error("empty");}
   // One entry per screen page: which section, and how far down it.
   const pages: { section: HTMLElement; top: number; height: number }[] = [];
   for (const section of sections) {
     const width = section.offsetWidth;
-    const pageH = parseFloat(section.style.minHeight) || width * 1.294;
+    const pageH = parseFloat(getComputedStyle(section).minHeight) || width * 1.294;
     const total = Math.max(section.scrollHeight, pageH);
     for (let top = 0; top < total - 4; top += pageH) pages.push({ section, top, height: pageH });
   }
-  const shots = new Map<HTMLElement, Promise<HTMLCanvasElement>>();
-  const shot = (s: HTMLElement) => {
-    if (!shots.has(s)) shots.set(s, toCanvas(s, { pixelRatio: 2, backgroundColor: "#fff", skipFonts: true }));
-    return shots.get(s)!;
+  let last:{section:HTMLElement;image:HTMLCanvasElement}|null=null;
+  const shot=async(s:HTMLElement)=>{
+    if(last?.section===s)return last.image;
+    if(last){last.image.width=0;last.image.height=0;last=null;}
+    const ratio=Math.min(2,4096/Math.max(s.offsetWidth,s.scrollHeight));
+    const image=await toCanvas(s,{pixelRatio:ratio,backgroundColor:'#fff',skipFonts:true});last={section:s,image};return image;
   };
   return {
-    count: pages.length,
-    async draw(i, ctx, w, h) {
-      const p = pages[i];
-      const full = await shot(p.section);
-      const scale = full.width / p.section.offsetWidth;
-      const c = canvas(full.width, Math.round(p.height * scale));
-      const g = c.getContext("2d")!;
-      g.fillStyle = "#fff";
-      g.fillRect(0, 0, c.width, c.height);
-      g.drawImage(full, 0, -Math.round(p.top * scale));
-      fit(ctx, c, w, h);
+    count:pages.length,
+    async dimensions(i){const p=pages[i];return {width:p.section.offsetWidth,height:p.height};},
+    async draw(i,ctx,w,h){const p=pages[i],full=await shot(p.section),scale=full.width/p.section.offsetWidth;
+      const c=canvas(full.width,Math.round(p.height*scale)),g=c.getContext('2d')!;
+      g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(full,0,-Math.round(p.top*scale));fit(ctx,c,w,h);c.width=0;c.height=0;
     },
-    destroy: () => host.remove(),
+    destroy:()=>{host.remove();if(last){last.image.width=0;last.image.height=0;last=null;}},
   };
 }
 
-async function readImages(files: File[]): Promise<Deck> {
-  const bitmaps = await Promise.all(files.map((f) => createImageBitmap(f)));
-  return {
-    count: bitmaps.length,
-    async draw(i, ctx, w, h) {
-      fit(ctx, bitmaps[i], w, h);
-    },
-    destroy: () => bitmaps.forEach((b) => b.close()),
-  };
+async function readImages(files:File[]):Promise<Deck>{
+  let image:ImageBitmap|null=null,index=-1;
+  const load=async(i:number)=>{if(image&&index===i)return image;image?.close();image=null;index=-1;
+    const raw=await createImageBitmap(files[i]);try{const {width,height}=streamSize(raw.width,raw.height),c=canvas(width,height);c.getContext('2d')!.drawImage(raw,0,0,width,height);image=await createImageBitmap(c);c.width=0;c.height=0;index=i;return image;}finally{raw.close();}};
+  await load(0);
+  return {count:files.length,dimensions:load,async draw(i,ctx,w,h){fit(ctx,await load(i),w,h);},destroy:()=>{image?.close();image=null;}};
 }
-
 /* ---------------------------------------------------------------- session */
-
-let deck: Deck | null = null;
-let out: HTMLCanvasElement | null = null;
-let shown: HTMLCanvasElement | null = null;
-let tick: ReturnType<typeof setInterval> | null = null;
-let unlisten: (() => void) | null = null;
-let drawing = Promise.resolve();
-
-/** Shows page i: drawn off to the side, then copied to the outgoing canvas in one go. */
-function show(i: number) {
-  drawing = drawing.then(async () => {
-    if (!deck || !out) return;
-    const next = shown ?? canvas(W, H);
-    const g = next.getContext("2d")!;
-    try {
-      await deck.draw(i, g, W, H);
-    } catch {
-      // One page that won't draw shouldn't stop the rest: say so on screen, move on.
-      g.fillStyle = GROUND;
-      g.fillRect(0, 0, W, H);
-      g.fillStyle = "#B5AFA3";
-      g.font = "500 40px Inter, system-ui, sans-serif";
-      g.textAlign = "center";
-      g.fillText(`Page ${i + 1} couldn't be shown`, W / 2, H / 2);
-    }
-    shown = next;
-    out.getContext("2d")!.drawImage(next, 0, 0);
-    set({ page: i });
-  });
-  return drawing;
+// Each tab/participant owns its own local stream; no room-global document state or upload.
+type Session={meeting:Meeting;deck:Deck;out:HTMLCanvasElement;shown:HTMLCanvasElement;stream:MediaStream|null;tick:ReturnType<typeof setInterval>|null;detach:()=>void;live:boolean;queue:Promise<void>;requested:number};
+let session:Session|null=null;
+let generation=0;
+let starting=false;
+const permitted=(m:Meeting)=>m.self.permissions.canProduceScreenshare==="ALLOWED"&&!['OFF_STAGE','REQUESTED_TO_JOIN_STAGE'].includes(String(m.stage?.status??'ON_STAGE'));
+const ERRORS={old:"This is an older Office file. Save it as .pptx or .docx (or PDF), then try again.",none:"That file can't be presented. Choose a PDF, PowerPoint (.pptx), Word (.docx) or photos.",many:"Choose one PDF, PowerPoint or Word file at a time. Several files work for photos.",empty:"That file has no pages to show.",read:"That file couldn't be opened. If it's protected or damaged, try saving it as PDF.",share:"Presenting didn't start. Check that you're on stage, then try again."};
+function dispose(s:Session){
+  s.live=false;s.detach();if(s.tick)clearInterval(s.tick);s.tick=null;s.stream?.getTracks().forEach(t=>t.stop());s.stream=null;
+  // In-flight rendering may still be using a deck. Destroy it only when its draw settles.
+  void s.queue.catch(()=>{}).then(()=>{s.deck.destroy?.();s.out.width=0;s.out.height=0;s.shown.width=0;s.shown.height=0;});
+  if(session===s){session=null;set(IDLE);}
 }
-
-function cleanUp() {
-  if (tick) clearInterval(tick);
-  tick = null;
-  unlisten?.();
-  unlisten = null;
-  deck?.destroy?.();
-  deck = null;
-  out = null;
-  shown = null;
+function invalidate(m:Meeting){generation++;if(session?.meeting===m)dispose(session);else if(state.status==='loading')set(IDLE);}
+export function useDocSession(meeting:Meeting){
+  useEffect(()=>{
+    const end=()=>invalidate(meeting);
+    meeting.self.on('roomLeft',end);
+    const stage=meeting.stage as unknown as {on:(name:string,f:()=>void)=>void;removeListener:(name:string,f:()=>void)=>void}|undefined;
+    const check=()=>{if(!permitted(meeting)&&session?.meeting===meeting)void stopDocPresentation(meeting);};
+    stage?.on('stageStatusUpdate',check);meeting.self.permissions.on('permissionsUpdate',check);
+    return ()=>{meeting.self.removeListener('roomLeft',end);stage?.removeListener('stageStatusUpdate',check);meeting.self.permissions.removeListener('permissionsUpdate',check);end();};
+  },[meeting]);
 }
-
-const ERRORS: Record<string, string> = {
-  old: "This is an older Office file. Save it as .pptx or .docx (or PDF), then try again.",
-  none: "That file can't be presented. Choose a PDF, PowerPoint (.pptx), Word (.docx) or photos.",
-  many: "Choose one PDF, PowerPoint or Word file at a time. Several files work for photos.",
-  empty: "That file has no pages to show.",
-  read: "That file couldn't be opened. If it's protected or damaged, try saving it as PDF.",
-  share: "Presenting didn't start. Check that you're on stage, then try again.",
-};
-
-/**
- * Opens the file(s) and presents them. If you're already presenting a file, the new one simply
- * takes its place on the same video: no new share, nothing flickers for the audience.
- */
-export async function presentFiles(meeting: Meeting, files: File[]): Promise<boolean> {
-  if (!files.length) return false;
-  const kinds = files.map(kindOf);
-  const kind = kinds[0];
-  const images = kinds.every((k) => k === "image");
-  const fail = (patch: Partial<DocShow>) => (set(patch), false);
-  if (kinds.includes("old")) return fail({ error: ERRORS.old });
-  if (files.length > 1 && !images) return fail({ error: ERRORS.many });
-  if (!kind || kind === "old") return fail({ error: ERRORS.none });
-  const name = images && files.length > 1 ? `${files.length} photos` : files[0].name;
-  set({ status: state.status === "presenting" ? "presenting" : "loading", error: "" });
-
-  let next: Deck;
-  try {
-    next = kind === "pdf" ? await readPdf(files[0]) : kind === "pptx" ? await readPptx(files[0]) : kind === "docx" ? await readDocx(files[0]) : await readImages(files);
-    if (!next.count) throw new Error("empty");
-  } catch (e) {
-    return fail({ status: state.status === "presenting" ? "presenting" : "idle", error: e instanceof Error && e.message === "empty" ? ERRORS.empty : ERRORS.read });
-  }
-
-  const swapping = state.status === "presenting" && !!out;
-  const old = deck;
-  deck = next;
-  set({ name, kind, count: next.count, page: 0 });
-  if (swapping) {
-    old?.destroy?.();
-    await show(0);
-    return true;
-  }
-
-  out = canvas(W, H);
-  await show(0);
-  // Static pages still need fresh frames now and then, so someone who joins late (or whose
-  // connection asks for a full frame) gets a picture straight away.
-  tick = setInterval(() => out && shown && out.getContext("2d")!.drawImage(shown, 0, 0), 500);
-  const stream = out.captureStream(15);
-  // Pages are text: keep them sharp and let the frame rate give way when the connection is thin.
-  const track = stream.getVideoTracks()[0];
-  if (track) track.contentHint = "detail";
-
-  // The kit reads this one function; it may be missing (iPhone) or a stub that always fails.
-  const md = navigator.mediaDevices as Omit<MediaDevices, "getDisplayMedia"> & { getDisplayMedia?: (o?: DisplayMediaStreamOptions) => Promise<MediaStream> };
-  const own = Object.prototype.hasOwnProperty.call(md, "getDisplayMedia");
-  const before = md.getDisplayMedia;
-  md.getDisplayMedia = async () => stream;
-  try {
-    await meeting.self.enableScreenShare();
-    if (!meeting.self.screenShareEnabled) throw new Error("share");
-  } catch {
-    stream.getTracks().forEach((t) => t.stop());
-    cleanUp();
-    return fail({ ...IDLE, error: ERRORS.share });
-  } finally {
-    if (own) md.getDisplayMedia = before;
-    else delete md.getDisplayMedia;
-  }
-
-  const ended = ({ screenShareEnabled }: { screenShareEnabled: boolean }) => {
-    if (screenShareEnabled) return;
-    stream.getTracks().forEach((t) => t.stop());
-    cleanUp();
-    set(IDLE);
-  };
-  meeting.self.on("screenShareUpdate", ended);
-  unlisten = () => void meeting.self.removeListener("screenShareUpdate", ended);
-  set({ status: "presenting" });
-  return true;
+export async function stopDocPresentation(meeting:Meeting){
+  const s=session?.meeting===meeting?session:null;
+  invalidate(meeting);
+  if(s&&meeting.self.screenShareEnabled)await meeting.self.disableScreenShare().catch(()=>{});
 }
-
-export const goToPage = (i: number) => {
-  if (!deck || state.status !== "presenting") return;
-  const p = Math.max(0, Math.min(deck.count - 1, i));
-  if (p !== state.page) void show(p);
-};
-export const nextPage = () => goToPage(state.page + 1);
-export const prevPage = () => goToPage(state.page - 1);
-export const clearDocError = () => set({ error: "" });
+async function renderPage(deck:Deck,i:number){
+  let d:{width:number;height:number};try{d=await deck.dimensions(i);}catch{d={width:W,height:H};}const {width,height}=streamSize(d.width,d.height),c=canvas(width,height),g=c.getContext('2d')!;
+  try{await deck.draw(i,g,width,height);}catch{g.fillStyle=ground();g.fillRect(0,0,width,height);g.fillStyle='#eee';g.font='500 30px system-ui';g.textAlign='center';g.fillText(`Page ${i+1} couldn't be shown`,width/2,height/2,Math.max(1,width-30));}
+  return c;
+}
+function publishFrame(s:Session,c:HTMLCanvasElement){
+  if(!s.live)return;
+  const old=s.shown;s.shown=c;
+  // Resize the captured canvas to the actual page. Canvas capture exposes new dimensions to WebRTC.
+  if(s.out.width!==c.width||s.out.height!==c.height){s.out.width=c.width;s.out.height=c.height;}
+  s.out.getContext('2d')!.drawImage(c,0,0);
+  (s.stream?.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack|undefined)?.requestFrame?.();
+  if(old!==c){old.width=0;old.height=0;}
+}
+function show(s:Session,i:number){
+  const d=s.deck;s.requested=i;
+  s.queue=s.queue.catch(()=>{}).then(async()=>{
+    if(!s.live||s.deck!==d||s.requested!==i)return;
+    const next=await renderPage(d,i);
+    if(!s.live||s.deck!==d||s.requested!==i){next.width=0;next.height=0;return;}
+    publishFrame(s,next);set({page:i});
+  });return s.queue;
+}
+export async function presentFiles(meeting:Meeting,files:File[]):Promise<boolean>{
+  if(!files.length||starting||!permitted(meeting))return false;
+  const kinds=files.map(kindOf),kind=kinds[0],images=kinds.every(k=>k==='image');
+  const fail=(error:string)=>{set({error,busy:false,status:session?'presenting':'idle'});return false;};
+  if(kinds.includes('old'))return fail(ERRORS.old);
+  if(files.length>1&&!images)return fail(ERRORS.many);
+  if(!kind||kind==='old')return fail(ERRORS.none);
+  if(files.length>30||files.reduce((n,f)=>n+f.size,0)>100*1024*1024)return fail('Choose at most 30 photos or a file smaller than 100 MB.');
+  const token=++generation;starting=true;let next:Deck|null=null;let first:HTMLCanvasElement|null=null;
+  const current=()=>token===generation&&permitted(meeting);
+  set({busy:true,status:session?'presenting':'loading',error:''});
+  try{
+    next=kind==='pdf'?await readPdf(files[0]):kind==='pptx'?await readPptx(files[0]):kind==='docx'?await readDocx(files[0]):await readImages(files);
+    if(!next.count)throw new Error('empty');if(!current())return false;
+    first=await renderPage(next,0);if(!current())return false;
+    const name=images&&files.length>1?`${files.length} photos`:files[0].name;
+    const old=session?.meeting===meeting?session:null;
+    if(old){await old.queue.catch(()=>{});if(!current()||!old.live)return false;old.deck.destroy?.();old.deck=next;next=null;old.requested=0;publishFrame(old,first);first=null;set({name,kind,count:old.deck.count,page:0,status:'presenting',busy:false,error:''});return true;}
+    if(meeting.self.screenShareEnabled){await meeting.self.disableScreenShare();if(!current())return false;}
+    const out=canvas(first.width,first.height),s:Session={meeting,deck:next,out,shown:first,stream:null,tick:null,detach:()=>{},live:true,queue:Promise.resolve(),requested:0};next=null;first=null;session=s;
+    publishFrame(s,s.shown);
+    if(typeof out.captureStream!=='function')throw new Error('share');
+    const stream=out.captureStream(15);s.stream=stream;const track=stream.getVideoTracks()[0];if(!track)throw new Error('share');track.contentHint='detail';
+    s.tick=setInterval(()=>{if(s.live){s.out.getContext('2d')!.drawImage(s.shown,0,0);(track as CanvasCaptureMediaStreamTrack).requestFrame?.();}},500);
+    const md=navigator.mediaDevices as Omit<MediaDevices,'getDisplayMedia'>&{getDisplayMedia?:(o?:DisplayMediaStreamOptions)=>Promise<MediaStream>};
+    const own=Object.prototype.hasOwnProperty.call(md,'getDisplayMedia'),before=md.getDisplayMedia;const replacement=async()=>stream;
+    md.getDisplayMedia=replacement;
+    try{await meeting.self.enableScreenShare();if(!current()||!s.live||!meeting.self.screenShareEnabled){if(meeting.self.screenShareEnabled)await meeting.self.disableScreenShare().catch(()=>{});throw new Error('share');}}
+    finally{if(md.getDisplayMedia===replacement){if(own)md.getDisplayMedia=before;else delete md.getDisplayMedia;}}
+    const ended=({screenShareEnabled}:{screenShareEnabled:boolean})=>{if(!screenShareEnabled&&s.live){generation++;dispose(s);}};
+    const trackEnd=()=>{if(s.live)void stopDocPresentation(meeting);};
+    meeting.self.on('screenShareUpdate',ended);track.addEventListener('ended',trackEnd);
+    s.detach=()=>{meeting.self.removeListener('screenShareUpdate',ended);track.removeEventListener('ended',trackEnd);};
+    set({name,kind,count:s.deck.count,page:0,status:'presenting',busy:false,error:''});return true;
+  }catch(e){if(session?.meeting===meeting&&state.status!=='presenting'){dispose(session);if(meeting.self.screenShareEnabled)await meeting.self.disableScreenShare().catch(()=>{});}return token===generation?fail(e instanceof Error&&e.message==='empty'?ERRORS.empty:e instanceof Error&&e.message==='share'?ERRORS.share:ERRORS.read):false;}
+  finally{starting=false;next?.destroy?.();if(first){first.width=0;first.height=0;}if(token===generation&&state.busy)set({busy:false});}
+}
+export const goToPage=(i:number)=>{const s=session;if(!s?.live||state.status!=='presenting'||state.busy)return;const p=Math.max(0,Math.min(s.deck.count-1,i));if(p!==s.requested)void show(s,p);};
+export const nextPage=()=>goToPage((session?.requested??state.page)+1);
+export const prevPage=()=>goToPage((session?.requested??state.page)-1);
+export const clearDocError=()=>set({error:''});

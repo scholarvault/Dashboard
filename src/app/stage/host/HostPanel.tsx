@@ -209,7 +209,7 @@ export function TimerPill({ timer }: { timer: StageTimer }) {
 
 type Post = <T>(path: string, body: unknown) => Promise<T>;
 
-export function HostPanel({ meeting, room, post, stage, onClose }: { meeting: Meeting; room: string; post: Post; stage: StageStore; onClose: () => void }) {
+export function HostPanel({ meeting, room, post, stage, onClose,onEnd }: { meeting: Meeting; room: string; post: Post; stage: StageStore; onClose: () => void;onEnd:()=>Promise<void> }) {
   const { ready, put, del, timer, locked, chatOff, reactOff, handsOff, hands } = stage;
   const people = useRoster(meeting);
   const [showAttendance, setShowAttendance] = useState(false);
@@ -520,7 +520,7 @@ export function HostPanel({ meeting, room, post, stage, onClose }: { meeting: Me
             <span className="text-xs text-ink-3">{showAttendance ? "Hide" : "Show"}</span>
           </button>
           {showAttendance && <Attendance room={room} post={post} />}
-          <HoldToConfirm className="w-full" duration={1200} icon={<Power />} labels={{ idle: "Hold to end for everyone", holding: "Keep holding", pending: "Ending", success: "Ended" }} onConfirm={() => meeting.participants.kickAll()} />
+          <HoldToConfirm className="w-full" duration={1200} icon={<Power />} labels={{ idle: "Hold to end for everyone", holding: "Keep holding", pending: "Ending", success: "Ended" }} onConfirm={onEnd} />
         </section>
       </div>
     </aside>

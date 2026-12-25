@@ -35,7 +35,7 @@ import { mountOrganizerReal } from "./prod/real/organizer";
 import { mountPlatformReal } from "./prod/real/platform";
 import { mountWorkspaceApplications } from "./workspace-applications";
 import { Hono, type Context } from "hono";
-import { stageAttendance, stagePresence, stageRename, stageRole, stageToken, type StageEnv, type Who } from "./stage";
+import { stageAttendance, stagePresence, stageRename, stageRole, stageToken, stageEnd, stageMeetingRow, personalClosed, deactivateEndedRoom, type StageEnv, type Who } from "./stage";
 import { buildConferenceIcs, resolveWhatsAppConfig, testOrganizerConnector, type ConnectorEnv } from "./connectors";
 import { createWhatsAppAdapter, type WhatsAppProviderKind } from "./whatsapp";
 import { costPaise, runChat, ROUTES, type AiEnv, type ChatMode } from "./ai";
@@ -557,7 +557,26 @@ app.post("/stage/token", async (c) => {
   // bring their own provider (/organizer/video); on this stage they join as audience like anyone else.
   const host = who.userId === userId && (await isStageHost(c));
   if(!host&&!await stageAllowed(c,body.room))return c.json({error:"This room requires a confirmed online registration for today’s event or a speaker or organizer invitation. Sign in with the verified email used for registration."},403);
-  const reply = await stageToken(c.env, body, who, host);
+  try {
+    if (personalClosed(await stageMeetingRow(c.get("db"), body.room))) return c.json({ error: "This meeting has ended. Ask your host for a new link." }, 403);
+    const reply = await stageToken(c.env, body, who, host);
+    const current = reply.status === 200 ? await stageMeetingRow(c.get("db"), body.room) : null;
+    if (personalClosed(current)) {
+      if (current?.status === "ended" && typeof reply.body.meetingId === "string") await deactivateEndedRoom(c.env, c.get("db"), body.room, reply.body.meetingId);
+      return c.json({ error: "This meeting has ended. Ask your host for a new link." }, 403);
+    }
+    return c.json(reply.body, reply.status);
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : "Could not check the meeting record." }, 502);
+  }
+});
+
+app.post("/stage/end", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const ending = stageEnd(c.env, c.get("db"), body, c.get("userId"));
+  // The kick can navigate the host away before the DB write; keep this work alive.
+  c.executionCtx.waitUntil(ending);
+  const reply = await ending;
   return c.json(reply.body, reply.status);
 });
 
@@ -576,6 +595,11 @@ app.post("/stage/attendance", async (c) => {
 app.post("/stage/presence", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   if(!await isStageHost(c)&&!await stageAllowed(c,body.room,true))return c.json({error:"Stage access required."},403);
+  try {
+    if (personalClosed(await stageMeetingRow(c.get("db"), body.room))) return c.json({ live: false, hosts: [], here: 0, ended: true });
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : "Could not check the meeting record." }, 502);
+  }
   const reply = await stagePresence(c.env, body);
   return c.json(reply.body, reply.status);
 });

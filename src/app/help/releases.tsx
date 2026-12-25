@@ -73,6 +73,11 @@ export const ENTRIES: ChangelogEntry[] = [
   {id:"2026-12-25-cv-design",date:RELEASE.date,title:"Academic CV: more control over your design",tags:["improved"],body:<><p>Advanced Design shows how sections flow across pages. Reorder sections, start one on a new page or choose Auto flow. Six spacing controls adjust line height, letter spacing, word spacing, paragraph spacing, section spacing and margins. Add custom sections, adjust section styling and include links.</p><Try page="cv">Open Academic CV</Try></>},
   {id:"2026-12-25-stage-layout",date:RELEASE.date,title:"Virtual Stage: clearer presentations and galleries",tags:["improved"],body:<p>Camera video fits its frame instead of cropping. Your camera is first beside a presentation, with names below the video. The mobile gallery shows up to six participants per page; desktop adjusts to the available space. The call controls reserve room for the live activity strip and phone safe areas.</p>},
   {id:"2026-12-25-stage-backgrounds",date:RELEASE.date,title:"Camera backgrounds and blur",tags:["fixed"],body:<p>On supported browsers, background effects apply when your camera is on. Your saved selection can return after a reload, and removing a personal photo removes it from this browser. In-app effects are not supported on iPhone or iPad by the current video SDK. If your device offers Portrait in Control Centre for the call, check the live preview before relying on it.</p>},
+  {id:"2026-12-25-stage-prejoin",date:RELEASE.date,title:"A real device check before a meeting",tags:["improved"],body:<p>Check your microphone and camera locally; the green room carries your explicit choices into the meeting. On phones, the meeting composer opens without forcing the keyboard.</p>},
+  {id:"2026-12-25-stage-oled",date:RELEASE.date,title:"Virtual Stage appearance and controls",tags:["improved"],body:<p>OLED black and your selected highlight now carry through the stage, setup, menus and leave confirmation. The dock can hide without moving the stage. Use Immersive view for more room.</p>},
+  {id:"2026-12-25-stage-file-fit",date:RELEASE.date,title:"Present portrait or landscape files",tags:["improved"],body:<p>Present files from your device without uploading the original. Fit, zoom, pan or expand your own view independently of other participants.</p>},
+  {id:"2026-12-25-stage-meeting-end",date:RELEASE.date,title:"Meeting end and room availability",tags:["fixed"],body:<p>Ending a personal meeting closes its room and updates the organizer record. Leaving alone does not end the meeting for everyone.</p>},
+  {id:"2026-12-25-money-tabs",date:RELEASE.date,title:"Swipe between Money tabs",tags:["fixed"],body:<p>Platform admins can swipe across Money tabs on a phone while the page scrolls vertically as expected.</p>},
   {id:"2026-12-25-stage-consent",date:RELEASE.date,title:"Live controls stay within reach",tags:["fixed"],body:<p>The optional cookie prompt waits until you leave the live room. Your existing cookie preferences stay unchanged.</p>},
   {id:"2026-12-25-workspace-access",date:RELEASE.date,title:"Workspace access follows your permissions",tags:["fixed"],body:<p>Research, Review and Organizer now appear according to your approved access. Restricted workspace pages and conference creation also check permissions on the server.</p>},
   {id:"2026-12-25-checkout-attempts",date:RELEASE.date,title:"Money: checkout attempts",tags:["new"],body:<p>Platform admins can track Gold and AI credit-pack payment attempts, distinguish open, failed, abandoned and recovered checkouts, and inspect older records separately. Recovery reminders are disabled in the preview environment. <Try page="money" space="organize">Open Money</Try></p>},
@@ -546,6 +551,11 @@ const ENTRY_SPACES: Record<string, Space[]> = {
   "2026-12-25-stage-layout": ["research", "organize"],
   "2026-12-25-stage-backgrounds": ["research", "organize"],
   "2026-12-25-stage-consent": ["research", "organize"],
+  "2026-12-25-stage-prejoin": ["organize"],
+  "2026-12-25-stage-oled": ["research", "organize"],
+  "2026-12-25-stage-file-fit": ["research", "organize"],
+  "2026-12-25-stage-meeting-end": ["organize"],
+  "2026-12-25-money-tabs": ["organize"],
   "2026-12-25-checkout-attempts": ["organize"],
   "2026-12-25-access-applications": ["organize"],
   "2026-12-16-money": ["organize"],
@@ -564,7 +574,7 @@ const ENTRY_SPACES: Record<string, Space[]> = {
 };
 
 /** The changelog for one workspace. */
-const ADMIN_ENTRIES = new Set(["2026-12-25-checkout-attempts", "2026-12-25-access-applications", "2026-12-16-money"]);
+const ADMIN_ENTRIES = new Set(["2026-12-25-money-tabs","2026-12-25-checkout-attempts", "2026-12-25-access-applications", "2026-12-16-money"]);
 export function entriesFor(space: Space, admin = false) {
   return ENTRIES.filter((e) => (ENTRY_SPACES[e.id] ?? ["research"]).includes(space) && (!ADMIN_ENTRIES.has(e.id) || admin));
 }

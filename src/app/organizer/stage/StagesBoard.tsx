@@ -73,7 +73,7 @@ function RealStages() {
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <Stat k="Live now" v={String(live.length + liveMeetings)} s={live.length + liveMeetings ? "on air" : "off-air"} Icon={Radio} />
+        <Stat k="Open rooms" v={String(live.length + liveMeetings)} s={live.length + liveMeetings ? "available to join" : "none open"} Icon={Radio} />
         <Stat k="Upcoming" v={String(upcoming.length)} s={next ? `${next.short} · ${new Date(next.starts ?? "").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : "none booked"} Icon={CalendarDays} />
         <Stat k="Concluded" v={String(done.length)} s={replays ? `${replays} replays kept` : "no replays kept"} Icon={Check} />
         {/* Delegates in a room right now: zero is true when nothing is live; while live, the room itself shows it. */}

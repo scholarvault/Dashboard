@@ -32,7 +32,6 @@ import {
   RtkCameraToggle,
   RtkChatToggle,
   RtkDialogManager,
-  RtkLeaveButton,
   RtkMicToggle,
   RtkNotifications,
   RtkParticipantCount,
@@ -46,7 +45,6 @@ import {
   RtkRecordingIndicator,
   RtkScreenShareToggle,
   RtkPipToggle,
-  RtkSettingsToggle,
   RtkSidebar,
   RtkStageToggle,
   RtkUiProvider,
@@ -59,7 +57,9 @@ import { AuthCard } from "@/auth/AuthCard";
 import { SignedInHandler } from "@/auth/driver";
 import { cn } from "@/lib/utils";
 import { stageIcons } from "./kit/icon-pack";
-import { fullName, LIVE_TOKENS, STAGE_PATCHES, STAGE_TOKENS } from "./kit/theme";
+import { fullName, STAGE_PATCHES, stageTokens, useStageAppearance } from "./kit/theme";
+import "./kit/skin.css";
+import { StageMediaToggle, LeaveStageButton, StageAction, greenActionClass } from "./kit/StageControls";
 import { patchShadows } from "./kit/shadow-patch";
 import { useStageChrome } from "./kit/chrome";
 import { HostPanel, roleOf, TimerPill, useCanHost, useStageStore, useWaiting, type PinnedShare } from "./host/HostPanel";
@@ -75,7 +75,7 @@ import { useMeetingCues } from "./sound/cues";
 import { useStopRequests } from "./host/stop-share";
 import { canShareScreen as deviceSharesScreen } from "./present/doc-present";
 import { PresentFileButton, PresentFileSheet, useCanPresent } from "./present/DocPresent";
-import { useDocShow } from "./present/doc-present";
+import { useDocShow, useDocSession } from "./present/doc-present";
 import { LiveIsland, PHONE_NOTIFICATIONS, pickSlots, SmartSlots, useDockSignals, usePhone, useRecentSlot, type Slot } from "./dock/SmartDock";
 
 /**
@@ -83,6 +83,7 @@ import { LiveIsland, PHONE_NOTIFICATIONS, pickSlots, SmartSlots, useDockSignals,
  * either way; a recording a host plays through a shared tab only moves smoothly at video rates.
  */
 const SHARE_QUALITY = { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 15, max: 30 } };
+import { consumeStageIntent, removeSetupQuery, useStageIntentScope } from "./prejoin-intent";
 import { Farewell, WaitingRoom, type Ending } from "./Lobby";
 import { BackgroundPicker, useBackground, type BackgroundState } from "./backgrounds/Backgrounds";
 
@@ -95,9 +96,10 @@ const titleOf = (room: string) => room.replace(/[-_]+/g, " ").replace(/\b\w/g, (
 export function StageRoom() {
   const { room } = useParams({ strict: false }) as { room: string };
   const me = useStageIdentity();
+  const scope=useStageIntentScope();
   const title = titleOf(room);
   // The same seasonal loading scene as the rest of the app (festival-looks.tsx).
-  if (!me.loaded)
+  if (!me.loaded || (me.signedIn&&scope.loading))
     return (
       <div className="grid min-h-dvh place-items-center bg-paper" role="status" aria-busy="true" aria-label="Opening the stage">
         <FestiveLoading />
@@ -106,18 +108,19 @@ export function StageRoom() {
   if (!me.signedIn) return <StageSignIn room={room} title={title} />;
   return (
     <>
-      <Room room={room} title={title} me={me} />
+      <Room key={`${room}:${scope.owner??"anonymous"}:${me.devGuest??me.devRole??"host"}`} room={room} title={title} me={me} owner={scope.owner} />
       {/* For short notes from the stage itself, such as iOS refusing a floating window (video-pip.ts). */}
       <Toaster position="top-center" hotkey="" className="max-sm:!top-[calc(3.75rem+env(safe-area-inset-top))]" />
     </>
   );
 }
 
-function Room({ room, title, me }: { room: string; title: string; me: StageIdentity }) {
+function Room({ room, title, me, owner }: { room: string; title: string; me: StageIdentity;owner:string|null }) {
   const [meeting, initMeeting] = useRealtimeKitClient();
   // Phones get the kit's own small layouts for its dialogs (Settings: a list, then one section at a time).
   const phoneUi = usePhone();
   const [phase, setPhase] = useState<Phase>("loading");
+  const appearance=useStageAppearance(phase==="live");
   const [ending, setEnding] = useState<Ending>("left");
   const [role, setRole] = useState<Role>("audience");
   const [name, setName] = useState(me.name);
@@ -130,14 +133,16 @@ function Room({ room, title, me }: { room: string; title: string; me: StageIdent
   // Our tokens on this subtree only, plus the few rules tokens can't reach.
   useEffect(() => {
     if (!root.current) return;
-    provideRtkDesignSystem(root.current, STAGE_TOKENS);
     return patchShadows(root.current, STAGE_PATCHES, { "rtk-name-tag": fullName });
   }, [phase]);
+  useEffect(()=>{if(root.current)provideRtkDesignSystem(root.current,stageTokens(appearance.skin,appearance.accent));},[appearance.skin,appearance.accent,phase]);
 
   // A host changed my role or my name: both live on my participant record, which the call reads
   // when joining, so leave and come straight back. The end card is not shown while that happens.
   const reconnecting = useRef(false);
   const wasWaiting = useRef(false);
+  const confirmedEnd=useRef(false);
+  const endRequest=useRef<Promise<void>|null>(null);
   useEffect(() => {
     if (!meeting) return;
     const joined = () => {
@@ -155,7 +160,7 @@ function Room({ room, title, me }: { room: string; title: string; me: StageIdent
       const drop = state === "disconnected" || state === "failed";
       // Leaving the waiting room isn't leaving the session: you never got in.
       const plain = meeting.self.roomState === "waitlisted" || wasWaiting.current ? "withdrew" : "left";
-      setEnding(state === "kicked" ? "kicked" : state === "rejected" ? "rejected" : state === "ended" ? "ended" : drop ? "dropped" : plain);
+      setEnding(confirmedEnd.current ? "ended" : state === "kicked" ? "kicked" : state === "rejected" ? "rejected" : state === "ended" ? "ended" : drop ? "dropped" : plain);
       setPhase("ended");
       play("ended");
     };
@@ -187,6 +192,20 @@ function Room({ room, title, me }: { room: string; title: string; me: StageIdent
       setName(got.name);
       // pip: a floating window of the call when you switch tabs or apps (where the browser allows it).
       const client = await initMeeting({ authToken: got.token, defaults: { audio: false, video: false, mediaConfiguration: { screenshare: SHARE_QUALITY } }, modules: { pip: true, connectedMeetings: true } });
+      if(!auto){
+        const intent=consumeStageIntent(room,me.devGuest||me.devRole?null:owner,location.search);
+        removeSetupQuery();
+        if(intent&&client&&got.role!=="audience"){
+          const requested:[string,()=>Promise<unknown>][]=[];
+          if(intent.mic&&client.self.permissions.canProduceAudio==="ALLOWED")requested.push(["microphone",()=>client.self.enableAudio()]);
+          if(intent.camera&&client.self.permissions.canProduceVideo==="ALLOWED")requested.push(["camera",()=>client.self.enableVideo()]);
+          const outcomes=await Promise.allSettled(requested.map(([,enable])=>enable()));
+          const failed=requested.filter((_,i)=>outcomes[i].status==="rejected").map(([label])=>label);
+          if(intent.mic&&!client.self.audioEnabled&&!failed.includes("microphone"))failed.push("microphone");
+          if(intent.camera&&!client.self.videoEnabled&&!failed.includes("camera"))failed.push("camera");
+          setNotice(failed.length?`Could not enable ${failed.join(" and ")}. Check permissions and turn ${failed.length===1?"it":"them"} on here if needed.`:"Your device choices were carried over. Nothing is shared until you join.");
+        }
+      }
       if (auto && client) {
         setPhase("joining");
         await client.join();
@@ -227,17 +246,31 @@ function Room({ room, title, me }: { room: string; title: string; me: StageIdent
     }
   }
 
+  const endForAll=()=> {
+    if(endRequest.current)return endRequest.current;
+    endRequest.current=(async()=>{
+      try {
+        await me.post("/stage/end",{room});
+        confirmedEnd.current=true;
+        setEnding("ended");setPhase("ended");
+        // The provider may terminate this peer before the HTTP response. Leave is only
+        // a local resource cleanup after the authenticated server has confirmed the end.
+        void meeting?.leave().catch(()=>{});
+      }catch(error){endRequest.current=null;throw error;}
+    })();
+    return endRequest.current;
+  };
   const inRoom = !!meeting && (phase === "green" || phase === "joining" || phase === "waiting" || phase === "live");
 
   return (
-    <div ref={root} className={cn("flex min-h-dvh flex-col text-ink", phase === "live" ? "bg-[#0F0E0C]" : "bg-paper")}>
+    <div ref={root} className={cn("flex min-h-dvh flex-col text-ink",inRoom&&"sv-stage-skin",inRoom&&appearance.dark&&"dark",phase === "live" ? "bg-[var(--sv-stage-bg)]" : "bg-paper")} data-stage-skin={inRoom?appearance.skin:undefined} data-stage-contrast={String(appearance.contrast)} style={{"--sv-stage-accent":appearance.accent} as React.CSSProperties}>
       {inRoom ? (
         // The engine's parts only exist once there is a meeting; the provider shares its state between them.
         // showSetupScreen must stay on: off, the provider joins the moment it has the meeting and skips
         // our green room. We render no RtkSetupScreen; the green room is ours.
         <RtkUiProvider meeting={meeting ?? null} iconPack={stageIcons} showSetupScreen onRtkStatesUpdate={(e) => setStates(e.detail)} className="flex min-h-dvh flex-col">
           {phase === "live" ? (
-            <Live meeting={meeting!} title={title} room={room} sidebar={{ open: !!states.activeSidebar, name: states.activeSidebar ? (states.sidebar as string | undefined) : undefined, chat: !!states.activeSidebar && states.sidebar === "chat", polls: !!states.activeSidebar && states.sidebar === "polls" }} me={me} bg={bg} prefs={states.prefs} />
+            <Live meeting={meeting!} title={title} room={room} sidebar={{ open: !!states.activeSidebar, name: states.activeSidebar ? (states.sidebar as string | undefined) : undefined, chat: !!states.activeSidebar && states.sidebar === "chat", polls: !!states.activeSidebar && states.sidebar === "polls" }} me={me} bg={bg} prefs={states.prefs} onEnd={endForAll} />
           ) : phase === "waiting" ? (
             <main className="grid flex-1 place-items-center p-4 sm:p-8">
               <WaitingRoom meeting={meeting!} title={title} name={name} picture={me.picture} room={room} post={me.post} />
@@ -351,7 +384,7 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice }: 
   return (
     <section className="grid w-full max-w-4xl gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] md:items-start">
       <div className="flex min-w-0 flex-col gap-3">
-        <div className="relative aspect-video overflow-hidden rounded-3xl bg-[#24211D]">
+        <div className="relative aspect-video overflow-hidden rounded-3xl border border-line bg-[var(--sv-stage-tile)]">
           {/* A tile on its own draws only the video; the grid adds the avatar and name tag, so we pass them in. */}
           {meeting && (
             <RtkParticipantTile participant={meeting.self} isPreview nameTagPosition="bottom-left" className="sv-fit-camera !h-full !w-full">
@@ -364,18 +397,17 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice }: 
         </div>
         {camera && (
           <div className="flex items-center justify-center gap-2">
-            <RtkMicToggle size="md" hideDeviceSelectionMenu={window.matchMedia("(pointer:coarse)").matches} />
-            <RtkCameraToggle size="md" hideDeviceSelectionMenu={window.matchMedia("(pointer:coarse)").matches} />
+            {meeting&&<><StageMediaToggle meeting={meeting} kind="audio"/><StageMediaToggle meeting={meeting} kind="video"/></>}
             <button
               type="button"
               aria-label="Background"
               aria-expanded={pickBg}
               onClick={() => setPickBg((o) => !o)}
-              className={cn("flex h-14 min-w-14 flex-col items-center justify-center gap-1 rounded-xl px-2 text-[13px] text-ink hover:bg-sunken", pickBg && "bg-sunken")}
+              className={cn(greenActionClass,pickBg&&"text-[var(--sv-stage-accent)] bg-sunken")}
             >
               <ImageIcon className="size-5" /> Background
             </button>
-            <RtkSettingsToggle size="md" />
+            <button type="button" className={greenActionClass} aria-label="Settings" onClick={e=>e.currentTarget.dispatchEvent(new CustomEvent("rtkStateUpdate",{detail:{activeSettings:true},bubbles:true,composed:true}))}><Settings2 className="size-5"/>Settings</button>
           </div>
         )}
         {camera && pickBg && <BackgroundPicker bg={bg} className="rounded-2xl border border-line bg-surface p-3" />}
@@ -388,7 +420,7 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice }: 
             {role === "host" ? <Crown className="size-4 text-ink-3" /> : <Users className="size-4 text-ink-3" />} {name} · {role === "audience" ? "Audience" : role === "host" ? "Host" : "Speaker"}
           </li>
           <li className="flex items-center gap-2">
-            <Mic className="size-4 shrink-0 text-ink-3" /> {camera ? "Mic and camera start off; turn them on here to check" : "You watch and listen; your mic and camera stay off"}
+            <Mic className="size-4 shrink-0 text-ink-3" /> {camera ? "Check your microphone and camera here. Nothing is shared until you join" : "You watch and listen; your mic and camera stay off"}
           </li>
           {role === "audience" && (
             <>
@@ -554,7 +586,7 @@ function useFullscreen(el: React.RefObject<HTMLElement | null>) {
   return { on, can, toggle };
 }
 
-function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNullable<Meeting>; title: string; room: string; sidebar: { open: boolean; name?: string; chat: boolean; polls: boolean }; me: StageIdentity; bg: BackgroundState; prefs: States["prefs"] | undefined }) {
+function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting: NonNullable<Meeting>; title: string; room: string; sidebar: { open: boolean; name?: string; chat: boolean; polls: boolean }; me: StageIdentity; bg: BackgroundState; prefs: States["prefs"] | undefined;onEnd:()=>Promise<void> }) {
   const [copied, setCopied] = useState(false);
   const [more, setMore] = useState(false);
   const [pickBg, setPickBg] = useState(false);
@@ -583,15 +615,13 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
   useAutoFloat(meeting as never, videoPip);
   useShareStaysHere();
   const presenting = useSelfSharing(meeting);
+  useDocSession(meeting);
   const full = useFullscreen(shell);
   const [sounds, setSounds] = useCallSounds();
   const [view, setView] = useView();
   useMeetingCues({ meeting, stage, waiting: waiting.length, canHost, chatOpen: sidebar.chat });
   useStopRequests(meeting);
-  // Dark in the call (video first); the green room and waiting room stay light.
-  useEffect(() => {
-    if (shell.current) provideRtkDesignSystem(shell.current, LIVE_TOKENS);
-  }, []);
+  // SDK theme is applied to the entire Room so settings, toasts and dialogs inherit the same skin.
   // Our meeting sounds replace the kit's stock ones (sounds.ts), so they never play twice.
   const tell = (detail: Partial<States>) => shell.current?.dispatchEvent(new CustomEvent("rtkStateUpdate", { detail, bubbles: true, composed: true }));
   useEffect(() => {
@@ -642,8 +672,10 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
   // Phones, full screen: the stage reserves the measured header and dock while they are visible. They fade
   // away after a few quiet seconds or on a tap on the video, and come back on the next tap.
   const [calm, setCalm] = useState(false);
+  const [immersive,setImmersive]=useState(false);
+  const [leaveOpen,setLeaveOpen]=useState(false);
   const [touched, setTouched] = useState(0);
-  const busy = panel || more || pickBg || presentFile;
+  const busy = panel || more || pickBg || presentFile || leaveOpen;
   useEffect(() => {
     if (!phone || busy) return setCalm(false);
     const t = window.setTimeout(() => setCalm(true), 5000);
@@ -651,10 +683,11 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
   }, [phone, busy, touched]);
   const onStageTap = (e: React.MouseEvent) => {
     if (!phone || (e.target as HTMLElement).closest("button,a,input,[role=button],[role=menuitem]")) return;
-    setCalm((c) => !c);
+    if(immersive){setImmersive(false);setCalm(false);}else setCalm((c) => !c);
     setTouched((n) => n + 1);
   };
-  const hideBars = phone && calm && !busy;
+  const hideBars = phone && (calm||immersive) && !busy;
+  const expanded=phone&&immersive&&!busy;
 
   // Something unread that has no button in the dock right now: a dot on More says it's in there.
   const moreDot = (signals.unread > 0 && !slots.includes("chat")) || (signals.pollHot && !slots.includes("polls"));
@@ -662,12 +695,12 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
   return (
     // Pinned to the whole visible screen (not h-dvh, which leaves out the part a phone's
     // address bar can cover and showed the page's cream behind the dock).
-    <div ref={shell} onPointerDown={() => !calm && setTouched((n) => n + 1)} className="dark fixed inset-0 z-0 flex min-h-0 flex-col overflow-hidden bg-[#0F0E0C] text-ink">
+    <div ref={shell} onPointerDown={() => !calm && setTouched((n) => n + 1)} className="fixed inset-0 z-0 flex min-h-0 flex-col overflow-hidden bg-[var(--sv-stage-bg)] text-ink" data-stage-shell data-stage-immersive={expanded?"true":"false"}>
       <header ref={chrome.header} inert={hideBars} data-stage-header
         className={cn(
-          "flex items-center gap-3 px-4 pb-1 pt-[max(0.625rem,env(safe-area-inset-top))] transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+          "flex items-center gap-3 px-4 pb-1 pt-[max(0.625rem,env(safe-area-inset-top))] transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
           "max-sm:absolute max-sm:inset-x-0 max-sm:top-0 max-sm:z-20 max-sm:bg-gradient-to-b max-sm:from-black/60 max-sm:to-transparent max-sm:pb-6",
-          hideBars && "pointer-events-none -translate-y-3 opacity-0 !transition-none",
+          hideBars && "pointer-events-none -translate-y-3 opacity-0",
         )}
       >
         <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-bad px-2.5 text-[11px] font-semibold uppercase tracking-wider text-white">
@@ -683,8 +716,9 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col sm:px-3 sm:py-2", hideBars ? "max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)]" : "max-sm:pt-[var(--sv-stage-top,64px)] max-sm:pb-[var(--sv-stage-bottom,72px)]")} onClick={onStageTap}>
+        <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col sm:px-3 sm:py-2", expanded ? "max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)]" : "max-sm:pt-[var(--sv-stage-top,64px)] max-sm:pb-[var(--sv-stage-bottom,72px)]")} onClick={onStageTap}>
           <div data-stage-usable className="relative min-h-0 flex-1">
+          {expanded&&<button type="button" aria-label="Exit immersive view" className="absolute right-2 top-2 z-50 grid size-11 place-items-center rounded-full border border-white/10 bg-black/60 text-white" onClick={()=>{setImmersive(false);setCalm(false);setTouched(n=>n+1)}}><Minimize className="size-5"/></button>}
           <Stage
             meeting={meeting}
             title={title}
@@ -704,7 +738,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           </div>
         </div>
         <div className={cn("min-h-0 bg-surface sm:transition-[width] sm:duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "sm:w-[360px] max-sm:w-auto max-sm:overflow-x-hidden" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[var(--sv-stage-bottom,72px)] max-sm:top-[var(--sv-stage-top,64px)] max-sm:z-30 max-sm:rounded-t-2xl max-sm:animate-[ui-sheet-up_380ms_cubic-bezier(0.32,0.72,0,1)] max-sm:[backface-visibility:hidden] motion-reduce:animate-none")}>
-          {sidebar.open ? <RtkSidebar className="h-full" /> : hostOpen && canHost ? <HostPanel meeting={meeting} room={room} post={me.post} stage={stage} onClose={() => setHostOpen(false)} /> : null}
+          {sidebar.open ? <RtkSidebar className="h-full" /> : hostOpen && canHost ? <HostPanel meeting={meeting} room={room} post={me.post} stage={stage} onClose={() => setHostOpen(false)} onEnd={onEnd} /> : null}
         </div>
       </div>
 
@@ -714,9 +748,9 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           Buttons are 44px (40px on phones), not the kit's 56px. */}
       <footer ref={chrome.dock} inert={hideBars} data-stage-dock
         className={cn(
-          "relative flex flex-col items-center justify-center px-1 pt-1 sm:flex-row sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px] transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+          "relative flex flex-col items-center justify-center px-1 pt-1 sm:flex-row sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px] transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
           "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:bg-gradient-to-t max-sm:from-black/55 max-sm:to-transparent max-sm:pt-1",
-          hideBars && "pointer-events-none translate-y-3 opacity-0 !transition-none",
+          hideBars && "pointer-events-none translate-y-3 opacity-0",
         )}
       >
         <div className={cn("w-full max-w-full sm:hidden", signals.island && "mb-1")}>
@@ -728,7 +762,8 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           <RtkCameraToggle size="sm" hideDeviceSelectionMenu />
           <DeviceCaret meeting={meeting} kind="camera" container={shell} />
           <span className="mx-1 h-6 w-px shrink-0 bg-white/15 max-sm:hidden" />
-          {canShareScreen ? <RtkScreenShareToggle size="sm" className="max-sm:hidden" /> : canPresent && <PresentFileButton onClick={() => setPresentFile(true)} className={cn(dockBtn, "max-sm:hidden")} />}
+          {canShareScreen&&!doc.busy&&doc.status!=="presenting"&&<RtkScreenShareToggle size="sm" className="max-sm:hidden" />}
+          {canPresent&&<PresentFileButton onClick={()=>setPresentFile(true)} className={cn(dockBtn,"max-sm:hidden")} />}
           <span className="contents sm:hidden">
             <SmartSlots
               slots={slots}
@@ -765,7 +800,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
             <MenuTrigger render={<button type="button" aria-label="More options" className={cn(dockBtn, "max-sm:hidden data-popup-open:bg-white/15")} />}>
               <EllipsisVertical className="size-6" />
             </MenuTrigger>
-            <MenuPopup side="top" align="end" sideOffset={12} portalProps={{ container: shell }} className="w-64 rounded-2xl border-white/15 bg-[#2E2B26] sm:bg-[#2E2B26]/95 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] sm:backdrop-blur-xl">
+            <MenuPopup side="top" align="end" sideOffset={12} portalProps={{ container: shell }} className="w-64 rounded-2xl border-white/15 bg-[var(--sv-stage-surface)] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] sm:backdrop-blur-xl">
               {full.can && (
                 <MenuItem onClick={full.toggle}>
                   {full.on ? <Minimize /> : <Maximize />} {full.on ? "Exit full screen" : "Full screen"}
@@ -795,7 +830,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
                   Adjust view
                   <span className="ml-auto text-xs text-ink-3">{VIEWS.find((v) => v.id === view)?.label}</span>
                 </MenuSubTrigger>
-                <MenuSubPopup portalProps={{ container: shell }} className="w-64 rounded-2xl border-white/15 bg-[#2E2B26] sm:bg-[#2E2B26]/95 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] sm:backdrop-blur-xl">
+                <MenuSubPopup portalProps={{ container: shell }} className="w-64 rounded-2xl border-white/15 bg-[var(--sv-stage-surface)] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.8)] sm:backdrop-blur-xl">
                   <MenuRadioGroup value={view} onValueChange={(v) => setView(v as View)}>
                     {VIEWS.map((v) => (
                       <MenuRadioItem key={v.id} value={v.id} closeOnClick>
@@ -806,6 +841,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
                   </MenuRadioGroup>
                 </MenuSubPopup>
               </MenuSub>
+              {canPresent&&<MenuItem onClick={()=>setPresentFile(true)}><FileUp/>Present a file</MenuItem>}
               <MenuItem onClick={openSettings}>
                 <Settings2 /> Audio and video settings
               </MenuItem>
@@ -820,7 +856,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
             {moreDot && <span className="absolute right-1 top-1 size-2 rounded-full bg-[#E0A145]" />}
           </button>
           <span className="mx-1 h-6 w-px shrink-0 bg-white/15 max-sm:hidden" />
-          <RtkLeaveButton size="sm" />
+          <LeaveStageButton meeting={meeting} canEnd={canHost} container={shell} onOpenChange={setLeaveOpen} onEnd={onEnd} />
         </div>
 
       </footer>
@@ -829,11 +865,11 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           this room, not <body>, so the buttons keep our tokens and the
           provider's meeting. */}
       <Drawer open={more} onOpenChange={setMore}>
-        <DrawerPopup showBar backdropClassName="backdrop-blur-none bg-black/45" portalProps={{ container: shell }}>
-          <DrawerPanel className="grid gap-1 p-3 pb-[max(1rem,env(safe-area-inset-bottom))]" onClick={() => setMore(false)}>
-            <div className="mb-1 grid grid-cols-4 gap-1 rounded-2xl bg-sunken p-1" role="radiogroup" aria-label="View">
+        <DrawerPopup showBar className="sv-stage-menu border-line bg-[var(--sv-stage-surface)]" backdropClassName="backdrop-blur-none bg-black/45" portalProps={{ container: shell }}>
+          <DrawerPanel className="grid max-h-[min(75dvh,720px)] gap-1 overflow-y-auto overscroll-y-contain p-3 pb-[max(1rem,env(safe-area-inset-bottom))]" onClick={() => setMore(false)}>
+            <div className="mb-1 grid grid-cols-4 gap-1 rounded-2xl border border-line p-1" role="radiogroup" aria-label="View">
               {VIEWS.map((v) => (
-                <button key={v.id} type="button" role="radio" aria-checked={view === v.id} onClick={() => setView(v.id)} className={cn("flex h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center text-[11px] font-medium leading-tight", view === v.id ? "bg-surface text-ink shadow-card" : "text-ink-2")}>
+                <button key={v.id} type="button" role="radio" aria-checked={view === v.id} onClick={() => setView(v.id)} className={cn("flex h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center text-[11px] font-medium leading-tight", view === v.id ? "text-[var(--sv-stage-accent)] bg-[var(--sv-stage-control)]" : "text-ink-2")}>
                   <v.icon className="size-4 shrink-0" /> {v.label}
                 </button>
               ))}
@@ -842,42 +878,20 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
             <span className="contents" onClickCapture={() => remember("people")}>
               <RtkParticipantsToggle variant="horizontal" />
             </span>
-            {canShareScreen ? (
-              <RtkScreenShareToggle variant="horizontal" />
-            ) : (
-              canPresent && (
-                <button type="button" onClick={() => (setPresentFile(true), remember("present"))} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
-                  <FileUp className="size-5" /> Present a file
-                </button>
-              )
-            )}
+            {canShareScreen&&!doc.busy&&doc.status!=="presenting"&&<RtkScreenShareToggle variant="horizontal" />}
+            {canPresent&&<StageAction onClick={()=>{setPresentFile(true);remember("present")}}><FileUp className="size-5"/>Present a file</StageAction>}
             <RtkStageToggle variant="horizontal" />
             <span className="contents" onClickCapture={() => remember("polls")}>
               <RtkPollsToggle variant="horizontal" />
             </span>
-            <RtkSettingsToggle variant="horizontal" />
+            <StageAction onClick={openSettings}><Settings2 className="size-5"/>Settings</StageAction>
             {pip && <RtkPipToggle variant="horizontal" />}
-            {videoPip && (
-              <button type="button" onClick={() => floatVideo(meeting as never)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
-                <PictureInPicture2 className="size-5" /> Float the call
-              </button>
-            )}
-            {full.can && (
-              <button type="button" onClick={full.toggle} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
-                {full.on ? <Minimize className="size-5" /> : <Maximize className="size-5" />} {full.on ? "Exit full screen" : "Full screen"}
-              </button>
-            )}
-            {camera && (
-              <button type="button" onClick={() => setPickBg(true)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
-                <ImageIcon className="size-5" /> Background and blur
-              </button>
-            )}
-            <button type="button" onClick={copyLink} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
-              <Copy className="size-5" /> {copied ? "Link copied" : "Copy meeting link"}
-            </button>
-            <button type="button" aria-pressed={sounds} onClick={() => setSounds(!sounds)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-ink hover:bg-sunken">
-              {sounds ? <Volume2 className="size-5" /> : <VolumeX className="size-5" />} Meeting sounds {sounds ? "on" : "off"}
-            </button>
+            {videoPip&&<StageAction onClick={()=>floatVideo(meeting as never)}><PictureInPicture2 className="size-5"/>Float the call</StageAction>}
+            {full.can&&<StageAction onClick={full.toggle} active={full.on}>{full.on?<Minimize className="size-5"/>:<Maximize className="size-5"/>}{full.on?"Exit full screen":"Full screen"}</StageAction>}
+            <StageAction onClick={()=>{setMore(false);setImmersive(true);setCalm(true)}}><Maximize className="size-5"/>Immersive view</StageAction>
+            {camera&&<StageAction onClick={()=>setPickBg(true)}><ImageIcon className="size-5"/>Background and blur</StageAction>}
+            <StageAction onClick={copyLink}><Copy className="size-5"/>{copied?"Link copied":"Copy meeting link"}</StageAction>
+            <StageAction active={sounds} onClick={()=>setSounds(!sounds)}>{sounds?<Volume2 className="size-5"/>:<VolumeX className="size-5"/>}Meeting sounds {sounds?"on":"off"}</StageAction>
           </DrawerPanel>
         </DrawerPopup>
       </Drawer>

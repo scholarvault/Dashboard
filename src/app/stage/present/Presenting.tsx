@@ -6,12 +6,12 @@
  * The kit's own "Your screen is being shared" block and its big buttons are hidden (theme.ts).
  * Sharing no longer pulls you away from the room (share.ts), so this is where you land.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { AppWindow, FileText, FileUp, Maximize2, Minimize2, MonitorUp, Mouse, PictureInPicture2, RefreshCw, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useShared, useSharedScroll, useSharedZoom } from "./share";
-import { useDocShow } from "./doc-present";
+import { stopDocPresentation, useDocShow } from "./doc-present";
 import { PageControls } from "./DocPresent";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
@@ -29,7 +29,7 @@ export function useSelfSharing(meeting: Meeting) {
 
 const WHAT: Record<string, string> = { browser: "a tab", window: "a window", monitor: "your screen" };
 
-const glass = "border border-white/10 bg-[#151412]/80 text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl";
+const glass = "border border-white/10 bg-[var(--sv-stage-control,#151412)]/90 text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl";
 const iconBtn = "grid size-7 shrink-0 sm:size-8 place-items-center rounded-full text-ink-2 hover:bg-white/10 hover:text-ink disabled:opacity-40";
 
 export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meeting; pip: boolean; onPresentFile?: () => void }) {
@@ -112,7 +112,7 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
             <PictureInPicture2 className="size-4" />
           </button>
         )}
-        <button type="button" onClick={() => void meeting.self.disableScreenShare().catch(() => {})} className="ml-1 inline-flex h-7 shrink-0 items-center rounded-full bg-[#F1EDE5] px-3 text-xs sm:h-8 sm:px-3.5 font-semibold text-[#151412] hover:bg-white">
+        <button type="button" onClick={() => void (isDoc ? stopDocPresentation(meeting) : meeting.self.disableScreenShare()).catch(() => {})} className="ml-1 inline-flex h-7 shrink-0 items-center rounded-full bg-[#F1EDE5] px-3 text-xs sm:h-8 sm:px-3.5 font-semibold text-[#151412] hover:bg-white">
           Stop presenting
         </button>
       </div>
@@ -144,7 +144,7 @@ export function PresentTools() {
   if (doc.status === "presenting") return <PageControls />;
   if (!zoom.can && !fullOk) return null;
   return (
-    <div ref={ref} className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+    <div ref={ref} className="pointer-events-none absolute inset-x-0 bottom-12 z-10 flex justify-center">
       <div className={cn("pointer-events-auto flex items-center gap-0.5 rounded-full p-1 text-[13px]", glass)}>
         {zoom.can && (
           <>
@@ -168,4 +168,31 @@ export function PresentTools() {
       </div>
     </div>
   );
+}
+
+/** Local viewing controls, independently per presentation. Never mutate the outgoing stream. */
+export function PresentationViewport({ children, identity }: {children:ReactNode;identity:string}) {
+  const viewport=useRef<HTMLDivElement>(null),body=useRef<HTMLDivElement>(null);
+  const [size,setSize]=useState({width:1,height:1}),[ratio,setRatio]=useState(16/9),[wide,setWide]=useState(false),[zoom,setZoom]=useState(1),[immersive,setImmersive]=useState(false);
+  useLayoutEffect(()=>{const el=viewport.current;if(!el)return;const measure=()=>setSize({width:Math.max(1,el.clientWidth),height:Math.max(1,el.clientHeight)});const ro=new ResizeObserver(measure);ro.observe(el);measure();return()=>ro.disconnect();},[]);
+  useEffect(()=>{setWide(false);setZoom(1);setRatio(16/9);setImmersive(false);},[identity]);
+  useEffect(()=>{let video:HTMLVideoElement|null=null;const sync=()=>{const current=body.current?.querySelector('rtk-screenshare-view')?.shadowRoot?.querySelector('video')??null;if(current!==video){video?.removeEventListener('resize',read);video=current;video?.addEventListener('resize',read);}read();};const read=()=>{if(video&&video.videoWidth&&video.videoHeight){const aspect=video.videoWidth/video.videoHeight;setRatio(old=>Math.abs(old-aspect)<.005?old:aspect);}};const poll=setInterval(sync,350);sync();return()=>{clearInterval(poll);video?.removeEventListener('resize',read);};},[identity]);
+  useEffect(()=>{const frame=body.current?.closest<HTMLElement>('[data-present-frame]');if(!frame)return;frame.toggleAttribute('data-present-immersive',immersive);if(!immersive)return;const css={position:frame.style.position,inset:frame.style.inset,zIndex:frame.style.zIndex,borderRadius:frame.style.borderRadius};Object.assign(frame.style,{position:'fixed',inset:'env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)',zIndex:'80',borderRadius:'0'});const key=(e:KeyboardEvent)=>{if(e.key==='Escape')setImmersive(false);};window.addEventListener('keydown',key);return()=>{Object.assign(frame.style,css);frame.removeAttribute('data-present-immersive');window.removeEventListener('keydown',key);};},[immersive]);
+  const width=(wide?size.width:Math.min(size.width,size.height*ratio))*zoom,height=width/ratio;
+  const controls='grid size-8 shrink-0 place-items-center rounded-full hover:bg-white/10 disabled:opacity-40';
+  return <div className="flex h-full min-h-0 w-full flex-col bg-[var(--sv-stage-bg,#000)]" data-local-presentation>
+    <div ref={viewport} data-presentation-scroll className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain [touch-action:pan-x_pan-y]" style={{scrollbarWidth:'thin'}}>
+      <div className="grid min-h-full min-w-full place-items-center" style={{width:Math.max(size.width,width),height:Math.max(size.height,height)}}>
+        <div ref={body} data-presentation-content className="relative shrink-0 overflow-hidden" style={{width,height}}>{children}</div>
+      </div>
+    </div>
+    <div className="relative z-20 flex shrink-0 items-center justify-center gap-1 border-t border-white/10 bg-[var(--sv-stage-control,#101012)] px-1 py-0.5 text-white/90" role="group" aria-label="Presentation viewing controls">
+      <button type="button" aria-pressed={!wide&&zoom===1} onClick={()=>{setWide(false);setZoom(1);viewport.current?.scrollTo(0,0);}} className="rounded-md px-2 py-1 text-xs" style={!wide&&zoom===1?{color:'var(--sv-stage-accent,#e0a145)'}:{}}>Fit page</button>
+      <button type="button" aria-pressed={wide&&zoom===1} onClick={()=>{setWide(true);setZoom(1);viewport.current?.scrollTo(0,0);}} className="rounded-md px-2 py-1 text-xs" style={wide&&zoom===1?{color:'var(--sv-stage-accent,#e0a145)'}:{}}>Full width</button>
+      <button type="button" aria-label="Decrease viewing zoom" disabled={zoom<=1} onClick={()=>setZoom(v=>Math.max(1,v-.25))} className={controls}><ZoomOut size={15}/></button>
+      <span className="min-w-9 text-center font-mono text-[11px]" aria-live="polite">{Math.round(zoom*100)}%</span>
+      <button type="button" aria-label="Increase viewing zoom" disabled={zoom>=3} onClick={()=>setZoom(v=>Math.min(3,v+.25))} className={controls}><ZoomIn size={15}/></button>
+      <button type="button" aria-label={immersive?'Exit immersive presentation':'Expand presentation'} aria-pressed={immersive} onClick={()=>setImmersive(v=>!v)} className={controls}>{immersive?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button>
+    </div>
+  </div>;
 }
