@@ -7,6 +7,8 @@
   // workers.dev for the live site, and preview links for each preview version (GitHub Actions: preview-…, pr-<n>-…).
   "workers_dev": true,
   "preview_urls": true,
+  "keep_vars": true,
+  "routes": [{ "pattern": "preview.app.scholarvault.in", "custom_domain": true }],
   // The React app is served as static assets; anything that is not a file
   // falls back to index.html so client routes work, and /api goes to the Worker.
   "assets": {
