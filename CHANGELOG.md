@@ -2,6 +2,13 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 25 December 2026 - Academic CV, Virtual Stage and workspace access
+
+- **Academic CV.** Guided creation for personal details, education, experience, research and skills; choose the entries to keep. Advanced Design shows the live A4 page arrangement and supports section reorder, manual page breaks and Auto flow. Six sliders control line, letter, word, paragraph and section spacing, plus margins. Add custom sections, section styling and links; export PDF or Word.
+- **Virtual Stage.** Fit-to-frame camera previews, self-first presentation rail, separate name labels, six-person phone gallery pages and responsive desktop galleries. Measured dock and header space keeps the live activity strip and phone controls clear of names and video. Supported browsers apply camera backgrounds when the camera is on; saved choices can return after reload. The current video SDK does not support in-app effects on iPhone or iPad; use device Portrait controls only when offered and check the preview.
+- **Workspace access.** Only approved workspaces appear, with server permission checks on restricted workspace pages and conference creation.
+- **Platform admins only.** Organizer Money tracks Gold and AI credit-pack payment attempts separately from historical records; recovery reminders remain disabled in preview. Organizer Inbox supports reviewing access applications and recording decisions.
+- **Fixed.** The optional cookie prompt no longer covers the live room controls; consent stays unchanged and the prompt returns after leaving.
 ## 21 December 2026 - Guest registration and Virtual Stage
 
 - Verified account emails now resolve existing guest checkouts across conferences without reassigning records or reprocessing payments.

@@ -18,7 +18,7 @@
  */
 import { useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, BadgeCheck, CalendarClock, Eye, Globe, type LucideIcon } from "lucide-react";
+import { ArrowRight, CalendarClock, Eye, Globe, ShoppingCart, Video, FileText, type LucideIcon } from "lucide-react";
 import { AiMark } from "@/components/brand/ai-mark";
 import type { ChangelogEntry } from "@/components/hairline/changelog-trace";
 
@@ -43,37 +43,46 @@ export type Highlight = {
   admin?: boolean;
 };
 
-/** The latest update. `notify` puts it in the after-update notice. */
+/** Curated features from recent releases, not a mirror of the chronological changelog.
+ * Small fixes update the changelog/seen dot without reopening the after-update notice.
+ */
 export const RELEASE = {
-  id: "2026-12-21-registrations",
-  date: "2026-12-21",
-  name: "Find your registration and join the conference",
-  notify: true,
+  id: "2026-12-25-cv-guided",
+  date: "2026-12-25",
+  name: "December product updates",
+  notify: false,
   highlights: [
-    {id:"registration",space:"research",page:"conferences",icon:CalendarClock,title:"Already paid as a guest?",line:"Verify the email you registered with to find your payment and join Virtual Stage on the day.",cta:"Open My conferences",art:"explorer"},
+    {id:"cv-guided",space:"research",page:"cv",icon:FileText,title:"Build your academic CV, step by step",line:"Enter your own details, arrange pages with Auto flow or manual breaks, refine spacing and sections, then export PDF or Word.",cta:"Build your CV",art:"cv"},
+    {id:"stage-layout-research",space:"research",page:"conferences",icon:Video,title:"See more of your Virtual Stage",line:"Cameras fit the frame, your own preview stays visible beside a presentation, and phone galleries show six participants per page.",cta:"Open My conferences",art:"stage"},
+    {id:"stage-layout-organize",space:"organize",page:"stage",icon:Video,title:"A clearer Virtual Stage",line:"Fit-to-frame cameras, adaptive galleries and clearer presentation controls keep names and the dock out of each other's way.",cta:"Open Virtual Stage",art:"stage"},
     {id:"cv",space:"research",page:"cv",icon:Eye,title:"Bring your CV with you",line:"Scan a photo or PDF from Ask AI or Academic CV. Review the credit price, then choose the entries to keep.",cta:"Open Academic CV",art:"cv"},
-    ...(["research","review","organize"] as const).map(space=>({id:"display-"+space,space,page:"settings",icon:Eye,title:"Choose your colors",line:"Find OLED black and six accent colors under Appearance. Your choice follows you across workspaces on this device.",cta:"Open Settings",art:"display" as const})),
     {id:"explorer",space:"research",page:"conferences",icon:CalendarClock,title:"Explore conferences",line:"Filter upcoming events by field, month or country. Save a shortlist from Explore or Ask AI and check the evidence before paying.",cta:"Open My conferences",art:"explorer"},
     {id:"stories",space:"research",page:"home",icon:Globe,title:"Research Stories",line:"Follow new ideas between projects. Choose topics and save stories from Home.",cta:"Open Home",art:"stories"},
-    {id:"guide",space:"research",page:"help",icon:Eye,title:"See a tool in 15 seconds",line:"Watch a sample run before using your own references, manuscript or credits.",cta:"Explore guides",art:"guide"},
-    {id:"checks",space:"research",page:"venue",icon:BadgeCheck,title:"Revisit conference checks",line:"Open earlier checks and inspect indexing warnings alongside the overall verdict.",cta:"View checks",art:"checks"},
-    {id:"individuals",space:"organize",page:"messages",icon:CalendarClock,title:"Notify selected people",line:"In Broadcast, choose Individuals to preview an in-app message for specific accounts.",cta:"Open Messages",art:"individuals"},
-    {id:"desk",space:"review",page:"assignments",icon:Eye,title:"Review with more context",line:"Check the paper title, deadline and conflict status. Retry an interrupted load without resubmitting a review.",cta:"See assignments",art:"desk"},
+    {id:"checkout-attempts",space:"organize",page:"money",icon:ShoppingCart,title:"Track checkout attempts",line:"Review Gold and AI credit-pack checkouts, their payment status and the separate historical attempt records.",cta:"Open Money",art:"money",admin:true},
+    {id:"individuals",space:"organize",page:"messages",icon:CalendarClock,title:"Notify selected people",line:"In Broadcast, choose Individuals to preview an in-app message for specific people in your conference.",cta:"Open Messages",art:"individuals"},
   ] satisfies Highlight[],
 };
 
-/** This update's highlights for one workspace; admin-only ones only for the platform admin. */
-export function highlightsFor(space: Space, admin: boolean) {
-  return RELEASE.highlights.filter((h) => h.space === space && (!("admin" in h) || !h.admin || admin));
+/** Only explicitly curated features in the current workspace; never fall back to another workspace's features. */
+export function highlightsFor(space: Space, admin: boolean): Highlight[] {
+  return RELEASE.highlights.filter((h) => h.space === space && (!("admin" in h) || !h.admin || admin)).slice(0,5);
 }
 
 export const ENTRIES: ChangelogEntry[] = [
-  {id:RELEASE.id,date:RELEASE.date,title:"Already registered as a guest?",tags:["improved"],body:<p>Verify your registration email on your account to see guest registrations and payment status in My conferences. Shared conference rooms check access before you enter. <Try page="conferences">Find my registration</Try></p>},
+  {id:RELEASE.id,date:RELEASE.date,title:"Academic CV: guided creation",tags:["new"],body:<><p>Build your academic CV step by step with your own details, education, experience, research, publications and skills. Choose entries to include, review the A4 preview and export a PDF or Word document.</p><Try page="cv">Build your CV</Try></>},
+  {id:"2026-12-25-cv-design",date:RELEASE.date,title:"Academic CV: more control over your design",tags:["improved"],body:<><p>Advanced Design shows how sections flow across pages. Reorder sections, start one on a new page or choose Auto flow. Six spacing controls adjust line height, letter spacing, word spacing, paragraph spacing, section spacing and margins. Add custom sections, adjust section styling and include links.</p><Try page="cv">Open Academic CV</Try></>},
+  {id:"2026-12-25-stage-layout",date:RELEASE.date,title:"Virtual Stage: clearer presentations and galleries",tags:["improved"],body:<p>Camera video fits its frame instead of cropping. Your camera is first beside a presentation, with names below the video. The mobile gallery shows up to six participants per page; desktop adjusts to the available space. The call controls reserve room for the live activity strip and phone safe areas.</p>},
+  {id:"2026-12-25-stage-backgrounds",date:RELEASE.date,title:"Camera backgrounds and blur",tags:["fixed"],body:<p>On supported browsers, background effects apply when your camera is on. Your saved selection can return after a reload, and removing a personal photo removes it from this browser. In-app effects are not supported on iPhone or iPad by the current video SDK. If your device offers Portrait in Control Centre for the call, check the live preview before relying on it.</p>},
+  {id:"2026-12-25-stage-consent",date:RELEASE.date,title:"Live controls stay within reach",tags:["fixed"],body:<p>The optional cookie prompt waits until you leave the live room. Your existing cookie preferences stay unchanged.</p>},
+  {id:"2026-12-25-workspace-access",date:RELEASE.date,title:"Workspace access follows your permissions",tags:["fixed"],body:<p>Research, Review and Organizer now appear according to your approved access. Restricted workspace pages and conference creation also check permissions on the server.</p>},
+  {id:"2026-12-25-checkout-attempts",date:RELEASE.date,title:"Money: checkout attempts",tags:["new"],body:<p>Platform admins can track Gold and AI credit-pack payment attempts, distinguish open, failed, abandoned and recovered checkouts, and inspect older records separately. Recovery reminders are disabled in the preview environment. <Try page="money" space="organize">Open Money</Try></p>},
+  {id:"2026-12-25-access-applications",date:RELEASE.date,title:"Review workspace access requests",tags:["new"],body:<p>Platform admins can review the latest access applications in Organizer Inbox and approve or withdraw access with a recorded decision. <Try page="inbox" space="organize">Open Inbox</Try></p>},
+  {id:"2026-12-21-registrations",date:"2026-12-21",title:"Already registered as a guest?",tags:["improved"],body:<p>Verify your registration email on your account to see guest registrations and payment status in My conferences. Shared conference rooms check access before you enter. <Try page="conferences">Find my registration</Try></p>},
   {id:"2026-12-21-stage-entry",date:"2026-12-21",title:"Join your conference from Home",tags:["improved"],body:<p>Confirmed online and hybrid attendees can join Virtual Stage from Research Home, My conferences or the event page on conference days. Sign in from the public page to return to the same event. Choose whether to enable alerts when you start the app.</p>},
   {id:"2026-12-21-documents",date:"2026-12-21",title:"Read a scanned document or import a CV",tags:["improved"],body:<p>In Ask AI, choose Scan document to read text for 2 credits per page or build a CV for 4 per page. Check the price before sending. Readable text imports stay free. Share from CV preview opens Word and PDF options. <Try page="ask">Open Ask AI</Try></p>},
   {id:"2026-12-21-event-details",date:"2026-12-21",title:"Clearer conference details",tags:["improved"],body:<p>Public conference pages show the host and organizers instead of a setup score. Open the details to review the checklist.</p>},
-  {id:"2026-12-21-studio",date:RELEASE.date,title:"Academic CV templates and import",tags:["new"],body:<><p>Review entries from a text PDF, DOCX or TXT before saving. Reuse selected lines and preview ten templates. Crop a portrait for the PDF. Imported entries and photos stay in this browser and are excluded from shared links and backup files.</p><Try page="cv">Build your CV</Try></>},
-  {id:"2026-12-21-display",date:RELEASE.date,title:"OLED black and accent colors",tags:["new"],body:<p>Under Settings, open Appearance to choose Gold, Cyan, Mint, Blue, Violet or Rose. OLED black applies in dark mode.</p>},
+  {id:"2026-12-21-studio",date:"2026-12-21",title:"Academic CV templates and import",tags:["new"],body:<><p>Review entries from a text PDF, DOCX or TXT before saving. Reuse selected lines and preview ten templates. Crop a portrait for the PDF. Imported entries and photos stay in this browser and are excluded from shared links and backup files.</p><Try page="cv">Build your CV</Try></>},
+  {id:"2026-12-21-display",date:"2026-12-21",title:"OLED black and accent colors",tags:["new"],body:<p>Under Settings, open Appearance to choose Gold, Cyan, Mint, Blue, Violet or Rose. OLED black applies in dark mode.</p>},
   {id:"2026-12-21-mobile",date:"2026-12-21",title:"More room on your phone",tags:["improved"],body:<p>The installed app keeps the header compact. If it looks blurry, turn on Extra header space in Settings under App. Supported phones can vibrate for selections and results. Virtual Stage requests screen wake again when you return.</p>},
   {id:"2026-12-21-research",date:"2026-12-21",title:"Easier reading and editing",tags:["fixed"],body:<p>Opening a saved conference check brings the report into view. Ask AI keeps the credit ring and exports references as RIS, BibTeX, Word or a printable PDF list. Academic CV fields use larger text on touch screens. Open Master CV to save and reuse summaries.</p>},
   {id:"2026-12-21-connectors",date:"2026-12-21",title:"Scroll through connector settings",tags:["fixed"],body:<p>Swipe through the WhatsApp setup form while Done stays within reach.</p>},
@@ -84,7 +93,7 @@ export const ENTRIES: ChangelogEntry[] = [
   {id:"2026-12-20-scvs",date:"2026-12-20",title:"Before you pay",tags:["new"],body:<><p>Review fee and publication evidence, estimate the total cost and prepare questions for organizers. Conference checks now distinguish event pages and editions on shared websites.</p><Try page="venue">Open Conference Check</Try></>},
   {id:"2026-12-19-workspace",date:"2026-12-19",title:"Welcome back to Research",tags:["new"],body:<><p>Find papers, certificates and recent conference checks from Search. Open your guide again from Settings → Help. Add Research Stories and Running for you from the widget library. Refresh stories in Story preferences. Watch a 15-second demo from each tool. In Ask AI, filter citation results and review individual sources.</p><Try page="help">Explore the guides</Try></>},
   {id:"2026-12-19-broadcast",date:"2026-12-19",title:"In-app notices for selected accounts",tags:["new"],body:<><p>Go to Messages → Broadcast → Individuals. Search by name, choose the accounts and check the preview. This option sends only in the app.</p><Try page="messages" space="organize">Open Messages</Try></>},
-  {id:"2026-12-19-review",date:"2026-12-19",title:"A clearer review desk",tags:["new"],body:<><p>Check the paper title and conflict status on a small screen. Retry a failed paper load from the same page.</p><Try page="assignments" space="review">Open assignments</Try></>},
+  {id:"2026-12-19-review",date:"2026-12-19",title:"A clearer review desk",tags:["improved"],body:<><p>Check the paper title and conflict status on a small screen. Retry a failed paper load from the same page.</p><Try page="assignments" space="review">Open assignments</Try></>},
   {
     id: "2026-12-17-public-profile",
     date: "2026-12-17",
@@ -533,6 +542,14 @@ export const ENTRIES: ChangelogEntry[] = [
 
 /** Which workspaces an entry is about. Not listed: the researcher workspace only. */
 const ENTRY_SPACES: Record<string, Space[]> = {
+  "2026-12-25-workspace-access": ["research", "review", "organize"],
+  "2026-12-25-stage-layout": ["research", "organize"],
+  "2026-12-25-stage-backgrounds": ["research", "organize"],
+  "2026-12-25-stage-consent": ["research", "organize"],
+  "2026-12-25-checkout-attempts": ["organize"],
+  "2026-12-25-access-applications": ["organize"],
+  "2026-12-16-money": ["organize"],
+  "2026-12-16-letters": ["organize"],
   "2026-12-21-event-details": ["research","organize"],
   "2026-12-21-display": ["research", "review", "organize"],
   "2026-12-21-mobile": ["research", "review", "organize"],
@@ -547,8 +564,9 @@ const ENTRY_SPACES: Record<string, Space[]> = {
 };
 
 /** The changelog for one workspace. */
-export function entriesFor(space: Space) {
-  return ENTRIES.filter((e) => (ENTRY_SPACES[e.id] ?? ["research"]).includes(space));
+const ADMIN_ENTRIES = new Set(["2026-12-25-checkout-attempts", "2026-12-25-access-applications", "2026-12-16-money"]);
+export function entriesFor(space: Space, admin = false) {
+  return ENTRIES.filter((e) => (ENTRY_SPACES[e.id] ?? ["research"]).includes(space) && (!ADMIN_ENTRIES.has(e.id) || admin));
 }
 
 /* ── Seen ─────────────────────────────────────────────── */

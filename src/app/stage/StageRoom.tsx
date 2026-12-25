@@ -61,6 +61,7 @@ import { cn } from "@/lib/utils";
 import { stageIcons } from "./kit/icon-pack";
 import { fullName, LIVE_TOKENS, STAGE_PATCHES, STAGE_TOKENS } from "./kit/theme";
 import { patchShadows } from "./kit/shadow-patch";
+import { useStageChrome } from "./kit/chrome";
 import { HostPanel, roleOf, TimerPill, useCanHost, useStageStore, useWaiting, type PinnedShare } from "./host/HostPanel";
 import { useStageIdentity, type StageIdentity } from "./identity";
 import { HandButton, HandsStrip, ReactButton, ReactionLayer, useReactions } from "./dock/Engage";
@@ -353,7 +354,7 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice }: 
         <div className="relative aspect-video overflow-hidden rounded-3xl bg-[#24211D]">
           {/* A tile on its own draws only the video; the grid adds the avatar and name tag, so we pass them in. */}
           {meeting && (
-            <RtkParticipantTile participant={meeting.self} isPreview nameTagPosition="bottom-left" className="!h-full !w-full">
+            <RtkParticipantTile participant={meeting.self} isPreview nameTagPosition="bottom-left" className="sv-fit-camera !h-full !w-full">
               <RtkAvatar participant={meeting.self} />
               <RtkNameTag participant={meeting.self} meeting={meeting} className="!bottom-3 !left-3">
                 <RtkAudioVisualizer participant={meeting.self} slot="start" />
@@ -363,8 +364,8 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice }: 
         </div>
         {camera && (
           <div className="flex items-center justify-center gap-2">
-            <RtkMicToggle size="md" />
-            <RtkCameraToggle size="md" />
+            <RtkMicToggle size="md" hideDeviceSelectionMenu={window.matchMedia("(pointer:coarse)").matches} />
+            <RtkCameraToggle size="md" hideDeviceSelectionMenu={window.matchMedia("(pointer:coarse)").matches} />
             <button
               type="button"
               aria-label="Background"
@@ -564,6 +565,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
   const camera = meeting.self.permissions.canProduceVideo === "ALLOWED" || meeting.stage.status === "ON_STAGE";
   const [hostOpen, setHostOpen] = useState(false);
   const shell = useRef<HTMLDivElement>(null);
+  const chrome = useStageChrome(shell);
   const canHost = useCanHost(meeting);
   const stage = useStageStore(meeting);
   const { timer } = stage;
@@ -637,7 +639,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
     if (s === "present") setPresentFile(true);
     else side(s === "people" ? "participants" : s);
   };
-  // Phones, full screen (17 Dec 2026): the video runs edge to edge under a floating header and dock, which fade
+  // Phones, full screen: the stage reserves the measured header and dock while they are visible. They fade
   // away after a few quiet seconds or on a tap on the video, and come back on the next tap.
   const [calm, setCalm] = useState(false);
   const [touched, setTouched] = useState(0);
@@ -652,7 +654,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
     setCalm((c) => !c);
     setTouched((n) => n + 1);
   };
-  const hideBars = phone && calm;
+  const hideBars = phone && calm && !busy;
 
   // Something unread that has no button in the dock right now: a dot on More says it's in there.
   const moreDot = (signals.unread > 0 && !slots.includes("chat")) || (signals.pollHot && !slots.includes("polls"));
@@ -661,11 +663,11 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
     // Pinned to the whole visible screen (not h-dvh, which leaves out the part a phone's
     // address bar can cover and showed the page's cream behind the dock).
     <div ref={shell} onPointerDown={() => !calm && setTouched((n) => n + 1)} className="dark fixed inset-0 z-0 flex min-h-0 flex-col overflow-hidden bg-[#0F0E0C] text-ink">
-      <header
+      <header ref={chrome.header} inert={hideBars} data-stage-header
         className={cn(
-          "flex items-center gap-3 px-4 pb-1 pt-[max(0.625rem,env(safe-area-inset-top))] transition-[opacity,transform] duration-300 ease-out",
+          "flex items-center gap-3 px-4 pb-1 pt-[max(0.625rem,env(safe-area-inset-top))] transition-[opacity,transform] duration-150 motion-reduce:transition-none",
           "max-sm:absolute max-sm:inset-x-0 max-sm:top-0 max-sm:z-20 max-sm:bg-gradient-to-b max-sm:from-black/60 max-sm:to-transparent max-sm:pb-6",
-          hideBars && "pointer-events-none -translate-y-3 opacity-0",
+          hideBars && "pointer-events-none -translate-y-3 opacity-0 !transition-none",
         )}
       >
         <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-bad px-2.5 text-[11px] font-semibold uppercase tracking-wider text-white">
@@ -681,7 +683,8 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <div className="relative min-w-0 flex-1 sm:px-3 sm:py-2" onClick={onStageTap}>
+        <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col sm:px-3 sm:py-2", hideBars ? "max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)]" : "max-sm:pt-[var(--sv-stage-top,64px)] max-sm:pb-[var(--sv-stage-bottom,72px)]")} onClick={onStageTap}>
+          <div data-stage-usable className="relative min-h-0 flex-1">
           <Stage
             meeting={meeting}
             title={title}
@@ -697,9 +700,10 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           {presenting && <PresentingBar meeting={meeting} pip={pip} onPresentFile={() => setPresentFile(true)} />}
           <HandsStrip hands={stage.hands} selfId={meeting.self.userId} onLower={canHost && stage.ready ? (ids) => void stage.del(ids.map((id) => `hand:${id}`)) : undefined} />
           <ReactionLayer items={reactions.items} />
-          <RtkNotifications {...(phone ? { config: PHONE_NOTIFICATIONS as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end max-sm:!top-[calc(3.5rem+env(safe-area-inset-top))]" />
+          <RtkNotifications {...(phone ? { config: PHONE_NOTIFICATIONS as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end" />
+          </div>
         </div>
-        <div className={cn("min-h-0 bg-surface sm:transition-[width] sm:duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "sm:w-[360px] max-sm:w-auto max-sm:overflow-x-hidden" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[calc(76px+env(safe-area-inset-bottom))] max-sm:top-[calc(49px+env(safe-area-inset-top))] max-sm:z-30 max-sm:rounded-t-2xl max-sm:animate-[ui-sheet-up_380ms_cubic-bezier(0.32,0.72,0,1)] max-sm:[backface-visibility:hidden] motion-reduce:animate-none")}>
+        <div className={cn("min-h-0 bg-surface sm:transition-[width] sm:duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "sm:w-[360px] max-sm:w-auto max-sm:overflow-x-hidden" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[var(--sv-stage-bottom,72px)] max-sm:top-[var(--sv-stage-top,64px)] max-sm:z-30 max-sm:rounded-t-2xl max-sm:animate-[ui-sheet-up_380ms_cubic-bezier(0.32,0.72,0,1)] max-sm:[backface-visibility:hidden] motion-reduce:animate-none")}>
           {sidebar.open ? <RtkSidebar className="h-full" /> : hostOpen && canHost ? <HostPanel meeting={meeting} room={room} post={me.post} stage={stage} onClose={() => setHostOpen(false)} /> : null}
         </div>
       </div>
@@ -708,14 +712,17 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           groups (your media · presenting · the room · you · hosting); the rest is in the ⋯ menu.
           No overflow scrolling: it would clip the device menus, which open upwards.
           Buttons are 44px (40px on phones), not the kit's 56px. */}
-      <footer
+      <footer ref={chrome.dock} inert={hideBars} data-stage-dock
         className={cn(
-          "relative flex justify-center px-1 pt-1 sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px] transition-[opacity,transform] duration-300 ease-out",
-          "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:bg-gradient-to-t max-sm:from-black/55 max-sm:to-transparent max-sm:pt-8",
-          hideBars && "pointer-events-none translate-y-3 opacity-0",
+          "relative flex flex-col items-center justify-center px-1 pt-1 sm:flex-row sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px] transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+          "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:bg-gradient-to-t max-sm:from-black/55 max-sm:to-transparent max-sm:pt-1",
+          hideBars && "pointer-events-none translate-y-3 opacity-0 !transition-none",
         )}
       >
-        <div className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.07] px-1.5 py-1 shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl backdrop-saturate-150 sm:gap-1 sm:px-1.5 sm:py-1.5">
+        <div className={cn("w-full max-w-full sm:hidden", signals.island && "mb-1")}>
+          <LiveIsland island={signals.island} onOpen={openSlot} onDismiss={signals.dismiss} />
+        </div>
+        <div className="flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.07] px-1.5 py-1 shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl backdrop-saturate-150 max-[360px]:gap-0.5 max-[360px]:px-1 sm:gap-1 sm:px-1.5 sm:py-1.5">
           <RtkMicToggle size="sm" hideDeviceSelectionMenu />
           <DeviceCaret meeting={meeting} kind="mic" container={shell} />
           <RtkCameraToggle size="sm" hideDeviceSelectionMenu />
@@ -815,9 +822,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs }: { meeting: NonNu
           <span className="mx-1 h-6 w-px shrink-0 bg-white/15 max-sm:hidden" />
           <RtkLeaveButton size="sm" />
         </div>
-        <div className="sm:hidden">
-          <LiveIsland island={signals.island} onOpen={openSlot} onDismiss={signals.dismiss} />
-        </div>
+
       </footer>
 
       {/* Phones: the rest of the controls in a bottom sheet. It portals into

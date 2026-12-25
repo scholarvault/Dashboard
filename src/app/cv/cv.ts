@@ -19,11 +19,13 @@
  * table in Supabase beside production's resume rows.
  */
 import { richPlain, richWords } from "@/lib/rich";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { WORKS } from "@/app/research/works";
 import { credentialsFor, papersFor, type Credential } from "@/app/public/records";
 import { years, type Profile } from "@/app/profile/profile";
-import { DEMO_ALLOWED } from "@/app/demo";
+import { DEMO_ALLOWED, useDemo } from "@/app/demo";
+import { useAccountScope, useMe } from "@/app/api";
+import { validateCvBackup } from "./backup-validation";
 
 export type Template = "classic" | "modern" | "compact" | "cas" | "folio" | "ledger" | "column" | "journal" | "studio" | "minimal";
 export type Purpose = "faculty" | "industry" | "grant" | "cas";
@@ -40,7 +42,10 @@ export type SectionKey =
   | "reviewing"
   | "awards"
   | "skills"
-  | "languages";
+  | "languages"
+  | "projects"
+  | "certifications"
+  | `custom-${string}`;
 
 export const SECTION: Record<SectionKey, string> = {
   summary: "Summary",
@@ -56,6 +61,8 @@ export const SECTION: Record<SectionKey, string> = {
   awards: "Awards",
   skills: "Skills",
   languages: "Languages",
+  projects: "Projects and initiatives",
+  certifications: "Certifications",
 };
 
 /** UGC CAS asks for teaching, research and service under its own names. */
@@ -111,10 +118,16 @@ export type Item = {
   from: "ScholarVault" | "Profile" | "Works" | "You";
   /** Skills: the tags. */
   tags?: string[];
+  /** Reviewed source text used when reusing this private library item. */
+  importedDetail?: string;
 };
 
 export type Entry = { id: string; title: string; sub: string; from: string; to?: string };
+export type CvPersonal = Partial<Record<"name"|"title"|"institution"|"department"|"country"|"phone"|"email"|"website"|"linkedin"|"location"|"orcid", string>>;
+export type CvProfile = Profile & { website?: string; linkedin?: string; location?: string };
 export type Master = {
+  personal?: CvPersonal;
+  entries?: Item[];
   summaries: { id: string; tag: string; text: string }[];
   teaching: Entry[];
   grants: Entry[];
@@ -125,7 +138,14 @@ export type Master = {
 
 export type Look = {
   accent: string;
-  font: "sans" | "serif";
+  font: "sans" | "serif" | "arial" | "georgia" | "times";
+  lineHeight?: number;
+  letterSpacing?: number;
+  wordSpacing?: number;
+  paragraphSpacing?: number;
+  sectionSpacing?: number;
+  marginMm?: number;
+  ats?: boolean;
   size: number;
   density: "airy" | "normal" | "tight";
   pubStyle: "APA" | "IEEE";
@@ -139,6 +159,12 @@ export type Share = { slug: string; owner: string; on: boolean; expires: "7d" | 
 export type Version = {
   /** References into this reader's private, local CV library. */
   libraryIds?: string[];
+  sourceIds?: string[];
+  highlights?: {id:string;value:string;label:string}[];
+  pageBreaks?: SectionKey[];
+  sectionStyles?: Partial<Record<SectionKey, SectionStyle>>;
+  customSections?: Partial<Record<SectionKey, string>>;
+  entryLinks?: Record<string, string>;
   id: string;
   name: string;
   purpose: Purpose;
@@ -158,6 +184,13 @@ export type Version = {
   share?: Share;
   edited: string;
 };
+
+export type SectionStyle = { title?: string; color?: string; background?: string; rule?: boolean; size?: number };
+export const isCustomSection = (key: string): key is `custom-${string}` => key.startsWith("custom-");
+export const sectionTitle = (v: Version, key: SectionKey) => v.sectionStyles?.[key]?.title?.trim() || (v.template === "cas" ? CAS_NAME[key] : undefined) || SECTION[key] || "Custom section";
+export const sectionContent = (v: Version, key: SectionKey) => isCustomSection(key) ? v.customSections?.[key] ?? "" : "";
+export const cvMarginMm = (v: Version) => v.look.marginMm ?? (v.template === "compact" || v.look.ats ? 14 : 17);
+export const safeCvLink = (value?: string) => { try { const url=new URL(value ?? ""); return ["https:","http:"].includes(url.protocol) ? url.href : undefined; } catch { return undefined; } };
 
 export const ACCENTS = [
   { id: "ink", label: "Ink", value: "#1f1d1a" },
@@ -240,13 +273,21 @@ const currentMode = (): "sample" | "real" => {
   }
 };
 let mode = currentMode();
-const keyNow = () => (mode === "sample" ? SAMPLE_KEY : REAL_KEY);
+let owner: string | null = null;
+const keyNow = () => mode === "sample" ? SAMPLE_KEY : owner ? "sv:cv:real:v2:" + encodeURIComponent(owner) : null;
+export function useCvOwner() {
+  const [demo] = useDemo();
+  const account = useAccountScope();
+  const me = useMe();
+  return demo ? "demo" : account === "signed-out" ? null : account === "local" ? me.data?.userId ?? null : account;
+}
 const startNow = () => (mode === "sample" ? START() : REAL_START());
 const listeners = new Set<() => void>();
 let state: CvState = load();
 function load(): CvState {
   try {
-    const raw = localStorage.getItem(keyNow());
+    const key = keyNow();
+    const raw = key ? localStorage.getItem(key) : null;
     if (raw) return { ...startNow(), ...JSON.parse(raw) };
   } catch {
     /* fall through */
@@ -254,20 +295,23 @@ function load(): CvState {
   return startNow();
 }
 /** The Demo data switch moved: read the other store. */
-function sync() {
+function sync(nextOwner = owner) {
   const m = currentMode();
-  if (m === mode) return;
-  mode = m;
-  state = load();
+  if (m === mode && nextOwner === owner) return;
+  owner = nextOwner; mode = m; state = load();
 }
-function commit(next: CvState) {
-  state = next;
+function commit(next: CvState,requirePersistence=false) {
+  const key = keyNow();
+  if (!key) return false;
   try {
-    localStorage.setItem(keyNow(), JSON.stringify(next));
+    localStorage.setItem(key, JSON.stringify(next));
   } catch {
-    /* private mode */
+    if(requirePersistence)return false;
+    /* private mode: non-restore edits remain on screen. */
   }
+  state = next;
   listeners.forEach((l) => l());
+  return true;
 }
 if (typeof window !== "undefined")
   window.addEventListener("storage", (e) => {
@@ -277,13 +321,18 @@ if (typeof window !== "undefined")
     }
   });
 
-export const useCv = () =>
-  useSyncExternalStore(
+export const useCv = () => {
+  const account = useCvOwner();
+  return useSyncExternalStore(
     (l) => (listeners.add(l), () => listeners.delete(l)),
-    () => (sync(), state),
+    () => (sync(account), state),
     () => state,
   );
+};
+/** Bind the local CV store to the signed-in subject even when the CV screen is not mounted. */
+export function useCvScopeBridge(){const account=useCvOwner();sync(account);useEffect(()=>{sync(account);return()=>{if(owner===account)sync(null)}},[account]);}
 export const cvState = () => (sync(), state);
+export const isCvOwner=(account:string|null)=>account!==null&&owner===account;
 
 export function setActive(id: string) {
   commit({ ...state, active: id });
@@ -296,7 +345,7 @@ export function updateLook(id: string, patch: Partial<Look>) {
   if (v) updateVersion(id, { look: { ...v.look, ...patch } });
 }
 export function createVersion(purpose: Purpose, name: string) {
-  const v = newVersion(purpose, state.master, name);
+  const v = {...newVersion(purpose, state.master, name), ...(mode==="real"?{sourceIds: [] as string[]}:{}),order:[...new Set([...PURPOSE[purpose].order,...(state.master.entries??[]).map(e=>e.section)])]};
   commit({ ...state, versions: [v, ...state.versions], active: v.id });
   return v;
 }
@@ -305,6 +354,7 @@ export function duplicateVersion(id: string) {
   if (!v) return;
   const copy: Version = { ...v, id: `v-${Math.random().toString(36).slice(2, 8)}`, name: `${v.name} (copy)`, share: undefined, edited: new Date().toISOString() };
   commit({ ...state, versions: [copy, ...state.versions], active: copy.id });
+  return copy;
 }
 export function removeVersion(id: string) {
   const versions = state.versions.filter((v) => v.id !== id);
@@ -330,17 +380,24 @@ export function resetCv() {
   listeners.forEach((l) => l());
 }
 /** Demo off: start your own CV again, empty (undo restores it from the snapshot). */
-export function clearMyCv() {
+export function clearMyCv(expectedOwner:string|null) {
+  if(!isCvOwner(expectedOwner))return;
   if (mode === "sample") return resetCv();
   commit(REAL_START());
 }
+export function legacyCvExists() {
+  try { return !!localStorage.getItem(REAL_KEY); } catch { return false; }
+}
+export function recoverLegacyCv() {
+  if (!owner || mode !== "real" || state.versions.length) return false;
+  try { return importBackup(localStorage.getItem(REAL_KEY) ?? "",owner); } catch { return false; }
+}
 /** Replace everything from a backup file. Returns false when the file isn't one. */
-export function importBackup(json: string) {
+export function importBackup(json: string, expectedOwner:string|null) {
   try {
-    const d = JSON.parse(json);
-    if (!d || !Array.isArray(d.versions) || !d.master) return false;
-    commit({ master: d.master, versions: d.versions, active: d.versions[0]?.id ?? "" });
-    return true;
+    const d = validateCvBackup(JSON.parse(json));
+    if (!isCvOwner(expectedOwner)||!keyNow()||!d)return false;
+    return commit({master:d.master,versions:d.versions,active:d.active},true);
   } catch {
     return false;
   }
@@ -403,7 +460,7 @@ export function buildItems(master: Master, profile: Profile, email: string, demo
 
   certs.forEach((c) => {
     const k = `${c.kind} ${c.for}`.toLowerCase();
-    const section: SectionKey | null = k.includes("award") ? "awards" : k.includes("review") ? "reviewing" : k.includes("chair") || k.includes("talk") ? "talks" : null;
+    const section: SectionKey | null = k.includes("award") ? "awards" : k.includes("review") ? "reviewing" : k.includes("chair") || k.includes("talk") ? "talks" : isPresentation(c) ? "conferences" : "certifications";
     if (!section) return;
     items.push({ id: c.number, section, title: c.for.replace(/^Presented /, ""), sub: `${c.edition.name}, ${c.edition.series}`, year: c.issuedAt.slice(0, 4), check: c.number, from: "ScholarVault" });
   });
@@ -415,12 +472,13 @@ export function buildItems(master: Master, profile: Profile, email: string, demo
   master.patents.forEach(entry("patents"));
   master.skills.forEach((s) => items.push({ id: s.id, section: "skills", title: s.group, tags: s.tags, year: "", from: "You" }));
   master.languages.forEach((l) => items.push({ id: l.id, section: "languages", title: l.name, sub: l.level, year: "", from: "You" }));
+  items.push(...(master.entries ?? []).map(e => ({...e,from:"You" as const,check:undefined})));
   return items;
 }
 
 /** Author line for a paper. Co-author names are not in the sample, so it never invents them. */
 export function citation(item: Item, style: Look["pubStyle"], name: string) {
-  if (item.id.startsWith("import-")) return item.title;
+  if (item.from === "You" || item.id.startsWith("import-")) return item.title;
   const w = WORKS.find((x) => x.id === item.id);
   const others = w && w.authors > 1 ? " et al." : "";
   const venue = item.sub ?? "";
@@ -481,5 +539,5 @@ export function runChecks(v: Version, items: Item[], profile: Profile, email: st
 /** Every word on the CV, for matching against a job or a call. */
 export function cvText(v: Version, items: Item[]) {
   const on = items.filter((i) => !v.off.includes(i.id) && !v.hidden.includes(i.section) && v.order.includes(i.section));
-  return [richPlain(v.summary), ...on.map((i) => `${i.title} ${i.sub ?? ""} ${(i.tags ?? []).join(" ")} ${richPlain(v.details?.[i.id] ?? "")}`), ...v.extra].join(" ").toLowerCase();
+  return [richPlain(v.summary), ...v.order.filter(k=>!v.hidden.includes(k)&&isCustomSection(k)).map(k=>richPlain(sectionContent(v,k))), ...on.map((i) => `${i.title} ${i.sub ?? ""} ${(i.tags ?? []).join(" ")} ${richPlain(v.details?.[i.id] ?? "")}`), ...v.extra].join(" ").toLowerCase();
 }

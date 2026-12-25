@@ -30,6 +30,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Check,
   ChevronDown,
+  ChevronRight, ArrowLeft, FileUp, UserRound,
   Copy,
   Download,
   Eye,
@@ -72,7 +73,7 @@ import { PagedPreview, type PagedHandle } from "@/components/doc/paged";
 import { Card, Field, Seg } from "@/components/doc/bits";
 import { InfoTip } from "@/components/hint";
 import { Button } from "@/components/ui/button";
-import { DialogClose, Dialog, DialogPopup, DialogTitle } from "@/components/ui/dialog";
+import { DialogClose, Dialog, DialogPopup, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
@@ -107,17 +108,21 @@ import {
   updateLook,
   updateMaster,
   updateVersion,
-  useCv,
+  useCv, useCvOwner, legacyCvExists, recoverLegacyCv,
   type Check as CheckRow,
   type Entry,
-  type Item,
+  type Item, type Master,
   type Purpose,
   type SectionKey,
   type Template,
   type Version,
 } from "@/app/cv/cv";
+import { validateCvBackup } from "@/app/cv/backup-validation";
+import { GuidedCv, DraftReview, AIStart } from "@/app/cv/GuidedCv";
 import { Intake, Picture, useLibrary } from "@/app/cv/Studio";
 import { cvBlocks, cvSetup, FONT } from "@/app/cv/CvDocument";
+import { AdvancedDesign } from "@/app/cv/AdvancedDesign";
+import { isCustomSection,sectionTitle,sectionContent } from "@/app/cv/cv";
 import { cvBackup, cvBibtex, cvDocx, cvWordFile, cvLatex, cvTxt } from "@/app/cv/cv-export";
 
 type Tab = "content" | "design" | "check" | "share";
@@ -138,6 +143,9 @@ export function AcademicCV() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const profile = useMemo(() => publicProfile(ownProfile, vis.seen), [ownProfile, vis.settings]);
   const cv = useCv();
+  const owner = useCvOwner();
+  const preview = useRef<HTMLElement>(null);
+  const showPreview=()=>preview.current?.scrollIntoView({behavior:"smooth",block:"start"});
   // Demo off: your real certificates fill talks, reviewing and awards (records.ts holds them); re-read when they arrive.
   const realCerts = useMyCertificates();
   const tools=useRef<HTMLDivElement>(null);
@@ -146,13 +154,8 @@ export function AcademicCV() {
     requestAnimationFrame(()=>tools.current?.scrollIntoView({block:"nearest"}));
   };
   const [tab, setTab] = useState<Tab>("content");
-  // A summary drafted in Ask AI arrives as a new summary on the master profile, tagged so it is easy to find.
-  useEffect(() => {
-    const h = takeHandoff("cv");
-    if (!h?.text) return;
-    updateMaster({ summaries: [{ id: `ask-${Date.now()}`, tag: "From Ask AI", text: h.text.slice(0, 2000) }, ...cv.master.summaries] });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const [draft,setDraft]=useState<{owner:string;text:string}|null>(null);
+  useEffect(() => { if (!owner) return; const h=takeHandoff("cv",owner); if(h?.text)setDraft({owner,text:h.text}); },[owner]);
   const [handle, setHandle] = useState<PagedHandle | null>(null);
   // The three CVs a new install starts with are a design reference, not yours.
   // With the sample switch off they do not count, so the first CV is yours to make.
@@ -162,23 +165,30 @@ export function AcademicCV() {
   const email = viewer.email || (demo ? "shyam@example.edu" : "");
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const library = useLibrary(demo ? "demo" : email || "guest");
+  const library = useLibrary(owner);
+  const backupFile = useRef<HTMLInputElement>(null);
   const portrait = v && library.photos[v.id];
   const baseItems = useMemo(() => buildItems(cv.master, profile, email, demo), [cv.master, profile, email, demo, flow, realCerts.data]);
-  const items = useMemo(() => [...baseItems,...library.entries.filter(e=>v?.libraryIds?.includes(e.id))], [baseItems,library.entries,v?.libraryIds]);
-  const blocks = useMemo(() => (v ? cvBlocks(v, items, profile, email,portrait) : []), [v, items, profile, email,portrait]);
-  const checks = useMemo(() => (v ? runChecks(v, items, profile, email, handle?.pageCount ?? 1, orcidOk) : []), [v, items, profile, email, handle?.pageCount]);
+  const items = useMemo(() => [...baseItems.filter(e=>e.title.trim() && (e.from==="You" || !v?.sourceIds || v.sourceIds.includes(e.id))),...library.entries.filter(e=>v?.libraryIds?.includes(e.id))], [baseItems,library.entries,v?.libraryIds,v?.sourceIds]);
+  const blocks = useMemo(() => (v ? cvBlocks(v, items, profile, email,portrait,cv.master.personal) : []), [v, items, profile, email,portrait,cv.master.personal]);
+  const checks = useMemo(() => (v ? runChecks(v, items, {...profile,printName:cv.master.personal?.name??profile.printName,orcid:cv.master.personal?.orcid??profile.orcid,institution:cv.master.personal?.institution??profile.institution}, cv.master.personal?.email??email, handle?.pageCount ?? 1, orcidOk) : []), [v, items, profile, email, handle?.pageCount,cv.master.personal]);
 
+  const review = draft?.owner===owner && draft ? <DraftReview text={draft.text} onCancel={()=>setDraft(null)} onApply={(summary,entries)=>{const target=v??createVersion("faculty","Academic CV");updateMaster({entries:[...(cv.master.entries??[]),...entries]});updateVersion(target.id,{summary:plainToRich(summary),order:[...new Set([...target.order,...entries.map(e=>e.section)])]});setDraft(null);}}/> : null;
+  if (!owner) return <Card title="Academic CV"><p>Sign in to access your private CV.</p></Card>;
   if (!v)
     return (
       <div className="flex flex-col items-center gap-4 rounded-2xl border border-line bg-surface p-6 shadow-card">
         <EmptyState scene="inbox" title="Your academic CV" description="One master record, a CV for each purpose, and lines anyone can check. Your papers, talks, reviewing and awards from ScholarVault fill it in." />
-        <Intake store={library} items={items} />
-        <NewVersion trigger={<Button>Make your first CV</Button>} />
+        {review}
+        <CreateCvLaunchpad owner={owner} library={library} items={items} sources={baseItems}/>
+
+        {!demo && legacyCvExists() && <Button size="sm" variant="ghost" onClick={()=>{if(window.confirm("This old device-local CV may belong to another account. Recover only if it is yours. Import it into your private account?") && recoverLegacyCv()){library.recoverLegacy(email);toast.success("Local CV recovered");}}}>Recover an earlier local CV</Button>}
+        <Button size="sm" variant="ghost" onClick={()=>backupFile.current?.click()}><Upload/>Restore a backup</Button>
+        <BackupInput file={backupFile} library={library}/>
       </div>
     );
 
-  const ctx = { v, items, profile, email };
+  const ctx = { v, items, profile, email, portrait, personal:cv.master.personal };
   const pdf = () => {
     handle?.print();
     toast.info("Choose “Save as PDF” in the print window", { description: "It saves exactly the pages you see." });
@@ -192,11 +202,13 @@ export function AcademicCV() {
 
   return (
     <div className="sv-cv-editor flex flex-col gap-4">
-      <Versions active={v.id} />
+      <Versions active={v.id} library={library} />
+      {review}
 
-      <div className="grid gap-4 xl:grid-cols-[400px_minmax(0,1fr)]">
+      <div className="grid gap-4 xl:grid-cols-[minmax(245px,0.8fr)_minmax(300px,1.4fr)] 2xl:grid-cols-[minmax(235px,0.75fr)_minmax(300px,1.3fr)_minmax(240px,0.8fr)]">
+        <div className="order-1 min-w-0"><GuidedCv key={owner+v.id} master={cv.master} v={v} sources={baseItems} preview={showPreview} picture={<Picture store={library} v={v}/>}/></div>
         {/* Preview first on a phone: what you're making, then how. */}
-        <section className="order-1 min-w-0 xl:order-2">
+        <section ref={preview} className="order-2 min-w-0 scroll-mt-4">
           <div className="rounded-2xl border border-line bg-sunken/60 p-3 shadow-card sm:p-5 max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none">
             <div className="mb-3 flex flex-wrap items-center gap-2 max-sm:hidden">
               <Button size="sm" onClick={pdf}>
@@ -205,14 +217,14 @@ export function AcademicCV() {
               <Button size="sm" variant="outline" onClick={word}>
                 <FileType2 /> Word
               </Button>
-              <ExportMenu ctx={ctx} />
+              <ExportMenu library={library} ctx={ctx} />
               <Button size="sm" variant="ghost" className="ml-auto" onClick={showShare}>
                 <Share2 /> {v.share?.on ? "Shared" : "Share"}
               </Button>
             </div>
             <PagedPreview
               blocks={blocks}
-              setup={cvSetup(v)}
+              setup={cvSetup(v,cv.master.personal)}
               title={title}
               meta={`${TEMPLATES.find((t) => t.id === v.template)?.label} · ${passed}/${checks.length} checks`}
               onReady={setHandle}
@@ -235,12 +247,12 @@ export function AcademicCV() {
               <Button size="sm" variant="outline" className="flex-1" onClick={word}>
                 <FileType2 /> Word
               </Button>
-              <ExportMenu ctx={ctx} icon />
+              <ExportMenu library={library} ctx={ctx} icon />
             </div>
           </div>
         </section>
 
-        <aside className="order-2 flex min-w-0 flex-col gap-3 xl:order-1">
+        <aside className="order-3 flex min-w-0 flex-col gap-3 xl:col-span-2 2xl:col-span-1">
           <div className="sticky top-2 z-10 flex gap-0.5 overflow-x-auto rounded-xl border border-line bg-surface/90 p-1 shadow-card backdrop-blur [scrollbar-width:none]" ref={tools} role="tablist" aria-label="CV tools">
             {TABS.map((t) => (
               <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className="relative flex-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 pointer-coarse:min-h-11 text-[12.5px] font-medium text-ink-3 transition-colors aria-selected:text-paper sm:px-2">
@@ -254,12 +266,12 @@ export function AcademicCV() {
           </div>
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} className="flex flex-col gap-3">
-              {tab === "content" && <><Intake store={library} items={items} v={v} /><ContentTab v={v} items={items} /></>}
-              {tab === "design" && <DesignTab key={v.id} v={v} store={library} items={items} profile={profile} email={email} />}
+              {tab === "content" && <><Intake store={library} items={items} v={v} /><AIStart owner={owner} sources={baseItems}/><ContentTab v={v} items={items} /></>}
+              {tab === "design" && <DesignTab key={v.id} v={v} store={library} items={items} profile={profile} email={email} personal={cv.master.personal} pages={handle?.pageBlocks??[]} onPreview={showPreview} />}
               {tab === "check" && <CheckTab v={v} items={items} checks={checks} go={setTab} />}
               {tab === "share" && <>
                 <Card title="Share your CV">
-                  <p className="text-xs leading-relaxed text-ink-2">For the exact layout and photo, open Print and share or save the PDF. Word includes your entries without the photo. Check your contact details before sharing.</p>
+                  <p className="text-xs leading-relaxed text-ink-2">For the exact layout and photo, open Print and share or save the PDF. Word includes your selected portrait in an editable layout. Check your contact details before sharing.</p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button size="sm" onClick={pdf}><FileDown/>Print / PDF</Button>
                     <Button size="sm" variant="outline" onClick={async()=>{
@@ -283,7 +295,7 @@ export function AcademicCV() {
 
 /* ── Versions ─────────────────────────────────────────────── */
 
-function Versions({ active }: { active: string }) {
+function Versions({ active, library }: { active: string; library: ReturnType<typeof useLibrary> }) {
   const cv = useCv();
   return (
     <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]">
@@ -304,7 +316,7 @@ function Versions({ active }: { active: string }) {
                 </span>
               )}
             </span>
-            {on && <VersionMenu v={x} />}
+            {on && <VersionMenu v={x} library={library} />}
           </div>
         );
       })}
@@ -320,7 +332,7 @@ function Versions({ active }: { active: string }) {
   );
 }
 
-function VersionMenu({ v }: { v: Version }) {
+function VersionMenu({ v, library }: { v: Version; library: ReturnType<typeof useLibrary> }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(v.name);
   const del = () => {
@@ -343,7 +355,10 @@ function VersionMenu({ v }: { v: Version }) {
           >
             Rename
           </MenuItem>
-          <MenuItem onClick={() => duplicateVersion(v.id)}>Duplicate</MenuItem>
+          <MenuItem onClick={() => {
+            const copy = duplicateVersion(v.id);
+            if (copy && library.photos[v.id]) library.save({photos:{...library.photos,[copy.id]:library.photos[v.id]}});
+          }}>Duplicate</MenuItem>
           <MenuSeparator />
           <MenuItem variant="destructive" onClick={del}>
             <Trash2 /> Delete
@@ -370,47 +385,73 @@ function VersionMenu({ v }: { v: Version }) {
   );
 }
 
-function NewVersion({ trigger }: { trigger: React.ReactElement }) {
-  const [open, setOpen] = useState(false);
+function CreateCvLaunchpad({owner,library,items,sources}:{owner:string;library:ReturnType<typeof useLibrary>;items:Item[];sources:Item[]}) {
+  const [open,setOpen] = useState(false);
+  const [step,setStep] = useState<"choices"|"scratch"|"ai">("choices");
+  const [importOpen,setImportOpen] = useState(false);
+  const pendingImport = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  function move(next:typeof step) {
+    setStep(next);
+    requestAnimationFrame(()=>heading.current?.focus());
+  }
+  const choices = [
+    {icon:FileText,title:"Create from scratch",description:"Start with a blank CV and choose its purpose.",action:()=>move("scratch")},
+    {icon:FileUp,title:"Import an existing CV",description:"Upload a PDF, DOCX or text file and review the entries.",action:()=>{pendingImport.current=true;setOpen(false)}},
+    {icon:UserRound,title:"Use ScholarVault account records",description:"Choose saved research, certificates and academic records.",action:()=>{if(!library.owns())return;const next=createVersion("faculty","Academic CV");updateVersion(next.id,{sourceIds:[]});setOpen(false)}},
+    {icon:Sparkles,title:"Build with AI",description:"Draft using records and source material you select.",action:()=>move("ai")},
+  ];
+  return <>
+    <Dialog open={open} onOpenChange={next=>{if(next)setStep("choices");setOpen(next)}} onOpenChangeComplete={next=>{if(!next&&pendingImport.current){pendingImport.current=false;setImportOpen(true)}}}>
+      <DialogTrigger render={<Button ref={trigger} size="lg" className="min-w-44"><Plus/>Create a CV</Button>}/>
+      <DialogPopup className="overflow-hidden max-sm:rounded-t-2xl sm:max-w-lg" finalFocus={trigger}>
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          <header className="pr-8">
+            {step!=="choices"&&<Button type="button" size="sm" variant="ghost" className="-ml-2 mb-2" onClick={()=>move("choices")}><ArrowLeft/>Back</Button>}
+            <DialogTitle ref={heading} tabIndex={-1} className="text-lg font-semibold outline-none">{step==="choices"?"How would you like to start?":step==="scratch"?"Create from scratch":"Build with AI"}</DialogTitle>
+            <DialogDescription className="mt-1 text-sm text-ink-2">{step==="choices"?"Pick the best starting point for your academic CV.":step==="scratch"?"Choose a purpose to get the right sections and layout.":"Select exactly what the assistant can use. Review the result before saving."}</DialogDescription>
+          </header>
+          {step==="choices"&&<div className="grid gap-2">{choices.map(({icon:Icon,title,description,action})=><button type="button" key={title} onClick={action} className="group flex min-h-16 w-full items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"><span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-wash text-brand-ink"><Icon size={18}/></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink">{title}</span><span className="mt-0.5 block text-xs leading-relaxed text-ink-2">{description}</span></span><ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-3"/></button>)}</div>}
+          {step==="scratch"&&<VersionForm onCancel={()=>move("choices")} onCreate={()=>setOpen(false)} />}
+          {step==="ai"&&<AIStart expanded owner={owner} sources={sources}/>}
+        </div>
+      </DialogPopup>
+    </Dialog>
+    {importOpen&&<Intake store={library} items={items} launch={{onDismiss:()=>setImportOpen(false),focus:trigger}}/>}
+  </>;
+}
+
+function VersionForm({onCancel,onCreate}:{onCancel:()=>void;onCreate:()=>void}) {
   const [purpose, setPurpose] = useState<Purpose>("industry");
   const [name, setName] = useState("");
-  return (
-    <>
-      <span onClick={() => setOpen(true)} className="contents">
-        {trigger}
-      </span>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogPopup className="p-5 sm:max-w-xl">
-          <DialogTitle className="text-[15px] font-semibold">A new version of your CV</DialogTitle>
-          <p className="mt-1 text-[12.5px] text-ink-3">It starts from your master record with the right template, sections and summary. Changing it never changes the master.</p>
-          <RadioGroup
-            label="What it's for"
-            variant="cards"
-            value={purpose}
-            onValueChange={(p) => setPurpose(p as Purpose)}
-            className="mt-4 [&>div]:grid sm:[&>div]:grid-cols-2 [&_label]:p-2.5"
-            options={(Object.keys(PURPOSE) as Purpose[]).map((p) => ({ value: p, label: <span className="text-[12.5px]">{PURPOSE[p].label}</span>, description: <span className="text-[11px]">{PURPOSE[p].hint}</span>, aside: <MiniPage template={PURPOSE[p].template} accent={p === "industry" ? "#1f4e79" : p === "cas" ? "#1f1d1a" : "#8a6a22"} /> }))}
-          />
-          <HInput className="mt-3" label="Name it (optional)" value={name} onValueChange={setName} placeholder={`${PURPOSE[purpose].label}, e.g. "Data scientist, Bengaluru"`} clearable maxLength={60} />
-          <div className="mt-4 flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => {
-                const v = createVersion(purpose, name.trim());
-                setOpen(false);
-                setName("");
-                toast.success(`“${v.name}” made from your master record`);
-              }}
-            >
-              <Sparkles /> Make it
-            </Button>
-          </div>
-        </DialogPopup>
-      </Dialog>
-    </>
-  );
+  return <>
+    <RadioGroup
+      label="What it's for"
+      variant="cards"
+      value={purpose}
+      onValueChange={(p) => setPurpose(p as Purpose)}
+      className="mt-1 [&>div]:grid sm:[&>div]:grid-cols-2 [&_label]:p-2.5"
+      options={(Object.keys(PURPOSE) as Purpose[]).map((p) => ({ value: p, label: <span className="text-[12.5px]">{PURPOSE[p].label}</span>, description: <span className="text-[11px]">{PURPOSE[p].hint}</span>, aside: <MiniPage template={PURPOSE[p].template} accent={p === "industry" ? "#1f4e79" : p === "cas" ? "#1f1d1a" : "#8a6a22"} /> }))}
+    />
+    <HInput className="mt-3" label="Name it (optional)" value={name} onValueChange={setName} placeholder={`${PURPOSE[purpose].label}, e.g. "Data scientist, Bengaluru"`} clearable maxLength={60} />
+    <div className="mt-4 flex justify-end gap-2">
+      <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+      <Button onClick={()=>{const v=createVersion(purpose,name.trim());onCreate();toast.success(`"${v.name}" made from your master record`);}}><Sparkles/>Make it</Button>
+    </div>
+  </>;
+}
+
+function NewVersion({ trigger }: { trigger: React.ReactElement }) {
+  const [open, setOpen] = useState(false);
+  return <Dialog open={open} onOpenChange={setOpen}>
+    <DialogTrigger render={trigger}/>
+    <DialogPopup className="p-5 sm:max-w-xl">
+      <DialogTitle className="text-[15px] font-semibold">A new version of your CV</DialogTitle>
+      <DialogDescription className="mt-1 text-[12.5px] text-ink-3">It starts from your master record with the right template, sections and summary. Changing it never changes the master.</DialogDescription>
+      {open&&<VersionForm onCancel={()=>setOpen(false)} onCreate={()=>setOpen(false)}/>}
+    </DialogPopup>
+  </Dialog>;
 }
 
 /* ── Templates: small drawings, not screenshots ───────────── */
@@ -504,7 +545,7 @@ function ContentTab({ v, items }: { v: Version; items: Item[] }) {
   const cv = useCv();
   const [open, setOpen] = useState<SectionKey | null>(null);
   const [master, setMaster] = useState(false);
-  const absent = (Object.keys(SECTION) as SectionKey[]).filter((k) => !v.order.includes(k) && (k === "summary" || items.some((i) => i.section === k)));
+  const absent = ([...Object.keys(SECTION),...Object.keys(v.customSections??{})] as SectionKey[]).filter((k) => !v.order.includes(k) && (k === "summary" || isCustomSection(k) || items.some((i) => i.section === k)));
   const rows = v.order.map((k) => ({ id: k }));
   return (
     <>
@@ -541,7 +582,7 @@ function ContentTab({ v, items }: { v: Version; items: Item[] }) {
         <SortableList
           items={rows}
           label="Section order"
-          getLabel={(r) => SECTION[r.id as SectionKey]}
+          getLabel={(r) => sectionTitle(v,r.id as SectionKey)}
           onReorder={(next) => updateVersion(v.id, { order: next.map((r) => r.id as SectionKey) })}
           renderItem={(r) => {
             const k = r.id as SectionKey;
@@ -551,13 +592,13 @@ function ContentTab({ v, items }: { v: Version; items: Item[] }) {
             return (
               <div className={cn("flex min-w-0 flex-1 items-center gap-2", hidden && "opacity-50")}>
                 <button type="button" className="min-w-0 flex-1 truncate text-left text-[12.5px] font-medium text-ink pointer-coarse:min-h-11" onClick={() => setOpen(open === k ? null : k)}>
-                  {SECTION[k]}
+                  {sectionTitle(v,k)}
                 </button>
                 {k !== "summary" && <span className="num shrink-0 text-[11px] text-ink-3">{inCount}/{list.length}</span>}
-                <button type="button" aria-label={hidden ? `Show ${SECTION[k]}` : `Hide ${SECTION[k]}`} onClick={() => updateVersion(v.id, { hidden: hidden ? v.hidden.filter((x) => x !== k) : [...v.hidden, k] })} className="tap relative grid size-7 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink pointer-coarse:size-9">
+                <button type="button" aria-label={hidden ? `Show ${sectionTitle(v,k)}` : `Hide ${sectionTitle(v,k)}`} onClick={() => updateVersion(v.id, { hidden: hidden ? v.hidden.filter((x) => x !== k) : [...v.hidden, k] })} className="tap relative grid size-7 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink pointer-coarse:size-9">
                   {hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                 </button>
-                <button type="button" aria-label={`Remove ${SECTION[k]} from this version`} onClick={() => updateVersion(v.id, { order: v.order.filter((x) => x !== k) })} className="tap relative grid size-7 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink pointer-coarse:size-9">
+                <button type="button" aria-label={`Remove ${sectionTitle(v,k)} from this version`} onClick={() => updateVersion(v.id, { order: v.order.filter((x) => x !== k) })} className="tap relative grid size-7 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink pointer-coarse:size-9">
                   <X className="size-3.5" />
                 </button>
               </div>
@@ -572,7 +613,7 @@ function ContentTab({ v, items }: { v: Version; items: Item[] }) {
             <MenuPopup align="start">
               {absent.map((k) => (
                 <MenuItem key={k} onClick={() => updateVersion(v.id, { order: [...v.order, k], hidden: v.hidden.filter((x) => x !== k) })}>
-                  {SECTION[k]}
+                  {sectionTitle(v,k)}
                 </MenuItem>
               ))}
             </MenuPopup>
@@ -580,6 +621,7 @@ function ContentTab({ v, items }: { v: Version; items: Item[] }) {
         )}
       </Card>
 
+      {v.order.filter(isCustomSection).map(k=><Card key={k} title={sectionTitle(v,k)}><RichText label={sectionTitle(v,k)} value={sectionContent(v,k)} onChange={html=>updateVersion(v.id,{customSections:{...v.customSections,[k]:html}})}/></Card>)}
       <Card title="What goes in" aside={<span className="text-[11px] text-ink-3">this version</span>}>
         <div className="flex flex-col divide-y divide-line">
           {v.order
@@ -591,7 +633,7 @@ function ContentTab({ v, items }: { v: Version; items: Item[] }) {
               return (
                 <div key={k} className="py-1">
                   <button type="button" onClick={() => setOpen(isOpen ? null : k)} aria-expanded={isOpen} className="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-left hover:bg-sunken/60 pointer-coarse:min-h-11">
-                    <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{SECTION[k]}</span>
+                    <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{sectionTitle(v,k)}</span>
                     <span className="num text-[11px] text-ink-3">{list.filter((i) => !v.off.includes(i.id)).length} in</span>
                     <ChevronDown className={cn("size-3.5 text-ink-3 transition-transform", isOpen && "rotate-180")} />
                   </button>
@@ -758,7 +800,7 @@ function MasterSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
 
 /* ── Design ───────────────────────────────────────────────── */
 
-function DesignTab({ v,store,items,profile,email }: { v: Version; store:ReturnType<typeof useLibrary>;items:Item[];profile:Parameters<typeof cvBlocks>[2];email:string }) {
+function DesignTab({ v,store,items,profile,email,personal,pages,onPreview }: { v: Version; store:ReturnType<typeof useLibrary>;items:Item[];profile:Parameters<typeof cvBlocks>[2];email:string;personal?:Master["personal"];pages:string[][];onPreview:()=>void }) {
   const [all,expand] = useState(false);
   const layouts = all ? TEMPLATES : TEMPLATES.slice(0,4);
   if (!all && !layouts.some(t=>t.id===v.template)) layouts[3]=TEMPLATES.find(t=>t.id===v.template) ?? TEMPLATES[3];
@@ -769,7 +811,7 @@ function DesignTab({ v,store,items,profile,email }: { v: Version; store:ReturnTy
         <div className="grid grid-cols-2 gap-2">
           {layouts.map(t=>{
             const candidate = {...v,template:t.id};
-            const preview = cvBlocks(candidate,items,profile,email,store.photos[v.id]).slice(0,6);
+            const preview = cvBlocks(candidate,items,profile,email,store.photos[v.id],personal).slice(0,6);
             return <button key={t.id} type="button" aria-pressed={t.id===v.template} aria-label={t.label} data-haptic="select" onClick={()=>updateVersion(v.id,{template:t.id})}
               className="min-w-0 rounded-xl border border-line bg-sunken p-2 text-left aria-pressed:border-brand aria-pressed:ring-1 aria-pressed:ring-brand">
               <div aria-hidden inert className="relative aspect-[1.6] overflow-hidden rounded-md bg-white text-[#171717] shadow-sm [container-type:inline-size]">
@@ -804,11 +846,12 @@ function DesignTab({ v,store,items,profile,email }: { v: Version; store:ReturnTy
             options={[
               { value: "sans", label: "Sans (Inter)", description: "Clean on screen; Calibri in Word" },
               { value: "serif", label: "Serif (Source Serif)", description: "Traditional for faculty CVs; Cambria in Word" },
+              {value:"arial",label:"Arial"}, {value:"georgia",label:"Georgia"}, {value:"times",label:"Times New Roman"},
             ]}
           />
           </Field>
-          <Field label={`Text size · ${(l.size * 0.75).toFixed(1)} pt`} tip="The body text; headings and your name scale with it. 11 pt reads best for most committees.">
-            <Slider label="Text size" min={10} max={13} step={0.5} value={l.size} onValueChange={([n]) => updateLook(v.id, { size: n })} format={(n) => `${(n * 0.75).toFixed(1)} pt`} />
+          <Field label={`Text size · ${(l.size * 0.75).toFixed(1)} pt`} tip="The body text; headings and your name scale with it. Choose a readable size for your audience.">
+            <Slider label="Text size" min={10} max={18} step={0.5} value={l.size} onValueChange={([n]) => updateLook(v.id, { size: n })} format={(n) => `${(n * 0.75).toFixed(1)} pt`} />
           </Field>
           <Field label="Spacing">
             <Seg id="density" label="Spacing" value={l.density} onChange={(d) => updateLook(v.id, { density: d })} options={[{ value: "tight", label: "Tight" }, { value: "normal", label: "Normal" }, { value: "airy", label: "Airy" }]} />
@@ -827,6 +870,7 @@ function DesignTab({ v,store,items,profile,email }: { v: Version; store:ReturnTy
           </Field>
         </div>
       </Card>
+      <AdvancedDesign v={v} items={items} pages={pages} onPreview={onPreview}/>
       <Card title="On the page">
         <div className="flex flex-col gap-2.5">
           <Toggle label="Check links" hint="Lines with a ScholarVault record print “check” and its link" on={l.checks} set={(b) => updateLook(v.id, { checks: b })} />
@@ -1044,7 +1088,7 @@ function ShareTab({ v, name, email }: { v: Version; name: string; email: string 
 
 /* ── Export menu ──────────────────────────────────────────── */
 
-function ExportMenu({ ctx, icon }: { ctx: Parameters<typeof cvDocx>[0]; icon?: boolean }) {
+function ExportMenu({ ctx, icon, library }: { library:ReturnType<typeof useLibrary>; ctx: Parameters<typeof cvDocx>[0]; icon?: boolean }) {
   const file = useRef<HTMLInputElement>(null);
   const [demo] = useDemo();
   return (
@@ -1070,7 +1114,7 @@ function ExportMenu({ ctx, icon }: { ctx: Parameters<typeof cvDocx>[0]; icon?: b
             <FileText /> Plain text (.txt)
           </MenuItem>
           <MenuSeparator />
-          <MenuItem onClick={() => (cvBackup(cvState()), toast.success("Backup saved", { description: "Your master record and every version." }))}>
+          <MenuItem onClick={() => (cvBackup(cvState(), library), toast.success("Backup saved", { description: "Includes local entries and photos. Keep this file private." }))}>
             <Copy /> Back up everything (.json)
           </MenuItem>
           <MenuItem onClick={() => file.current?.click()}>
@@ -1080,15 +1124,21 @@ function ExportMenu({ ctx, icon }: { ctx: Parameters<typeof cvDocx>[0]; icon?: b
             onClick={() => {
               const snapshot = JSON.stringify({ master: cvState().master, versions: cvState().versions });
               if (demo) resetCv();
-              else clearMyCv();
-              toast.success(demo ? "Back to the sample CV" : "Your CV starts again, empty", { action: { label: "Undo", onClick: () => importBackup(snapshot) } });
+              else clearMyCv(library.owner);
+              toast.success(demo ? "Back to the sample CV" : "Your CV starts again, empty", { action: { label: "Undo", onClick: () => {if(!importBackup(snapshot,library.owner))toast.error("Account changed. Undo cancelled.");} } });
             }}
           >
             <RotateCcw /> {demo ? "Start again from the sample" : "Start again"}
           </MenuItem>
         </MenuPopup>
       </Menu>
-      <input
+      <BackupInput library={library} file={file}/>
+    </>
+  );
+}
+
+function BackupInput({library,file}:{library: ReturnType<typeof useLibrary>; file:React.RefObject<HTMLInputElement|null>}) {
+  return (      <input
         ref={file}
         type="file"
         accept="application/json,.json"
@@ -1097,12 +1147,19 @@ function ExportMenu({ ctx, icon }: { ctx: Parameters<typeof cvDocx>[0]; icon?: b
           const f = e.target.files?.[0];
           e.target.value = "";
           if (!f) return;
-          const ok = importBackup(await f.text());
+          const raw = await f.text();
+          if (!library.owns()) return toast.error("Account changed. Restore cancelled.");
+          let data;
+          try { data = validateCvBackup(JSON.parse(raw)); } catch { return toast.error("Invalid CV backup"); }
+          if (!data) return toast.error("Invalid CV backup: check your entries, identity, design and photos.");
+          if (!window.confirm("Replace your CV versions" + (data.library ? ", local entries and photos" : "") + " with this backup?")) return;
+          const previous={entries:library.entries,photos:library.photos};
+          if (data.library && !library.save({ entries:data.library.entries, photos:data.library.photos })) return;
+          const ok = importBackup(JSON.stringify(data),library.owner);
           if (ok) toast.success("Backup restored");
-          else toast.error("That isn't a ScholarVault CV backup");
+          else {if(data.library&&library.owns())library.save(previous);toast.error("Could not restore the backup. Check available browser storage.");}
         }}
       />
-    </>
   );
 }
 

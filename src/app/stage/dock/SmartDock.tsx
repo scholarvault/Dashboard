@@ -189,7 +189,7 @@ export function SmartSlots({ slots, active, badge, onOpen, btn }: { slots: Slot[
 export function LiveIsland({ island, onOpen, onDismiss }: { island: Island | null; onOpen: (k: "chat" | "polls") => void; onDismiss: () => void }) {
   const still = useReducedMotion();
   return (
-    <div className="pointer-events-none absolute inset-x-0 -top-2 flex -translate-y-full justify-center px-3" aria-live="polite">
+    <div className="pointer-events-none flex w-full justify-center px-2 empty:hidden" aria-live="polite">
       <AnimatePresence>
         {island && (
           <motion.div

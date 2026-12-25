@@ -42,6 +42,9 @@ export type PageSetup = {
   /** Base size in px. */
   size: number;
   color?: string;
+  lineHeight?: number;
+  letterSpacing?: number;
+  wordSpacing?: number;
   /** "2 / 3" at the foot of each page. */
   numbers?: boolean;
   footer?: string;
@@ -164,7 +167,7 @@ function usePages(blocks: DocBlock[], setup: PageSetup) {
   return { pages, stage };
 }
 
-const textStyle = (s: PageSetup): CSSProperties => ({ fontFamily: s.font, fontSize: s.size, lineHeight: 1.4, color: s.color ?? "#1f1d1a" });
+const textStyle = (s: PageSetup): CSSProperties => ({ fontFamily: s.font, fontSize: s.size, lineHeight: s.lineHeight ?? 1.4, letterSpacing:s.letterSpacing, wordSpacing:s.wordSpacing, color: s.color ?? "#1f1d1a" });
 
 /* ── One page, at true size ───────────────────────────────── */
 
@@ -272,7 +275,7 @@ export function printPages(stageHtml: string, title: string, marginMm = 0) {
 
 /* ── The preview ──────────────────────────────────────────── */
 
-export type PagedHandle = { print: () => void; pageCount: number };
+export type PagedHandle = { print: () => void; pageCount: number; pageBlocks: string[][] };
 
 export function PagedPreview({
   blocks,
@@ -301,7 +304,8 @@ export function PagedPreview({
   const scale = width ? Math.min(1, width / PAGE_W) : 0.6;
   const total = pages.length;
 
-  const handle = useMemo<PagedHandle>(() => ({ pageCount: total, print: () => printRef.current && printPages(printRef.current.innerHTML, title) }), [total, title]);
+  const pageKey = JSON.stringify(pages.map(p=>[...p.full,...p.cols[0],...p.cols[1]].map(b=>b.id)));
+  const handle = useMemo<PagedHandle>(() => ({ pageCount: total, pageBlocks:JSON.parse(pageKey), print: () => printRef.current && printPages(printRef.current.innerHTML, title) }), [total, title,pageKey]);
   useEffect(() => onReady?.(handle), [handle, onReady]);
 
   const sheets = (s: number, cls?: string) =>

@@ -31,16 +31,16 @@ export function WhatsNewPage() {
   const space = (["research", "review", "organize"].includes(params.space ?? "") ? params.space : "research") as Space;
   const admin = useIsAdmin() === true;
   const highlights = highlightsFor(space, admin);
-  const entries = entriesFor(space);
-  const top = highlights[0] ?? RELEASE.highlights[0];
+  const entries = entriesFor(space, admin);
+  const top = highlights[0];
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
       {/* Latest update */}
-      <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+      {top && <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px]">
           <div className="flex min-w-0 flex-col justify-center gap-4 p-5 sm:p-7">
             <AnnouncementPill
-              badge="New"
+              badge="Featured"
               more="What it does"
               card={
                 <div className="flex flex-col gap-2 p-4 text-left">
@@ -59,8 +59,8 @@ export function WhatsNewPage() {
               <p className="text-[11.5px] font-medium text-ink-3">
                 {RELEASE.name} · {when(RELEASE.date)}
               </p>
-              <h2 className="mt-1 text-[24px] font-semibold leading-tight tracking-tight text-ink sm:text-[28px]">{highlights.length === 1 ? "One new thing, ready to try" : `${["", "One", "Two", "Three", "Four", "Five"][highlights.length] ?? highlights.length} new things, ready to try`}</h2>
-              <p className="mt-2 max-w-md text-[13px] leading-relaxed text-ink-2">The newest ScholarVault. What shipped in this release, and where to try it.</p>
+              <h2 className="mt-1 text-[24px] font-semibold leading-tight tracking-tight text-ink sm:text-[28px]">Release highlights</h2>
+              <p className="mt-2 max-w-md text-[13px] leading-relaxed text-ink-2">A few of the most useful new capabilities in your workspace. All other updates are listed below.</p>
             </div>
             <ol className="flex flex-col gap-1">
               {highlights.map((h, i) => (
@@ -75,11 +75,11 @@ export function WhatsNewPage() {
             </ol>
           </div>
           <div className="border-t border-line bg-sunken/50 py-6 lg:border-l lg:border-t-0">
-            <CardDeck<Highlight> items={highlights} getLabel={(h) => h.title} label="This update" height={330} renderCard={(h, s) => <DeckCard h={h} active={s.active} />} />
-            <p className="mt-3 text-center text-[11px] text-ink-3">Flick a card, or use the arrow keys</p>
+            <CardDeck<Highlight> items={highlights} getLabel={(h) => h.title} label="Release highlights" height={330} renderCard={(h, s) => <DeckCard h={h} active={s.active} />} />
+            {highlights.length > 1 && <p className="mt-3 text-center text-[11px] text-ink-3">Flick a card, or use the arrow keys</p>}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* Everything */}
       <section className="rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-6">
@@ -100,7 +100,7 @@ function DeckCard({ h, active }: { h: Highlight; active: boolean }) {
       <HighlightArt art={h.art} className="h-[46%] shrink-0" />
       <div className="flex flex-1 flex-col gap-1.5 p-4">
         <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink-3">
-          <Icon className="size-3.5" /> New
+          <Icon className="size-3.5" /> Featured
         </span>
         <p className="text-[14px] font-semibold leading-snug text-ink">{h.title}</p>
         <p className="line-clamp-3 text-[12px] leading-relaxed text-ink-2">{h.line}</p>

@@ -6,7 +6,7 @@
  * closes, and a tool opened any other way never sees it.
  */
 export type HandoffTool = "polish" | "studio" | "cite" | "venue" | "cv";
-export type Handoff = { tool: HandoffTool; title?: string | null; text?: string | null; at: number };
+export type Handoff = { tool: HandoffTool; title?: string | null; text?: string | null; at: number; owner?: string | null; };
 
 const KEY = "sv:handoff";
 
@@ -28,12 +28,13 @@ export function giveHandoff(h: Omit<Handoff, "at">) {
 }
 
 /** Read and clear a carry-over meant for this tool, if it is fresh (two minutes). */
-export function takeHandoff(tool: HandoffTool): Handoff | null {
+export function takeHandoff(tool: HandoffTool, owner?:string): Handoff | null {
   try {
     const raw = sessionStorage.getItem(KEY);
     if (!raw) return null;
     const h = JSON.parse(raw) as Handoff;
     if (h.tool !== tool || Date.now() - h.at > 120_000) return null;
+    if (tool === "cv" && (!owner || h.owner !== owner)) { sessionStorage.removeItem(KEY); return null; }
     sessionStorage.removeItem(KEY);
     return h;
   } catch {
@@ -49,3 +50,8 @@ export function takeAbstract() {
   pendingAbstract = undefined;
   return draft && Date.now()-draft.at<120000 ? draft.text : undefined;
 }
+
+// A private CV draft source is kept in memory, scoped to the current Clerk user.
+let pendingCvSource:{owner:string;text:string;at:number}|undefined;
+export function prepareCvSource(owner:string,text:string){pendingCvSource={owner,text,at:Date.now()};}
+export function takeCvSource(owner:string|null){const source=pendingCvSource;pendingCvSource=undefined;return source&&owner===source.owner&&Date.now()-source.at<120000?source.text:undefined;}

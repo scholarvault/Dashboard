@@ -22,9 +22,11 @@ import { AnimatePresence, motion } from "motion/react";
 import { Columns2, LayoutGrid, MicOff, MonitorUp, Pin, PinOff, Presentation, ScreenShareOff, UserRound } from "lucide-react";
 import { roleOf, TimerPill, type StageTimer } from "./host/HostPanel";
 import { askToStop } from "./host/stop-share";
+import { CameraStrip, CameraGallery, galleryCapacity, useCompactStage, useStageSize } from "./CameraLayout";
+import { configureSdkPage, changeSdkPage } from "./kit/pagination";
 import { PresentTools } from "./present/Presenting";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
-import { RtkAudioVisualizer, RtkAvatar, RtkGrid, RtkNameTag, RtkParticipantTile, RtkScreenshareView, RtkSimpleGrid, RtkSpotlightGrid } from "@cloudflare/realtimekit-react-ui";
+import { RtkAudioVisualizer, RtkAvatar, RtkParticipantTile, RtkScreenshareView } from "@cloudflare/realtimekit-react-ui";
 import { cn } from "@/lib/utils";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
@@ -66,6 +68,8 @@ function useStageRoster(meeting: Meeting) {
     maps.forEach((m) => events.forEach((e) => m.on(e, tick)));
     const parts = meeting.participants as unknown as { on(e: string, f: () => void): void; removeListener(e: string, f: () => void): void };
     parts.on("activeSpeaker", tick);
+    parts.on("viewModeChanged", tick);
+    parts.on("pageChanged", tick);
     meeting.self.on("screenShareUpdate", tick);
     meeting.self.on("videoUpdate", tick);
     meeting.self.on("audioUpdate", tick);
@@ -74,6 +78,8 @@ function useStageRoster(meeting: Meeting) {
     return () => {
       maps.forEach((m) => events.forEach((e) => m.removeListener(e, tick)));
       parts.removeListener("activeSpeaker", tick);
+      parts.removeListener("viewModeChanged", tick);
+      parts.removeListener("pageChanged", tick);
       meeting.self.removeListener("screenShareUpdate", tick);
       meeting.self.removeListener("videoUpdate", tick);
       meeting.self.removeListener("audioUpdate", tick);
@@ -81,7 +87,7 @@ function useStageRoster(meeting: Meeting) {
     };
   }, [meeting]);
 
-  const selfOnStage = meeting.stage?.status === "ON_STAGE";
+  const selfOnStage = meeting.stage?.status === "ON_STAGE" || meeting.self.screenShareEnabled;
   const others = meeting.participants.active.toArray() as Peer[];
   const people: Peer[] = selfOnStage ? [...others.filter((p) => p.id !== meeting.self.id), meeting.self] : others;
 
@@ -94,17 +100,16 @@ function useStageRoster(meeting: Meeting) {
 
   const speakerId = meeting.participants.lastActiveSpeaker;
   const speaker = people.find((p) => p.id === speakerId) ?? people.find((p) => p.id !== meeting.self.id) ?? people[0] ?? null;
-  return { people, shares, speaker };
+  const total = meeting.participants.joined.toArray().filter(p => p.stageStatus === "ON_STAGE").length + Number(selfOnStage);
+  return { people, shares, speaker, selfOnStage, total };
 }
 
 /** One person's tile, as the kit's grids draw it. */
-function Tile({ p, meeting, className }: { p: Peer; meeting: Meeting; className?: string }) {
+function Tile({ p, meeting }: { p: Peer; meeting: Meeting }) {
   return (
-    <RtkParticipantTile participant={p} meeting={meeting} nameTagPosition="bottom-left" className={cn("!h-full !w-full", className)}>
+    <RtkParticipantTile participant={p} meeting={meeting} nameTagPosition="bottom-left" className="sv-fit-camera !h-full !w-full">
       <RtkAvatar participant={p} size="sm" />
-      <RtkNameTag participant={p} meeting={meeting} size="sm">
-        <RtkAudioVisualizer participant={p} slot="start" size="sm" />
-      </RtkNameTag>
+      <RtkAudioVisualizer participant={p} className="absolute bottom-1 right-1" size="sm" />
     </RtkParticipantTile>
   );
 }
@@ -165,7 +170,7 @@ function ShareStack({ shares, meeting, onPick, control }: { shares: Peer[]; meet
   if (!shares.length) return null;
   const top = shares[0];
   return (
-    <div className="pointer-events-none absolute bottom-3 left-3 max-sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-10">
+    <div className="pointer-events-none absolute bottom-3 left-3 z-10">
       <div className="relative" style={{ paddingTop: Math.min(shares.length - 1, 2) * 8 }}>
         {shares
           .slice(0, 3)
@@ -217,47 +222,48 @@ function ShareStack({ shares, meeting, onPick, control }: { shares: Peer[]; meet
 
 /** People beside a presentation: a column on wide screens, a row on phones. */
 function PeopleRail({ people, meeting }: { people: Peer[]; meeting: Meeting }) {
-  if (!people.length) return null;
-  return (
-    <div className="flex shrink-0 gap-2 overflow-auto [scrollbar-width:none] max-sm:h-24 max-sm:flex-row sm:w-56 sm:flex-col lg:w-64">
-      {people.map((p) => (
-        <div key={p.id} className="aspect-video shrink-0 overflow-hidden rounded-2xl max-sm:h-full sm:w-full">
-          <Tile p={p} meeting={meeting} />
-        </div>
-      ))}
-    </div>
-  );
+  return <CameraStrip people={people} self={meeting.self.id} tile={p => <Tile p={p} meeting={meeting} />} />;
 }
 
 const BACK: Record<View, string> = { auto: "auto", side: "side by side", speaker: "speaker", gallery: "gallery" };
 
-/** A phone held upright (17 Dec 2026): tiles take the screen's shape, as video calls do, instead of 16:9 letterboxes. */
-function usePortraitPhone() {
-  const q = "(max-width: 640px) and (orientation: portrait)";
-  const [on, setOn] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+/** Serialise mode/size/page changes; fast viewport and view changes cannot race the subscription update. */
+function useStagePagination(meeting: Meeting, paginated: boolean, remoteLimit: number) {
+  const p = meeting.participants;
+  const queue = useRef(Promise.resolve());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const desired = useRef(paginated);
+  desired.current = paginated;
   useEffect(() => {
-    const m = window.matchMedia(q);
-    const sync = () => setOn(m.matches);
-    m.addEventListener("change", sync);
-    return () => m.removeEventListener("change", sync);
-  }, []);
-  return on;
-}
-
-/** The visible screen as "W:H" while `on` (follows rotation and the address bar), else null. */
-function useScreenShape(on: boolean) {
-  const read = () => (typeof window === "undefined" ? null : `${Math.round(window.innerWidth)}:${Math.round(window.innerHeight)}`);
-  const [shape, setShape] = useState<string | null>(() => (on ? read() : null));
+    let active = true;
+    setBusy(true);
+    setError("");
+    queue.current = queue.current.catch(() => {}).then(async () => {
+      if (!active) return;
+      await configureSdkPage(p, paginated, remoteLimit);
+    }).then(() => { if (active) setBusy(false); }).catch(() => {
+      if (active) { setBusy(false); setError("Camera pages unavailable. Try the Speaker view or reopen Gallery."); }
+    });
+    return () => { active = false; };
+  }, [p, paginated, remoteLimit]);
+  const change = (page: number) => {
+    if (busy || !paginated) return;
+    setBusy(true);
+    setError("");
+    queue.current = queue.current.catch(() => {}).then(async () => {
+      if (desired.current) await changeSdkPage(p,page);
+    }).then(() => setBusy(false)).catch(() => { setBusy(false); setError("Could not change camera page. Try again."); });
+  };
+  // Join/leave or a resized grid can remove the last page. SDK usually clamps itself; never request an invalid page.
+  const count = Math.max(1, p.pageCount);
+  const current = Math.max(1, Math.min(p.currentPage || 1, count));
   useEffect(() => {
-    if (!on) return setShape(null);
-    const sync = () => setShape(read());
-    sync();
-    window.addEventListener("resize", sync);
-    return () => window.removeEventListener("resize", sync);
-  }, [on]);
-  return shape;
+    if (paginated && !busy && p.viewMode === "PAGINATED" && p.pageCount > 0 && p.currentPage !== current) change(current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, p.currentPage, count, paginated, busy]);
+  return { current, count, busy, error, change };
 }
-
 /** Leave the kit's participant tile mounted. The linework is decorative.
  * Only the audio visualizer responds to sound from the current participant. */
 function AudioSpotlight({ person, title, timer }: { person: Peer; title: string; timer: StageTimer }) {
@@ -285,12 +291,10 @@ function AudioSpotlight({ person, title, timer }: { person: Peer; title: string;
 }
 
 export function Stage({ meeting, view, control, title, timer }: { meeting: Meeting; view: View; control: ShareControl; title: string; timer: StageTimer }) {
-  const portrait = usePortraitPhone();
-  const { people, shares, speaker } = useStageRoster(meeting);
-  // An upright phone with one person on stage: the tile takes the screen's own shape, so the video fills it edge to
-  // edge (FaceTime-like). Two or more share the screen in tall 9:16 tiles.
-  const screen = useScreenShape(portrait && people.length <= 1);
-  const shape = portrait ? (screen ?? "9:16") : "16:9";
+  const compact = useCompactStage();
+  const { ref: frame, width, height } = useStageSize();
+  const { people, shares, speaker, selfOnStage, total } = useStageRoster(meeting);
+  const capacity = galleryCapacity(width, height, compact);
   const [picked, setPicked] = useState<string | null>(null);
   const newest = shares[0]?.id ?? null;
   const pinned = shares.find((s) => s.id === control.pinned) ? control.pinned : null;
@@ -311,13 +315,20 @@ export function Stage({ meeting, view, control, title, timer }: { meeting: Meeti
   const sideBySide = view === "side" && shares.length > 1 && !pinned && !picked;
   const presenting = !!front && !sideBySide && (view === "auto" || view === "side" || !!picked || !!pinned);
   const waiting = useMemo(() => shares.filter((s) => !presenting || s.id !== front?.id), [shares, presenting, front]);
+  // Keep SDK active-speaker priority while presenting or using Speaker view. Gallery pages are subscribed by the
+  // SDK (including off-page audio). Reserve one of the phone's six places for the local on-stage card.
+  const paginated = !sideBySide && !presenting && view !== "speaker";
+  const pagination = useStagePagination(meeting, paginated, capacity - Number(selfOnStage));
+  const pageIds = paginated && meeting.participants.viewMode === "PAGINATED" ? new Set(meeting.participants.getPeerIdsForCurrentPage()) : null;
+  const pagePeople = pageIds ? people.filter(p => p.id === meeting.self.id || pageIds.has(p.id)) : people;
+  const tile = (p: Peer) => <Tile p={p} meeting={meeting} />;
   const pick = (id: string) => setPicked(id);
   // While you present, your presenting bar (Presenting.tsx) sits at the top: these buttons go below it.
-  const top = shares.some((s) => s.id === meeting.self.id) ? "top-12 sm:top-16 max-sm:top-[calc(6.5rem+env(safe-area-inset-top))]" : "top-3 max-sm:top-[calc(3.75rem+env(safe-area-inset-top))]";
+  const top = shares.some((s) => s.id === meeting.self.id) ? "top-12 sm:top-16" : "top-3";
 
   if (sideBySide)
     return (
-      <div className="flex h-full min-h-0 gap-2 max-sm:flex-col">
+      <div ref={frame} className="flex h-full min-h-0 gap-2 max-sm:flex-col">
         <div className={cn("grid min-h-0 min-w-0 flex-1 gap-2", shares.length === 2 ? "sm:grid-cols-2" : "grid-cols-2")}>
           {shares.slice(0, 4).map((p) => (
             <div key={p.id} data-present-frame className="relative min-h-0 overflow-hidden rounded-2xl bg-[#151412]">
@@ -335,7 +346,7 @@ export function Stage({ meeting, view, control, title, timer }: { meeting: Meeti
 
   if (presenting && front)
     return (
-      <div className="flex h-full min-h-0 gap-2 max-sm:flex-col">
+      <div ref={frame} className="flex h-full min-h-0 gap-2 max-sm:flex-col">
         <div data-present-frame className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl bg-[#151412]">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={front.id} initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }} className="h-full w-full">
@@ -359,13 +370,17 @@ export function Stage({ meeting, view, control, title, timer }: { meeting: Meeti
     );
 
   return (
-    <div className="relative h-full w-full">
+    <div ref={frame} className="relative h-full min-h-0 w-full">
       {view === "speaker" && people.length > 1 && speaker ? (
-        <RtkSpotlightGrid participants={people.filter((p) => p.id !== speaker.id)} pinnedParticipants={[speaker]} meeting={meeting} aspectRatio={shape} className="h-full w-full" />
-      ) : view === "gallery" && people.length ? (
-        <RtkSimpleGrid participants={people} meeting={meeting} aspectRatio={shape} className="h-full w-full" />
+        <div className="flex h-full min-h-0 gap-2 max-sm:flex-col">
+          <div className="min-h-0 min-w-0 flex-1">
+            <CameraGallery people={[speaker]} self={meeting.self.id} tile={tile} width={width} height={height} compact={compact} />
+          </div>
+          <PeopleRail people={people.filter(p => p.id !== speaker.id)} meeting={meeting} />
+        </div>
       ) : (
-        <RtkGrid aspectRatio={shape} className="h-full w-full" />
+        <CameraGallery people={pagePeople} self={meeting.self.id} tile={tile} width={width} height={height} compact={compact}
+          page={paginated ? { current: pagination.current, count: pagination.count, total, busy: pagination.busy, error: pagination.error, onChange: pagination.change } : undefined} />
       )}
       {shares.length === 0 && people.length === 1 && speaker?.videoEnabled === false && (
         <AudioSpotlight person={speaker} title={title} timer={timer} />

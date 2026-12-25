@@ -1,3 +1,5 @@
+import { takeCvSource } from "./handoff";
+import { useCvOwner } from "@/app/cv/cv";
 import {creditQuote,prepareFiles} from "./price";
 import {useMe} from "@/app/api";
 import { PlanDialog, ResearchProgress } from "./research-plan";
@@ -247,6 +249,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   const [reading, setReading] = useState(false);
   const credits = useCredits(LIVE);
   const me=useMe();
+  const cvOwner=useCvOwner();
   // One id per conversation on this screen, so saved turns group into threads.
   const threadId = useRef(openThreadId() ?? newThreadId());
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -318,6 +321,8 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   useEffect(() => {
     if (handed.current) return;
     handed.current = true;
+    const cvSource = !compact && takeCvSource(cvOwner);
+    if(cvSource) { threadId.current=newThreadId();setOpenThread(threadId.current);setTurns([]);setFiles([{id:crypto.randomUUID(),name:"Selected CV sources",size:cvSource.length,kind:"txt",text:cvSource}]);setValue("Draft an academic CV using only the attached factual sources. Do not infer qualifications, employers, roles, publications, metrics or dates. Keep uncertain details blank. Prepare a CV handoff as JSON with summary and entries (section, title, sub, year); use only recognised CV sections. I will review it before applying.");return; }
     const abstract = !compact && takeAbstract();
     if (abstract) {
       threadId.current = newThreadId();

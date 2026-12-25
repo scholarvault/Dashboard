@@ -9,22 +9,18 @@ import { saveFile, slugName } from "@/lib/zip";
 import { parseRich, richPlain, type RichRun } from "@/lib/rich";
 import { WORKS } from "@/app/research/works";
 import type { Profile } from "@/app/profile/profile";
-import { CAS_NAME, citation, SECTION, type CvState, type Item, type Version } from "./cv";
-import { checkHref, doiHref, visibleItems } from "./CvDocument";
+import { citation, sectionTitle, sectionContent, isCustomSection, cvMarginMm, safeCvLink, type CvState, type Item, type Master, type Version } from "./cv";
+import { checkHref, cvIdentity, doiHref, visibleItems } from "./CvDocument";
 
-type Ctx = { v: Version; items: Item[]; profile: Profile; email: string };
+type Ctx = { personal?: Master["personal"]; portrait?: import("./Studio").Portrait; v: Version; items: Item[]; profile: Profile; email: string };
 
 function sectionsOf({ v, items }: Ctx) {
   const on = visibleItems(v, items);
   return v.order
-    .filter((k) => !v.hidden.includes(k) && (k === "summary" ? richPlain(v.summary).trim() : on.some((i) => i.section === k)))
-    .map((k) => ({ key: k, title: v.template === "cas" ? (CAS_NAME[k] ?? SECTION[k]) : SECTION[k], items: on.filter((i) => i.section === k) }));
+    .filter((k) => !v.hidden.includes(k) && (k === "summary" ? richPlain(v.summary).trim() : isCustomSection(k) ? richPlain(sectionContent(v,k)).trim() : on.some((i) => i.section === k)))
+    .map((k) => ({ key: k, title: sectionTitle(v,k), items: on.filter((i) => i.section === k) }));
 }
-const head = ({ profile, email }: Ctx) => ({
-  name: profile.printName || "Your name",
-  role: [[profile.title, profile.department].filter(Boolean).join(", "), profile.institution].filter(Boolean).join(" · "),
-  contact: [email, profile.phone, profile.orcid && `ORCID ${profile.orcid}`].filter(Boolean).join(" · "),
-});
+const head = ({ profile, email, personal }: Ctx) => cvIdentity(profile,email,personal);
 const isPaper = (i: Item) => (i.section === "journals" || i.section === "conferences") && !i.title.endsWith("(accepted)");
 const lineText = (c: Ctx, i: Item) => (isPaper(i) ? citation(i, c.v.look.pubStyle, head(c).name) : i.title);
 const detailsOf = (c: Ctx, i: Item) => (richPlain(c.v.details?.[i.id] ?? "").trim() ? c.v.details![i.id] : "");
@@ -48,7 +44,9 @@ export function cvDocx(c: Ctx) {
 }
 export function cvWordFile(c: Ctx) {
   const h = head(c);
-  const accent = c.v.look.accent;
+  const accent = c.v.look.ats?"#1f1d1a":c.v.look.accent;
+  const density = c.v.look.sectionSpacing??(c.v.look.density==="airy"?1.3:c.v.look.density==="tight"?.7:1);
+  const paragraphAfter=c.v.look.paragraphSpacing===undefined?undefined:c.v.look.paragraphSpacing*.75;
   const size = Math.round(c.v.look.size * 0.82 * 2) / 2; // px → pt
   const center = c.v.template === "classic" || c.v.template === "cas";
   const blocks: Block[] = [
@@ -56,10 +54,14 @@ export function cvWordFile(c: Ctx) {
     { kind: "p", align: center ? "center" : "left", after: 0, runs: [{ text: h.role, color: c.v.template === "modern" || c.v.template === "compact" ? accent : "5F594F" }] },
     { kind: "p", align: center ? "center" : "left", after: 10, runs: [{ text: h.contact, size: size - 1, color: "5F594F" }] },
   ];
-  sectionsOf(c).forEach((s) => {
-    blocks.push({ kind: "p", before: 8, after: 4, keepNext: true, rule: "E7E1D4", runs: [{ text: s.title, bold: true, caps: c.v.template !== "modern" && c.v.template !== "cas", color: accent, size: size - 0.5 }] });
-    if (s.key === "summary") {
-      blocks.push(...richDocx(c.v.summary, {}, "both"));
+  const highlights=(c.v.highlights??[]).filter(h=>h.value.trim()&&h.label.trim()).slice(0,8);
+  if(highlights.length) blocks.push({kind:"p",align:center?"center":"left",before:5,after:5,rule:"E7E1D4",runs:highlights.flatMap((h,n)=>[{text:(n?"  |  ":"")+h.value+" ",bold:true,color:accent},{text:h.label,color:"5F594F",size:size-1}])});
+  sectionsOf(c).forEach((s,index) => {
+    if(index && c.v.pageBreaks?.includes(s.key)) blocks.push({kind:"pageBreak"});
+    const style=c.v.look.ats?undefined:c.v.sectionStyles?.[s.key];
+    blocks.push({ kind: "p", before: 8*(c.v.look.sectionSpacing===undefined?1:density), after:4*(c.v.look.sectionSpacing===undefined?1:density), keepNext: true, rule: style?.rule===false?undefined:"E7E1D4", shading:style?.background, runs: [{ text: s.title, bold: true, caps: !style && c.v.template !== "modern" && c.v.template !== "cas", color: style?.color??accent, size: style?.size!==undefined?size*style.size:size-0.5 }] });
+    if (s.key === "summary" || isCustomSection(s.key)) {
+      blocks.push(...richDocx(s.key==="summary"?c.v.summary:sectionContent(c.v,s.key), {}, "both").map(b=>b.kind==="p"&&paragraphAfter!==undefined?{...b,after:paragraphAfter}:b));
       return;
     }
     if (s.key === "skills") {
@@ -72,19 +74,22 @@ export function cvWordFile(c: Ctx) {
       return;
     }
     s.items.forEach((i) => {
-      const runs: Run[] = [{ text: lineText(c, i) }, { text: `\t${i.year}`, color: "8A8378" }];
-      blocks.push({ kind: "p", tabRight: true, after: i.sub && !isPaper(i) ? 0 : 3, runs });
+      const external=safeCvLink(c.v.entryLinks?.[i.id]);
+      const runs: Run[] = [{ text: lineText(c, i),bold:!isPaper(i) }, { text: `\t${i.year}`, color: "8A8378",size:size-1 }];
+      blocks.push({ kind: "p", tabRight: true, before: 4, keepNext: !!((i.sub && !isPaper(i)) || (c.v.look.dois && i.doi) || (c.v.look.checks && i.check) || external || detailsOf(c,i)), after: i.sub && !isPaper(i) ? 0 : 3, runs });
       const extra: Run[] = [];
       if (i.sub && !isPaper(i)) extra.push({ text: i.sub, color: "5F594F", size: size - 1 });
+      if(external)extra.push({text:`${extra.length?"  ":""}${i.section==="certifications"?"View certificate":i.section==="projects"?"View project":"View source"}`,link:external,underline:true,size:size-1});
       if (c.v.look.dois && i.doi) extra.push({ text: `${extra.length ? "  " : ""}doi:${i.doi}`, link: doiHref(i.doi), size: size - 1.5 });
       if (c.v.look.checks && i.check) extra.push({ text: `${extra.length ? "  " : ""}check ${i.check}`, link: checkHref(i.check), color: "2F6B3A", size: size - 1.5 });
-      if (extra.length) blocks.push({ kind: "p", after: 4, runs: extra });
+      if (extra.length) blocks.push({ kind: "p", keepNext: !!detailsOf(c,i), after: 4, runs: extra });
       const d = detailsOf(c, i);
-      if (d) blocks.push(...richDocx(d, { size: size - 0.5, color: "3D3A34" }));
+      if (d) blocks.push(...richDocx(d, { size: size - 0.5, color: "3D3A34" }).map(b=>b.kind==="p"&&paragraphAfter!==undefined?{...b,after:paragraphAfter}:b));
     });
   });
   if (c.v.look.checks) blocks.push({ kind: "p", before: 10, align: "center", runs: [{ text: "Lines marked “check” open a live record at ScholarVault.", size: size - 2, color: "8A8378" }] });
-  const blob = docx({ title: `${h.name}, CV`, font: c.v.look.font === "serif" ? "Cambria" : "Calibri", size, marginMm: c.v.template === "compact" ? 14 : 17, blocks });
+  const fonts={sans:"Calibri",serif:"Cambria",arial:"Arial",georgia:"Georgia",times:"Times New Roman"};
+  const blob = docx({ portrait: c.v.look.ats?undefined:c.portrait, title: `${h.name}, CV`, font: fonts[c.v.look.font], size, marginMm:cvMarginMm(c.v), lineHeight:c.v.look.lineHeight, letterSpacing:c.v.look.letterSpacing, wordSpacing:c.v.look.wordSpacing, blocks });
   return new File([blob], `${slugName(`${h.name} cv ${c.v.purpose}`)}.docx`, {type:DOCX_TYPE});
 }
 
@@ -149,9 +154,12 @@ export function cvLatex(c: Ctx) {
     `{\\small ${tex(h.contact)}}`,
     "\\end{center}",
   ];
-  sectionsOf(c).forEach((s) => {
+  const highlights=(c.v.highlights??[]).filter(h=>h.value.trim()&&h.label.trim()).slice(0,8);
+  if(highlights.length) out.push(highlights.map(h=>`\\textbf{${tex(h.value)}} ${tex(h.label)}`).join(" \\quad ")+"\\par","");
+  sectionsOf(c).forEach((s,index) => {
+    if(index && c.v.pageBreaks?.includes(s.key)) out.push("\\newpage");
     out.push(`\\section*{${tex(s.title)}}`);
-    if (s.key === "summary") return out.push(richTex(c.v.summary), "");
+    if (s.key === "summary" || isCustomSection(s.key)) return out.push(richTex(s.key==="summary"?c.v.summary:sectionContent(c.v,s.key)), "");
     if (s.key === "skills") {
       s.items.forEach((i) => out.push(`\\textbf{${tex(i.title)}:} ${tex((i.tags ?? []).join(", "))}\\par`));
       if (c.v.extra.length) out.push(`\\textbf{Also:} ${tex(c.v.extra.join(", "))}\\par`);
@@ -161,6 +169,7 @@ export function cvLatex(c: Ctx) {
     s.items.forEach((i) => {
       const extra = [
         !isPaper(i) && i.sub ? tex(i.sub) : "",
+        safeCvLink(c.v.entryLinks?.[i.id]) ? `\\href{${safeCvLink(c.v.entryLinks?.[i.id])!.replace(/([%#\\{}])/g,"\\$1")}}{View source}` : "",
         c.v.look.dois && i.doi ? `\\href{${doiHref(i.doi)}}{doi:${tex(i.doi)}}` : "",
         c.v.look.checks && i.check ? `\\href{${checkHref(i.check)}}{check ${tex(i.check)}}` : "",
       ]
@@ -207,12 +216,14 @@ export function cvBibtex(c: Ctx) {
 export function cvPlainText(c: Ctx) {
   const h = head(c);
   const lines = [h.name, h.role, h.contact, ""];
+  (c.v.highlights??[]).filter(h=>h.value.trim()&&h.label.trim()).slice(0,8).forEach(h=>lines.push(`${h.value} — ${h.label}`));
+  if(c.v.highlights?.length) lines.push("");
   sectionsOf(c).forEach((s) => {
     lines.push(s.title.toUpperCase());
-    if (s.key === "summary") lines.push(richPlain(c.v.summary));
+    if (s.key === "summary" || isCustomSection(s.key)) lines.push(richPlain(s.key==="summary"?c.v.summary:sectionContent(c.v,s.key)));
     else if (s.key === "skills") s.items.forEach((i) => lines.push(`${i.title}: ${(i.tags ?? []).join(", ")}`));
     else if (s.key === "languages") lines.push(s.items.map((i) => `${i.title} (${i.sub?.toLowerCase()})`).join(", "));
-    else s.items.forEach((i) => lines.push(`${i.year ? `${i.year}  ` : ""}${lineText(c, i)}${!isPaper(i) && i.sub ? ` - ${i.sub}` : ""}${i.doi && c.v.look.dois ? ` doi:${i.doi}` : ""}${detailsOf(c, i) ? `\n${richPlain(detailsOf(c, i)).replace(/^/gm, "    ")}` : ""}`));
+    else s.items.forEach((i) => lines.push(`${i.year ? `${i.year}  ` : ""}${lineText(c, i)}${!isPaper(i) && i.sub ? ` - ${i.sub}` : ""}${i.doi && c.v.look.dois ? ` doi:${i.doi}` : ""}${safeCvLink(c.v.entryLinks?.[i.id]) ? " "+safeCvLink(c.v.entryLinks?.[i.id]) : ""}${detailsOf(c, i) ? `\n${richPlain(detailsOf(c, i)).replace(/^/gm, "    ")}` : ""}`));
     lines.push("");
   });
   return lines.join("\n");
@@ -223,6 +234,6 @@ export function cvTxt(c: Ctx) {
 
 /* ── Backup ───────────────────────────────────────────────── */
 
-export function cvBackup(s: CvState) {
-  saveFile(`scholarvault-cv-backup.json`, JSON.stringify({ app: "ScholarVault CV", saved: new Date().toISOString(), master: s.master, versions: s.versions }, null, 2), "application/json");
+export function cvBackup(s: CvState, library: import("./Studio").Library) {
+  saveFile(`scholarvault-cv-backup.json`, JSON.stringify({ app: "ScholarVault CV", saved: new Date().toISOString(), master: s.master, versions: s.versions, active: s.active, library: { entries: library.entries, photos: Object.fromEntries(s.versions.filter(v => library.photos[v.id]).map(v => [v.id,library.photos[v.id]])) } }, null, 2), "application/json");
 }

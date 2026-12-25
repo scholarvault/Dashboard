@@ -24,7 +24,8 @@ async function readPdf(file: File, lines = false): Promise<{ text: string; pages
     for (let i = 1; i <= doc.numPages && text.length < MAX_CHARS; i++) {
       const page = await doc.getPage(i);
       const content = await page.getTextContent();
-      text += content.items.map((it) => ("str" in it ? it.str + (lines && it.hasEOL ? "\n" : "") : "")).join(" ") + "\n\n";
+      if(lines){const {formatCvPdfLines}=await import("@/app/cv/intake");text+=formatCvPdfLines(content.items.filter((it):it is Extract<typeof it,{str:string}>=>"str" in it))+"\n\n";}
+      else text += content.items.map((it) => ("str" in it ? it.str : "")).join(" ") + "\n\n";
     }
     return { text, pages: doc.numPages };
   } finally { await task.destroy(); }

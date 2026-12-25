@@ -78,7 +78,7 @@ export function UpdateNotice({ space, page }: { space: string; page: string }) {
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-medium text-ink-3">New in ScholarVault · {RELEASE.name}</p>
-              <p className="mt-0.5 text-[14px] font-semibold text-ink">{highlights.length} new things to try</p>
+              <p className="mt-0.5 text-[14px] font-semibold text-ink">Release highlights</p>
             </div>
             <button type="button" onClick={dismiss} aria-label="Dismiss: I've seen it" className="-mr-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-sunken hover:text-ink">
               <X className="size-4" />

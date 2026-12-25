@@ -717,3 +717,6 @@ body:has([aria-modal="true"], [role="menu"], [role="listbox"], input:focus, text
   & .sv-feature-label { color:var(--tone-night,#e0a145); }
   & .sv-deadline { background:var(--tone-night,#e0a145); }
 }
+
+/* Defer the optional cookie chooser while in a live call; preserve saved preferences and restore on leave. */
+body:has([data-stage-dock]) [data-cookie-strip] { display: none !important; }

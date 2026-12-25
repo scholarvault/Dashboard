@@ -46,6 +46,8 @@ export interface StepsFormProps extends Omit<React.FormHTMLAttributes<HTMLFormEl
   /** What the card becomes once it's submitted. */
   done?: React.ReactNode;
   onStepChange?: (index: number) => void;
+  /** Optional bounded body; keep the header and navigation outside its scroll area. */
+  bodyClassName?: string;
 }
 
 const EASE = "cubic-bezier(0.16,1,0.3,1)";
@@ -131,6 +133,7 @@ export function StepsForm({
   submitLabels,
   done,
   onStepChange,
+  bodyClassName = "",
   className = "",
   ...props
 }: StepsFormProps) {
@@ -160,9 +163,10 @@ export function StepsForm({
   // A new step: put the cursor in its first field (not on first load, which shouldn't steal focus).
   React.useEffect(() => {
     if (!moved) return;
+    if(bodyClassName&&bodyRef.current)bodyRef.current.scrollTop=0;
     const field = bodyRef.current?.querySelector<HTMLElement>("[data-autofocus], input:not([type=hidden]), select, textarea");
     field?.focus({ preventScroll: true });
-  }, [index, moved]);
+  }, [index, moved, bodyClassName]);
 
   const shake = () => {
     if (reduced) return;
@@ -246,7 +250,7 @@ export function StepsForm({
         </div>
       </div>
 
-      <div ref={bodyRef} className="px-4 @md:px-5">
+      <div ref={bodyRef} className={`px-4 @md:px-5 ${bodyClassName}`}>
         <Panel id={finished ? "done" : step.id} dir={finished ? 1 : dir} reduced={reduced}>
           {finished ? (
             <div className="py-5">{done}</div>

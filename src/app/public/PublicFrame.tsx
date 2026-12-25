@@ -104,7 +104,7 @@ function CookieStrip() {
   };
   if (open)
     return (
-      <div className="fixed inset-x-0 bottom-0 z-50 flex justify-center p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-4 sm:bottom-4">
+      <div data-cookie-strip className="fixed inset-x-0 bottom-0 z-50 flex justify-center p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-4 sm:bottom-4">
         <div className="relative">
           <CookieConsent categories={CATEGORIES} defaultValue={{ necessary: true, analytics: false }} onSave={save} title="Cookies on this page" description="Only what the page needs is on. Analytics stays off unless you turn it on." name="Crumb" />
           <button type="button" onClick={() => setOpen(false)} className="absolute right-4 top-4 z-20 rounded-md bg-paper/80 px-2 py-0.5 text-[11px] text-ink-2 hover:bg-paper">
@@ -115,7 +115,7 @@ function CookieStrip() {
     );
   if (saved) return null;
   return (
-    <div className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex items-center gap-3 rounded-2xl border border-line bg-surface/95 p-3 shadow-card backdrop-blur animate-[ui-fade-up_.3s_ease-out] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:max-w-sm">
+    <div data-cookie-strip className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex items-center gap-3 rounded-2xl border border-line bg-surface/95 p-3 shadow-card backdrop-blur animate-[ui-fade-up_.3s_ease-out] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:max-w-sm">
       <Cookie className="size-4 shrink-0 text-ink-3" />
       <p className="min-w-0 flex-1 text-[12px] leading-snug text-ink-2">Essential cookies only. Nothing tracks you unless you allow it.</p>
       <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>

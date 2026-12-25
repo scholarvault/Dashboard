@@ -142,7 +142,7 @@ export function HighlightArt({ art, className }: { art: Highlight["art"]; classN
           </span>
           <span className="absolute top-0 bottom-0 left-[70px] border-l border-dashed border-line-strong" />
           <span className="px-2.5 py-2">
-            <span className="block text-[10.5px] font-medium text-ink">A payment link</span>
+            <span className="block text-[10.5px] font-medium text-ink">Checkout attempts</span>
             <span className="mt-1 block h-1 overflow-hidden rounded-full bg-sunken">
               <span className="block h-full w-2/3 rounded-full bg-ok" />
             </span>

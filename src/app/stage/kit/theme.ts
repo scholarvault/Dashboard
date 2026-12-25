@@ -72,7 +72,8 @@ export const STAGE_PATCHES: Record<string, string> = {
   // Avatars are the brand colour, which disappears on the dark video tile.
   // Use the green room's avatar from MeetingComposer: amber initials on a faint amber disc.
   // The grid slots the avatar into the tile, so ::slotted reaches it; the self preview renders it inside.
-  "rtk-participant-tile": "::slotted(rtk-avatar),rtk-avatar{background-color:rgb(224 161 69 / 0.15);color:#e0a145}",
+  "rtk-tooltip": "@media(hover:none) and (pointer:coarse){#tooltip{display:none!important}}",
+  "rtk-participant-tile": ":host(.sv-fit-camera) video{object-fit:contain!important}::slotted(rtk-avatar),rtk-avatar{background-color:rgb(224 161 69 / 0.15);color:#e0a145}",
   // Phones: no device caret beside mic and camera (each button drops from 68 px to 40 px, so the
   // dock fits); choosing a microphone or camera is in Settings, under More. As Meet does on phones.
   "rtk-mic-toggle": "@media (max-width: 639px){rtk-menu{display:none}}",

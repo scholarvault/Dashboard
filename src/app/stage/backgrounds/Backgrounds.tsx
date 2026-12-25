@@ -4,7 +4,7 @@
  * Cloudflare's own @cloudflare/realtimekit-virtual-background does the work:
  * it finds the person in each frame (a small TensorFlow Lite model it loads
  * from Cloudflare's CDN) and paints the rest. It is loaded only when someone
- * first picks a background, so the room doesn't carry it otherwise.
+ * enters the green room; model processing starts only when an effect is requested.
  *
  * Everything stays on this device: the uploaded photo is shrunk to 1280 px
  * and kept in this browser (localStorage), never sent anywhere. Each person
@@ -13,8 +13,8 @@
  * finished video goes out, as with any camera. Our backgrounds are painted on
  * a canvas here, so there are no image files to host.
  *
- * Needs WebGL2 and WebAssembly (isSupported): current Chrome, Edge, Firefox and
- * Safari 17+ on a Mac. The library says no to every iPhone and iPad; the picker says so.
+ * Needs supported WebGL and WebAssembly (isSupported): current Chrome, Edge, Firefox and
+ * Safari 17+ on a Mac. The installed SDK rejects iOS; the picker says so.
  */
 import { useEffect, useRef, useState } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
@@ -67,14 +67,15 @@ function paint(kind: "paper" | "study" | "dusk") {
   return c.toDataURL("image/jpeg", 0.9);
 }
 
-/** Shrinks a photo to at most 1280 px wide, as JPEG, so it fits in this browser's storage. */
+/** Shrinks a photo to at most 1280 px on either side, as JPEG, so it fits in this browser's storage. */
 async function shrink(file: File) {
   const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, 1280 / bmp.width);
+  const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
   c.width = Math.round(bmp.width * scale);
   c.height = Math.round(bmp.height * scale);
   c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
   return c.toDataURL("image/jpeg", 0.85);
 }
 
@@ -95,114 +96,154 @@ const write = (k: string, v: string | null) => {
 };
 
 let lib: Promise<typeof import("@cloudflare/realtimekit-virtual-background")> | null = null;
-const loadLib = () => (lib ??= import("@cloudflare/realtimekit-virtual-background"));
+const loadLib = () => (lib ??= import("@cloudflare/realtimekit-virtual-background").catch(error => { lib = null; throw error; }));
 
 /**
  * The background on this person's camera. Remembers the choice on this device and puts it
  * back on the next meeting (and after a reconnect).
  */
-/**
- * Sharper edges than the library's defaults (ML Kit at a square 256 x 256,
- * which squashes a 16:9 camera picture).
- *  - Google Meet's full landscape model at 256 x 144: the same shape as the
- *    camera, so hair and shoulders keep their outline. Cheaper per frame too
- *    (36,864 pixels against 65,536).
- *  - The joint bilateral filter snaps the mask to colour edges in the real
- *    frame; a wider reach (sigmaSpace 2) follows hair and fingers further.
- *  - A narrower coverage band turns "probably you" into "you" sooner, so the
- *    edge is crisper and the background doesn't bleed through at the rim.
- *  - Less light wrapping: at 0.3 the blurred background glowed round the head.
- * Safari falls back to the library's canvas pipeline on its own.
- */
-const SEGMENTATION = { model: "meet", inputResolution: "256x144", backend: "wasmSimd", pipeline: "webgl2", targetFps: 30 } as const;
-const EDGES = { smoothSegmentationMask: true, jointBilateralFilter: { sigmaSpace: 2, sigmaColor: 0.1 }, coverage: [0.55, 0.72] as [number, number], lightWrapping: 0.15, blendMode: "screen" } as const;
+// The SDK's square segmentation model supports both portrait and landscape input.
+const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const rawId = (m: Meeting) => m.self.videoEnabled && m.self.rawVideoTrack?.readyState === "live" ? m.self.rawVideoTrack.id : null;
+const processed = (m: Meeting) => Boolean(rawId(m) && m.self.videoTrack?.readyState === "live" && m.self.videoTrack.id !== rawId(m));
+type Session = { meeting: Meeting; live: boolean; desired: BgChoice; photo: string | null; middleware: Middleware | null; transformer: Transformer | null; applied: BgChoice; track: string | null; queue: Promise<void>; running: boolean; failedTrack: string | null };
+const knownChoices: BgChoice[] = ["none", "soft-blur", "blur", "paper", "study", "dusk", "upload"];
 
 export function useBackground(meeting: Meeting | undefined) {
-  // Known only once the call says who this is: until then, nothing is chosen.
   const [choice, setChoice] = useState<BgChoice>("none");
+  const [desired, setDesired] = useState<BgChoice>("none");
   const [upload, setUpload] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [supported, setSupported] = useState<boolean | null>(null);
-  const transformer = useRef<{ meeting: Meeting; t: Transformer } | null>(null);
-  const current = useRef<Middleware | null>(null);
+  const session = useRef<Session | null>(null);
   const urls = useRef<Partial<Record<"paper" | "study" | "dusk", string>>>({});
 
-  async function apply(next: BgChoice, image = upload) {
-    if (!meeting) return;
-    setBusy(true);
-    setError("");
-    try {
-      if (current.current) await meeting.self.removeVideoMiddleware(current.current);
-      current.current = null;
-      if (next !== "none") {
+  function enqueue(s: Session, explicit = false) {
+    if (!s.live || (!explicit && s.running)) return s.queue;
+    s.running = true;
+    s.queue = s.queue.catch(() => {}).then(async () => {
+      if (!s.live) return;
+      const next = s.desired, id = rawId(s.meeting);
+      if (next !== "none" && !id) { setChoice("none"); return; }
+      if (!explicit && s.failedTrack === id) return;
+      if (!explicit && s.middleware && s.applied === next && processed(s.meeting)) {
+        s.track = id; setChoice(next); return;
+      }
+      setBusy(true); setError("");
+      try {
+        if (s.middleware) {
+          const removed = await s.meeting.self.removeVideoMiddleware(s.middleware);
+          if (!removed.success) throw new Error("remove");
+          s.middleware = null; s.applied = "none"; s.track = null;
+          if (s.live) setChoice("none");
+        }
+        if (!s.live || next === "none") return;
         const { default: VB } = await loadLib();
         if (!VB.isSupported()) throw new Error("unsupported");
-        if (transformer.current?.meeting !== meeting) {
-          // The library draws each frame itself: faster and sharper than the SDK's per-frame canvas.
-          await meeting.self.setVideoMiddlewareGlobalConfig({ disablePerFrameCanvasRendering: true });
-          transformer.current = { meeting, t: await VB.init({ meeting, segmentationConfig: SEGMENTATION, postProcessingConfig: EDGES }) };
+        if (!rawId(s.meeting)) return;
+        const pipelines = s.transformer ? [null, "canvas2dCpu"] as const : ["webgl2", "canvas2dCpu"] as const;
+        let applied = false;
+        for (const pipeline of pipelines) {
+          if (!s.live || !rawId(s.meeting)) return;
+          try {
+            if (pipeline !== null) {
+              s.transformer?.destruct(); s.transformer = null;
+              await s.meeting.self.setVideoMiddlewareGlobalConfig({ disablePerFrameCanvasRendering: true });
+              s.transformer = await VB.init({ meeting: s.meeting, segmentationConfig: { model: "mlkit", inputResolution: "256x256", backend: "wasmSimd", pipeline, targetFps: 24 } });
+            }
+            if (!s.live) return;
+            const t = s.transformer!;
+            const mw = next === "soft-blur" ? await t.createBackgroundBlurVideoMiddleware(30)
+              : next === "blur" ? await t.createBackgroundBlurVideoMiddleware(70)
+              : await t.createStaticBackgroundVideoMiddleware(next === "upload" ? s.photo! : (urls.current[next] ??= paint(next)));
+            if (!s.live || !rawId(s.meeting)) return;
+            const result = await s.meeting.self.addVideoMiddleware(mw);
+            if (!result.success) throw new Error("attach");
+            s.middleware = mw;
+            // A successful API response alone does not guarantee a processed camera track.
+            for (let n = 0; n < 30 && s.live && rawId(s.meeting) && !processed(s.meeting); n++) await delay(100);
+            if (!s.live) return;
+            if (!rawId(s.meeting)) return;
+            if (!processed(s.meeting)) throw new Error("track");
+            applied = true; break;
+          } catch {
+            if (s.middleware) {
+              const removed = await s.meeting.self.removeVideoMiddleware(s.middleware);
+              if (!removed.success) throw new Error("remove");
+              s.middleware = null;
+            }
+          }
         }
-        const t = transformer.current.t;
-        const mw =
-          next === "soft-blur" ? await t.createBackgroundBlurVideoMiddleware(30)
-          : next === "blur" ? await t.createBackgroundBlurVideoMiddleware(70)
-          : await t.createStaticBackgroundVideoMiddleware(next === "upload" ? image! : (urls.current[next] ??= paint(next)));
-        await meeting.self.addVideoMiddleware(mw);
-        current.current = mw;
+        if (!applied) throw new Error("effect");
+        s.applied = next; s.track = rawId(s.meeting); s.failedTrack = null;
+        if (s.live) setChoice(next);
+      } catch (e) {
+        if (!s.live) return;
+        s.failedTrack = rawId(s.meeting);
+        const reason = e instanceof Error ? e.message : "effect";
+        if (reason === "unsupported") setSupported(false);
+        setError(reason === "remove" ? "Could not remove the current effect. Turn the camera off and retry." : "The effect could not be applied to the live camera. Try again or turn the camera off for privacy.");
+      } finally {
+        if (s.live) setBusy(false);
       }
-      setChoice(next);
-      write(keysFor(meeting).choice, next);
-    } catch (e) {
-      const unsupported = e instanceof Error && e.message === "unsupported";
-      if (unsupported) setSupported(false);
-      setError(unsupported ? "This browser can't change backgrounds. Chrome, Edge, Firefox and Safari 17 or later can." : "The background didn't load. Try again.");
-      setChoice("none");
-    } finally {
-      setBusy(false);
-    }
+    }).finally(() => { s.running = false; });
+    return s.queue;
   }
 
-  // Put the remembered background back on each new meeting object (a new call or a reconnect).
   useEffect(() => {
     if (!meeting) return;
-    current.current = null;
-    void loadLib().then(({ default: VB }) => setSupported(VB.isSupported()));
-    LEGACY.forEach((k) => write(k, null));
-    const keys = keysFor(meeting);
-    const photo = read(keys.upload);
-    const saved = (read(keys.choice) as BgChoice) || "none";
-    setUpload(photo);
-    setChoice("none");
-    if (saved !== "none" && (saved !== "upload" || photo)) void apply(saved, photo);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    LEGACY.forEach(k => write(k, null));
+    const keys = keysFor(meeting), photo = read(keys.upload), stored = read(keys.choice) as BgChoice;
+    const saved = knownChoices.includes(stored) && (stored !== "upload" || photo) ? stored : "none";
+    const s: Session = { meeting, live: true, desired: saved, photo, middleware: null, transformer: null, applied: "none", track: null, queue: Promise.resolve(), running: false, failedTrack: null };
+    session.current = s;
+    setUpload(photo); setChoice("none"); setDesired(saved); setBusy(false); setError(""); setSupported(null);
+    void loadLib().then(({default: VB}) => { if (s.live) { const ok = VB.isSupported() && typeof WebAssembly !== "undefined"; setSupported(ok); if (ok && saved !== "none") void enqueue(s, true); } }).catch(() => { if (s.live) setSupported(false); });
+    let timer: ReturnType<typeof setTimeout>;
+    const sync = () => {
+      clearTimeout(timer);
+      if (!s.live) return;
+      if (!rawId(meeting)) { setChoice("none"); s.failedTrack = null; return; }
+      if (s.desired !== "none") timer = setTimeout(() => void enqueue(s), 350);
+    };
+    meeting.self.on("videoUpdate", sync); meeting.self.on("roomJoined", sync);
+    return () => {
+      s.live = false; clearTimeout(timer);
+      meeting.self.off("videoUpdate", sync); meeting.self.off("roomJoined", sync);
+      void s.queue.catch(() => {}).then(async () => {
+        try { if (s.middleware) await meeting.self.removeVideoMiddleware(s.middleware); } finally { s.transformer?.destruct(); }
+      }).catch(() => {});
+    };
   }, [meeting]);
 
+  async function apply(next: BgChoice, image = upload) {
+    const s = session.current;
+    if (!s || s.meeting !== meeting || !s.live) return;
+    s.desired = next; s.photo = image; s.failedTrack = null;
+    setDesired(next); setError(""); write(keysFor(s.meeting).choice, next);
+    await enqueue(s, true);
+  }
   async function uploadPhoto(file: File) {
-    if (!meeting) return;
+    const s = session.current;
+    if (!s || !s.live) return;
     setBusy(true);
     try {
       const url = await shrink(file);
-      setUpload(url);
-      write(keysFor(meeting).upload, url);
-      await apply("upload", url);
-    } catch {
-      setError("That file isn't a photo this browser can read. Try a JPG or PNG.");
-      setBusy(false);
-    }
+      if (!s.live) return;
+      setUpload(url); write(keysFor(s.meeting).upload, url); await apply("upload", url);
+    } catch { if (s.live) setError("That file isn't a photo this browser can read. Try a JPG or PNG."); }
+    finally { if (s.live) setBusy(false); }
   }
-
-  /** Deletes this person's photo from the browser; if it's on the camera, the camera goes back to no background. */
   async function removePhoto() {
-    if (!meeting) return;
-    if (choice === "upload") await apply("none");
-    setUpload(null);
-    write(keysFor(meeting).upload, null);
+    const s = session.current;
+    if (!s || !s.live) return;
+    if (s.desired === "upload" || s.applied === "upload") await apply("none");
+    if (!s.live || s.applied === "upload") return;
+    setUpload(null); s.photo = null; write(keysFor(s.meeting).upload, null);
   }
-
-  return { choice, upload, busy, error, supported, apply, uploadPhoto, removePhoto };
+  return { choice, desired, pending: desired !== "none" && desired !== choice, upload, busy, error, supported, apply, uploadPhoto, removePhoto };
 }
-
 export type BackgroundState = ReturnType<typeof useBackground>;
 
 const TILES: { id: Exclude<BgChoice, "upload">; label: string }[] = [
@@ -218,11 +259,21 @@ const TILES: { id: Exclude<BgChoice, "upload">; label: string }[] = [
 export function BackgroundPicker({ bg, className }: { bg: BackgroundState; className?: string }) {
   const file = useRef<HTMLInputElement>(null);
   const [thumbs] = useState(() => ({ paper: paint("paper"), study: paint("study"), dusk: paint("dusk") }));
+  if (bg.supported === false) {
+    const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    return <section className={cn("space-y-2 text-sm", className)} aria-live="polite">
+      <h3 className="flex items-center gap-2 font-semibold"><Sparkles className="size-4"/>{apple ? "Portrait blur" : "Camera effects unavailable"}</h3>
+      <p className="text-xs leading-relaxed text-ink-2">{apple
+        ? "In-app backgrounds are unavailable on iPhone and iPad. Turn on your front camera. Swipe down from the top right to open Control Centre. If video controls appear for this call, tap them and choose Portrait. Check your preview before joining."
+        : "This browser does not support in-app backgrounds. Try a different browser or your device’s camera effects."}</p>
+      {apple && <p className="text-xs text-ink-2">If Portrait is missing, this call cannot use blur. Switch off the camera for privacy.</p>}
+    </section>;
+  }
   return (
     <div className={cn("space-y-2", className)}>
       <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Camera background">
         {TILES.map((t) => (
-          <Tile key={t.id} label={t.label} on={bg.choice === t.id} disabled={bg.busy || (t.id !== "none" && bg.supported === false)} onClick={() => void bg.apply(t.id)}>
+          <Tile key={t.id} label={t.label} on={bg.choice === t.id} disabled={bg.busy || (t.id !== "none" && bg.supported === null)} onClick={() => void bg.apply(t.id)}>
             {t.id === "none" ? (
               <Ban className="size-4 text-ink-3" />
             ) : t.id === "soft-blur" || t.id === "blur" ? (
@@ -236,7 +287,7 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
         ))}
         {bg.upload && (
           <div className="relative">
-            <Tile label="Your photo" on={bg.choice === "upload"} disabled={bg.busy || bg.supported === false} onClick={() => void bg.apply("upload")}>
+            <Tile label="Your photo" on={bg.choice === "upload"} disabled={bg.busy || bg.supported === null} onClick={() => void bg.apply("upload")}>
               <img src={bg.upload} alt="" className="size-full object-cover" />
             </Tile>
             <button
@@ -251,7 +302,7 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
             </button>
           </div>
         )}
-        <Tile label={bg.upload ? "Replace photo" : "Upload"} on={false} disabled={bg.busy || bg.supported === false} onClick={() => file.current?.click()}>
+        <Tile label={bg.upload ? "Replace photo" : "Upload"} on={false} disabled={bg.busy || bg.supported === null} onClick={() => file.current?.click()}>
           <ImagePlus className="size-4 text-ink-2" />
         </Tile>
       </div>
@@ -273,14 +324,8 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
           </>
         ) : bg.error ? (
           <span className="text-bad">{bg.error}</span>
-        ) : bg.supported === false ? (
-          // RealtimeKit's background library turns itself off on iPhone and iPad (its isSupported() says no to iOS),
-          // so the tiles stay greyed; say why instead of leaving them silent (17 Dec 2026).
-          /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
-            ? "Blur and backgrounds aren't available on iPhone and iPad yet. They work on a computer and on Android."
-            : "This browser can't change backgrounds. Chrome, Edge, Firefox and Safari 17 or later can."
         ) : (
-          "Done on this device. Your photo isn't uploaded anywhere."
+          bg.pending ? "Camera off or effect pending. Turn the camera on to check the live preview." : "Done on this device. Your photo isn't uploaded anywhere."
         )}
       </p>
     </div>

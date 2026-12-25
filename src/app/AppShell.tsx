@@ -1,4 +1,5 @@
 import { useAppIcon } from "@/components/brand/seasonal-icon";
+import { useCvScopeBridge } from "@/app/cv/cv";
 /**
  * Layout A, chosen on 5 Dec 2026: the Hairline Sidebar with the workspace
  * switcher, collapsible groups, search, plan card and user menu, around
@@ -68,6 +69,7 @@ export function AppShell({
   notice?: ReactNode | false;
   children: ReactNode;
 }) {
+  useCvScopeBridge();
   const workspace = WORKSPACES.find((w) => w.id === role)!;
   // The theme row says where it goes: "Dark theme" in light, "Light theme" in dark.
   const theme = useTheme();

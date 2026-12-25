@@ -270,7 +270,7 @@ const TOOLS = [
         properties: {
           tool: { type: "string", enum: ["polish", "studio", "cite", "venue", "cv"] },
           title: { type: "string", description: "A short title, e.g. the paper title" },
-          text: { type: "string", description: "Only the content itself, word for word: the user's abstract (or your polished version of it), the reference list, the website, or the CV summary. No notes, labels or instructions." },
+          text: { type: "string", description: "Only the content itself, word for word: the user's abstract (or your polished version of it), the reference list, the website, or, for cv, a JSON object with summary (plain text) and entries (array of section, title, sub, year). CV entries must come exclusively from supplied sources, never invented, inferred, or embellished; use sections positions, education, journals, conferences, projects, certifications, talks, teaching, grants, patents, reviewing, awards, skills, languages. No notes, labels or instructions outside the JSON." },
         },
         required: ["tool"],
       },

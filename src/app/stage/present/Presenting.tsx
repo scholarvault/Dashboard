@@ -61,7 +61,7 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
   };
   const Icon = isDoc ? FileText : shared.surface === "browser" ? AppWindow : MonitorUp;
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-3 max-sm:top-[calc(3.75rem+env(safe-area-inset-top))] z-20 flex justify-center px-3">
+    <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3">
       <div role="status" className={cn("pointer-events-auto flex max-w-full items-center gap-0.5 rounded-full p-0.5 pl-2.5 text-xs sm:p-1 sm:pl-3 sm:text-[13px]", glass)}>
         <span className="relative mr-1.5 flex size-2 shrink-0">
           <span className="absolute inset-0 animate-ping rounded-full bg-[#6CC08F] opacity-60" />
@@ -144,7 +144,7 @@ export function PresentTools() {
   if (doc.status === "presenting") return <PageControls />;
   if (!zoom.can && !fullOk) return null;
   return (
-    <div ref={ref} className="pointer-events-none absolute inset-x-0 bottom-3 max-sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-10 flex justify-center">
+    <div ref={ref} className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
       <div className={cn("pointer-events-auto flex items-center gap-0.5 rounded-full p-1 text-[13px]", glass)}>
         {zoom.can && (
           <>

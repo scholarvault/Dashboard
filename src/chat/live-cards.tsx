@@ -23,6 +23,7 @@ import { useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowRight, ArrowUpRight, BadgeCheck, BookOpen, MessageCircle, Star, CalendarClock, ChevronDown, CircleHelp, Eye, Globe2, Landmark, List, Mail, MapPin, Quote, Search, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
+import { useCvOwner } from "@/app/cv/cv";
 import { giveHandoff, HANDOFF_PAGE, type HandoffTool } from "./handoff";
 import { Ring } from "@/widgets/kit";
 import { cn } from "@/lib/utils";
@@ -698,10 +699,11 @@ type Hand = { tool: HandoffTool; title?: string | null; text?: string | null };
 
 function HandoffCard({ h }: { h: Hand }) {
   const navigate = useNavigate();
+  const owner=useCvOwner();
   const target = HANDOFF_PAGE[h.tool];
   if (!target) return null;
   const go = () => {
-    giveHandoff(h);
+    giveHandoff({...h,owner:h.tool==="cv"?owner:undefined});
     if (h.tool === "venue" && h.text) void navigate({ to: "/$space/$page", params: { space: "research", page: "venue" }, search: { q: h.text } as never });
     else void navigate({ to: "/$space/$page", params: { space: "research", page: target.page } });
   };

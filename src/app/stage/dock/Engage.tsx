@@ -67,7 +67,7 @@ export function useReactions(meeting: Meeting) {
 export function ReactionLayer({ items }: { items: Floating[] }) {
   const still = useReducedMotion();
   return (
-    <div className="pointer-events-none absolute bottom-3 right-3 max-sm:bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-10 h-64 w-36 overflow-hidden" aria-live="polite">
+    <div className="pointer-events-none absolute bottom-3 right-3 z-10 h-64 w-36 overflow-hidden" aria-live="polite">
       <AnimatePresence>
         {items.map((f) => (
           <motion.div
@@ -95,7 +95,7 @@ export function HandsStrip({ hands, selfId, onLower }: { hands: RaisedHand[]; se
   if (!hands.length) return null;
   const shown = hands.slice(0, 3);
   return (
-    <div className="absolute left-3 top-3 max-sm:top-[calc(3.75rem+env(safe-area-inset-top))] z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap gap-1.5" role="group" aria-label={`${hands.length} ${hands.length === 1 ? "hand" : "hands"} up`}>
+    <div className="absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap gap-1.5" role="group" aria-label={`${hands.length} ${hands.length === 1 ? "hand" : "hands"} up`}>
       {shown.map((h, i) => {
         const name = h.userId === selfId ? "You" : h.name;
         return (

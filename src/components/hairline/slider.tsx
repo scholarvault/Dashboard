@@ -132,7 +132,8 @@ export function Slider({
     e.preventDefault();
     setMode("throw");
     setBubble(index);
-    onValueCommit?.(commit(index, target));
+    const next = commit(index, target);
+    onValueCommit?.(next);
   };
 
   const motion = reduced || mode === "drag" ? "none" : `left 420ms ${EASE_THROW}, right 420ms ${EASE_THROW}`;
