@@ -28,6 +28,23 @@ const CHAT_HOLD = 12_000;
 const POLL_HOLD = 45_000;
 const ISLAND_HOLD = 5_000;
 const RECENT_KEY = "sv:dock-recent";
+export const PRESENT_HOLD = 120_000;
+
+/** Start the two-minute grace period only when an actual file presentation ends.
+ * A new presentation cancels the previous expiry. No saved timestamps leak across rooms. */
+export function usePresentDockRetention(active: boolean, allowed: boolean) {
+  const [held,setHeld]=useState(false);
+  const wasActive=useRef(false);
+  useEffect(()=>{
+    if (!allowed) { wasActive.current=false;setHeld(false);return; }
+    if (active) { wasActive.current=true;setHeld(true);return; }
+    if(!wasActive.current) return;
+    wasActive.current=false;
+    const timeout=window.setTimeout(()=>setHeld(false),PRESENT_HOLD);
+    return()=>window.clearTimeout(timeout);
+  },[active,allowed]);
+  return allowed&&(active||held);
+}
 
 /**
  * What is happening that deserves a button: unread chat, a new poll, and the island's preview.
@@ -121,12 +138,14 @@ export const PHONE_NOTIFICATIONS = { config: { notifications: { chat_new_message
 export function useRecentSlot() {
   const [recent, setRecent] = useState<Slot | null>(() => {
     try {
-      return (sessionStorage.getItem(RECENT_KEY) as Slot | null) || null;
+      const stored=sessionStorage.getItem(RECENT_KEY) as Slot | null;
+      return stored==="present"?null:stored;
     } catch {
       return null;
     }
   });
   const remember = (s: Slot) => {
+    if(s==="present")return;
     setRecent(s);
     try {
       sessionStorage.setItem(RECENT_KEY, s);
@@ -150,7 +169,7 @@ export function pickSlots(s: { presenting: boolean; chat: boolean; polls: boolea
   if (s.presenting && s.canPresent) out.push("present");
   if (s.chat) out.push("chat");
   if (s.polls) out.push("polls");
-  if (s.recent && !out.includes(s.recent) && (s.recent !== "present" || s.canPresent)) out.push(s.recent);
+  if (s.recent && s.recent !== "present" && !out.includes(s.recent)) out.push(s.recent);
   return out.slice(0, 2);
 }
 

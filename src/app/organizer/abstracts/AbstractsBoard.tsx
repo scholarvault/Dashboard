@@ -30,6 +30,7 @@ import type { AiReport, PaperOps, Verdict } from "./ReviewDesk";
 import type { BarOps } from "./PaperBar";
 import { ArrowRight, CircleCheck, FileSignature, Gavel, ScanSearch, UsersRound } from "lucide-react";
 import { DataTable, type DataTableColumn } from "@/components/hairline/data-table";
+import { choice, ABSTRACT_STAGES, cleanSort, useBrowseScope, useBrowsePreference } from "@/app/browse-preferences";
 import { NumberRoll } from "@/components/hairline/number-roll";
 import { toast } from "@/components/hairline/toast-stack";
 import { Button } from "@/components/ui/button";
@@ -109,7 +110,13 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
   const api = useOrgApi();
   const openAuthed = useOpenAuthed();
   const refreshOrg = useRefreshOrg();
-  const [stage, setStage] = useState<Stage>(FROM_TAB[tab ?? ""] ?? "screen");
+  const scope=useBrowseScope();
+  const [preferredStage,rememberStage,clearStage]=useBrowsePreference(scope,"abstract-stage",v=>choice(v,ABSTRACT_STAGES,"screen"));
+  const [manualStage,setManualStage]=useState<{scope:string;stage:Stage}|null>(null);
+  const stage=manualStage?.scope===scope?manualStage.stage:FROM_TAB[tab??""]??preferredStage;
+  const setStage=(next:Stage)=>{setManualStage({scope,stage:next});rememberStage(next)};
+  const [reviewSort,setReviewSort,clearReviewSort]=useBrowsePreference(scope,"abstract-review-sort",v=>cleanSort(v,["reviews"],{key:"reviews",dir:"asc"}));
+  const [decideSort,setDecideSort,clearDecideSort]=useBrowsePreference(scope,"abstract-decide-sort",v=>cleanSort(v,["score"],{key:"score",dir:"desc"}));
   const [review, setReview] = useState(real ? [] : REVIEW);
   const [decide, setDecide] = useState(real ? [] : DECIDE);
   const [accepted, setAccepted] = useState(real ? [] : ACCEPTED);
@@ -256,6 +263,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
 
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto text-xs text-ink-3">{STAGE_LINE[stage]}</p>
+        <button type="button" className="text-xs text-ink-3 underline" onClick={()=>{clearStage();clearReviewSort();clearDecideSort();setManualStage(null)}}>Reset queue preferences</button>
         <Button size="sm" variant="outline" onClick={() => navigate({ to: "/$space/$page", params: { space: "organize", page: "letter" } })}>
           <FileSignature /> Acceptance letter
         </Button>
@@ -276,7 +284,8 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
           selectable
           searchable
           searchPlaceholder="Search title, author, ID"
-          defaultSort={{ key: "reviews", dir: "asc" }}
+          sort={reviewSort}
+          onSortChange={setReviewSort}
           defaultOpen={firstBy(review, (p) => reviewedOf(deskOf(p)) / Math.max(1, deskOf(p).reviewers.length))}
           actions={[
             ...(real ? [] : [{ id: "remind", label: "Remind reviewers", progress: ["Reminding", "Reminded"] as [string, string], run: async () => void (await wait(700), toast.success("Reminders ready", { description: "Sample: nothing was sent." })) }]),
@@ -344,7 +353,8 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
           selectable
           searchable
           searchPlaceholder="Search title, author, ID"
-          defaultSort={{ key: "score", dir: "desc" }}
+          sort={decideSort}
+          onSortChange={setDecideSort}
           defaultOpen={moved && decide.some((p) => p.id === moved) ? [moved] : firstBy(decide, (p) => -(deskScore(deskOf(p)) ?? p.score ?? 0))}
           actions={[
             { id: "accept", label: "Accept", progress: ["Accepting", "Accepted"], removes: true, run: (rows) => decideOn(rows, "accept") },

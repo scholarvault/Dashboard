@@ -2,6 +2,11 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 26 December 2026 - Workspace preferences and Virtual Stage convenience
+- **Workspace preferences.** Choose a starting workspace or the last used workspace, with optional resume of supported pages. Choices are scoped to the signed-in account in this browser; direct links and access restrictions take precedence.
+- **Saved conveniences.** Pin frequently used pages, resume available draft work, and remember supported browsing filters, review queues and sort preferences. Search text is not persisted by the filter preference feature.
+- **Virtual Stage.** Presentation navigation, the host pin and viewing actions sit outside the slide area. Stop presenting is next to the dock. The phone's temporary presentation shortcut remains for two minutes after a presentation ends and then returns to More. Connection status uses plain language with technical diagnostics under Advanced details.
+
 ## 25 December 2026 - Virtual Stage audio and presentation controls
 - **Meeting audio.** Independent playback of remote microphones and shared presentation audio, with an explicit reconnect action if playback is interrupted.
 - **Audio devices.** Distinguish system defaults and physical speakers; show selection and speaker-test failures instead of silently changing output.

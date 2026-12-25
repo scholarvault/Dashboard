@@ -135,7 +135,7 @@ export function PresentFileSheet({ meeting, open, onOpenChange, container }: { m
  * the panel usable on phones and avoid decoding an entire long lecture. */
 const PREVIEW_BATCH = 6;
 const btn = "grid size-10 shrink-0 place-items-center rounded-full text-ink hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)] disabled:opacity-30 sm:size-9";
-export function PageControls() {
+export function PageControls({inline=false}:{inline?:boolean}={}) {
   const doc = useDocShow();
   const ref = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -178,7 +178,7 @@ export function PageControls() {
   // Swipe only on an unzoomed view; don't steal gestures from controls or the thumbnail tray.
   useEffect(() => {
     if (doc.status !== "presenting") return;
-    const area = ref.current?.parentElement;
+    const area = ref.current?.closest<HTMLElement>("[data-local-presentation]") ?? ref.current?.parentElement;
     let pointer: number|null=null, x0=0,y0=0;
     const down = (e: PointerEvent) => {
       if(e.pointerType==="mouse"||ref.current?.contains(e.target as Node)||(e.target as HTMLElement).closest("button, input, textarea, [contenteditable], [role=dialog]"))return;
@@ -204,7 +204,7 @@ export function PageControls() {
   const number=Number(jump);
   const validJump=jump.trim()!==""&&Number.isSafeInteger(number)&&number>=1&&number<=doc.count;
   return (
-    <div ref={ref} className="pointer-events-none absolute inset-x-0 bottom-12 z-20 flex flex-col items-center gap-2 px-2" onKeyDown={e=>{
+    <div ref={ref} className={cn("pointer-events-none z-20 flex flex-col items-center gap-2 px-2",inline?"relative w-full min-w-0":"absolute inset-x-0 bottom-12")} onKeyDown={e=>{
       if(e.key==="Escape"&&open){e.preventDefault();e.stopPropagation();close();return;}
       // Arrow/page keys apply only to the focused page-control group, never chat, other controls,
       // the zoomable viewer or the browser itself. Numeric input retains native editing keys.
@@ -212,7 +212,7 @@ export function PageControls() {
       if(e.key==="ArrowRight"||e.key==="PageDown"){e.preventDefault();nextPage();}
       else if(e.key==="ArrowLeft"||e.key==="PageUp"){e.preventDefault();prevPage();}
     }}>
-      {open&&<section ref={panel} tabIndex={-1} id={id} role="region" aria-label={unit+" navigator"} className="pointer-events-auto w-full max-w-[30rem] rounded-2xl border border-line bg-[var(--sv-stage-control,#101012)] p-2.5 text-ink shadow-float sm:p-3" style={{maxHeight:"min(52dvh, 350px)",overflowY:"auto",overscrollBehavior:"contain"}}>
+      {open&&<section ref={panel} tabIndex={-1} id={id} role="region" aria-label={unit+" navigator"} className={cn("pointer-events-auto w-full max-w-[30rem] rounded-2xl border border-line bg-[var(--sv-stage-control,#101012)] p-2.5 text-ink shadow-float sm:p-3",inline&&"absolute bottom-[calc(100%+0.5rem)] left-1/2 w-[calc(100%-0.5rem)] -translate-x-1/2")} style={{maxHeight:"min(52dvh, 350px)",overflowY:"auto",overscrollBehavior:"contain"}}>
         <header className="mb-2 flex items-center justify-between gap-2">
           <div><h3 className="text-sm font-semibold">{unit}s</h3><p className="text-[11px] text-ink-3">{unit} {doc.page+1} of {doc.count}</p></div>
           <button aria-label="Close navigator" type="button" onClick={()=>close()} className={btn}><X size={17}/></button>
@@ -239,9 +239,9 @@ export function PageControls() {
           <button type="button" aria-label="Next preview group" disabled={end>=doc.count} onClick={()=>setBatch(v=>v+PREVIEW_BATCH)} className={btn}><ChevronRight size={16}/></button>
         </div>
       </section>}
-      <div role="group" aria-label="Pages" data-doc={doc.name} className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/10 bg-[var(--sv-stage-control,#101012)]/90 p-0.5 text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl">
+      <div role="group" aria-label="Pages" data-doc={doc.name} className="pointer-events-auto flex max-w-full items-center gap-0.5 rounded-full border border-white/10 bg-[var(--sv-stage-control,#101012)]/90 p-0.5 text-ink shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl">
         <button type="button" aria-label="Previous page" disabled={doc.busy||doc.page===0} onClick={prevPage} className={btn}><ChevronLeft size={17}/></button>
-        <button ref={toggle} type="button" aria-label={`Open ${unit.toLowerCase()} navigator, ${doc.page+1} of ${doc.count}`} aria-expanded={open} aria-controls={open?id:undefined} disabled={doc.busy} onClick={()=>{if(open){close();return;}setBatch(Math.floor(doc.page/PREVIEW_BATCH)*PREVIEW_BATCH);setJump("");setOpen(true);}} className="flex h-10 min-w-24 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 font-mono text-xs tabular-nums hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)] sm:h-9">
+        <button ref={toggle} type="button" aria-label={`Open ${unit.toLowerCase()} navigator, ${doc.page+1} of ${doc.count}`} aria-expanded={open} aria-controls={open?id:undefined} disabled={doc.busy} onClick={()=>{if(open){close();return;}setBatch(Math.floor(doc.page/PREVIEW_BATCH)*PREVIEW_BATCH);setJump("");setOpen(true);}} className="flex h-10 min-w-0 items-center justify-center gap-1.5 rounded-full px-2 font-mono text-xs tabular-nums hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)] sm:h-9">
           <LayoutGrid aria-hidden="true" size={14}/><span aria-live="polite">{doc.page+1} / {doc.count}</span>
         </button>
         <button type="button" aria-label="Next page" disabled={doc.busy||doc.page>=doc.count-1} onClick={nextPage} className={btn}><ChevronRight size={17}/></button>

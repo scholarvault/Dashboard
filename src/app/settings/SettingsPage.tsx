@@ -15,6 +15,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Bell,
   UsersRound,
+  LayoutDashboard,
   Trash2,
   ShieldCheck,
   MonitorSmartphone,
@@ -57,7 +58,9 @@ import { CheckoutRecoverySwitch } from "./CheckoutRecoverySwitch";
 import { useDemo } from "@/app/demo";
 import { FestivalCalendar } from "@/app/admin/FestivalCalendar";
 import { AppSettings } from "@/app/install/AppSettings";
-import { useIsAdmin, useMe, useResearch } from "@/app/api";
+import { useIsAdmin,useAccountScope, useMe, useResearch } from "@/app/api";
+import { CLERK_ON } from "@/app/clerk";
+import { authorizedSpaces,preferenceSubject,readWorkspacePreferences,writeWorkspacePreferences,WORKSPACE_NAMES,type StartupWorkspace,type WorkspacePreferences,type WorkspaceSpace } from "@/app/workspace-preferences";
 import { AI_TRAINING_ICON, AiTrainingSwitch, aiTrainingHint, useAiTraining } from "@/chat/privacy-setting";
 import { toast } from "@/components/hairline/toast-stack";
 import { Button } from "@/components/ui/button";
@@ -80,9 +83,10 @@ import { seasonOn, setFestive, useFestiveSwitch } from "@/components/fx/festive"
 import { accountsOn, openAccount, signOut } from "@/app/account";
 import { shortcutsFor } from "@/app/shortcuts";
 
-type SectionId = "account" | "app" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
+type SectionId = "account" | "workspace" | "app" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
 const SECTIONS: { id: SectionId; label: string; icon: typeof Bell; line: string }[] = [
   { id: "account", label: "Account", icon: UserRound, line: "Sign-in, security and devices" },
+  { id: "workspace", label: "Workspace", icon: LayoutDashboard, line: "Starting workspace and where you left off" },
   { id: "app", label: "App", icon: Smartphone, line: "Install, permissions, sound and haptics" },
   { id: "appearance", label: "Appearance", icon: Palette, line: "Theme, size and reading aids" },
   { id: "sounds", label: "Sounds", icon: Volume2, line: "Short sounds for a few moments" },
@@ -114,9 +118,18 @@ function useSection(): [SectionId | "", (id: SectionId | "") => void] {
 }
 
 export function SettingsPage() {
-  const [section, go] = useSection();
+  const [requestedSection, go] = useSection();
+  const me = useMe();
+  const accountScope=useAccountScope();
+  const subject=preferenceSubject(me,accountScope,CLERK_ON);
+  const spaces=authorizedSpaces(subject?me.data?.workspaces:null);
+  const multi=!!subject&&spaces.length>1;
+  const section=requestedSection==="workspace"&&!multi?"":requestedSection;
+  useEffect(()=>{
+    if(requestedSection==="workspace"&&!multi&&!me.isLoading)go("");
+  },[requestedSection,multi,me.isLoading]); // eslint-disable-line react-hooks/exhaustive-deps
   const [filter,setFilter] = useState("");
-  const visible=SECTIONS;
+  const visible=SECTIONS.filter(s=>s.id!=="workspace"||multi);
   const filtered = visible.filter(s=>(s.label+" "+s.line+" "+({account:"password email two factor profile sessions",help:"guide tour",appearance:"dark oled black gold cyan mint blue violet rose accent color font text contrast",sounds:"audio volume",privacy:"delete account"} as Record<string,string>)[s.id]).toLowerCase().includes(filter.trim().toLowerCase()));
   const shown = section || "account";
   const S = SECTIONS.find((s) => s.id === shown)!;
@@ -196,6 +209,8 @@ function Body({ id }: { id: SectionId }) {
   switch (id) {
     case "account":
       return <Account />;
+    case "workspace":
+      return <WorkspaceSettings />;
     case "app":
       return <AppSettings />;
     case "appearance":
@@ -249,6 +264,51 @@ function Row({ icon, label, hint, children }: { icon?: typeof Bell; label: React
       {children && <div className="flex shrink-0 items-center gap-2 sm:justify-end">{children}</div>}
     </div>
   );
+}
+
+/** Only a real, multi-workspace account sees this section. Preferences remain on
+ * this browser; the immutable authenticated account owns the stored choices. */
+function WorkspaceSettings(){
+  const radioGroup=useId();
+  const me=useMe();
+  const scope=useAccountScope();
+  const subject=preferenceSubject(me,scope,CLERK_ON);
+  const spaces=authorizedSpaces(subject?me.data?.workspaces:null);
+  const [,refresh]=useState(0);
+  useEffect(()=>{
+    const change=()=>refresh(v=>v+1);
+    window.addEventListener("storage",change);
+    window.addEventListener("sv:workspace-preferences",change);
+    return()=>{window.removeEventListener("storage",change);window.removeEventListener("sv:workspace-preferences",change);};
+  },[]);
+  if(!subject||spaces.length<2)return null;
+  const pref=readWorkspacePreferences(subject,spaces);
+  const save=(mutate:(p:WorkspacePreferences)=>WorkspacePreferences)=>{
+    const next=mutate(readWorkspacePreferences(subject,spaces));
+    if(!writeWorkspacePreferences(subject,spaces,next))toast("Couldn't save this preference", {description:"Browser storage may be unavailable. Check your browser settings."});
+    else refresh(v=>v+1);
+  };
+  const options:StartupWorkspace[]=["last",...spaces];
+  const select=(startup:StartupWorkspace)=>save(current=>({...current,startup}));
+  const setResume=(space:WorkspaceSpace,on:boolean)=>save(current=>{
+    const pages={...current.pages};if(!on)delete pages[space];
+    return {...current,resume:{...current.resume,[space]:on},pages};
+  });
+  return <div aria-label="Workspace preferences">
+    <Group title="Open ScholarVault" foot="Used when you sign in normally or open the app. A specific invitation, meeting, or direct link still opens its destination.">
+      <fieldset className="space-y-1 p-3">
+        <legend className="px-1 text-[13px] font-semibold text-ink">Starting workspace</legend>
+        {options.map(option=><label key={option} className={cn("flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border px-3 py-3",pref.startup===option?"border-brand/40 bg-brand-wash/30":"border-transparent hover:bg-sunken")}>
+          <input type="radio" name={`workspace-startup-${radioGroup}`} value={option} checked={pref.startup===option} onChange={()=>select(option)} className="mt-0.5 size-4 shrink-0 accent-brand"/>
+          <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-ink">{option==="last"?"Last used":WORKSPACE_NAMES[option]}{option==="last"&&<span className="rounded-full bg-sunken px-2 py-0.5 text-[10px] font-medium text-ink-2">Recommended</span>}</span><span className="mt-0.5 block text-xs text-ink-2">{option==="last"?"Return to the workspace you used most recently.":`Always start in the ${WORKSPACE_NAMES[option]} workspace.`}</span></span>
+        </label>)}
+      </fieldset>
+    </Group>
+    <Group title="Resume where you left off" foot="Only supported dashboard and list pages are remembered. Meetings, individual records, drafts, editing screens and links with extra details always open explicitly.">
+      {spaces.map(space=><Row key={space} label={WORKSPACE_NAMES[space]} hint={pref.resume[space]?"Open its last supported page when entering this workspace.":"Open its home or overview."}><Switch aria-label={`Resume ${WORKSPACE_NAMES[space]} workspace`} checked={pref.resume[space]===true} onCheckedChange={on=>setResume(space,on)}/></Row>)}
+    </Group>
+    <p className="px-1 text-xs text-ink-3">Saved for your account in this browser. If your workspace access changes, ScholarVault returns you to Research. You can change these choices any time.</p>
+  </div>;
 }
 
 /** A link to a page in the current workspace, styled as a button. */

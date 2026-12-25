@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMe, useTokenGetter, type Live } from "@/app/api";
+import { useMe, useTokenGetter,useAccountScope, type Live } from "@/app/api";
 
 /* ── fetch helpers ───────────────────────────────────────── */
 
@@ -69,9 +69,10 @@ export type ReviewerOverview = {
 const OFF = { live: false, data: undefined, isLoading: false, error: null } as const;
 
 export function useReviewerOverview(): Live<ReviewerOverview> & { retry?: () => void } {
+  const account=useAccountScope();
   const live = useReviewerLive();
   const api = useApi();
-  const q = useQuery({ queryKey: ["reviewer-overview"], enabled: live, queryFn: () => api<ReviewerOverview>("/real/reviewer/overview") });
+  const q = useQuery({ queryKey: ["reviewer-overview",account], enabled: live, queryFn: () => api<ReviewerOverview>("/real/reviewer/overview") });
   if (!live) return OFF;
   return { live: true, data: q.data, isLoading: q.isLoading, error: q.error, retry: () => void q.refetch() };
 }
@@ -166,12 +167,13 @@ export function reviewOf(a: AssignmentRow | undefined): ReviewRow | null {
 
 /** The assignment, its edition's name, and the fairness checks. Off with Demo data on. */
 export function useLiveDesk(id: string, enabled: boolean) {
+  const account=useAccountScope();
   const api = useApi();
   const refresh = useReviewerRefresh();
-  const asg = useQuery({ queryKey: ["review-assignment", id], enabled, queryFn: () => api<{ assignment: AssignmentRow }>(`/conferences/reviewer/assignments/${encodeURIComponent(id)}`) });
-  const checks = useQuery({ queryKey: ["review-checks", id], enabled, queryFn: () => api<DeskChecks>(`/real/reviewer/assignments/${encodeURIComponent(id)}/checks`) });
+  const asg = useQuery({ queryKey: ["review-assignment", id,account], enabled, queryFn: () => api<{ assignment: AssignmentRow }>(`/conferences/reviewer/assignments/${encodeURIComponent(id)}`) });
+  const checks = useQuery({ queryKey: ["review-checks", id,account], enabled, queryFn: () => api<DeskChecks>(`/real/reviewer/assignments/${encodeURIComponent(id)}/checks`) });
   // The edition's short name comes from the overview (the assignment route returns the paper only).
-  const overview = useQuery({ queryKey: ["reviewer-overview"], enabled, queryFn: () => api<ReviewerOverview>("/real/reviewer/overview") });
+  const overview = useQuery({ queryKey: ["reviewer-overview",account], enabled, queryFn: () => api<ReviewerOverview>("/real/reviewer/overview") });
   const conference = overview.data?.items.find((i) => i.id === id)?.conference ?? "";
 
   const declare = useCallback(

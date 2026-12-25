@@ -22,6 +22,7 @@ import { liveState, useReviewHome } from "@/app/api";
 import { useReviewerLive } from "@/app/real/reviewer";
 import * as L from "./reviewer-live";
 import * as S from "./showcase";
+import { choice, REVIEW_VIEWS, useBrowsePreference, useBrowseScope } from "@/app/browse-preferences";
 
 /** The designed sample with Demo data on; the same design on real data with it off. */
 function pick(Sample: () => ReactNode, Live: () => ReactNode) {
@@ -62,7 +63,8 @@ export function ReviewStatsWidget() {
 }
 
 function AssignmentsSample() {
-  const [tab, setTab] = useState<"open" | "done">("open");
+  const scope=useBrowseScope();
+  const [tab,setTab,clearTab]=useBrowsePreference(scope,"review-view",v=>choice(v,REVIEW_VIEWS,"open"));
   return (
     <Widget
       title="Assigned to you"
@@ -75,8 +77,10 @@ function AssignmentsSample() {
       empty={{ icon: <ClipboardCheck />, title: "Nothing assigned", body: "You will get an email and a card here when a chair assigns you a paper.", action: "Set my availability" }}
     >
       <Seg className="mb-1 @md:hidden" value={tab} onChange={setTab} options={[{ value: "open", label: "Open" }, { value: "done", label: "Completed" }]} />
+      {tab!=="open"&&<button type="button" className="mb-2 self-end text-xs text-ink-3 underline" onClick={clearTab}>Reset review view</button>}
+      {tab==="done"&&<p className="py-4 text-[13px] text-ink-3">No completed reviews in this sample queue.</p>}
       <ul className="flex flex-col divide-y divide-line">
-        {ASSIGNED.map((a) => (
+        {(tab==="open"?ASSIGNED:[]).map((a) => (
           <li key={a.id}>
             <Link to="/$space/$page/$item" params={{ space: "review", page: "assignments", item: a.id.slice(1) }} className="-mx-2 flex items-center gap-4 rounded-lg px-2 py-3 transition-colors hover:bg-sunken/60">
             <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-paper text-ink-3">

@@ -18,6 +18,7 @@ import { liveState, useGetBytes } from "@/app/api";
 import { daysTo, nextItem, reviewOf, shortDate, useApi, useLiveDesk, useReviewerOverview, useReviewerRefresh, type ReviewerAvailability, type ReviewerOverview } from "@/app/real/reviewer";
 import { Meter, Ring, Row, Seg, Source, Tag, Widget } from "./kit";
 import { SourceTile } from "./sources";
+import { choice, REVIEW_VIEWS, useBrowsePreference, useBrowseScope } from "@/app/browse-preferences";
 
 const SRC = <Source>ScholarVault · your review assignments</Source>;
 const err = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
@@ -25,7 +26,8 @@ const err = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e
 /* ── Assigned to you ─────────────────────────────────────── */
 
 export function AssignmentsLive() {
-  const [tab, setTab] = useState<"open" | "done">("open");
+  const scope=useBrowseScope();
+  const [tab,setTab,clearTab]=useBrowsePreference(scope,"review-view",v=>choice(v,REVIEW_VIEWS,"open"));
   const q = useReviewerOverview();
   const all = (q.data?.items ?? []).filter((a) => a.status !== "cancelled");
   const list = all.filter((a) => (tab === "done" ? a.review === "done" : a.review !== "done"));
@@ -44,6 +46,7 @@ export function AssignmentsLive() {
       empty={{ icon: <ClipboardCheck />, title: "Nothing assigned", body: "You will get an email and a card here when a chair assigns you a paper.", action: "Set my availability" }}
     >
       <Seg className="mb-1 @md:hidden" value={tab} onChange={setTab} options={[{ value: "open", label: "Open" }, { value: "done", label: "Completed" }]} />
+      {tab!=="open"&&<button type="button" className="mb-2 self-end text-xs text-ink-3 underline" onClick={clearTab}>Reset review view</button>}
       {list.length === 0 ? (
         <p className="py-4 text-[13px] text-ink-3">{tab === "done" ? "No completed reviews yet." : "Nothing open. Everything assigned is done."}</p>
       ) : (

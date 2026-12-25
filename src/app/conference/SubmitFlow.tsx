@@ -24,7 +24,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
-import { useTokenGetter } from "@/app/api";
+import { useAccountScope, useMe, useTokenGetter } from "@/app/api";
+import { CLERK_ON } from "@/app/clerk";
+import {readAbstractDraft,saveAbstractDraft,clearAbstractDraft,type AbstractDraft,type DraftScope} from "@/app/convenience/drafts";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PublicConference } from "./real-edition";
 import { Tag } from "@/widgets/kit";
@@ -51,11 +53,29 @@ const STATES: PreviewStates = {
   ],
 };
 
-/** The parts of a draft worth keeping on this device. */
-type Draft = { title: string; abstract: string; keywords: string[]; track: string; type: string };
-const draftKey = (slug: string) => `sv:draft:${slug}`;
+/** A provider session must resolve to the same account before its private draft can be edited. */
+export function submitDraftScope(signedIn:boolean,sample:boolean,me:{live:boolean;isLoading:boolean;error:unknown;data?:{userId:string}},provider:string,clerkOn:boolean):DraftScope|"loading"|"unavailable"{
+  if(sample)return {user:null,sample:true};
+  const accountExpected=signedIn||(clerkOn&&provider!=="signed-out");
+  if(!accountExpected)return {user:null,sample:false};
+  const user=me.live?me.data?.userId:null;
+  // A background refresh failure must not tear down an already resolved form.
+  if(user&&(!clerkOn||provider===user))return {user,sample:false};
+  return me.isLoading||me.live&&!me.data&&!me.error?"loading":"unavailable";
+}
 
-export function SubmitFlow() {
+/** Re-mount on identity/edition changes: old account state never gets written into a new account key. */
+export function SubmitFlow(){
+  const e=useEdition(),v=useViewer(),me=useMe(),[demo]=useDemo(),provider=useAccountScope();
+  const scope=submitDraftScope(v.signedIn,demo||v.sample,me,provider,CLERK_ON);
+  if(typeof scope==="string")return <FlowFrame edition={e} title="Submit an abstract" states={STATES}>
+    <div role="status" aria-busy={scope==="loading"} className="mx-auto my-6 max-w-md rounded-xl border border-line bg-surface p-4 text-sm text-ink-2">
+      {scope==="loading"?"Loading your draft…":"Your account could not be verified. Refresh the page or sign in again to continue."}
+    </div>
+  </FlowFrame>;
+  return <SubmitFlowInner key={JSON.stringify([scope.user,scope.sample,e.slug])} scope={scope}/>;
+}
+function SubmitFlowInner({scope}:{scope:DraftScope}) {
   const e = useEdition();
   const v = useViewer();
   const [demo] = useDemo();
@@ -79,13 +99,7 @@ export function SubmitFlow() {
   const [institution, setInstitution] = useState<ComboboxOption | null>(null);
   const [department, setDepartment] = useState("");
   // Paper (restored from this device's draft)
-  const saved = useMemo<Partial<Draft>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(draftKey(e.slug)) || "{}");
-    } catch {
-      return {};
-    }
-  }, [e.slug]);
+  const saved = useMemo<Partial<AbstractDraft>>(()=>readAbstractDraft(scope,e.slug),[scope.user,scope.sample,e.slug]);
   const [restored, setRestored] = useState(Boolean(saved.title || saved.abstract));
   const [type, setType] = useState(saved.type ?? "abstract");
   const [track, setTrack] = useState(saved.track ?? "");
@@ -106,12 +120,12 @@ export function SubmitFlow() {
 
   useEffect(() => {
     if (ref) return;
-    const draft: Draft = { title, abstract, keywords: keywords.map((k) => k.value), track, type };
-    if (title || abstract) localStorage.setItem(draftKey(e.slug), JSON.stringify(draft));
-  }, [title, abstract, keywords, track, type, e.slug, ref]);
+    const draft: AbstractDraft = { title, abstract, keywords: keywords.map((k) => k.value), track, type };
+    saveAbstractDraft(scope,e.slug,draft);
+  }, [title, abstract, keywords, track, type, e.slug, ref, scope.user, scope.sample]);
 
   const clearDraft = () => {
-    localStorage.removeItem(draftKey(e.slug));
+    clearAbstractDraft(scope,e.slug);
     setTitle("");
     setAbstract("");
     setKeywords([]);
@@ -359,7 +373,7 @@ export function SubmitFlow() {
         onSubmit={async () => {
           if (!live) {
             await new Promise((r) => setTimeout(r, 900));
-            localStorage.removeItem(draftKey(e.slug));
+            clearAbstractDraft(scope,e.slug);
             setRef(`SV-${e.mark}-${new Date().toISOString().slice(2, 10).replaceAll("-", "")}-${Math.random().toString(16).slice(2, 5).toUpperCase()}`);
             return;
           }
@@ -382,7 +396,7 @@ export function SubmitFlow() {
           const res = await fetch(`/api/conferences/${encodeURIComponent(e.slug)}/abstracts`, { method: "POST", body: form, headers: t ? { Authorization: `Bearer ${t}` } : {} });
           const j = (await res.json().catch(() => ({}))) as { error?: string; submission?: { submission_number: string } };
           if (!res.ok || !j.submission) throw new Error(j.error ?? `The server answered ${res.status}`);
-          localStorage.removeItem(draftKey(e.slug));
+          clearAbstractDraft(scope,e.slug);
           setRef(j.submission.submission_number);
           void qc.invalidateQueries({ queryKey: ["research"] });
           void qc.invalidateQueries({ queryKey: ["me-papers"] });

@@ -24,6 +24,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { CardDecor } from "@/components/fx/festival-looks";
 import { useDemo } from "@/app/demo";
+import { safeAuthDestination } from "@/app/workspace-preferences";
 import { SourceTile, type SourceId } from "@/widgets/sources";
 import { OrganizerApply, ReviewerApply } from "./ApplyFlows";
 import { useAuthDriver, useSignedInHandler, type Provider } from "./driver";
@@ -49,13 +50,21 @@ const COPY: Record<AuthRole, { eyebrow: string; title: string; order: SourceId[]
 };
 
 /** Where each sign-in screen lands after Clerk finishes. */
-export const AFTER: Record<AuthRole, string> = { researcher: "/research", reviewer: "/review", organizer: "/organize", guest: "/research" };
+export const AFTER: Record<AuthRole, string> = { researcher: "/", reviewer: "/review", organizer: "/organize", guest: "/research" };
 
-/** Only a conference slug may override the research destination. */
+/** Explicit internal destinations take priority; ordinary research sign-in uses neutral landing. */
 export function signInDestination(role:AuthRole) {
-  const slug=role==="researcher"&&typeof window!=="undefined"&&window.location.pathname==="/sign-in"
-    ?new URLSearchParams(window.location.search).get("conference"):null;
-  return slug&&/^[a-z0-9_-]+$/i.test(slug)?"/c/"+slug:AFTER[role];
+  if(typeof window==="undefined")return AFTER[role];
+  const query=new URLSearchParams(window.location.search);
+  const explicit=safeAuthDestination(query.get("returnTo"));
+  if(explicit)return explicit;
+  if(role==="researcher"&&window.location.pathname==="/sign-in"){
+    const slug=query.get("conference");
+    if(slug&&/^[a-z0-9_-]+$/i.test(slug))return "/c/"+slug;
+    // Older public submission/passport links use a one-time session intent.
+    try{const intended=safeAuthDestination(sessionStorage.getItem("sv:after"));if(intended&&intended!=="/")return intended;}catch{}
+  }
+  return AFTER[role];
 }
 
 const NAME: Partial<Record<SourceId, string>> = { google: "Google", orcid: "ORCID", linkedin: "LinkedIn" };

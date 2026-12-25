@@ -5,10 +5,11 @@ import { useTokenGetter } from "../api";
 import { useComingUp, useResearcherOverview, type ComingPick } from "../real/researcher";
 import { ConferenceActions, publicLink } from "./ConferenceActions";
 import { Button } from "@/components/ui/button";
+import { cleanExplorer, DEFAULT_EXPLORER, DISCIPLINES, readPreference, writePreference, clearPreference, useBrowseScope } from "@/app/browse-preferences";
 
 type Event = ComingPick & { mode?:string; editionId?:string };
 type Page = {items:Event[];total:number};
-const fields=["AI","Computer Science and IT","Engineering","Life Science","Medical","Materials and Nanotechnology","Energy and Renewables","Environmental Sciences","Green and Sustainability","Education","Business and Economics","Social Sciences and Humanities","Arts Culture and Languages"];
+const fields=DISCIPLINES;
 const date=(s:string)=>new Date(s.slice(0,10)+"T12:00:00Z").toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
 const control="min-h-10 min-w-0 rounded-xl border border-line bg-paper px-3 text-[13px]";
 const initial={field:"",mode:"",country:"",month:"",calls:"",q:""};
@@ -40,17 +41,23 @@ function EventCard({event:e}:{event:Event}){
 }
 
 export function Explorer(){
+  const scope=useBrowseScope();
+  return <ExplorerContent key={scope} scope={scope}/>;
+}
+function ExplorerContent({scope}:{scope:string}){
   const qc=useQueryClient();
   const token=useTokenGetter();
   const up=useComingUp();
   const ov=useResearcherOverview();
-  const [source,setSource]=useState("All");
-  const [form,set]=useState(initial);
-  const [filters,toggle]=useState(false);
-  const [query,commit]=useState(initial);
+  const [saved]=useState(()=>readPreference(scope,"conference-filters",cleanExplorer));
+  const firstForm={field:saved.field,mode:saved.mode,country:saved.country,month:saved.month,calls:saved.calls,q:""};
+  const [source,setSource]=useState(saved.source);
+  const [form,set]=useState(firstForm);
+  const [filters,toggle]=useState(Boolean(saved.field||saved.mode||saved.country||saved.month||saved.calls));
+  const [query,commit]=useState(form);
   useEffect(()=>{const timer=setTimeout(()=>commit(form),250);return ()=>clearTimeout(timer)},[form]);
   const index=useInfiniteQuery({
-    queryKey:["real-researcher","catalogue",query],
+    queryKey:["real-researcher","catalogue",scope,query],
     initialPageParam:0,enabled:source==="All"&&ov.live,
     queryFn:async({pageParam,signal}):Promise<Page>=>{
       const t=await token();
@@ -70,8 +77,16 @@ export function Explorer(){
   const failed=all?index.isError:up.error;
   const items=all?index.data?.pages.flatMap(p=>p.items)??[]:source==="For you"?up.data?.picks??[]:featured;
   const total=all?index.data?.pages[0]?.total:items.length;
-  const select=(patch:Partial<typeof initial>)=>{setSource("All");set({...form,...patch})};
-  const reset=(s="All")=>{setSource(s);set(initial);toggle(false)};
+  const select=(patch:Partial<typeof initial>)=>{
+    const next={...form,...patch};
+    setSource("All");set(next);
+    writePreference(scope,"conference-filters",{...next,source:"All"},cleanExplorer);
+  };
+  const reset=(s="All")=>{
+    setSource(s);set(initial);toggle(false);
+    if(s==="All")clearPreference(scope,"conference-filters");
+    else writePreference(scope,"conference-filters",{...DEFAULT_EXPLORER,source:s},cleanExplorer);
+  };
   const chips=["All","For you","India","Online","Open calls","Closing soon","ScholarVault"];
   const active=all?(form.calls==="soon"?"Closing soon":form.calls?"Open calls":form.mode==="online"?"Online":form.country==="India"?"India":"All"):source;
   return <section className="min-w-0 space-y-3">
@@ -82,6 +97,7 @@ export function Explorer(){
       <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-surface px-3"><Search className="size-4 shrink-0 text-ink-3"/><input type="search" aria-label="Find conferences" placeholder="Topic, city or organizer" className="h-11 w-full min-w-0 bg-transparent text-base sm:text-sm" value={form.q} onChange={e=>select({q:e.target.value})}/></label>
       <Button variant="outline" className="h-11" aria-expanded={filters} onClick={()=>toggle(!filters)}><SlidersHorizontal/> Filters</Button>
     </div>
+    <div className="flex items-center justify-between gap-2 text-xs text-ink-3"><span>Filters are remembered on this device. Search text is not saved.</span><button type="button" className="shrink-0 underline" onClick={()=>reset()}>Reset filters</button></div>
     <div className="flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap">{chips.map(k=><button key={k} className="shrink-0 rounded-full border border-line bg-surface px-3 py-2 text-xs aria-pressed:bg-ink aria-pressed:text-paper" aria-pressed={active===k} onClick={()=>{
       if(["All","For you","ScholarVault"].includes(k))reset(k);
       else select({country:k==="India"?"India":"",mode:k==="Online"?"online":"",calls:k==="Open calls"?"open":k==="Closing soon"?"soon":""});

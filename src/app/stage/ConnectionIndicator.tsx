@@ -4,15 +4,15 @@
  * The SDK's native Network Indicator only appears on weak video scores; the
  * accessible summary is independent so audio failures are never hidden.
  */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { RtkNetworkIndicator } from "@cloudflare/realtimekit-react-ui";
-import { AudioLines, AlertTriangle, Signal, WifiOff, Video, MonitorUp, Mic, Volume2 } from "lucide-react";
+import { AudioLines, AlertTriangle, Signal, WifiOff, Video, MonitorUp, Mic, Volume2, ChevronDown } from "lucide-react";
 import { Popover, PopoverPopup, PopoverTrigger, PopoverTitle } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { useShared } from "./present/share";
 import {
-  connectionHealth, freshMetric, keyFor, metricFrom, metricsText, playbackLabel,
+  connectionHealth, freshMetric, keyFor, metricFrom, metricsText,
   trackLabel, trackState, type MediaMetric, type PlaybackIssue, type ScoreEvent, type StreamRow,
   type StreamKind, type Direction,
 } from "./connection-health";
@@ -96,6 +96,8 @@ export function ConnectionIndicator({meeting,audioIssue,retryAudio,container}: {
   meeting: Meeting; audioIssue: PlaybackIssue; retryAudio:()=>void; container?:RefObject<HTMLElement|null>;
 }) {
   const [open,setOpen]=useState(false);
+  const [advanced,setAdvanced]=useState(false);
+  const advancedId=useId();
   const [now,setNow]=useState(Date.now);
   const [errors,setErrors]=useState<Partial<Record<CaptureKind,string>>>({});
   const scores=useRef<Record<string,MediaMetric>>({});
@@ -174,7 +176,16 @@ export function ConnectionIndicator({meeting,audioIssue,retryAudio,container}: {
     health.tone==="bad"?"text-red-300":"text-white/70";
   const HealthIcon=health.tone==="bad"?WifiOff:health.tone==="warn"?AlertTriangle:Signal;
   const errorFor=(row:Row)=>row.direction==="send"?errors[row.share?"screenshare":row.kind]:undefined;
-  return <Popover open={open} onOpenChange={setOpen}>
+  const plainTrack=(row:Row)=>{
+    if(errorFor(row))return {label:"Check settings",tone:"text-amber-300"};
+    const state=trackState(row.active,row.track);
+    if(state==="live")return {label:"On",tone:"text-white/85"};
+    if(state==="off")return {label:row.share&&row.kind==="audio"?"Not shared":"Off",tone:"text-white/55"};
+    return {label:"Unavailable",tone:"text-amber-300"};
+  };
+  const hasIncoming=remote.some(row=>row.active);
+  const hasIncomingAudio=remote.some(row=>row.active&&row.kind==="audio");
+  return <Popover open={open} onOpenChange={next=>{setOpen(next);if(!next)setAdvanced(false)}}>
     <PopoverTrigger render={<button type="button" aria-label={"Connection details: "+health.label} title={health.label+" · View connection details"}
       className={cn("relative flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)]",colour)}/>}>
       <HealthIcon aria-hidden="true" className="size-[18px]"/>
@@ -182,40 +193,61 @@ export function ConnectionIndicator({meeting,audioIssue,retryAudio,container}: {
     <PopoverPopup side="bottom" align="end" sideOffset={7} portalProps={container?{container}:undefined}
       className="w-[min(24rem,calc(100vw-1rem))] rounded-2xl border-white/15 bg-[var(--sv-stage-surface,#111)] text-white shadow-2xl">
       <div className="max-h-[65dvh] space-y-3 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
-        <div className="flex items-center justify-between gap-2">
-          <div><PopoverTitle className="text-sm tracking-tight">Connection details</PopoverTitle><p className="mt-1 text-[11px] text-white/60">Measured on your device · updates live</p></div>
-          <span className={cn("flex items-center gap-1.5 text-xs font-semibold",colour)}><HealthIcon aria-hidden="true" className="size-4"/>{health.label}</span>
-        </div>
-        <p className="text-xs leading-relaxed text-white/70">{health.detail}</p>
-          <div className={cn("flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs",
-            audioIssue?"border-amber-400/30 text-amber-200":"border-white/10 text-white/70")}>
-            <span className="flex items-center gap-2"><Volume2 aria-hidden="true" className="size-4"/>{
-              audioIssue?playbackLabel[audioIssue]:remote.some(row=>row.active&&row.kind==="audio")?
-                "No playback error detected":"No incoming audio active"
-            }</span>
-            {audioIssue&&<button type="button" onClick={retryAudio} className="rounded-full border border-current px-3 py-1.5 font-medium">Retry audio</button>}
+        <div className="flex items-start gap-3">
+          <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl border border-current/20 bg-white/5",colour)}>
+            <HealthIcon aria-hidden="true" className="size-5"/>
+          </span>
+          <div className="min-w-0 flex-1">
+            <PopoverTitle className={cn("text-sm font-semibold tracking-tight",colour)}>{health.label}</PopoverTitle>
+            <p className="mt-1 text-xs leading-relaxed text-white/65">{health.detail}</p>
           </div>
-        <div className="rounded-xl border border-white/10 bg-white/[.035] px-3 py-2 text-xs space-y-1.5">
-          <TransportRow label="Signaling" state={socket}/>
-          <TransportRow label="Sending media" state={send}/>
-          <TransportRow label="Receiving media" state={receive}/>
         </div>
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-white/60">Outgoing streams</h3>
-            {/* SDK indicator reports weak camera video only; summary covers all media. */}
-            {meeting.self.videoEnabled && <RtkNetworkIndicator meeting={meeting} participant={meeting.self} isScreenShare={false}
-              className="!size-5" aria-hidden="true"/>}
-          </div>
-          <ul className="space-y-1.5">{local.map(row=><StreamDetails key={row.key} row={row} metric={freshMetric(row,scores.current[row.key],now)} error={errorFor(row)}/>)}</ul>
+        {audioIssue&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 px-3 py-2 text-xs text-amber-200">
+          <span className="flex items-center gap-2"><Volume2 aria-hidden="true" className="size-4"/>Having trouble hearing?</span>
+          <button type="button" onClick={retryAudio} className="rounded-full border border-current px-3 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2">Reconnect audio</button>
+        </div>}
+        <div className="space-y-2 rounded-xl border border-white/10 bg-white/[.035] px-3 py-3">
+          {local.map(row=>{
+            const Icon=row.share?row.kind==="audio"?AudioLines:MonitorUp:row.kind==="audio"?Mic:Video;
+            const state=plainTrack(row);
+            return <div key={row.key} className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex min-w-0 items-center gap-2.5"><Icon aria-hidden="true" className="size-4 shrink-0 text-white/60"/>{row.label}</span>
+              <span className={cn("shrink-0 font-medium",state.tone)}>{state.label}</span>
+            </div>;
+          })}
         </div>
-        <div className="space-y-1.5">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-white/60">Incoming streams</h3>
-          {remote.length?<ul className="space-y-1.5">{remote.map(row=><StreamDetails key={row.key} row={row} metric={freshMetric(row,scores.current[row.key],now)}/>)}</ul>:
-            <p className="text-xs text-white/60">No incoming streams are currently active.</p>}
-
+        {(!hasIncoming||!audioIssue)&&<p className="text-xs leading-relaxed text-white/65">{!hasIncoming?remote.length?"No incoming media right now.":"No one else is sending audio or video right now.":
+          hasIncomingAudio?"Others have audio on.":"Others are sharing video."}</p>}
+        <button type="button" aria-expanded={advanced} aria-controls={advancedId} onClick={()=>setAdvanced(v=>!v)}
+          className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/10 px-3 py-2.5 text-left text-xs font-medium text-white/80 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2">
+          Advanced details
+          <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 transition-transform motion-reduce:transition-none",advanced&&"rotate-180")}/>
+        </button>
+        <div id={advancedId} hidden={!advanced} className={cn(advanced&&"space-y-3")}>
+          {advanced&&<>
+            <p className="text-[11px] text-white/60">Measured on your device · updates live</p>
+            <div className="rounded-xl border border-white/10 bg-white/[.035] px-3 py-2 text-xs space-y-1.5">
+              <TransportRow label="Signaling" state={socket}/>
+              <TransportRow label="Sending media" state={send}/>
+              <TransportRow label="Receiving media" state={receive}/>
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-white/60">Outgoing streams</h3>
+                {/* SDK indicator reports weak camera video only; summary covers all media. */}
+                {meeting.self.videoEnabled && <RtkNetworkIndicator meeting={meeting} participant={meeting.self} isScreenShare={false}
+                  className="!size-5" aria-hidden="true"/>}
+              </div>
+              <ul className="space-y-1.5">{local.map(row=><StreamDetails key={row.key} row={row} metric={freshMetric(row,scores.current[row.key],now)} error={errorFor(row)}/>)}</ul>
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-white/60">Incoming streams</h3>
+              {remote.length?<ul className="space-y-1.5">{remote.map(row=><StreamDetails key={row.key} row={row} metric={freshMetric(row,scores.current[row.key],now)}/>)}</ul>:
+                <p className="text-xs text-white/60">No incoming streams are currently active.</p>}
+            </div>
+            <p className="text-[11px] leading-relaxed text-white/55">Packet loss, bitrate, resolution and frame rate are shown only when RealtimeKit reports fresh per-stream measurements. A connected transport is not a guarantee of sound or picture quality.</p>
+          </>}
         </div>
-        <p className="text-[11px] leading-relaxed text-white/55">Packet loss, bitrate, resolution and frame rate are shown only when RealtimeKit reports fresh per-stream measurements. A connected transport is not a guarantee of sound or picture quality.</p>
       </div>
     </PopoverPopup>
   </Popover>;

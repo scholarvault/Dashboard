@@ -57,8 +57,8 @@ export const trackLabel: Record<TrackState, string> = {
   disabled: "Track disabled", live: "Track active",
 };
 export const playbackLabel: Record<NonNullable<PlaybackIssue>, string> = {
-  blocked: "Playback blocked by browser", stalled: "Playback stalled",
-  speaker: "Selected speaker unavailable", waiting: "Waiting for audio track",
+  blocked: "Your browser blocked meeting audio", stalled: "Meeting audio has stopped",
+  speaker: "Your selected speaker is unavailable", waiting: "Waiting for sound from the meeting",
 };
 export type Health = { tone: "bad" | "warn" | "neutral" | "good"; label: string; detail: string };
 
@@ -67,30 +67,30 @@ export function connectionHealth({ online, socket, send, receive, rows, metrics,
   rows: StreamRow[]; metrics: Record<string, MediaMetric>; now: number;
   issue: PlaybackIssue; captureFailed?: boolean;
 }): Health {
-  if (!online) return {tone:"bad",label:"Offline",detail:"The browser reports that the device is offline."};
+  if (!online) return {tone:"bad",label:"Offline",detail:"Check your internet connection."};
   if (issue && issue !== "waiting") return {tone:"bad",label:"Audio problem",detail:playbackLabel[issue]};
-  if (captureFailed) return {tone:"bad",label:"Capture problem",detail:"A camera or microphone capture request failed."};
+  if (captureFailed) return {tone:"bad",label:"Device problem",detail:"Check your microphone or camera permissions and settings."};
   const sending = rows.some(row=>row.active&&row.direction==="send");
   const receiving = rows.some(row=>row.active&&row.direction==="receive");
   const relevant = [socket, ...(sending ? [send] : []), ...(receiving ? [receive] : [])];
   if (relevant.some(v=>v==="failed"||v==="disconnected"||v==="closed"))
-    return {tone:"bad",label:"Connection interrupted",detail:"The meeting signaling or active media transport is disconnected."};
+    return {tone:"bad",label:"Connection interrupted",detail:"Your connection was interrupted. The meeting may reconnect automatically."};
   if (relevant.some(v=>v==="new"||v==="connecting"||v==="reconnecting"))
-    return {tone:"warn",label:"Connecting",detail:"Meeting signaling or media transport is connecting or recovering."};
+    return {tone:"warn",label:"Connecting",detail:"Connecting to the meeting..."};
   if (issue === "waiting") return {tone:"warn",label:"Waiting for audio",detail:playbackLabel.waiting};
   const activeRows = rows.filter(row=>row.active);
   if (activeRows.some(row=>trackState(true,row.track)!=="live"))
-    return {tone:"warn",label:"Media unavailable",detail:"At least one active stream has no usable media track."};
+    return {tone:"warn",label:"Media unavailable",detail:"Some audio or video is currently unavailable."};
   const stats = activeRows.map(row=>freshMetric(row,metrics[row.key],now));
   if (stats.some(stat=>stat && stat.score!==null && stat.score<5))
-    return {tone:"warn",label:"Poor media quality",detail:"RealtimeKit reports a poor score for at least one active stream."};
+    return {tone:"warn",label:"Poor connection",detail:"Some audio or video quality is low right now."};
   if (socket !== "connected" || (sending&&send!=="connected") || (receiving&&receive!=="connected"))
-    return {tone:"neutral",label:"Checking connection",detail:"Connection state is not yet available."};
+    return {tone:"neutral",label:"Checking connection",detail:"Checking your connection..."};
   if (!activeRows.length)
-    return {tone:"neutral",label:"Connected",detail:"Signaling is connected; there are no active media streams to assess."};
+    return {tone:"neutral",label:"Connected",detail:"You are connected to the meeting."};
   if (stats.some(stat=>!stat || stat.score===null))
-    return {tone:"neutral",label:"Connected · checking media",detail:"Waiting for current SDK media scores; playback is not yet confirmed by scores."};
-  return {tone:"good",label:"Media looks good",detail:"Current SDK media scores are not poor. They do not prove that another participant can hear or see you."};
+    return {tone:"neutral",label:"Connected",detail:"Checking audio and video quality..."};
+  return {tone:"good",label:"Connection looks good",detail:"Recent audio and video quality measurements look good."};
 }
 export function metricsText(metric?: MediaMetric, kind?: StreamKind) {
   if (!metric) return "No current SDK measurement";

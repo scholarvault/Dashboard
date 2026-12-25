@@ -69,6 +69,9 @@ export function highlightsFor(space: Space, admin: boolean): Highlight[] {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {id:"2026-12-26-workspace-preferences",date:"2026-12-26",title:"Your preferred workspace",tags:["new"],body:<p>If you have multiple workspaces, choose a starting workspace, use the last used workspace, and optionally resume supported pages. Preferences are saved for your account in this browser.</p>},
+  {id:"2026-12-26-workspace-convenience",date:"2026-12-26",title:"Shortcuts, saved filters and draft work",tags:["new"],body:<p>Pin useful pages and return to available unfinished work from Home. Supported conference filters and review queue preferences are remembered without saving your search text.</p>},
+  {id:"2026-12-26-stage-presentation-rail",date:"2026-12-26",title:"An unobstructed presentation and clearer connection status",tags:["improved"],body:<p>The host pin is a compact icon and Stop sits by the dock, outside your presentation. The temporary file shortcut returns to More after two minutes. Connection information is easier to read, with detailed measurements available under Advanced details.</p>},
   {id:RELEASE.id,date:RELEASE.date,title:"Academic CV: guided creation",tags:["new"],body:<><p>Build your academic CV step by step with your own details, education, experience, research, publications and skills. Choose entries to include, review the A4 preview and export a PDF or Word document.</p><Try page="cv">Build your CV</Try></>},
   {id:"2026-12-25-cv-design",date:RELEASE.date,title:"Academic CV: more control over your design",tags:["improved"],body:<><p>Advanced Design shows how sections flow across pages. Reorder sections, start one on a new page or choose Auto flow. Six spacing controls adjust line height, letter spacing, word spacing, paragraph spacing, section spacing and margins. Add custom sections, adjust section styling and include links.</p><Try page="cv">Open Academic CV</Try></>},
   {id:"2026-12-25-stage-layout",date:RELEASE.date,title:"Virtual Stage: clearer presentations and galleries",tags:["improved"],body:<p>Camera video fits its frame instead of cropping. Your camera is first beside a presentation, with names below the video. The mobile gallery shows up to six participants per page; desktop adjusts to the available space. The call controls reserve room for the live activity strip and phone safe areas.</p>},
@@ -559,6 +562,9 @@ export const ENTRIES: ChangelogEntry[] = [
 
 /** Which workspaces an entry is about. Not listed: the researcher workspace only. */
 const ENTRY_SPACES: Record<string, Space[]> = {
+  "2026-12-26-workspace-preferences":["research","review","organize"],
+  "2026-12-26-workspace-convenience":["research","review","organize"],
+  "2026-12-26-stage-presentation-rail":["research","organize"],
   "2026-12-25-workspace-access": ["research", "review", "organize"],
   "2026-12-25-stage-layout": ["research", "organize"],
   "2026-12-25-stage-backgrounds": ["research", "organize"],

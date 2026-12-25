@@ -1,14 +1,13 @@
 /**
- * While you present, as Google Meet does it: your preview fills the stage, with two small pills
- * and nothing else over it.
- *  - Top: what you're sharing, its sound, share something else, pop out, and Stop presenting.
- *  - Bottom of your preview (PresentTools): the shared tab's zoom and full screen.
+ * Presentation controls stay outside the shared content.
+ *  - Dock rail: what you are sharing, audio, switch source, pop out, Stop presenting.
+ *  - Preview rail: page navigation, zoom, display mode, host pin and expanded view.
  * The kit's own "Your screen is being shared" block and its big buttons are hidden (theme.ts).
  * Sharing no longer pulls you away from the room (share.ts), so this is where you land.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
-import { AppWindow, FileText, FileUp, Maximize2, Minimize2, MonitorUp, Mouse, PictureInPicture2, RefreshCw, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
+import { AppWindow, FileText, FileUp, Maximize2, Minimize2, MonitorUp, Mouse, PictureInPicture2, RefreshCw, ScreenShareOff, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useShared, useSharedScroll, useSharedZoom } from "./share";
 import { stopDocPresentation, useDocShow } from "./doc-present";
@@ -118,8 +117,8 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
   };
   const Icon = isDoc ? FileText : shared.surface === "browser" ? AppWindow : MonitorUp;
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-1.5 px-3">
-      <div role="status" className={cn("pointer-events-auto flex max-w-full items-center gap-0.5 rounded-full p-0.5 pl-2.5 text-xs sm:p-1 sm:pl-3 sm:text-[13px]", glass)}>
+    <div className="relative flex w-full min-w-0 shrink-0 flex-col items-center gap-1 px-1 pb-1">
+      <div role="group" aria-label="Presenting controls" data-presenting-controls className={cn("flex max-w-full min-w-0 items-center gap-0.5 rounded-full p-0.5 pl-2.5 text-xs sm:p-1 sm:pl-3 sm:text-[13px]", glass)}>
         <span className="relative mr-1.5 flex size-2 shrink-0">
           <span className="absolute inset-0 animate-ping rounded-full bg-[#6CC08F] opacity-60" />
           <span className="relative size-2 rounded-full bg-[#6CC08F]" />
@@ -168,12 +167,12 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
             <PictureInPicture2 className="size-4" />
           </button>
         )}
-        <button type="button" onClick={() => void (isDoc ? stopDocPresentation(meeting) : meeting.self.disableScreenShare()).catch(() => {})} className="ml-1 inline-flex h-7 shrink-0 items-center rounded-full bg-[#F1EDE5] px-3 text-xs sm:h-8 sm:px-3.5 font-semibold text-[#151412] hover:bg-white">
-          Stop presenting
+        <button type="button" aria-label="Stop presenting" title="Stop presenting" onClick={() => void (isDoc ? stopDocPresentation(meeting) : meeting.self.disableScreenShare()).catch(() => {})} className="ml-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-bad/35 bg-bad/15 px-2.5 text-xs font-semibold text-bad hover:bg-bad hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)] sm:px-3.5">
+          <ScreenShareOff className="size-4 shrink-0" aria-hidden="true"/><span className="sm:hidden">Stop</span><span className="max-sm:hidden">Stop presenting</span>
         </button>
       </div>
       {!isDoc && (
-        <p role="status" data-share-audio-status={audio.status} className={cn("pointer-events-auto max-w-full rounded-xl px-2.5 py-1.5 text-center text-[11px] leading-tight sm:text-xs", glass)}>
+        <p role="status" data-share-audio-status={audio.status} className={cn("max-w-full rounded-xl px-2.5 py-1 text-center text-[11px] leading-tight sm:text-xs", glass)}>
           <span className={cn("font-semibold", audio.status === "on" ? "text-ink" : "text-ink-2")}>{audioLabel}</span>
           {" · "}{guidance}
         </p>
@@ -186,7 +185,7 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
  * On your own preview, bottom centre: the shared tab's zoom (where the browser offers it) and
  * full screen for the stage, as in Meet. Rendered by Stage.tsx over your share only.
  */
-export function PresentTools() {
+export function PresentTools({ inline = false }: { inline?: boolean }) {
   const doc = useDocShow();
   const shared = useShared();
   const zoom = useSharedZoom(shared);
@@ -203,10 +202,10 @@ export function PresentTools() {
   };
   const fullOk = typeof document !== "undefined" && document.fullscreenEnabled;
   // A presented file gets page controls in the same spot instead (DocPresent.tsx).
-  if (doc.status === "presenting") return <PageControls />;
+  if (doc.status === "presenting") return <PageControls inline={inline} />;
   if (!zoom.can && !fullOk) return null;
   return (
-    <div ref={ref} className="pointer-events-none absolute inset-x-0 bottom-12 z-10 flex justify-center">
+    <div ref={ref} className={cn("pointer-events-none flex justify-center",inline?"relative shrink-0":"absolute inset-x-0 bottom-12 z-10")}>
       <div className={cn("pointer-events-auto flex items-center gap-0.5 rounded-full p-1 text-[13px]", glass)}>
         {zoom.can && (
           <>
@@ -233,13 +232,13 @@ export function PresentTools() {
 }
 
 /** Local viewing controls, independently per presentation. Never mutate the outgoing stream. */
-export function PresentationViewport({ children, identity }: {children:ReactNode;identity:string}) {
+export function PresentationViewport({ children, identity, actions, tools, onStop }: {children:ReactNode;identity:string;actions?:ReactNode;tools?:ReactNode;onStop?:()=>void}) {
   const viewport=useRef<HTMLDivElement>(null),body=useRef<HTMLDivElement>(null);
   const [size,setSize]=useState({width:1,height:1}),[ratio,setRatio]=useState(16/9),[wide,setWide]=useState(false),[zoom,setZoom]=useState(1),[immersive,setImmersive]=useState(false);
   useLayoutEffect(()=>{const el=viewport.current;if(!el)return;const measure=()=>setSize({width:Math.max(1,el.clientWidth),height:Math.max(1,el.clientHeight)});const ro=new ResizeObserver(measure);ro.observe(el);measure();return()=>ro.disconnect();},[]);
   useEffect(()=>{setWide(false);setZoom(1);setRatio(16/9);setImmersive(false);},[identity]);
   useEffect(()=>{let video:HTMLVideoElement|null=null;const sync=()=>{const current=body.current?.querySelector('rtk-screenshare-view')?.shadowRoot?.querySelector('video')??null;if(current!==video){video?.removeEventListener('resize',read);video=current;video?.addEventListener('resize',read);}read();};const read=()=>{if(video&&video.videoWidth&&video.videoHeight){const aspect=video.videoWidth/video.videoHeight;setRatio(old=>Math.abs(old-aspect)<.005?old:aspect);}};const poll=setInterval(sync,350);sync();return()=>{clearInterval(poll);video?.removeEventListener('resize',read);};},[identity]);
-  useEffect(()=>{const frame=body.current?.closest<HTMLElement>('[data-present-frame]');if(!frame)return;frame.toggleAttribute('data-present-immersive',immersive);if(!immersive)return;const css={position:frame.style.position,inset:frame.style.inset,zIndex:frame.style.zIndex,borderRadius:frame.style.borderRadius};Object.assign(frame.style,{position:'fixed',inset:'env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)',zIndex:'80',borderRadius:'0'});const key=(e:KeyboardEvent)=>{if(e.key==='Escape')setImmersive(false);};window.addEventListener('keydown',key);return()=>{Object.assign(frame.style,css);frame.removeAttribute('data-present-immersive');window.removeEventListener('keydown',key);};},[immersive]);
+  useEffect(()=>{const frame=body.current?.closest<HTMLElement>('[data-present-frame]');if(!frame)return;frame.toggleAttribute('data-present-immersive',immersive);if(!immersive)return;const css={position:frame.style.position,inset:frame.style.inset,zIndex:frame.style.zIndex,borderRadius:frame.style.borderRadius};Object.assign(frame.style,{position:'fixed',inset:'env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)',zIndex:'80',borderRadius:'0'});const underlying=frame.closest('[data-stage-shell]')?.querySelector<HTMLElement>('[data-presenting-controls]');const priorInert=underlying?.inert;if(underlying)underlying.inert=true;const key=(e:KeyboardEvent)=>{if(e.key==='Escape')setImmersive(false);};window.addEventListener('keydown',key);return()=>{if(underlying)underlying.inert=priorInert??false;Object.assign(frame.style,css);frame.removeAttribute('data-present-immersive');window.removeEventListener('keydown',key);};},[immersive]);
   const width=(wide?size.width:Math.min(size.width,size.height*ratio))*zoom,height=width/ratio;
   const controls='grid size-8 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-ink/8 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand disabled:opacity-40';
   const mode='h-8 shrink-0 whitespace-nowrap rounded-full px-2.5 text-xs font-medium text-ink-2 hover:bg-ink/8 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand aria-pressed:bg-brand-wash aria-pressed:text-brand-ink';
@@ -249,7 +248,11 @@ export function PresentationViewport({ children, identity }: {children:ReactNode
         <div ref={body} data-presentation-content className="relative shrink-0 overflow-hidden" style={{width,height}}>{children}</div>
       </div>
     </div>
-    <div className="relative z-20 flex shrink-0 items-center justify-center px-1 py-1">
+    {tools&&<div className="relative z-30 flex min-w-0 shrink-0 flex-wrap items-center justify-center gap-1 px-1 pt-1" data-presentation-page-rail>
+      <div className="flex min-w-[min(100%,170px)] flex-1 items-center justify-center">{tools}</div>
+      {actions&&<div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center justify-center gap-1">{actions}</div>}
+    </div>}
+    <div className="relative z-20 flex shrink-0 flex-wrap items-center justify-center gap-1 px-1 py-1" data-presentation-control-rail>
       <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-line bg-[var(--sv-stage-surface,#000)] p-0.5 text-ink [scrollbar-width:none]" role="group" aria-label="Presentation viewing controls">
       <button type="button" aria-pressed={!wide&&zoom===1} title="Fit the whole page" onClick={()=>{setWide(false);setZoom(1);viewport.current?.scrollTo(0,0);}} className={mode}>Fit page</button>
       <button type="button" aria-pressed={wide&&zoom===1} title="Fill the available width" onClick={()=>{setWide(true);setZoom(1);viewport.current?.scrollTo(0,0);}} className={mode}>Full width</button>
@@ -260,6 +263,8 @@ export function PresentationViewport({ children, identity }: {children:ReactNode
       <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-line"/>
       <button type="button" aria-label={immersive?'Exit immersive presentation':'Expand presentation'} aria-pressed={immersive} title={immersive?'Exit expanded view':'Expand presentation'} onClick={()=>setImmersive(v=>!v)} className={controls}>{immersive?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button>
       </div>
+      {!tools&&actions&&<div className="flex max-w-full min-w-0 shrink-0 flex-wrap items-center justify-center gap-1">{actions}</div>}
+      {immersive&&onStop&&<button type="button" onClick={onStop} aria-label="Stop presenting" title="Stop presenting" className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-bad/35 bg-bad/15 px-2.5 text-xs font-semibold text-bad hover:bg-bad hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)]"><ScreenShareOff className="size-4" aria-hidden="true"/>Stop</button>}
     </div>
   </div>;
 }

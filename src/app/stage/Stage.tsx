@@ -25,9 +25,11 @@ import { askToStop } from "./host/stop-share";
 import { CameraStrip, CameraGallery, CameraFocus, galleryCapacity, useCompactStage, useStageSize } from "./CameraLayout";
 import { configureSdkPage, changeSdkPage } from "./kit/pagination";
 import { PresentTools, PresentationViewport } from "./present/Presenting";
+import { stopDocPresentation, useDocShow } from "./present/doc-present";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { RtkAudioVisualizer, RtkAvatar, RtkParticipantTile, RtkScreenshareView } from "@cloudflare/realtimekit-react-ui";
 import { cn } from "@/lib/utils";
+import { Tooltip,TooltipPopup,TooltipTrigger } from "@/components/ui/tooltip";
 import { PhotoSelfPreview } from "./backgrounds/PhotoSelfPreview";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
@@ -154,35 +156,24 @@ function PinnedBy({ by }: { by?: ShareControl["pinnedBy"] }) {
 // Smaller on phones, where the stage is narrow.
 const pill = "inline-flex h-7 items-center gap-1 rounded-full border border-white/10 bg-[var(--sv-stage-surface,#000)]/80 px-2.5 text-[11px] font-medium text-ink backdrop-blur-xl sm:h-8 sm:gap-1.5 sm:px-3 sm:text-xs";
 
-function ShareActions({ p, meeting, control, compact = false }: { p: Peer; meeting: Meeting; control: ShareControl; compact?: boolean }) {
-  const isPinned = control.pinned === p.id;
-  const mine = p.id === meeting.self.id;
-  if (!control.canHost) return isPinned ? <PinnedBy by={control.pinnedBy} /> : null;
-  return (
-    <>
-      {/* Another host's or co-host's pin: say whose, beside the Unpin they can still use. */}
-      {isPinned && !compact && control.pinnedBy && !control.pinnedBy.mine && <PinnedBy by={control.pinnedBy} />}
-      <button type="button" onClick={() => control.onPin?.(isPinned ? null : p.id)} aria-pressed={isPinned} className={cn(pill, "hover:bg-white/10", isPinned && "border-transparent bg-[#F1EDE5] text-[#151412] hover:bg-[#F1EDE5]/90")}>
-        {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
-        {compact ? (isPinned ? "Unpin" : "Pin") : (
-          <>
-            <span className="sm:hidden">{isPinned ? "Unpin" : "Pin for all"}</span>
-            <span className="max-sm:hidden">{isPinned ? "Unpin for everyone" : "Pin for everyone"}</span>
-          </>
-        )}
-      </button>
-      {!mine && (
-        <button type="button" onClick={() => void askToStop(meeting, p.id)} aria-label={`Stop ${p.name}'s presentation`} className={cn(pill, "hover:bg-bad hover:text-white")}>
-          <ScreenShareOff className="size-3.5" /> {compact ? "Stop" : (
-            <>
-              <span className="sm:hidden">Stop</span>
-              <span className="max-sm:hidden">Stop presentation</span>
-            </>
-          )}
-        </button>
-      )}
-    </>
-  );
+export function ShareActions({ p, meeting, control }: { p: Peer; meeting: Meeting; control: ShareControl }) {
+  const isPinned=control.pinned===p.id, mine=p.id===meeting.self.id;
+  const pinLabel=isPinned?"Unpin for everyone":"Pin for everyone";
+  const pinButton=useRef<HTMLButtonElement>(null);
+  const [container,setContainer]=useState<HTMLElement|null>(null);
+  useEffect(()=>{setContainer(pinButton.current?.closest<HTMLElement>("[data-present-frame]")??null);},[control.canHost]);
+  const iconClass="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-[var(--sv-stage-control,#101012)] text-ink hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)]";
+  if(!control.canHost)return isPinned?<PinnedBy by={control.pinnedBy}/>:null;
+  return <>
+    {isPinned&&control.pinnedBy&&!control.pinnedBy.mine&&<PinnedBy by={control.pinnedBy}/>}
+    <Tooltip>
+      <TooltipTrigger ref={pinButton} delay={200} render={<button type="button" onClick={()=>control.onPin?.(isPinned?null:p.id)} aria-label={pinLabel} aria-pressed={isPinned} className={cn(iconClass,isPinned&&"border-[var(--sv-stage-accent)] text-[var(--sv-stage-accent)]")}/>}>
+        {isPinned?<PinOff className="size-4" aria-hidden="true"/>:<Pin className="size-4" aria-hidden="true"/>}
+      </TooltipTrigger>
+      <TooltipPopup portalProps={{container:container??undefined}} side="top" sideOffset={6} className="rounded-lg border-line bg-[var(--sv-stage-control,#101012)] text-ink">{pinLabel}</TooltipPopup>
+    </Tooltip>
+    {!mine&&<button type="button" onClick={()=>void askToStop(meeting,p.id)} aria-label={`Stop ${p.name}'s presentation`} title={`Stop ${p.name}'s presentation`} className={cn(iconClass,"hover:bg-bad hover:text-white")}><ScreenShareOff className="size-4" aria-hidden="true"/></button>}
+  </>;
 }
 
 /** Shares not in front, stacked like slides on a desk. Click one to bring it forward (for you). */
@@ -312,6 +303,8 @@ function AudioSpotlight({ person, title, timer }: { person: Peer; title: string;
 
 export function Stage({ meeting, view, control, title, timer, unmirrorSelf = false, photoPreview }: { meeting: Meeting; view: View; control: ShareControl; title: string; timer: StageTimer; unmirrorSelf?: boolean;photoPreview?: HTMLCanvasElement|null }) {
   const compact = useCompactStage();
+  const doc=useDocShow();
+  const stopOwn=()=>void (doc.status==="presenting"?stopDocPresentation(meeting):meeting.self.disableScreenShare()).catch(()=>{});
   const { ref: frame, width, height } = useStageSize();
   const { people, shares, speaker, selfOnStage, total } = useStageRoster(meeting);
   const capacity = galleryCapacity(width, height, compact);
@@ -343,8 +336,7 @@ export function Stage({ meeting, view, control, title, timer, unmirrorSelf = fal
   const pagePeople = pageIds ? people.filter(p => p.id === meeting.self.id || pageIds.has(p.id)) : people;
   const tile = (p: Peer) => <Tile p={p} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} />;
   const pick = (id: string) => setPicked(id);
-  // While you present, your presenting bar (Presenting.tsx) sits at the top: these buttons go below it.
-  const top = shares.some((s) => s.id === meeting.self.id) ? "top-12 sm:top-16" : "top-3";
+
 
   if (sideBySide)
     return (
@@ -352,11 +344,7 @@ export function Stage({ meeting, view, control, title, timer, unmirrorSelf = fal
         <div className={cn("grid min-h-0 min-w-0 flex-1 gap-2", shares.length === 2 ? "sm:grid-cols-2" : "grid-cols-2")}>
           {shares.slice(0, 4).map((p) => (
             <div key={p.id} data-present-frame className="relative min-h-0 overflow-hidden rounded-2xl bg-[var(--sv-stage-surface,#000)]">
-              <PresentationViewport identity={p.id}><RtkScreenshareView participant={p} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" /></PresentationViewport>
-              {p.id === meeting.self.id && <PresentTools />}
-              <div className={cn("absolute right-14 z-10 flex gap-1.5", top)}>
-                <ShareActions p={p} meeting={meeting} control={control} compact />
-              </div>
+              <PresentationViewport identity={p.id} tools={p.id===meeting.self.id?<PresentTools inline/>:undefined} actions={<ShareActions p={p} meeting={meeting} control={control}/>} onStop={p.id===meeting.self.id?stopOwn:undefined}><RtkScreenshareView participant={p} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" /></PresentationViewport>
             </div>
           ))}
         </div>
@@ -371,20 +359,13 @@ export function Stage({ meeting, view, control, title, timer, unmirrorSelf = fal
         <div data-present-frame className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl bg-[var(--sv-stage-surface,#000)]">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={front.id} initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }} className="h-full w-full">
-              <PresentationViewport identity={front.id}><RtkScreenshareView participant={front} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" /></PresentationViewport>
+              <PresentationViewport identity={front.id} tools={front.id===meeting.self.id?<PresentTools inline/>:undefined} onStop={front.id===meeting.self.id?stopOwn:undefined} actions={<>
+                {picked&&(picked!==(pinned??newest)||view!=="auto")&&<button type="button" onClick={()=>setPicked(null)} className={cn(pill,"hover:bg-white/10")} title={pinned?"Back to the pinned presentation":view==="auto"?"Back to the newest":`Back to ${BACK[view]}`}>Back</button>}
+                <ShareActions p={front} meeting={meeting} control={control}/>
+              </>}><RtkScreenshareView participant={front} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" /></PresentationViewport>
             </motion.div>
           </AnimatePresence>
-          {front.id === meeting.self.id && <PresentTools />}
           <ShareStack shares={waiting} meeting={meeting} onPick={pick} control={control} />
-          {/* Top right, left of the kit's full-screen button; hands sit top left, your presenting bar top centre. */}
-          <div className={cn("absolute right-14 z-10 flex flex-wrap justify-end gap-1.5", top)}>
-            {picked && (picked !== (pinned ?? newest) || view !== "auto") && (
-              <button type="button" onClick={() => setPicked(null)} className={cn(pill, "hover:bg-white/10")}>
-                {pinned ? "Back to the pinned presentation" : view === "auto" ? "Back to the newest" : `Back to ${BACK[view]}`}
-              </button>
-            )}
-            <ShareActions p={front} meeting={meeting} control={control} />
-          </div>
         </div>
         {pairedSpeaker && <div className="flex min-h-0 min-w-0 flex-1"><CameraGallery people={[pairedSpeaker]} self={meeting.self.id} tile={tile} width={width} height={height} compact={compact}/></div>}
         <PeopleRail people={pairedSpeaker ? people.filter(p=>p.id!==pairedSpeaker.id) : people} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} />

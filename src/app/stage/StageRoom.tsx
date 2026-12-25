@@ -83,7 +83,7 @@ import { useStopRequests } from "./host/stop-share";
 import { canShareScreen as deviceSharesScreen } from "./present/doc-present";
 import { PresentFileButton, PresentFileSheet, useCanPresent } from "./present/DocPresent";
 import { useDocShow, useDocSession } from "./present/doc-present";
-import { LiveIsland, PHONE_NOTIFICATIONS, pickSlots, SmartSlots, useDockSignals, usePhone, useRecentSlot, type Slot } from "./dock/SmartDock";
+import { LiveIsland, PHONE_NOTIFICATIONS, pickSlots, SmartSlots, useDockSignals, usePhone, usePresentDockRetention, useRecentSlot, type Slot } from "./dock/SmartDock";
 
 /**
  * Screen shares at up to 30 frames a second (the kit's default is 5). Slides look the same
@@ -744,8 +744,9 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
   const signals = useDockSignals(meeting, { chat: sidebar.chat, polls: sidebar.polls }, chatAllowed);
   const [recent, remember] = useRecentSlot();
   const doc = useDocShow();
-  const phonePresent = canPresent && !canShareScreen;
-  const slots = pickSlots({ presenting: doc.status !== "idle", chat: chatAllowed && (signals.chatHot || sidebar.chat), polls: signals.pollHot || sidebar.polls, recent, canPresent: phonePresent });
+  const phonePresent = canPresent;
+  const presentShortcut=usePresentDockRetention(doc.status==="presenting",phonePresent);
+  const slots = pickSlots({ presenting: doc.status === "loading" || doc.busy || presentShortcut, chat: chatAllowed && (signals.chatHot || sidebar.chat), polls: signals.pollHot || sidebar.polls, recent, canPresent: phonePresent });
   const [peopleTab,setPeopleTab] = useState<"waiting" | "participants" | "viewers" | undefined>();
   const side = (name: "chat" | "polls" | "participants") => {
     if(name === "participants") setPeopleTab(undefined);
@@ -765,7 +766,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
   // away after a few quiet seconds or on a tap on the video, and come back on the next tap.
   const [immersive,setImmersive]=useState(false);
   const [leaveOpen,setLeaveOpen]=useState(false);
-  const busy = panel || more || pickBg || presentFile || leaveOpen || audioAccessOpen;
+  const busy = panel || more || pickBg || presentFile || leaveOpen || audioAccessOpen || presenting;
   const visibility = useStageChromeVisibility(shell,chrome,phone,busy,immersive);
   const onStageTap = (e: React.MouseEvent) => {
     if (!phone || e.nativeEvent.composedPath().some(node => node instanceof Element &&
@@ -823,7 +824,6 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
               onPin: (peerId) => void stage.put("pinShare", peerId ? ({ peerId, by: meeting.self.name, byId: meeting.self.userId, role: roleOf(meeting.self) ?? "Host" } satisfies PinnedShare) : null),
             }}
           />
-          {presenting && <PresentingBar meeting={meeting} pip={pip} onPresentFile={() => setPresentFile(true)} />}
           <HandsStrip hands={stage.hands} selfId={meeting.self.userId} onLower={canHost && stage.ready ? (ids) => void stage.del(ids.map((id) => `hand:${id}`)) : undefined} />
           <ReactionLayer items={reactions.items} />
           {reminder.hint&&<div className="absolute inset-x-3 top-3 z-40 mx-auto w-fit max-w-[calc(100%-1.5rem)]"><MutedReminderHint reminder={reminder}/></div>}
@@ -842,13 +842,14 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
           Buttons are 44px (40px on phones), not the kit's 56px. */}
       <footer ref={chrome.dock} data-stage-dock
         className={cn(
-          "relative flex flex-col items-center justify-center px-1 pt-1 sm:flex-row sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px]",
+          "relative flex flex-col items-center justify-center px-1 pt-1 sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px]",
           "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:bg-gradient-to-t max-sm:from-black/55 max-sm:to-transparent max-sm:pt-1",
         )}
       >
         <div className={cn("w-full max-w-full sm:hidden", signals.island && "mb-1")}>
           <LiveIsland island={signals.island} onOpen={openSlot} onDismiss={signals.dismiss} />
         </div>
+        {presenting && <PresentingBar meeting={meeting} pip={pip} onPresentFile={() => setPresentFile(true)} />}
         <div data-dock-glass className="flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.07] px-1.5 py-1 shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl backdrop-saturate-150 max-[360px]:gap-0.5 max-[360px]:px-1 sm:gap-1 sm:px-1.5 sm:py-1.5">
           <RtkMicToggle size="sm" hideDeviceSelectionMenu />
           <DeviceCaret meeting={meeting} kind="mic" container={shell} />
@@ -965,7 +966,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
             {chatAllowed && <RtkChatToggle variant="horizontal" />}
             <StageAction active={sidebar.name==="participants"} onClick={()=>{remember("people");side("participants")}}><Users className="size-5"/>Participants{canHost&&waiting.length>0&&<span className="ml-auto rounded-full bg-bad px-2 py-0.5 text-xs font-semibold text-white">{waiting.length} waiting</span>}</StageAction>
             {canShareScreen&&!doc.busy&&doc.status!=="presenting"&&<RtkScreenShareToggle variant="horizontal" />}
-            {canPresent&&<StageAction onClick={()=>{setPresentFile(true);remember("present")}}><FileUp className="size-5"/>Present a file</StageAction>}
+            {canPresent&&<StageAction onClick={()=>setPresentFile(true)}><FileUp className="size-5"/>Present a file</StageAction>}
             <RtkStageToggle variant="horizontal" />
             <span className="contents" onClickCapture={() => remember("polls")}>
               <RtkPollsToggle variant="horizontal" />

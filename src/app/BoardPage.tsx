@@ -8,6 +8,7 @@ import { useResearchJobs } from "./research-jobs";
  * Shared by the app and the design preview.
  */
 import { ReturnGuide } from "./onboarding/ReturnGuide";
+import { WorkspaceConvenience } from "./convenience/WorkspaceConvenience";
 import { HomeAnnouncement } from "@/app/announce/Announcement";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { BellRing, Check, GripVertical, LayoutGrid, MoveDown, MoveUp, PanelRightOpen, Wand2, X } from "lucide-react";
@@ -244,6 +245,7 @@ export function BoardPage({
         )}
         {/* A conference announcement from the team, on the Research Home only (src/app/announce). */}
         {empty && role === "researcher" && <div className="space-y-3 [&:has(>section)]:mb-4"><HomeAnnouncement /><ReturnGuide /></div>}
+        {empty && <WorkspaceConvenience role={role}/>}
         {/* Every widget hidden: never a blank page. Say so, and offer the way back (12 Dec 2026 fix). */}
         {!restored && <div role="status" className="py-5 text-sm text-ink-3">Restoring your layout…</div>}
         {restored && order.length === 0 && (

@@ -15,7 +15,7 @@ import { captureError, sendFeedback } from "@/lib/sentry";
 import { GoldReturn, GoldSheet } from "@/app/billing/gold";
 import { SidebarScene } from "@/components/fx/winter";
 import { InviteLanding } from "./refer/InviteLanding";
-import { useApplyPendingInvite } from "./refer/pending-invite";
+import { useApplyPendingInvite,readPendingInvite } from "./refer/pending-invite";
 import { usePhoto } from "@/app/clerk";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { HandleSSOCallback, useAuth, useUser } from "@clerk/react";
@@ -23,7 +23,7 @@ import { openShortcuts, ShortcutsDialog } from "./shortcuts";
 import { ToolExample } from "./help/ToolExamples";
 import { FirstRun } from "./onboarding/FirstRun";
 import { signOut } from "./account";
-import { createRootRoute, createRoute, createRouter, Navigate, Outlet, redirect, useNavigate, useParams, lazyRouteComponent } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Navigate, Outlet, redirect, useNavigate, useParams, useLocation, lazyRouteComponent } from "@tanstack/react-router";
 import { signInDestination, type AuthRole } from "@/auth/AuthCard";
 import { SignedInHandler } from "@/auth/driver";
 import { GuestLogin, OrganizerLogin, ResearcherLogin, ReviewerLogin } from "@/auth/LoginScreens";
@@ -34,7 +34,8 @@ import { Toaster } from "@/components/hairline/toast-stack";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { WidgetAiProvider, WidgetStateProvider } from "@/widgets/kit";
-import { useMe, useReviewHome } from "./api";
+import { useMe, useReviewHome,useAccountScope } from "./api";
+import { authorizedSpaces,entryPath,observeWorkspace,preferenceSubject,readWorkspacePreferences,writeWorkspacePreferences,safeAuthDestination,type WorkspaceSpace } from "./workspace-preferences";
 import { AppShell } from "./AppShell";
 import { BoardPage } from "./BoardPage";
 import { CLERK_ON, LOCAL_NO_SIGN_IN } from "./clerk";
@@ -118,6 +119,19 @@ function PaperRegister() {
 /** Signed in: the designed submission on the real edition (its tracks, dates and open/closed); it posts to the real route. */
 function SubmitForAccount() {
   const me = useMe();
+  const auth=useAuthState();
+  const scope=useAccountScope();
+  const [demo]=useDemo();
+  // While Clerk or the account is resolving, do not mount an editable guest
+  // form just to replace it with the account form when the request completes.
+  if(!demo&&(!auth.isLoaded||((CLERK_ON&&auth.isSignedIn)||LOCAL_NO_SIGN_IN))){
+    // Preserve an already verified form through background refetch failure, but
+    // never trust cached data belonging to a different Clerk identity.
+    if(auth.isLoaded&&me.live&&me.data?.userId&&(CLERK_ON?scope===me.data.userId:LOCAL_NO_SIGN_IN))return <SubmitFlow />;
+    if(auth.isLoaded&&me.error)return <div className="mx-auto max-w-md space-y-3 p-6 text-center" role="alert"><p className="text-sm text-ink-2">We couldn’t verify your account for this submission. Try loading it again.</p><Button variant="outline" onClick={()=>location.reload()}>Reload</Button></div>;
+    if(!auth.isLoaded||me.isLoading||!me.data)return <div className="grid min-h-48 place-items-center" role="status" aria-busy="true" aria-label="Opening your submission"><FestiveLoading /></div>;
+    return <div className="mx-auto max-w-md space-y-3 p-6 text-center" role="alert"><p className="text-sm text-ink-2">Your account changed. Reload before starting your submission.</p><Button variant="outline" onClick={()=>location.reload()}>Reload</Button></div>;
+  }
   return me.live && me.data ? <SubmitFlow /> : <OfficialForm kind="submit" />;
 }
 
@@ -139,9 +153,13 @@ function SignInScreen({ role, children }: { role: AuthRole; children: ReactNode 
   const { isSignedIn } = useAuthState();
   // Development only: /sign-in?look shows the page while signed in (or with sign-in off), to design and check it.
   const look = import.meta.env.DEV && typeof window !== "undefined" && new URLSearchParams(window.location.search).has("look");
-  if (isSignedIn && role !== "guest" && !look) return <Navigate to={signInDestination(role)} />;
+  const destination=signInDestination(role);
+  useEffect(()=>{
+    if(isSignedIn&&role!=="guest"&&!look){try{sessionStorage.removeItem("sv:after");}catch{}}
+  },[isSignedIn,role,look]);
+  if (isSignedIn && role !== "guest" && !look) return <Navigate to={destination} replace />;
   return (
-    <SignedInHandler value={() => navigate({ to: signInDestination(role) })}>
+    <SignedInHandler value={() => {const to=signInDestination(role);try{sessionStorage.removeItem("sv:after");}catch{}void navigate({to,replace:true});}}>
       <div className="h-app overflow-hidden">{children}</div>
     </SignedInHandler>
   );
@@ -160,10 +178,29 @@ function useAuthState() {
 
 /* ── workspaces ──────────────────────────────────────────── */
 
+/** Neutral startup: wait for the verified account before choosing a landing.
+ * Explicit links never pass through this route. */
+function WorkspaceLanding(){
+  const auth=useAuthState();
+  const me=useMe();
+  const scope=useAccountScope();
+  const [demo]=useDemo();
+  const sampleAccess=DEMO_ALLOWED&&(demo||(!CLERK_ON&&!LOCAL_NO_SIGN_IN));
+  if(!auth.isLoaded||(auth.isSignedIn&&!sampleAccess&&me.isLoading))return <div className="grid h-app place-items-center" role="status" aria-busy="true" aria-label="Opening your workspace"><FestiveLoading /></div>;
+  if(!auth.isSignedIn)return <Navigate to="/sign-in" replace/>;
+  // Referral acceptance is an explicit Research journey, not an automatic landing.
+  if(readPendingInvite())return <Navigate to="/$space" params={{space:"research"}} replace/>;
+  const subject=sampleAccess?null:preferenceSubject(me,scope,CLERK_ON);
+  const allowed=authorizedSpaces(subject?me.data?.workspaces:null);
+  const preference=readWorkspacePreferences(subject,allowed);
+  return <Navigate to={entryPath(preference,allowed)} replace/>;
+}
 function Workspace() {
   const params = useParams({ strict: false }) as { space?: string; page?: string; item?: string };
   const navigate = useNavigate();
   const auth = useAuthState();
+  const accountScope=useAccountScope();
+  const location=useLocation();
   useEffect(()=>{
     if(!CLERK_ON||!auth.isSignedIn)return;
     try{
@@ -198,6 +235,16 @@ function Workspace() {
   // Real signed-in users are never authorized by the URL or by sample mode. Only the explicit local design preview allows every workspace.
   const sampleAccess = DEMO_ALLOWED && (demo || (!CLERK_ON && !LOCAL_NO_SIGN_IN));
   const allowedRoles: Role[] = WORKSPACES.filter(w => sampleAccess || w.id === "researcher" || (!me.error && me.data?.workspaces[w.id as Role] === true)).map(w => w.id as Role);
+  const subject=sampleAccess||!auth.isSignedIn?null:preferenceSubject(me,accountScope,CLERK_ON);
+  const preferenceSpaces=authorizedSpaces(subject?me.data?.workspaces:null);
+  const permissionKey=preferenceSpaces.join(",");
+  useEffect(()=>{
+    if(!subject||!role||!allowedRoles.includes(role))return;
+    const current=readWorkspacePreferences(subject,preferenceSpaces);
+    const next=observeWorkspace(current,preferenceSpaces,SLUG[role],location.pathname,location.searchStr,location.hash);
+    // Touch only this account's preference. No dynamic IDs, queries or hashes are recorded.
+    writeWorkspacePreferences(subject,preferenceSpaces,next);
+  },[subject,role,permissionKey,location.pathname,location.searchStr,location.hash]); // eslint-disable-line react-hooks/exhaustive-deps
   // All privileged pages wait for /me, not only the board.
   if (!auth.isLoaded || (auth.isSignedIn && !sampleAccess && me.isLoading) ||
       (auth.isSignedIn && !demo && pageFor(role,page).kind==="board" && ((role==="researcher" && me.data && account.kind==="loading") || (allowedRoles.includes(role) && role==="reviewer" && reviewHome.isLoading))))
@@ -206,7 +253,10 @@ function Workspace() {
         <FestiveLoading />
       </div>
     );
-  if (!auth.isSignedIn) return <Navigate to={SIGN_IN[role]} />;
+  if (!auth.isSignedIn) {
+    const returnTo=safeAuthDestination(location.pathname+location.searchStr+(location.hash?"#"+location.hash:""));
+    return <Navigate to={SIGN_IN[role]} search={returnTo?{returnTo}:{}} replace/>;
+  }
   if (!allowedRoles.includes(role)) return <Navigate to="/$space" params={{ space: "research" }} replace />;
 
   const ws = WORKSPACES.find((w) => w.id === role)!;
@@ -223,7 +273,10 @@ function Workspace() {
         onNav={go}
         allowedRoles={allowedRoles}
         canCreateConference={sampleAccess || (!me.error && me.data?.canCreateConference === true)}
-        onRole={(r) => { if (allowedRoles.includes(r)) void navigate({ to: "/$space", params: { space: SLUG[r] } }); }}
+        onRole={(r) => { if (allowedRoles.includes(r) && r!==role) {
+          const to=subject?entryPath(readWorkspacePreferences(subject,preferenceSpaces),preferenceSpaces,SLUG[r] as WorkspaceSpace):"/"+SLUG[r];
+          void navigate({to});
+        } }}
         onUserMenu={(id) => (id === "theme" ? toggleTheme() : id === "keys" ? openShortcuts() : id === "install" ? openInstall() : id === "out" ? signOut() : ["settings", "profile", "plan", "invite", "help"].includes(id) ? go(id) : undefined)}
         user={{ name: me.data?.name ?? auth.name ?? "Your account", avatar: photo ?? undefined, gold: ["gold", "institution"].includes(String(me.data?.plan ?? "").toLowerCase()), detail: me.data?.plan ? `${me.data.plan[0].toUpperCase()}${me.data.plan.slice(1)} plan` : LOCAL_NO_SIGN_IN ? "Sign-in off" : CLERK_ON ? undefined : "Preview mode" }}
         notice={<div className="flex flex-col gap-2"><SidebarScene />{role === "researcher" && <SidebarCredits />}{DEMO_ALLOWED && <DemoNotice on={demo} onChange={setDemo} />}</div>}
@@ -307,8 +360,10 @@ function DemoNotice({ on, onChange }: { on: boolean; onChange: (on: boolean) => 
 
 function SsoCallback() {
   const navigate = useNavigate();
-  const after = sessionStorage.getItem("sv:after") ?? "/research";
-  const back = /^\/c\/[a-z0-9_-]+$/i.test(after) ? "/sign-in?conference="+after.slice(3) : after.startsWith("/review") ? "/review/sign-in" : after.startsWith("/organize") ? "/organize/sign-in" : "/sign-in";
+  const [after]=useState(()=>{try{return safeAuthDestination(sessionStorage.getItem("sv:after"))??"/";}catch{return "/";}});
+  useEffect(()=>{try{sessionStorage.removeItem("sv:after");}catch{}},[]);
+  const signInPath=after.startsWith("/review")?"/review/sign-in":after.startsWith("/organize")?"/organize/sign-in":"/sign-in";
+  const back=after==="/"?signInPath:signInPath+"?returnTo="+encodeURIComponent(after);
   return (
     <div className="grid h-app place-items-center text-sm text-ink-3">
       Finishing sign-in…
@@ -335,7 +390,7 @@ const root = createRootRoute({
     </div>
   ),
 });
-const index = createRoute({ getParentRoute: () => root, path: "/", beforeLoad: () => { throw redirect({ to: "/$space", params: { space: "research" } }); } });
+const index = createRoute({ getParentRoute: () => root, path: "/", component: WorkspaceLanding });
 // Keep bookmarks from the previous dashboard out of public profile routing.
 const legacyDashboard = createRoute({
   getParentRoute: () => root, path: "/dashboard/$",

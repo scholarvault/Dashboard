@@ -41,6 +41,7 @@ import { VerdictPill } from "@/widgets/kit";
 import { CALLS, type Call as SampleCall } from "@/app/research/venues";
 import { WriteForm } from "@/app/papers/MyPapers";
 import { Explorer } from "./Explorer";
+import { choice, CONFERENCE_VIEWS, type ConferenceView, useBrowsePreference, useBrowseScope } from "@/app/browse-preferences";
 import { CheckLink, publicLink } from "./ConferenceActions";
 import { useMyChecks } from "@/app/real/researcher";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -299,17 +300,21 @@ export function MyConferences() {
   const {tab:routeTab}=useSearch({strict:false}) as {tab?:string};
   const requested=routeTab&&["events","explore","saved","checks"].includes(routeTab)?routeTab:null;
   const [demo] = useDemo();
+  const scope = useBrowseScope();
+  const [preferred, setPreferred, clearPreferred] = useBrowsePreference(scope,"conference-view",v=>choice(v,["",...CONFERENCE_VIEWS],""));
+  const navigate = useNavigate();
   if (loading) return <div className="h-40 animate-pulse rounded-2xl bg-sunken" aria-busy="true" />;
   if(!data) return <p role="alert">Couldn’t load your conferences. <button className="underline" onClick={()=>location.reload()}>Try again</button></p>;
-  const tab = demo?"events":requested || (data.coming.length||data.finished.length?"events":"explore");
+  const tab = demo?"events":requested || preferred || (data.coming.length||data.finished.length?"events":"explore");
   return (
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="flex min-w-0 flex-col gap-4">
         {!demo&&<nav aria-label="Conference views" className="grid grid-cols-4 rounded-xl bg-sunken p-1 text-xs">
           {([["events","My events"],["explore","Explore"],["saved","Saved"],["checks","Checks"]] as const).map(([id,title])=>
-            <Link key={id} to="/$space/$page" params={{space:"research",page:"conferences"}} search={{tab:id} as never}
+            <Link key={id} to="/$space/$page" params={{space:"research",page:"conferences"}} search={{tab:id} as never} onClick={()=>setPreferred(id as ConferenceView)}
               aria-current={tab===id?"page":undefined} className={cn("rounded-lg py-3 text-center font-medium",tab===id?"bg-surface text-ink shadow-sm":"text-ink-2")}>{title}</Link>)}
         </nav>}
+        {!demo&&(preferred||requested)&&<button type="button" className="self-end text-xs text-ink-3 underline" onClick={()=>{clearPreferred();void navigate({to:"/$space/$page",params:{space:"research",page:"conferences"},search:{} as never,replace:true})}}>Reset preferred view</button>}
         {tab==="explore"&&<Explorer/>}
         {tab==="checks"&&<CheckHistory/>}
         {tab==="events"&& !data.coming.length&&!data.finished.length&&<EmptyState scene="inbox" title="No events yet" description="Your submissions, registrations, reviews and certificates appear here." secondaryAction={{label:"Explore conferences",href:"/research/conferences?tab=explore"}}/>}

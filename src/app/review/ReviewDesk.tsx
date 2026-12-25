@@ -40,6 +40,8 @@ import { cn } from "@/lib/utils";
 import { toast } from "@/components/hairline/toast-stack";
 import { Tag } from "@/widgets/kit";
 import { useDemo } from "@/app/demo";
+import { useMe } from "@/app/api";
+import { reviewDraftKey,chooseReviewDraft } from "@/app/convenience/drafts";
 import { notesToText, paragraphs, reviewOf, shortDate, textToNotes, useAutosave, useLiveDesk, useReviewerLive } from "@/app/real/reviewer";
 import { PAPERS, type Paper } from "./papers";
 
@@ -104,32 +106,33 @@ const step = (v: Verdict) => VERDICTS.findIndex((x) => x.id === v);
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 
 /** The draft for one paper, kept in this browser. A real review already on the server starts from `initial`. */
-function useDraft(id: string, initial?: Draft | null) {
-  const key = `sv:review:${id}`;
-  const [draft, setDraft] = useState<Draft>(() => {
-    if (initial) return initial;
-    try {
-      return { ...BLANK, ...(JSON.parse(localStorage.getItem(key) ?? "null") as Draft | null) };
-    } catch {
-      return BLANK;
-    }
+function useDraft(id:string,initial:Draft|null|undefined,account:string|null,submitted:boolean,revision:string|null|undefined){
+  const key=account?reviewDraftKey(account,id):"sv:review:sample:v2:"+encodeURIComponent(id);
+  const storage=()=>account?localStorage:sessionStorage;
+  const [loaded]=useState(()=>{
+    try{return chooseReviewDraft<Draft>(JSON.parse(storage().getItem(key)??"null"),initial??BLANK,revision)}
+    catch{return {draft:initial??BLANK,conflict:false}}
   });
-  useEffect(() => {
-    try {
-      localStorage.setItem(key, JSON.stringify(draft));
-    } catch {
-      /* private mode: the draft lives until reload */
-    }
-  }, [key, draft]);
-  return [draft, setDraft] as const;
+  const [draft,setDraft]=useState(loaded.draft);
+  useEffect(()=>{
+    try{
+      // Preserve an older local version if the authoritative server revision differs.
+      if(loaded.conflict)return;
+      if(submitted||draft.sentAt||!(draft.notes.length||Object.keys(draft.scores).length||draft.verdict))storage().removeItem(key);
+      // No copying a server draft into browser storage just by viewing it.
+      else if(draft!==loaded.draft)storage().setItem(key,JSON.stringify({draft,revision}));
+    }catch{/* browser storage unavailable */}
+  },[key,draft,submitted,revision,loaded]);
+  return [draft,setDraft,loaded.conflict] as const;
 }
-
 /* ── the desk ────────────────────────────────────────────── */
 
 export function ReviewDesk({ id, onBack }: { id: string; onBack: () => void }) {
   const [demo] = useDemo();
   const live = useReviewerLive();
-  if (!demo) return live ? <LiveDesk key={id} id={id} onBack={onBack} /> : <NoPaper onBack={onBack} />;
+  const me=useMe();
+  const account=me.live&&!me.error&&me.data?.workspaces.reviewer?me.data.userId:null;
+  if(!demo)return live&&me.isLoading?<DeskLoading onBack={onBack}/>:account?<LiveDesk key={account+":"+id} id={id} account={account} onBack={onBack}/>:<NoPaper onBack={onBack}/>;
   const paper = PAPERS[id];
   if (!paper) return <NoPaper onBack={onBack} />;
   return <Desk key={id} paper={paper} onBack={onBack} />;
@@ -142,6 +145,7 @@ type LiveApi = {
   sentAt: string | null;
   opened: string | null;
   initial: Draft | null;
+  revision: string | null | undefined;
   declare: (conflict: boolean) => Promise<void>;
   save: (d: Draft, submit: boolean) => Promise<void>;
 };
@@ -149,7 +153,7 @@ type LiveApi = {
 const CRIT_IDS = CRITERIA.map((c) => c.id);
 
 /** A real assignment in the designed desk (production's routes; see src/app/real/reviewer.ts). */
-function LiveDesk({ id, onBack }: { id: string; onBack: () => void }) {
+function LiveDesk({ id, account, onBack }: { id: string; account:string; onBack: () => void }) {
   const { asg, checks, conference, declare, openPaper, save } = useLiveDesk(id, true);
   const [opening, setOpening] = useState(false);
   const a = asg.data?.assignment;
@@ -203,6 +207,7 @@ function LiveDesk({ id, onBack }: { id: string; onBack: () => void }) {
     sentAt,
     opened: a.manuscript_downloaded_at,
     initial,
+    revision:r?.updated_at??(r?undefined:null),
     declare,
     save: (d, submit) =>
       save({
@@ -213,7 +218,7 @@ function LiveDesk({ id, onBack }: { id: string; onBack: () => void }) {
         submit,
       }),
   };
-  return <Desk key={a.id} paper={paper} onBack={onBack} live={live} storeKey={a.id} />;
+  return <Desk key={a.id} paper={paper} onBack={onBack} live={live} storeKey={a.id} account={account}/>;
 }
 
 /** The real paper's panel under "The full paper": open it through the tracked route. */
@@ -253,8 +258,8 @@ function DeskLoading({ onBack }: { onBack: () => void }) {
   );
 }
 
-function Desk({ paper, onBack, live, storeKey }: { paper: Paper; onBack: () => void; live?: LiveApi; storeKey?: string }) {
-  const [draft, setDraft] = useDraft(storeKey ?? paper.id, live?.initial);
+function Desk({ paper, onBack, live, storeKey,account=null }: { paper: Paper; onBack: () => void; live?: LiveApi; storeKey?: string;account?:string|null }) {
+  const [draft, setDraft, localConflict] = useDraft(storeKey ?? paper.id, live?.initial,account,!!live?.sentAt,live?live.revision:null);
   const [sendOpen, setSendOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
@@ -305,6 +310,7 @@ function Desk({ paper, onBack, live, storeKey }: { paper: Paper; onBack: () => v
         {live && fair === "yes" && !locked && <SaveState state={saved} verdict={draft.verdict !== null} />}
       </div>
 
+      {localConflict && !locked && <p role="status" className="mx-3 mt-2 rounded-xl border border-warn/40 bg-warn-wash px-3 py-2 text-xs text-warn">A different saved review version exists. The server version is open; earlier browser edits are kept on this device. New browser draft saving is paused for this review, but server saving still works.</p>}
       {fair === null ? (
         <FairnessGate paper={paper} busy={busy} onFair={() => answer(false)} onConflict={() => answer(true)} />
       ) : fair === "conflict" ? (
