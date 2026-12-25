@@ -92,7 +92,10 @@ const TOUCH_TEXT = "@media (pointer: coarse){input,textarea{font-size:16px!impor
 
 export const STAGE_PATCHES: Record<string, string> = {
   // The selected tab's count badge writes the text colour on the brand colour: ink on ink.
-  "rtk-sidebar-ui": ".tab-participant-count-badge.selected-tab{color:rgb(var(--rtk-colors-text-on-brand-1000))}",
+  "rtk-sidebar-ui": ".tab-participant-count-badge.selected-tab{color:rgb(var(--rtk-colors-text-on-brand-1000))}" +
+    "@media(max-width:639px){:host{width:100%!important;max-width:none!important;min-width:0;position:relative!important;inset:auto!important}.main-header{height:48px!important}.close{left:12px}.mobile-tabs{display:none!important}}",
+  "rtk-sidebar": "@media(max-width:639px){:host,:host([view=sidebar]),:host([view=full-screen]),:host(.floating){width:100%!important;max-width:none!important;min-width:0;margin:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;position:relative!important;inset:auto!important}.pinned-state{display:none!important}}",
+  "rtk-chat": "@media(max-width:639px){:host,.chat-container,.chat{width:100%;min-width:0;max-width:none}.chat{overflow:hidden}rtk-chat-composer-view{margin:8px 12px 4px}}",
   // The "people waiting" count sits on the brand colour in the text colour (ink on ink) and over the
   // icon. Make it a small red count in the corner, as notification counts are everywhere else.
   "rtk-participants-toggle":

@@ -8,25 +8,20 @@
  *    store ("stage") so it survives a refresh and syncs to late joiners.
  *  - Everyone: mute all (optionally letting people unmute), cameras off.
  *  - Stage requests: RealtimeKit's own queue (approve or deny raised hands).
- *  - People: pin to the stage, mute, camera off, bring on or take off stage,
- *    make co-host, remove. Co-host = the host's moderation permissions
- *    granted live with updatePermissions; the list of co-hosts sits in the
- *    store so every host sees the same labels.
+ *  - Participants: one shared role-aware panel for the roster and admission queue.
  *  - Session: recording, and end the meeting for everyone (hold to confirm).
  *
  * Screen sharing follows the role, as in the presets: hosts and speakers may
  * share (up to 3 screens at once); an attendee shares once brought on stage.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { RtkBreakoutRoomsToggle, RtkParticipantsStageQueue, RtkRecordingToggle } from "@cloudflare/realtimekit-react-ui";
-import { Check, ClipboardList, Crown, Download, Hand, Loader2, Lock, LockOpen, MessageSquare, MessageSquareOff, Mic, MicOff, PenLine, Pin, PinOff, Power, Presentation, ScreenShareOff, SmilePlus, Timer, UserMinus, VideoOff, X } from "lucide-react";
-import { ConfirmAction } from "@/components/hairline/confirm-action";
+import { ClipboardList, Crown, Download, Hand, Loader2, Lock, LockOpen, MessageSquare, MessageSquareOff, MicOff, Power, SmilePlus, Timer, Users, VideoOff, X } from "lucide-react";
 import { HoldToConfirm } from "@/components/hairline/hold-to-confirm";
 import { Switch } from "@/components/ui/switch";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
-import { askToStop } from "./stop-share";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
 type Store = Awaited<ReturnType<Meeting["stores"]["create"]>>;
@@ -113,8 +108,7 @@ export type StageStore = ReturnType<typeof useStageStore>;
  * Read from the preset itself, so it is right for everyone, after any reconnect.
  */
 export function roleOf(p: { customParticipantId?: string; presetName?: string }) {
-  if (p.customParticipantId?.endsWith(":host")) return "Host";
-  if (p.presetName === "sv_stage_host") return "Co-host";
+  if (p.presetName === "sv_stage_host") return p.customParticipantId?.endsWith(":host") ? "Host" : "Co-host";
   if (p.presetName === "sv_stage_speaker") return "Speaker";
   return null;
 }
@@ -209,42 +203,19 @@ export function TimerPill({ timer }: { timer: StageTimer }) {
 
 type Post = <T>(path: string, body: unknown) => Promise<T>;
 
-export function HostPanel({ meeting, room, post, stage, onClose,onEnd }: { meeting: Meeting; room: string; post: Post; stage: StageStore; onClose: () => void;onEnd:()=>Promise<void> }) {
+export function HostPanel({ meeting, room, post, stage, onClose,onPeople,onEnd }: { meeting: Meeting; room: string; post: Post; stage: StageStore; onClose: () => void;onPeople:()=>void;onEnd:()=>Promise<void> }) {
   const { ready, put, del, timer, locked, chatOff, reactOff, handsOff, hands } = stage;
   const people = useRoster(meeting);
   const [showAttendance, setShowAttendance] = useState(false);
   const canBreakout = meeting.self.permissions.connectedMeetings?.canAlterConnectedMeetings;
   const waiting = useWaiting(meeting);
-  const [renaming, setRenaming] = useState<string | null>(null);
   const now = useNow(!!timer);
   const [allowUnmute, setAllowUnmute] = useState(true);
-  const canPromote = meeting.self.permissions.canChangeParticipantPermissions;
   const asking = people.filter((p) => p.stageStatus === "REQUESTED_TO_JOIN_STAGE").length;
 
   const startTimer = (minutes: number) => put("timer", { endsAt: Date.now() + minutes * 60_000, minutes });
   const addMinute = () => timer && put("timer", { ...timer, endsAt: Math.max(timer.endsAt, Date.now()) + 60_000 });
   const stopTimer = () => put("timer", null);
-
-  // Co-host = the host preset on that person's record (Worker: POST /api/stage/role), then a
-  // broadcast tells their page to reconnect and pick it up. RealtimeKit's live updatePermissions
-  // never reached the other person in testing, so it is not used.
-  // A speaker: on stage with mic and camera, without the host's powers (sv_stage_speaker). Same path.
-  const setRole = async (who: { customParticipantId?: string }, role: "host" | "speaker" | "audience") => {
-    await post("/stage/role", { room, participant: who.customParticipantId, role });
-    await meeting.participants.broadcastMessage("sv-role", { participant: who.customParticipantId ?? "", role });
-  };
-
-  // The name lives on the person's record (Worker: POST /api/stage/rename); their page reconnects to show it.
-  const rename = async (who: { customParticipantId?: string }, name: string) => {
-    await post("/stage/rename", { room, participant: who.customParticipantId, name });
-    await meeting.participants.broadcastMessage("sv-rename", { participant: who.customParticipantId ?? "", name });
-    setRenaming(null);
-  };
-
-  const sorted = useMemo(
-    () => [...people].sort((a, b) => Number(b.stageStatus === "ON_STAGE") - Number(a.stageStatus === "ON_STAGE") || a.name.localeCompare(b.name)),
-    [people],
-  );
 
   return (
     <aside className="flex h-full min-w-0 flex-col overflow-x-hidden bg-surface" aria-label="Host controls">
@@ -306,7 +277,7 @@ export function HostPanel({ meeting, room, post, stage, onClose,onEnd }: { meeti
                 <span className="flex items-center gap-1.5 text-[13px] font-medium">
                   {locked ? <Lock className="size-3.5" /> : <LockOpen className="size-3.5 text-ink-3" />} Lock the room
                 </span>
-                <span className="block text-xs text-ink-3">{locked ? "No one new gets in. Anyone arriving is turned away; organizers can still join." : "People who open the link wait for you to let them in."}</span>
+                <span className="block text-xs text-ink-3">{locked ? "No one new gets in. Returning admitted moderators keep access." : "People who open the link wait for you to let them in."}</span>
               </span>
               <Switch checked={locked} disabled={!ready} onCheckedChange={(on) => void put("locked", on)} />
             </label>
@@ -368,34 +339,13 @@ export function HostPanel({ meeting, room, post, stage, onClose,onEnd }: { meeti
           )}
         </section>
 
-        {/* The waiting room: attendees from a shared link wait here until a host lets them in. */}
-        <section className="space-y-2">
-          <div className="flex items-center justify-between">
-            <Label>Waiting to come in{waiting.length ? ` · ${waiting.length}` : ""}</Label>
-            {waiting.length > 1 && (
-              <button type="button" onClick={() => void meeting.participants.acceptAllWaitingRoomRequest(waiting.map((w) => w.id))} className="text-xs font-medium text-ink underline-offset-2 hover:underline">
-                Let everyone in
-              </button>
-            )}
-          </div>
-          {waiting.length ? (
-            <ul className="divide-y divide-line rounded-2xl border border-line">
-              {waiting.map((w) => (
-                <li key={w.id} className="flex items-center gap-2 px-3 py-2 text-[13px]">
-                  <Face name={w.name} picture={w.picture} />
-                  <span className="min-w-0 flex-1 truncate font-medium">{w.name}</span>
-                  <button type="button" aria-label={`Turn ${w.name} away`} title="Turn away" onClick={() => void meeting.participants.rejectWaitingRoomRequest(w.id)} className="grid size-7 shrink-0 place-items-center rounded-full bg-sunken text-ink-2 hover:bg-line hover:text-ink">
-                    <X className="size-3.5" />
-                  </button>
-                  <button type="button" onClick={() => meeting.participants.acceptWaitingRoomRequest(w.id)} className="inline-flex h-7 items-center gap-1 rounded-full bg-ink px-3 text-xs font-medium text-primary-foreground hover:bg-ink/90 [&_svg]:size-3.5">
-                    <Check /> Let in
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-xs text-ink-3">No one is waiting. People who open the link sign in, then wait here for you.</p>
-          )}
+        {/* A single roster and waiting queue lives in Participants for all roles. */}
+        <section>
+          <button type="button" onClick={onPeople} className="flex w-full items-center gap-3 rounded-2xl border border-line px-3 py-3 text-left text-sm hover:bg-sunken">
+            <Users className="size-5 shrink-0 text-ink-2"/>
+            <span className="min-w-0 flex-1"><span className="block font-medium">Participants</span><span className="block text-xs text-ink-3">Manage people and waiting room</span></span>
+            {waiting.length>0&&<span className="rounded-full bg-bad px-2 py-1 text-xs font-semibold text-white">{waiting.length} waiting</span>}
+          </button>
         </section>
 
         {/* Stage requests: RealtimeKit's own queue */}
@@ -408,91 +358,6 @@ export function HostPanel({ meeting, room, post, stage, onClose,onEnd }: { meeti
           ) : (
             <p className="text-xs text-ink-3">No one is asking. Attendees ask from the stage button in their dock.</p>
           )}
-        </section>
-
-        {/* People */}
-        <section className="space-y-2">
-          <Label>People · {people.length + 1}</Label>
-          <ul className="divide-y divide-line rounded-2xl border border-line">
-            <li className="flex items-center gap-2 px-3 py-2.5 text-[13px]">
-              <Face name={meeting.self.name} picture={meeting.self.picture} />
-              <span className="flex-1 truncate font-medium">{meeting.self.name} (you)</span>
-              <Role tag={roleOf(meeting.self) ?? "Host"} />
-              <Act onClick={() => (meeting.self.isPinned ? meeting.self.unpin() : meeting.self.pin())} icon={meeting.self.isPinned ? <PinOff /> : <Pin />}>
-                {meeting.self.isPinned ? "End spotlight" : "Spotlight me"}
-              </Act>
-            </li>
-            {sorted.map((p) => {
-              const onStage = p.stageStatus === "ON_STAGE";
-              const role = roleOf(p);
-              const isCohost = role === "Co-host";
-              return (
-                <li key={p.id} className="space-y-2 px-3 py-2.5">
-                  <div className="flex items-center gap-2 text-[13px]">
-                    <Face name={p.name} picture={p.picture} />
-                    <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
-                    {hands.some((h) => h.userId === p.userId) && <Hand className="size-3.5 shrink-0 text-brand-ink" aria-label="Hand up" />}
-                    <Role tag={role ?? (onStage ? "On stage" : p.stageStatus === "REQUESTED_TO_JOIN_STAGE" ? "Asking" : "Audience")} />
-                  </div>
-                  {renaming === p.id && <RenameForm name={p.name} onCancel={() => setRenaming(null)} onSave={(n) => rename(p, n)} />}
-                  <div className="flex flex-wrap gap-1">
-                    {/* A host's pin is everyone's: the person fills the stage on every screen. */}
-                    {onStage && (
-                      <Act onClick={() => (p.isPinned ? p.unpin() : p.pin())} icon={p.isPinned ? <PinOff /> : <Pin />}>
-                        {p.isPinned ? "End spotlight" : "Spotlight"}
-                      </Act>
-                    )}
-                    {p.audioEnabled && (
-                      <Act onClick={() => p.disableAudio()} icon={<MicOff />}>
-                        Mute
-                      </Act>
-                    )}
-                    {p.videoEnabled && (
-                      <Act onClick={() => p.disableVideo()} icon={<VideoOff />}>
-                        Camera off
-                      </Act>
-                    )}
-                    {p.screenShareEnabled && (
-                      <Act onClick={() => void askToStop(meeting, p.id)} icon={<ScreenShareOff />}>
-                        Stop presenting
-                      </Act>
-                    )}
-                    {/* Inviting someone already on stage resets them to "invited": only offer what fits. */}
-                    {onStage ? (
-                      <Act onClick={() => meeting.stage.kick([p.userId])} icon={<Presentation />}>
-                        Off stage
-                      </Act>
-                    ) : p.stageStatus === "ACCEPTED_TO_JOIN_STAGE" ? (
-                      <span className="inline-flex h-7 items-center px-1 text-xs text-ink-3">Invited, joining…</span>
-                    ) : (
-                      <Act onClick={() => meeting.stage.grantAccess([p.userId])} icon={<Presentation />}>
-                        {p.stageStatus === "REQUESTED_TO_JOIN_STAGE" ? "Let on stage" : "Invite on stage"}
-                      </Act>
-                    )}
-                    {canPromote && p.customParticipantId && role !== "Host" && (
-                      <>
-                        {!isCohost && (
-                          <Act onClick={() => setRole(p, role === "Speaker" ? "audience" : "speaker")} icon={<Mic />}>
-                            {role === "Speaker" ? "Back to audience" : "Make speaker"}
-                          </Act>
-                        )}
-                        <Act onClick={() => setRole(p, isCohost ? "audience" : "host")} icon={<Crown />}>
-                          {isCohost ? "Remove co-host" : "Make co-host"}
-                        </Act>
-                      </>
-                    )}
-                    {p.customParticipantId && role !== "Host" && renaming !== p.id && (
-                      <Act onClick={() => setRenaming(p.id)} icon={<PenLine />}>
-                        Rename
-                      </Act>
-                    )}
-                    <ConfirmAction icon={<UserMinus />} label={`Remove ${p.name}`} tone="danger" labels={{ idle: "Remove", pending: "Removing", success: "Removed" }} onConfirm={() => p.kick()} />
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          {people.length === 0 && <p className="text-xs text-ink-3">No one else is here yet.</p>}
         </section>
 
         {/* Session */}
@@ -647,53 +512,3 @@ function Attendance({ room, post }: { room: string; post: Post }) {
 }
 
 /** The person's photo (from their account) or initials. */
-function Face({ name, picture }: { name: string; picture?: string }) {
-  if (picture) return <img src={picture} alt="" className="size-6 shrink-0 rounded-full object-cover" />;
-  const initials = name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
-  return <span className="grid size-6 shrink-0 place-items-center rounded-full bg-brand-wash text-[10px] font-semibold text-brand-ink">{initials}</span>;
-}
-
-/** Renames someone in place. Their page reconnects for a second to show the new name everywhere. */
-function RenameForm({ name, onSave, onCancel }: { name: string; onSave: (name: string) => Promise<void>; onCancel: () => void }) {
-  const [value, setValue] = useState(name);
-  const [state, setState] = useState<"idle" | "busy" | "error">("idle");
-  const clean = value.replace(/\s+/g, " ").trim();
-  return (
-    <form
-      className="flex items-center gap-1.5"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (!clean || clean === name) return onCancel();
-        setState("busy");
-        try {
-          await onSave(clean);
-          haptic("success");
-        } catch {
-          haptic("error");
-          setState("error");
-        }
-      }}
-    >
-      <input
-        autoFocus
-        aria-label={`New name for ${name}`}
-        value={value}
-        maxLength={60}
-        onChange={(e) => (setValue(e.target.value), setState("idle"))}
-        onKeyDown={(e) => e.key === "Escape" && onCancel()}
-        className={cn("h-8 min-w-0 flex-1 rounded-lg border bg-paper px-2.5 text-[13px] pointer-coarse:text-base outline-none focus:border-ink", state === "error" ? "border-bad" : "border-line")}
-      />
-      <button type="submit" disabled={state === "busy" || !clean} className="inline-flex h-8 items-center gap-1 rounded-lg bg-ink px-3 text-xs font-medium text-primary-foreground disabled:opacity-60">
-        {state === "busy" ? <Loader2 className="size-3.5 animate-spin" /> : "Save"}
-      </button>
-      <button type="button" onClick={onCancel} aria-label="Cancel renaming" className="grid size-8 place-items-center rounded-lg text-ink-3 hover:bg-sunken">
-        <X className="size-3.5" />
-      </button>
-    </form>
-  );
-}
-
-function Role({ tag }: { tag: string }) {
-  const strong = tag === "Host" || tag === "Co-host";
-  return <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", strong ? "bg-ink text-primary-foreground" : tag === "Asking" ? "bg-brand-wash text-brand-ink" : "bg-sunken text-ink-3")}>{tag}</span>;
-}

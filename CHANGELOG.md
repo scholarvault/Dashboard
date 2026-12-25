@@ -2,8 +2,14 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 25 December 2026 - Virtual Stage meeting experience
+- **Participants and waiting room.** One role-aware Participants panel for admission, meeting-only display names and host/co-host actions. The room creator alone is the original host; admitted co-hosts keep their room-scoped role when the original host leaves.
+- **Mobile layout.** Full-width Chat and Participants; header and dock visibility use compositor-only motion without moving or replacing the video.
+- **Video and floating call.** Adaptive camera quality requests, refined desktop blur on capable systems and a native video Picture-in-Picture fallback where the browser permits it. Physical iPhone support depends on iOS/browser.
+- **Meeting setup.** One device check, labelled Before you join, after room creation. The create button expands into the saved ticket only after confirmation; the ticket shows the actual link.
+
 ## 25 December 2026 - Virtual Stage refinements
-- **Meeting setup.** Real local camera and microphone preview with confirmed device choices carried into the authorized green room. Phone dialogs avoid automatic keyboard focus; no media is transmitted until joining.
+- **Meeting setup.** Simpler composer and one Before you join screen for the camera and microphone check. Both devices start off. Phone dialogs avoid automatic keyboard focus; no media is transmitted until joining.
 - **Appearance and presentation.** Stage surfaces respect OLED black and selected accent; consistent controls, themed leave confirmation and stable stage layout during dock auto-hide. Explicit immersive mode and independent fit, zoom and pan preserve portrait and landscape presentations. Files are rendered in browser memory, not uploaded.
 - **Meeting lifecycle.** Explicit host end closes personal rooms and updates the organizer record; leaving does not end the meeting. Closed personal rooms cannot be reopened using old links.
 - **Money.** Admin-only horizontal tab navigation uses native phone scrolling and keyboard-accessible underline tabs. Payment logic is unchanged.

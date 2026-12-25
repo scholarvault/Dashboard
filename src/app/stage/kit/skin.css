@@ -44,3 +44,36 @@
 .sv-stage-skin .sv-stage-menu [data-slot="drawer-panel"] { overscroll-behavior-y:contain; }
 
 .sv-stage-skin .sv-stage-menu { --rtk-space-5:12px;--rtk-space-6:20px;--rtk-space-3:10px;--rtk-space-12:44px;--rtk-controlbar-button-icon-size:20px; }
+
+/* Mobile chrome is composited independently of the RTC video and never changes its layout. */
+@media (max-width:639px) {
+  .sv-stage-skin [data-stage-header], .sv-stage-skin [data-stage-dock] {
+    opacity:1; transform:translate3d(0,0,0);
+    will-change:opacity,transform; backface-visibility:hidden;
+    transition:opacity 220ms cubic-bezier(.2,.65,.3,1), transform 220ms cubic-bezier(.2,.65,.3,1);
+  }
+  .sv-stage-skin [data-chrome-hidden="true"] [data-stage-header] {
+    opacity:0; transform:translate3d(0,-8px,0); pointer-events:none;
+  }
+  .sv-stage-skin [data-chrome-hidden="true"] [data-stage-dock] {
+    opacity:0; transform:translate3d(0,8px,0); pointer-events:none;
+  }
+  /* The SDK defaults to a 384px sidebar plus a separate margin. Use the available
+     inline size and symmetric safe-area padding, rather than clipping the excess. */
+  .sv-stage-skin [data-stage-panel] {
+    width:100%; max-width:none; min-width:0;
+    padding-left:max(0px,env(safe-area-inset-left));
+    padding-right:max(0px,env(safe-area-inset-right));
+  }
+  .sv-stage-skin [data-stage-panel] > rtk-sidebar {
+    width:100%; max-width:none; margin:0; border:0; border-radius:0;
+    position:relative; inset:auto; min-width:0; min-height:0;
+  }
+  .sv-stage-skin [data-stage-dock] [data-dock-glass] {
+    backdrop-filter:none; -webkit-backdrop-filter:none;
+    background:rgba(20,20,22,.94);
+  }
+}
+@media(prefers-reduced-motion:reduce) {
+  .sv-stage-skin [data-stage-header], .sv-stage-skin [data-stage-dock] { transition:none!important; }
+}

@@ -1,126 +1,100 @@
-/**
- * A floating window of the call on iPhones (17 Dec 2026). RealtimeKit's own PiP draws on a canvas that only Chrome
- * can float; Safari floats real <video> elements. So: one hidden <video> fed with the main speaker's camera (someone
- * else's if anyone has theirs on, else your own) and the call's sound, and Safari's picture-in-picture on it.
- *
- *   floatVideo(meeting)   opens the floating window now (needs a tap). True if the phone accepted.
- *   useAutoFloat(meeting) keeps that <video> ready while on stage and marked `autopictureinpicture`, so iOS can
- *                         float the call by itself when you swipe home. Whether it does is iOS's call.
- *
- * iOS pauses a web page's camera and microphone in the background; the window keeps showing and playing the others.
+/** Native video picture-in-picture for browsers where the SDK's canvas window is not suitable.
+ * Never use browser-specific PiP APIs without feature detection. A tap must reach the API
+ * synchronously; prepare the video ahead of time and prefer a visible, playing SDK video.
  */
-import { useEffect } from "react";
-import { toast } from "@/components/hairline/toast-stack";
+import { useEffect } from 'react';
+import { toast } from '@/components/hairline/toast-stack';
 
-type Peer = { videoEnabled?: boolean; videoTrack?: MediaStreamTrack | null; audioTrack?: MediaStreamTrack | null };
-type MeetingLike = { self: Peer; participants: { joined: { toArray: () => Peer[] } } };
-type SafariVideo = HTMLVideoElement & { webkitSupportsPresentationMode?: (m: string) => boolean; webkitSetPresentationMode?: (m: string) => void; webkitPresentationMode?: string; autoPictureInPicture?: boolean };
-
-/** The app opened from the Home Screen (not a Safari tab). */
-function installedApp() {
-  return window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+type Emitter={on?:(event:string,fn:()=>void)=>void;removeListener?:(event:string,fn:()=>void)=>void};
+type Peer=Emitter&{id?:string;videoEnabled?:boolean;videoTrack?:MediaStreamTrack|null;screenShareEnabled?:boolean;screenShareTracks?:{video?:MediaStreamTrack|null}};
+type MeetingLike={self:Peer;participants:Emitter&{joined:Emitter&{toArray:()=>Peer[]};active?:Emitter&{toArray:()=>Peer[]};lastActiveSpeaker?:string}};
+type SafariVideo=HTMLVideoElement&{webkitSupportsPresentationMode?:(mode:string)=>boolean;webkitSetPresentationMode?:(mode:string)=>void;webkitPresentationMode?:string;autoPictureInPicture?:boolean};
+const standalone=()=>window.matchMedia?.('(display-mode: standalone)').matches||(navigator as Navigator&{standalone?:boolean}).standalone===true;
+export function preferNativeVideoPip(){if(typeof navigator==='undefined')return false;return /iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)||(/Safari/i.test(navigator.userAgent)&&!/Chromium|Chrome|Edg|OPR|Firefox/i.test(navigator.userAgent));}
+function nativeWebKit(v:SafariVideo){return typeof v.webkitSetPresentationMode==='function'&&typeof v.webkitSupportsPresentationMode==='function';}
+export function canFloatVideo(){if(typeof document==='undefined')return false;const v=document.createElement('video') as SafariVideo;return Boolean((document.pictureInPictureEnabled&&typeof v.requestPictureInPicture==='function')||nativeWebKit(v));}
+const live=(track?:MediaStreamTrack|null):track is MediaStreamTrack=>Boolean(track&&track.kind==='video'&&track.readyState==='live'&&track.enabled&&!track.muted);
+/** Prefer the currently shown presentation, then a remote active speaker/camera, then self. */
+export function selectFloatTrack(meeting:MeetingLike,preferred?:MediaStreamTrack|null){
+  const joined=meeting.participants.joined.toArray(),active=meeting.participants.active?.toArray()??joined;
+  const remote=[...active,...joined].filter((p,i,all)=>p!==meeting.self&&(!p.id||p.id!==meeting.self.id)&&all.findIndex(q=>q===p||!!p.id&&q.id===p.id)===i);
+  const shares=[...remote,meeting.self].filter(p=>p.screenShareEnabled).map(p=>p.screenShareTracks?.video).filter(live);
+  const speaking=remote.find(p=>p.id===meeting.participants.lastActiveSpeaker&&p.videoEnabled&&live(p.videoTrack));
+  const cameras=[speaking,...remote,meeting.self].filter(p=>p?.videoEnabled).map(p=>p?.videoTrack).filter(live);
+  const all=[...shares,...cameras];
+  if(live(preferred)&&all.some(t=>t.id===preferred.id))return preferred;
+  return all[0]??null;
 }
-
-/**
- * iOS refuses to float live call video in apps added to the Home Screen (WebKit bug 303885, still open in iOS 26),
- * and says nothing when it does. So we look a moment later, and say so plainly when the window didn't open.
- */
-function checkFloated(v: SafariVideo) {
-  window.setTimeout(() => {
-    if (v.webkitPresentationMode === "picture-in-picture" || document.pictureInPictureElement === v) return;
-    tellCantFloat();
-  }, 900);
-}
-
-function tellCantFloat() {
-  toast.info("This iPhone didn't float the call", {
-    description: installedApp()
-      ? "iOS doesn't allow a floating call window in apps added to the Home Screen yet. Open the call in Safari to float it."
-      : "iOS said no to a floating window for this call. The call keeps going when you come back.",
-  });
-}
-
-let video: SafariVideo | null = null;
-
-/** Whether this browser can float a plain video (Safari on iPhone/iPad/Mac, and Chrome's standard PiP). */
-export function canFloatVideo() {
-  if (typeof document === "undefined") return false;
-  const v = document.createElement("video") as SafariVideo;
-  return Boolean(v.webkitSupportsPresentationMode?.("picture-in-picture") || document.pictureInPictureEnabled);
-}
-
-function streamFor(meeting: MeetingLike) {
-  const others = meeting.participants.joined.toArray();
-  const speaker = others.find((p) => p.videoEnabled && p.videoTrack) ?? (meeting.self.videoEnabled && meeting.self.videoTrack ? meeting.self : null);
-  const tracks: MediaStreamTrack[] = [];
-  if (speaker?.videoTrack) tracks.push(speaker.videoTrack);
-  for (const p of others) if (p.audioTrack) tracks.push(p.audioTrack);
-  return tracks.length ? new MediaStream(tracks) : null;
-}
-
-function ensureVideo() {
-  if (video) return video;
-  const v = document.createElement("video") as SafariVideo;
-  v.playsInline = true;
-  v.muted = true; // the call's own audio elements keep playing the sound; this one only shows
-  v.autoplay = true;
-  v.setAttribute("playsinline", "");
-  v.setAttribute("autopictureinpicture", "");
-  v.autoPictureInPicture = true;
-  // Tiny and nearly clear, but not hidden: iOS won't float a video it considers invisible.
-  Object.assign(v.style, { position: "fixed", width: "48px", height: "27px", opacity: "0.01", pointerEvents: "none", bottom: "0", left: "0", zIndex: "-1" });
-  document.body.appendChild(v);
-  video = v;
-  return v;
-}
-
-/** Puts the current speaker's tracks on the video, only when they changed (a new stream restarts the picture). */
-function feedVideo(v: SafariVideo, meeting: MeetingLike) {
-  const s = streamFor(meeting);
-  if (!s) return false;
-  const now = v.srcObject instanceof MediaStream ? v.srcObject.getTracks().map((t) => t.id).join() : "";
-  if (now !== s.getTracks().map((t) => t.id).join()) v.srcObject = s;
-  if (v.paused) void v.play().catch(() => {});
-  return true;
-}
-
-/**
- * Opens the floating window. iOS only allows it straight from a tap, so nothing here waits before asking: the video
- * is already playing (useAutoFloat keeps it fed), and the request goes out in the same moment as the tap.
- */
-export function floatVideo(meeting: MeetingLike): boolean {
-  const v = ensureVideo();
-  if (!feedVideo(v, meeting)) return false;
-  try {
-    if (v.webkitSupportsPresentationMode?.("picture-in-picture")) {
-      v.webkitSetPresentationMode?.("picture-in-picture");
-      checkFloated(v);
-      return true;
-    }
-    if (document.pictureInPictureEnabled) {
-      void v.requestPictureInPicture().catch(tellCantFloat);
-      return true;
-    }
-  } catch {
-    /* the phone said no */
+const trackOf=(v:HTMLVideoElement)=>v.srcObject instanceof MediaStream?v.srcObject.getVideoTracks().find(live)??null:null;
+function stageVideos(){
+  const list:SafariVideo[]=[];
+  const scope=document.querySelector('[data-stage-usable]');
+  if(!scope)return list;
+  for(const e of scope.querySelectorAll('rtk-screenshare-view,rtk-participant-tile')){
+    const v=e.shadowRoot?.querySelector('video') as SafariVideo|null;
+    if(v&&trackOf(v)&&v.getClientRects().length&&v.getBoundingClientRect().width>1)list.push(v);
   }
-  tellCantFloat();
-  return false;
+  return list;
 }
-
-/** Keeps the floating video fed with the current speaker while on stage, ready for iOS's automatic PiP. */
-export function useAutoFloat(meeting: MeetingLike | null, on: boolean) {
-  useEffect(() => {
-    if (!meeting || !on || !canFloatVideo()) return;
-    const v = ensureVideo();
-    const feed = () => void feedVideo(v, meeting);
-    feed();
-    const t = window.setInterval(feed, 4000);
-    return () => {
-      window.clearInterval(t);
-      v.srcObject = null;
-      v.remove();
-      video = null;
-    };
-  }, [meeting, on]);
+const ready=(v:SafariVideo)=>Boolean(trackOf(v)&&v.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA&&v.videoWidth>0&&v.videoHeight>0&&!v.disablePictureInPicture);
+const pipActive=(v:SafariVideo)=>v.webkitPresentationMode==='picture-in-picture'||document.pictureInPictureElement===v||(v.getRootNode() as ShadowRoot).pictureInPictureElement===v;
+let mirror:SafariVideo|null=null, current:SafariVideo|null=null, owner:MeetingLike|null=null, failedTimer:number|undefined;
+function clearCheck(){if(failedTimer!==undefined){window.clearTimeout(failedTimer);failedTimer=undefined;}}
+function tell(reason:'unsupported'|'no-video'|'waiting'|'denied'){
+  const description=reason==='unsupported'?'This browser does not expose a supported floating video window.':reason==='no-video'?'There is no live camera or presentation to float. Wait for a participant to turn video on or share a presentation.':reason==='waiting'?'The video is still getting ready. Tap Float the call again in a moment.':standalone()&&preferNativeVideoPip()?'This installed web app could not open a floating window. Try the meeting in a Safari tab; availability depends on iOS.':'Your browser did not open a floating video window. If available, try its video controls or open the call in Safari on iPhone.';
+  toast.info(reason==='no-video'?'No live video to float':reason==='waiting'?'Video is getting ready':reason==='unsupported'?'Floating video unavailable':'Floating window did not open',{description});
+}
+function ensureMirror(){if(mirror)return mirror;const v=document.createElement('video') as SafariVideo;v.playsInline=true;v.muted=true;v.autoplay=true;v.setAttribute('playsinline','');v.setAttribute('autopictureinpicture','');v.autoPictureInPicture=true;v.setAttribute('aria-hidden','true');v.dataset.stagePipSource='standby';
+  // Standby is not display:none. Safari normally uses the actual visible tile instead.
+  Object.assign(v.style,{position:'fixed',width:'2px',height:'2px',opacity:'1',pointerEvents:'none',bottom:'0',left:'0',zIndex:'0',objectFit:'contain'});document.body.append(v);mirror=v;return v;}
+let annotated:{video:SafariVideo;hadAttr:boolean;oldValue?:boolean}|null=null;
+function annotate(v:SafariVideo|null){
+  if(annotated?.video===v)return;
+  if(annotated){const {video,hadAttr,oldValue}=annotated;if(!hadAttr)video.removeAttribute('autopictureinpicture');if(oldValue!==undefined)video.autoPictureInPicture=oldValue;annotated=null;}
+  if(!v||!preferNativeVideoPip())return;
+  annotated={video:v,hadAttr:v.hasAttribute('autopictureinpicture'),oldValue:v.autoPictureInPicture};v.setAttribute('autopictureinpicture','');if('autoPictureInPicture' in v)v.autoPictureInPicture=true;
+}
+function releaseMirror(){if(!mirror)return;mirror.pause();mirror.srcObject=null;mirror.remove();mirror=null;}
+function prepare(meeting:MeetingLike){
+  if(owner&&owner!==meeting)return null;owner=meeting;
+  const videos=stageVideos(),main=document.querySelector('[data-present-frame] rtk-screenshare-view');
+  const mainVideo=main?.shadowRoot?.querySelector('video')??null;
+  const selected=selectFloatTrack(meeting,mainVideo?trackOf(mainVideo):null);
+  if(!selected){annotate(null);if(mirror?.srcObject)mirror.srcObject=null;return null;}
+  const actual=videos.find(x=>trackOf(x)?.id===selected.id&&ready(x));
+  // Keep the existing PiP mirror alive only if the browser is actually using it.
+  if(actual&&!(mirror&&pipActive(mirror))){annotate(actual);releaseMirror();return actual;}
+  annotate(actual??null);
+  const v=ensureMirror();if(trackOf(v)?.id!==selected.id)v.srcObject=new MediaStream([selected]);if(v.paused)void v.play().catch(()=>{});
+  return ready(v)?v:actual??null;
+}function verify(v:SafariVideo){clearCheck();failedTimer=window.setTimeout(()=>{failedTimer=undefined;if(pipActive(v)){current=v;return;}tell('denied');},1500);}
+/** Native PiP is initiated synchronously from the user gesture; true means request submitted,
+ * not necessarily accepted. Real API outcomes are checked and explained. */
+export function floatVideo(meeting:MeetingLike):boolean{
+  if(!canFloatVideo()){tell('unsupported');return false;}
+  if(current&&pipActive(current)){
+    try{if(current.webkitPresentationMode==='picture-in-picture')current.webkitSetPresentationMode?.('inline');else void document.exitPictureInPicture().catch(()=>tell('denied'));clearCheck();current=null;return true;}catch{tell('denied');return false;}
+  }
+  const v=prepare(meeting);
+  if(!v){tell(selectFloatTrack(meeting)?'waiting':'no-video');return false;}
+  try{
+    if(preferNativeVideoPip()&&nativeWebKit(v)&&v.webkitSupportsPresentationMode?.('picture-in-picture')){v.webkitSetPresentationMode!('picture-in-picture');current=v;verify(v);return true;}
+    if(document.pictureInPictureEnabled&&typeof v.requestPictureInPicture==='function'){
+      current=v;void v.requestPictureInPicture().then(()=>{clearCheck();current=v;}).catch(()=>{current=null;tell('denied');});return true;
+    }
+    if(nativeWebKit(v)&&v.webkitSupportsPresentationMode?.('picture-in-picture')){v.webkitSetPresentationMode!('picture-in-picture');current=v;verify(v);return true;}
+  }catch{tell('denied');return false;}
+  tell('denied');return false;
+}
+/** Keep a ready video track without duplicating call audio or stopping the SDK-owned tracks. */
+export function useAutoFloat(meeting:MeetingLike|null,on:boolean,prewarm=true){
+  useEffect(()=>{if(!meeting||!on||!canFloatVideo())return;owner=meeting;
+    const active=()=>prewarm||!!mirror||!!current&&pipActive(current);
+    let queued:number|undefined;const feed=()=>{if(active())void prepare(meeting);};
+    const schedule=()=>{if(queued!==undefined)window.clearTimeout(queued);queued=window.setTimeout(feed,180);};
+    const events:[Emitter|undefined,string[]][]=[[meeting.self,['screenShareUpdate','videoUpdate']],[meeting.participants,['activeSpeaker','viewModeChanged','pageChanged']],[meeting.participants.joined,['participantJoined','participantLeft','screenShareUpdate','videoUpdate']],[meeting.participants.active,['participantsUpdate','screenShareUpdate','videoUpdate']]];
+    for(const [emitter,names] of events)for(const name of names)emitter?.on?.(name,schedule);
+    if(prewarm)feed();const timer=window.setInterval(feed,2500);document.addEventListener('visibilitychange',feed);
+    return()=>{window.clearInterval(timer);if(queued!==undefined)window.clearTimeout(queued);document.removeEventListener('visibilitychange',feed);for(const [emitter,names] of events)for(const name of names)emitter?.removeListener?.(name,schedule);if(owner!==meeting)return;clearCheck();if(current&&pipActive(current)){try{if(current.webkitPresentationMode==='picture-in-picture')current.webkitSetPresentationMode?.('inline');else void document.exitPictureInPicture().catch(()=>{});}catch{/* browser owns window */}}current=null;annotate(null);releaseMirror();owner=null;};
+  },[meeting,on,prewarm]);
 }

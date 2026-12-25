@@ -14,13 +14,14 @@ import { keepStageAwake } from "./wake-lock";
  * The way in, as Meet and Zoom do it for a shared link:
  *   Sign in (StageSignIn, our Clerk card) → Green room (camera, mic,
  *   background, then Join) → Waiting room (attendees, until a host lets them
- *   in) → On stage. Organizers are hosts and skip the waiting room.
+ *   in) → On stage. Only the room creator and previously admitted co-hosts have host access.
  * Nobody types a name or picks a role: the name and photo are the account's,
  * the role is the Worker's decision (identity.ts, worker/stage.ts).
  * Leaving, being removed or turned away each end on a short card.
  */
-import { canFloatVideo, floatVideo, useAutoFloat } from "./video-pip";
-import { Toaster } from "@/components/hairline/toast-stack";
+import { canFloatVideo, floatVideo, useAutoFloat, preferNativeVideoPip } from "./video-pip";
+import { cameraQuality } from "./media-quality";
+import { Toaster, toast } from "@/components/hairline/toast-stack";
 import { FestiveLoading } from "@/components/fx/festival-looks";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
@@ -40,11 +41,9 @@ import {
   RtkNameTag,
   RtkParticipantTile,
   RtkParticipantsAudio,
-  RtkParticipantsToggle,
   RtkPollsToggle,
   RtkRecordingIndicator,
   RtkScreenShareToggle,
-  RtkPipToggle,
   RtkSidebar,
   RtkStageToggle,
   RtkUiProvider,
@@ -61,7 +60,8 @@ import { fullName, STAGE_PATCHES, stageTokens, useStageAppearance } from "./kit/
 import "./kit/skin.css";
 import { StageMediaToggle, LeaveStageButton, StageAction, greenActionClass } from "./kit/StageControls";
 import { patchShadows } from "./kit/shadow-patch";
-import { useStageChrome } from "./kit/chrome";
+import { useStageChrome, useStageChromeVisibility } from "./kit/chrome";
+import { ParticipantsPanel } from "./ParticipantsPanel";
 import { HostPanel, roleOf, TimerPill, useCanHost, useStageStore, useWaiting, type PinnedShare } from "./host/HostPanel";
 import { useStageIdentity, type StageIdentity } from "./identity";
 import { HandButton, HandsStrip, ReactButton, ReactionLayer, useReactions } from "./dock/Engage";
@@ -83,6 +83,8 @@ import { LiveIsland, PHONE_NOTIFICATIONS, pickSlots, SmartSlots, useDockSignals,
  * either way; a recording a host plays through a shared tab only moves smoothly at video rates.
  */
 const SHARE_QUALITY = { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 15, max: 30 } };
+// When people are already visible, duplicate SDK arrival notices obscure roster actions.
+const PHONE_ROSTER_NOTIFICATIONS={config:{notifications:{chat_new_message:false,polls_new_poll:false,participant_joined:false,participant_left:false,participant_joined_waitlist:false}}};
 import { consumeStageIntent, removeSetupQuery, useStageIntentScope } from "./prejoin-intent";
 import { Farewell, WaitingRoom, type Ending } from "./Lobby";
 import { BackgroundPicker, useBackground, type BackgroundState } from "./backgrounds/Backgrounds";
@@ -123,6 +125,7 @@ function Room({ room, title, me, owner }: { room: string; title: string; me: Sta
   const appearance=useStageAppearance(phase==="live");
   const [ending, setEnding] = useState<Ending>("left");
   const [role, setRole] = useState<Role>("audience");
+  const [originalParticipant,setOriginalParticipant] = useState<string|null>(null);
   const [name, setName] = useState(me.name);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -140,9 +143,17 @@ function Room({ room, title, me, owner }: { room: string; title: string; me: Sta
   // A host changed my role or my name: both live on my participant record, which the call reads
   // when joining, so leave and come straight back. The end card is not shown while that happens.
   const reconnecting = useRef(false);
+  const verifyingMessage=useRef(false);
   const wasWaiting = useRef(false);
   const confirmedEnd=useRef(false);
   const endRequest=useRef<Promise<void>|null>(null);
+  const reconnect = (message: string) => {
+    if (!meeting || reconnecting.current) return;
+    reconnecting.current = true;
+    const carry = { mic: meeting.self.audioEnabled, camera: meeting.self.videoEnabled };
+    setNotice(message);
+    void meeting.leave().catch(()=>{}).then(() => getReady(true, carry));
+  };
   useEffect(() => {
     if (!meeting) return;
     const joined = () => {
@@ -163,12 +174,29 @@ function Room({ room, title, me, owner }: { room: string; title: string; me: Sta
       setEnding(confirmedEnd.current ? "ended" : state === "kicked" ? "kicked" : state === "rejected" ? "rejected" : state === "ended" ? "ended" : drop ? "dropped" : plain);
       setPhase("ended");
       play("ended");
+      if (state === "kicked" && !confirmedEnd.current) {
+        const rank: Record<string,number> = { audience:0,speaker:1,host:2 };
+        const previous = meeting.self.presetName === "sv_stage_host" ? 2 : meeting.self.presetName === "sv_stage_speaker" ? 1 : 0;
+        if(previous>0) {
+          void me.post<{role:Role}>("/stage/self-role",{room,participant:meeting.self.customParticipantId})
+            .then(got=>{ if(!confirmedEnd.current && (rank[got.role]??previous)<previous) setEnding("role-changed"); })
+            .catch(()=>{});
+        }
+      }
     };
     const told = ({ type, payload }: { type: string; payload: Record<string, unknown> }) => {
-      if ((type !== "sv-role" && type !== "sv-rename") || payload.participant !== meeting.self.customParticipantId) return;
-      reconnecting.current = true;
-      setNotice(type === "sv-rename" ? `The host renamed you "${payload.name}". Reconnecting…` : payload.role === "host" ? "You're now a co-host. Reconnecting with the host's controls…" : "The host changed your role. Reconnecting…");
-      void meeting.leave().finally(() => getReady(true));
+      if ((type !== "sv-role" && type !== "sv-rename") || payload.participant !== meeting.self.customParticipantId || reconnecting.current || verifyingMessage.current) return;
+      // A room broadcast is a hint, never authority. Confirm the caller's own
+      // persisted room record before reconnecting or changing their display name.
+      verifyingMessage.current=true;
+      void me.post<{role:Role;name?:string}>("/stage/self-role",{room,participant:meeting.self.customParticipantId})
+        .then(got=>{
+          const current:Role=meeting.self.presetName==="sv_stage_host"?"host":meeting.self.presetName==="sv_stage_speaker"?"speaker":"audience";
+          if(type==="sv-role" && got.role!==current) reconnect(got.role==="host"?"You're now a co-host. Reconnecting with the host's controls.":"Your meeting role changed. Reconnecting.");
+          else if(type==="sv-rename" && got.name && got.name!==meeting.self.name) reconnect(`Your meeting name is now "${got.name}". Reconnecting.`);
+        })
+        .catch(()=>{})
+        .finally(()=>{verifyingMessage.current=false;});
     };
     meeting.self.on("roomJoined", joined);
     meeting.self.on("waitlisted", waitlisted);
@@ -183,15 +211,21 @@ function Room({ room, title, me, owner }: { room: string; title: string; me: Sta
   }, [meeting]);
 
   /** auto: straight back into the room after a role change or rename, without the green room. */
-  async function getReady(auto = false) {
+  async function getReady(auto = false, carry?: { mic: boolean; camera: boolean }) {
     setPhase("loading");
     setError("");
     try {
-      const got = await me.post<{ token: string; role: Role; name: string }>("/stage/token", { room, name: me.name, role: me.devRole, devGuest: me.devGuest });
+      const got = await me.post<{ token: string; role: Role; name: string; originalParticipant?: string|null }>("/stage/token", { room, name: me.name, role: me.devRole, devGuest: me.devGuest });
       setRole(got.role);
       setName(got.name);
+      setOriginalParticipant(got.originalParticipant??null);
       // pip: a floating window of the call when you switch tabs or apps (where the browser allows it).
-      const client = await initMeeting({ authToken: got.token, defaults: { audio: false, video: false, mediaConfiguration: { screenshare: SHARE_QUALITY } }, modules: { pip: true, connectedMeetings: true } });
+      const client = await initMeeting({ authToken: got.token, defaults: { audio: false, video: false, mediaConfiguration: { video: cameraQuality(), screenshare: SHARE_QUALITY } }, modules: { pip: true, connectedMeetings: true } });
+      // RealtimeKit's public setName is a PRE-JOIN setter. Apply the server's exact
+      // persisted display name before every join; relying on token re-init alone can
+      // leave the old displayName in the new RTC session.
+      if(client && got.name && client.self.permissions.canEditDisplayName) client.self.setName(got.name);
+
       if(!auto){
         const intent=consumeStageIntent(room,me.devGuest||me.devRole?null:owner,location.search);
         removeSetupQuery();
@@ -207,8 +241,16 @@ function Room({ room, title, me, owner }: { room: string; title: string; me: Sta
         }
       }
       if (auto && client) {
+        if (carry) {
+          const media: Promise<unknown>[] = [];
+          if (carry.mic && client.self.permissions.canProduceAudio === "ALLOWED") media.push(client.self.enableAudio());
+          if (carry.camera && client.self.permissions.canProduceVideo === "ALLOWED") media.push(client.self.enableVideo());
+          await Promise.allSettled(media);
+        }
         setPhase("joining");
         await client.join();
+        if (client.self.roomState === "waitlisted") { wasWaiting.current = true; setPhase("waiting"); }
+        else if (client.self.roomState === "joined") { wasWaiting.current = false; setPhase("live"); }
         reconnecting.current = false;
         setNotice("");
         return;
@@ -270,7 +312,7 @@ function Room({ room, title, me, owner }: { room: string; title: string; me: Sta
         // our green room. We render no RtkSetupScreen; the green room is ours.
         <RtkUiProvider meeting={meeting ?? null} iconPack={stageIcons} showSetupScreen onRtkStatesUpdate={(e) => setStates(e.detail)} className="flex min-h-dvh flex-col">
           {phase === "live" ? (
-            <Live meeting={meeting!} title={title} room={room} sidebar={{ open: !!states.activeSidebar, name: states.activeSidebar ? (states.sidebar as string | undefined) : undefined, chat: !!states.activeSidebar && states.sidebar === "chat", polls: !!states.activeSidebar && states.sidebar === "polls" }} me={me} bg={bg} prefs={states.prefs} onEnd={endForAll} />
+            <Live meeting={meeting!} title={title} room={room} sidebar={{ open: !!states.activeSidebar, name: states.activeSidebar ? (states.sidebar as string | undefined) : undefined, chat: !!states.activeSidebar && states.sidebar === "chat", polls: !!states.activeSidebar && states.sidebar === "polls" }} me={me} bg={bg} prefs={states.prefs} originalParticipant={originalParticipant} onEnd={endForAll} onSelfRenamed={next=>reconnect(`Your meeting name is now "${next}". Reconnecting.`)} />
           ) : phase === "waiting" ? (
             <main className="grid flex-1 place-items-center p-4 sm:p-8">
               <WaitingRoom meeting={meeting!} title={title} name={name} picture={me.picture} room={room} post={me.post} />
@@ -303,7 +345,7 @@ function Room({ room, title, me, owner }: { room: string; title: string; me: Sta
                   </Button>
                 </>
               ) : (
-                <p className="mt-3 text-sm text-ink-3" aria-live="polite">{notice || "Opening the green room…"}</p>
+                <p className="mt-3 text-sm text-ink-3" aria-live="polite">{notice || "Preparing your meeting…"}</p>
               )}
             </Card>
           )}
@@ -413,7 +455,7 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice }: 
         {camera && pickBg && <BackgroundPicker bg={bg} className="rounded-2xl border border-line bg-surface p-3" />}
       </div>
       <div className="flex min-w-0 flex-col gap-3 rounded-3xl border border-line bg-surface p-5">
-        <p className="text-xs font-medium text-ink-3">Green room</p>
+        <p className="text-xs font-medium text-ink-3">Before you join</p>
         <h1 className="text-2xl font-semibold leading-tight tracking-[-0.02em]">{title}</h1>
         <ul className="flex flex-col gap-2 text-sm text-ink-2">
           <li className="flex items-center gap-2">
@@ -586,7 +628,7 @@ function useFullscreen(el: React.RefObject<HTMLElement | null>) {
   return { on, can, toggle };
 }
 
-function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting: NonNullable<Meeting>; title: string; room: string; sidebar: { open: boolean; name?: string; chat: boolean; polls: boolean }; me: StageIdentity; bg: BackgroundState; prefs: States["prefs"] | undefined;onEnd:()=>Promise<void> }) {
+function Live({ meeting, title, room, sidebar, me, bg, prefs, originalParticipant, onEnd, onSelfRenamed }: { meeting: NonNullable<Meeting>; title: string; room: string; sidebar: { open: boolean; name?: string; chat: boolean; polls: boolean }; me: StageIdentity; bg: BackgroundState; prefs: States["prefs"] | undefined;originalParticipant:string|null;onEnd:()=>Promise<void>;onSelfRenamed:(name:string)=>void }) {
   const [copied, setCopied] = useState(false);
   const [more, setMore] = useState(false);
   const [pickBg, setPickBg] = useState(false);
@@ -608,11 +650,12 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
   const canHand = !(attendee && stage.handsOff);
   useLockedRoom(meeting, canHost && stage.locked);
   useChatOff(shell, stage.chatOff && meeting.self.presetName === "sv_stage_attendee");
-  const pip = meeting.participants.pip?.isSupported() ?? false;
+  const [pipFallback,setPipFallback]=useState(false);
+  const pip = !pipFallback && !preferNativeVideoPip() && (meeting.participants.pip?.isSupported() ?? false);
   useAutoPip(meeting, pip);
   // iPhone (17 Dec 2026): Safari floats a real <video>, not RealtimeKit's canvas (video-pip.ts).
-  const videoPip = !pip && canFloatVideo();
-  useAutoFloat(meeting as never, videoPip);
+  const videoPip = canFloatVideo();
+  useAutoFloat(meeting as never, videoPip, !pip);
   useShareStaysHere();
   const presenting = useSelfSharing(meeting);
   useDocSession(meeting);
@@ -642,13 +685,18 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
   const panel = sidebar.open || (hostOpen && canHost);
   const openSettings = () => tell({ activeSettings: true });
   const togglePip = () => {
+    if (!pip) { floatVideo(meeting as never); return; }
     const p = meeting.participants.pip;
     try {
       if (!p.initComplete) p.init();
       if (p.isActive) p.disable();
-      else p.enable();
+      else Promise.resolve(p.enable()).catch(() => {
+        if (videoPip) setPipFallback(true);
+        toast.info("Floating call could not open", {description:videoPip?"Open More and tap Float the call to try the browser video window.":"This browser did not open a floating call window."});
+      });
     } catch {
-      /* no floating window here */
+      if (videoPip) setPipFallback(true);
+      toast.info("Floating call could not open", {description:videoPip?"Open More and tap Float the call to try the browser video window.":"This browser did not open a floating call window."});
     }
   };
   const copyLink = () => void navigator.clipboard?.writeText(`${location.origin}/meet/${room}`).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)));
@@ -663,7 +711,16 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
   const doc = useDocShow();
   const phonePresent = canPresent && !canShareScreen;
   const slots = pickSlots({ presenting: doc.status !== "idle", chat: chatAllowed && (signals.chatHot || sidebar.chat), polls: signals.pollHot || sidebar.polls, recent, canPresent: phonePresent });
-  const side = (name: "chat" | "polls" | "participants") => tell(sidebar.name === name ? { activeSidebar: false, sidebar: undefined } : { activeSidebar: true, sidebar: name } as Partial<States>);
+  const [peopleTab,setPeopleTab] = useState<"waiting" | "participants" | "viewers" | undefined>();
+  const side = (name: "chat" | "polls" | "participants") => {
+    if(name === "participants") setPeopleTab(undefined);
+    tell(sidebar.name === name ? { activeSidebar: false, sidebar: undefined } : { activeSidebar: true, sidebar: name } as Partial<States>);
+  };
+  const openPeople = (waitingFirst = false) => {
+    setPeopleTab(waitingFirst ? "waiting" : undefined);
+    setHostOpen(false);
+    tell({activeSidebar:true,sidebar:"participants"} as Partial<States>);
+  };
   const openSlot = (s: Slot | "chat" | "polls") => {
     signals.dismiss();
     if (s === "present") setPresentFile(true);
@@ -671,22 +728,15 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
   };
   // Phones, full screen: the stage reserves the measured header and dock while they are visible. They fade
   // away after a few quiet seconds or on a tap on the video, and come back on the next tap.
-  const [calm, setCalm] = useState(false);
   const [immersive,setImmersive]=useState(false);
   const [leaveOpen,setLeaveOpen]=useState(false);
-  const [touched, setTouched] = useState(0);
   const busy = panel || more || pickBg || presentFile || leaveOpen;
-  useEffect(() => {
-    if (!phone || busy) return setCalm(false);
-    const t = window.setTimeout(() => setCalm(true), 5000);
-    return () => window.clearTimeout(t);
-  }, [phone, busy, touched]);
+  const visibility = useStageChromeVisibility(shell,chrome,phone,busy,immersive);
   const onStageTap = (e: React.MouseEvent) => {
-    if (!phone || (e.target as HTMLElement).closest("button,a,input,[role=button],[role=menuitem]")) return;
-    if(immersive){setImmersive(false);setCalm(false);}else setCalm((c) => !c);
-    setTouched((n) => n + 1);
+    if (!phone || e.nativeEvent.composedPath().some(node => node instanceof Element &&
+      node.matches("button,a,input,textarea,select,[contenteditable],[role=button],[role=menuitem],[data-stage-interactive]"))) return;
+    if(immersive) setImmersive(false); else visibility.toggle();
   };
-  const hideBars = phone && (calm||immersive) && !busy;
   const expanded=phone&&immersive&&!busy;
 
   // Something unread that has no button in the dock right now: a dot on More says it's in there.
@@ -695,12 +745,11 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
   return (
     // Pinned to the whole visible screen (not h-dvh, which leaves out the part a phone's
     // address bar can cover and showed the page's cream behind the dock).
-    <div ref={shell} onPointerDown={() => !calm && setTouched((n) => n + 1)} className="fixed inset-0 z-0 flex min-h-0 flex-col overflow-hidden bg-[var(--sv-stage-bg)] text-ink" data-stage-shell data-stage-immersive={expanded?"true":"false"}>
-      <header ref={chrome.header} inert={hideBars} data-stage-header
+    <div ref={shell} onPointerDown={visibility.activity} onKeyDown={visibility.activity} className="fixed inset-0 z-0 flex min-h-0 flex-col overflow-hidden bg-[var(--sv-stage-bg)] text-ink" data-stage-shell data-stage-immersive={expanded?"true":"false"}>
+      <header ref={chrome.header} data-stage-header
         className={cn(
-          "flex items-center gap-3 px-4 pb-1 pt-[max(0.625rem,env(safe-area-inset-top))] transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+          "flex items-center gap-3 px-4 pb-1 pt-[max(0.625rem,env(safe-area-inset-top))]",
           "max-sm:absolute max-sm:inset-x-0 max-sm:top-0 max-sm:z-20 max-sm:bg-gradient-to-b max-sm:from-black/60 max-sm:to-transparent max-sm:pb-6",
-          hideBars && "pointer-events-none -translate-y-3 opacity-0",
         )}
       >
         <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-bad px-2.5 text-[11px] font-semibold uppercase tracking-wider text-white">
@@ -709,7 +758,10 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
         <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{title}</h1>
         <TimerPill timer={timer} />
         <RtkRecordingIndicator />
-        <RtkParticipantCount />
+        <button type="button" aria-label={waiting.length && canHost ? `Participants, ${waiting.length} waiting` : "Participants"} aria-pressed={sidebar.name==="participants"} onClick={()=>sidebar.name==="participants"?side("participants"):openPeople(waiting.length>0&&canHost)} className="relative flex h-9 shrink-0 items-center justify-center rounded-lg px-2 text-ink hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)]">
+          <RtkParticipantCount />
+          {waiting.length>0&&canHost&&<span className="absolute -top-1 right-0 grid min-w-4 h-4 place-items-center rounded-full bg-bad px-1 text-[10px] font-semibold text-white">{waiting.length}</span>}
+        </button>
         <button type="button" onClick={copyLink} className="hidden h-8 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 text-xs font-medium text-ink-2 backdrop-blur hover:bg-white/10 sm:inline-flex">
           <Copy className="size-3.5" /> {copied ? "Copied" : "Copy link"}
         </button>
@@ -718,7 +770,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
       <div className="flex min-h-0 flex-1">
         <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col sm:px-3 sm:py-2", expanded ? "max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)]" : "max-sm:pt-[var(--sv-stage-top,64px)] max-sm:pb-[var(--sv-stage-bottom,72px)]")} onClick={onStageTap}>
           <div data-stage-usable className="relative min-h-0 flex-1">
-          {expanded&&<button type="button" aria-label="Exit immersive view" className="absolute right-2 top-2 z-50 grid size-11 place-items-center rounded-full border border-white/10 bg-black/60 text-white" onClick={()=>{setImmersive(false);setCalm(false);setTouched(n=>n+1)}}><Minimize className="size-5"/></button>}
+          {expanded&&<button type="button" aria-label="Exit immersive view" className="absolute right-2 top-2 z-50 grid size-11 place-items-center rounded-full border border-white/10 bg-black/60 text-white" onClick={()=>setImmersive(false)}><Minimize className="size-5"/></button>}
           <Stage
             meeting={meeting}
             title={title}
@@ -734,29 +786,28 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
           {presenting && <PresentingBar meeting={meeting} pip={pip} onPresentFile={() => setPresentFile(true)} />}
           <HandsStrip hands={stage.hands} selfId={meeting.self.userId} onLower={canHost && stage.ready ? (ids) => void stage.del(ids.map((id) => `hand:${id}`)) : undefined} />
           <ReactionLayer items={reactions.items} />
-          <RtkNotifications {...(phone ? { config: PHONE_NOTIFICATIONS as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end" />
+          <RtkNotifications {...(phone ? { config: (sidebar.name==="participants"?PHONE_ROSTER_NOTIFICATIONS:PHONE_NOTIFICATIONS) as never } : {})} className="!bottom-auto !left-auto !right-3 !top-3 w-[min(22rem,calc(100%-1.5rem))] items-end" />
           </div>
         </div>
-        <div className={cn("min-h-0 bg-surface sm:transition-[width] sm:duration-300 sm:my-2 sm:mr-3 sm:rounded-2xl", panel ? "sm:w-[360px] max-sm:w-auto max-sm:overflow-x-hidden" : "w-0 overflow-hidden", panel && "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[var(--sv-stage-bottom,72px)] max-sm:top-[var(--sv-stage-top,64px)] max-sm:z-30 max-sm:rounded-t-2xl max-sm:animate-[ui-sheet-up_380ms_cubic-bezier(0.32,0.72,0,1)] max-sm:[backface-visibility:hidden] motion-reduce:animate-none")}>
-          {sidebar.open ? <RtkSidebar className="h-full" /> : hostOpen && canHost ? <HostPanel meeting={meeting} room={room} post={me.post} stage={stage} onClose={() => setHostOpen(false)} onEnd={onEnd} /> : null}
-        </div>
+        {panel && <div data-stage-panel className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--sv-stage-surface)] sm:my-2 sm:mr-3 sm:w-[360px] sm:shrink-0 sm:rounded-2xl max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[var(--sv-stage-bottom,72px)] max-sm:top-[var(--sv-stage-top,64px)] max-sm:z-30">
+          {sidebar.open ? sidebar.name==="participants" ? <ParticipantsPanel key={peopleTab??"default"} meeting={meeting} room={room} post={me.post} stage={stage} originalParticipant={originalParticipant} initialTab={peopleTab} onClose={()=>tell({activeSidebar:false,sidebar:undefined} as Partial<States>)} onSelfRenamed={onSelfRenamed} /> : <RtkSidebar view="sidebar" className="h-full w-full min-w-0" /> : hostOpen && canHost ? <HostPanel meeting={meeting} room={room} post={me.post} stage={stage} onClose={() => setHostOpen(false)} onPeople={()=>openPeople(waiting.length>0)} onEnd={onEnd} /> : null}
+        </div>}
       </div>
 
       {/* The dock: glass, so the video shows through. What you use every minute stays in it, in
           groups (your media · presenting · the room · you · hosting); the rest is in the ⋯ menu.
           No overflow scrolling: it would clip the device menus, which open upwards.
           Buttons are 44px (40px on phones), not the kit's 56px. */}
-      <footer ref={chrome.dock} inert={hideBars} data-stage-dock
+      <footer ref={chrome.dock} data-stage-dock
         className={cn(
-          "relative flex flex-col items-center justify-center px-1 pt-1 sm:flex-row sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px] transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+          "relative flex flex-col items-center justify-center px-1 pt-1 sm:flex-row sm:px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] [--rtk-space-14:36px] sm:[--rtk-space-14:44px]",
           "max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:bg-gradient-to-t max-sm:from-black/55 max-sm:to-transparent max-sm:pt-1",
-          hideBars && "pointer-events-none translate-y-3 opacity-0",
         )}
       >
         <div className={cn("w-full max-w-full sm:hidden", signals.island && "mb-1")}>
           <LiveIsland island={signals.island} onOpen={openSlot} onDismiss={signals.dismiss} />
         </div>
-        <div className="flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.07] px-1.5 py-1 shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl backdrop-saturate-150 max-[360px]:gap-0.5 max-[360px]:px-1 sm:gap-1 sm:px-1.5 sm:py-1.5">
+        <div data-dock-glass className="flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.07] px-1.5 py-1 shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl backdrop-saturate-150 max-[360px]:gap-0.5 max-[360px]:px-1 sm:gap-1 sm:px-1.5 sm:py-1.5">
           <RtkMicToggle size="sm" hideDeviceSelectionMenu />
           <DeviceCaret meeting={meeting} kind="mic" container={shell} />
           <RtkCameraToggle size="sm" hideDeviceSelectionMenu />
@@ -777,7 +828,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
           <span className="mx-1 h-6 w-px shrink-0 bg-white/15 max-sm:hidden" />
           <RtkChatToggle size="sm" className="max-sm:hidden" />
           {/* Phones: People is in More; hosts also have everyone in the crown panel. */}
-          <RtkParticipantsToggle size="sm" className="max-sm:hidden" />
+          <button type="button" aria-label="Participants" aria-pressed={sidebar.name==="participants"} onClick={()=>side("participants")} className={cn(dockBtn,"relative max-sm:hidden",sidebar.name==="participants"&&"bg-white/15")}><Users className="size-5"/>{canHost&&waiting.length>0&&<span className="absolute right-0 top-0 grid h-4 min-w-4 place-items-center rounded-full bg-bad px-1 text-[10px] font-semibold text-white">{waiting.length}</span>}</button>
           <RtkPollsToggle size="sm" className="max-sm:hidden" />
           <span className="mx-1 h-6 w-px shrink-0 bg-white/15 max-sm:hidden" />
           {canReact && <ReactButton meeting={meeting} stage={stage} onReact={reactions.send} container={shell} className="max-sm:hidden" />}
@@ -806,7 +857,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
                   {full.on ? <Minimize /> : <Maximize />} {full.on ? "Exit full screen" : "Full screen"}
                 </MenuItem>
               )}
-              {videoPip && (
+              {videoPip && !pip && (
                 <MenuItem onClick={() => floatVideo(meeting as never)}>
                   <PictureInPicture2 /> Float the call
                 </MenuItem>
@@ -875,9 +926,7 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
               ))}
             </div>
             {chatAllowed && <RtkChatToggle variant="horizontal" />}
-            <span className="contents" onClickCapture={() => remember("people")}>
-              <RtkParticipantsToggle variant="horizontal" />
-            </span>
+            <StageAction active={sidebar.name==="participants"} onClick={()=>{remember("people");side("participants")}}><Users className="size-5"/>Participants{canHost&&waiting.length>0&&<span className="ml-auto rounded-full bg-bad px-2 py-0.5 text-xs font-semibold text-white">{waiting.length} waiting</span>}</StageAction>
             {canShareScreen&&!doc.busy&&doc.status!=="presenting"&&<RtkScreenShareToggle variant="horizontal" />}
             {canPresent&&<StageAction onClick={()=>{setPresentFile(true);remember("present")}}><FileUp className="size-5"/>Present a file</StageAction>}
             <RtkStageToggle variant="horizontal" />
@@ -885,10 +934,9 @@ function Live({ meeting, title, room, sidebar, me, bg, prefs, onEnd }: { meeting
               <RtkPollsToggle variant="horizontal" />
             </span>
             <StageAction onClick={openSettings}><Settings2 className="size-5"/>Settings</StageAction>
-            {pip && <RtkPipToggle variant="horizontal" />}
-            {videoPip&&<StageAction onClick={()=>floatVideo(meeting as never)}><PictureInPicture2 className="size-5"/>Float the call</StageAction>}
+            {(pip||videoPip)&&<StageAction onClick={togglePip}><PictureInPicture2 className="size-5"/>Float the call</StageAction>}
             {full.can&&<StageAction onClick={full.toggle} active={full.on}>{full.on?<Minimize className="size-5"/>:<Maximize className="size-5"/>}{full.on?"Exit full screen":"Full screen"}</StageAction>}
-            <StageAction onClick={()=>{setMore(false);setImmersive(true);setCalm(true)}}><Maximize className="size-5"/>Immersive view</StageAction>
+            <StageAction onClick={()=>{setMore(false);setImmersive(true)}}><Maximize className="size-5"/>Immersive view</StageAction>
             {camera&&<StageAction onClick={()=>setPickBg(true)}><ImageIcon className="size-5"/>Background and blur</StageAction>}
             <StageAction onClick={copyLink}><Copy className="size-5"/>{copied?"Link copied":"Copy meeting link"}</StageAction>
             <StageAction active={sounds} onClick={()=>setSounds(!sounds)}>{sounds?<Volume2 className="size-5"/>:<VolumeX className="size-5"/>}Meeting sounds {sounds?"on":"off"}</StageAction>

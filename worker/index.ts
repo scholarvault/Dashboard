@@ -35,7 +35,7 @@ import { mountOrganizerReal } from "./prod/real/organizer";
 import { mountPlatformReal } from "./prod/real/platform";
 import { mountWorkspaceApplications } from "./workspace-applications";
 import { Hono, type Context } from "hono";
-import { stageAttendance, stagePresence, stageRename, stageRole, stageToken, stageEnd, stageMeetingRow, personalClosed, deactivateEndedRoom, type StageEnv, type Who } from "./stage";
+import { stageAttendance, stagePresence, stageRename, stageRole, stageSelfRole, stageToken, stageEnd, stageMeetingRow, personalClosed, conferenceCollision, deactivateEndedRoom, type StageEnv, type Who } from "./stage";
 import { buildConferenceIcs, resolveWhatsAppConfig, testOrganizerConnector, type ConnectorEnv } from "./connectors";
 import { createWhatsAppAdapter, type WhatsAppProviderKind } from "./whatsapp";
 import { costPaise, runChat, ROUTES, type AiEnv, type ChatMode } from "./ai";
@@ -525,10 +525,15 @@ for (const path of ["/organizer/whatsapp/*", "/organizer/quickpay/*", "/organize
  * they chose: Google's or an upload, not Clerk's generated placeholder). Email is never sent.
  * Local dev with sign-in off has no account: the page's sample name is used.
  */
+function stageActorId(c:Context<{Bindings:Env;Variables:Vars}>,body:{devGuest?:string}):string {
+  const userId=c.get("userId");
+  return userId==="local-dev"&&typeof body?.devGuest==="string"&&body.devGuest?
+    `local-dev-${body.devGuest.replace(/[^a-z0-9-]/gi,"").slice(0,20)}`:userId;
+}
 async function stageWho(c: Context<{ Bindings: Env; Variables: Vars }>, body: { name?: string; devGuest?: string }): Promise<Who> {
   const userId = c.get("userId");
   // Local dev only ("local-dev" exists nowhere else): ?as=guest-2 etc. is a different, non-organizer person.
-  if (userId === "local-dev" && body.devGuest) return { userId: `local-dev-${String(body.devGuest).replace(/[^a-z0-9-]/gi, "").slice(0, 20)}`, name: String(body.name ?? "Sample Guest") };
+  if (stageActorId(c,body)!==userId) return { userId: stageActorId(c,body), name: String(body.name ?? "Sample Guest") };
   if (userId === "local-dev") return { userId, name: String(body.name ?? "Shyam R") };
   const clerk = createClerkClient({ secretKey: c.env.CLERK_SECRET_KEY, publishableKey: c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY });
   const u = await clerk.users.getUser(userId);
@@ -549,31 +554,38 @@ async function stageAllowed(c:Context<{Bindings:Env;Variables:Vars}>,room:unknow
   admittedPresence.set(key,now+60000);
   return true;
 }
+// Stage role authorization is room-specific; global platform privileges only grant the right to open a
+// platform room. Personal meeting records always determine their original owner.
+async function checkedStageMeeting(c:Context<{Bindings:Env;Variables:Vars}>,room:unknown){
+  const row=await stageMeetingRow(c.get("db"),room);
+  if(row&&!row.owner_user_id)throw Error("This meeting has no verified owner. Contact support.");
+  if(row&&typeof room==="string"&&await conferenceCollision(c.get("db"),roomKey(room)))throw Error("This meeting link overlaps a conference room. Contact support.");
+  return row;
+}
 app.post("/stage/token", async (c) => {
-  const userId = c.get("userId");
-  const body = await c.req.json().catch(() => ({}));
-  const who = await stageWho(c, body);
-  // The platform's stage (its Cloudflare account): the admin and STAGE_HOSTS open rooms and host. Other organizers
-  // bring their own provider (/organizer/video); on this stage they join as audience like anyone else.
-  const host = who.userId === userId && (await isStageHost(c));
-  if(!host&&!await stageAllowed(c,body.room))return c.json({error:"This room requires a confirmed online registration for today’s event or a speaker or organizer invitation. Sign in with the verified email used for registration."},403);
+  const userId=c.get("userId"),body=await c.req.json().catch(()=>({}));
+  if(typeof body?.room!=="string"||!roomKey(body.room))return c.json({error:"Give the room."},400);
   try {
-    if (personalClosed(await stageMeetingRow(c.get("db"), body.room))) return c.json({ error: "This meeting has ended. Ask your host for a new link." }, 403);
-    const reply = await stageToken(c.env, body, who, host);
-    const current = reply.status === 200 ? await stageMeetingRow(c.get("db"), body.room) : null;
-    if (personalClosed(current)) {
-      if (current?.status === "ended" && typeof reply.body.meetingId === "string") await deactivateEndedRoom(c.env, c.get("db"), body.room, reply.body.meetingId);
-      return c.json({ error: "This meeting has ended. Ask your host for a new link." }, 403);
+    const who=await stageWho(c,body);
+    const row=await checkedStageMeeting(c,body.room);
+    if(personalClosed(row))return c.json({error:"This meeting has ended. Ask your host for a new link."},403);
+    const platformOpener=who.userId===userId&&await isStageHost(c);
+    // Personal room link grants audience eligibility, not the host preset. Conference entitlement remains authoritative.
+    const devFixture=userId==="local-dev"&&who.userId!==userId&&roomKey(body.room)==="stage-branding-test";
+    if(!row&&!platformOpener&&!devFixture&&!await stageAllowed(c,body.room))return c.json({error:"This room requires a confirmed online registration for today's event or a speaker or organizer invitation. Sign in with the verified email used for registration."},403);
+    const reply=await stageToken(c.env,body,who,{canOpen:row?row.owner_user_id===who.userId:platformOpener,ownerId:row?.owner_user_id});
+    const current=reply.status===200?await checkedStageMeeting(c,body.room):null;
+    if(personalClosed(current)){
+      if(current?.status==="ended"&&typeof reply.body.meetingId==="string")await deactivateEndedRoom(c.env,c.get("db"),body.room,reply.body.meetingId);
+      return c.json({error:"This meeting has ended. Ask your host for a new link."},403);
     }
-    return c.json(reply.body, reply.status);
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : "Could not check the meeting record." }, 502);
-  }
+    return c.json(reply.body,reply.status);
+  }catch(e){return c.json({error:e instanceof Error?e.message:"Could not check the meeting record."},502);}
 });
 
 app.post("/stage/end", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const ending = stageEnd(c.env, c.get("db"), body, c.get("userId"));
+  const ending = stageEnd(c.env, c.get("db"), body, stageActorId(c,body));
   // The kick can navigate the host away before the DB write; keep this work alive.
   c.executionCtx.waitUntil(ending);
   const reply = await ending;
@@ -582,26 +594,48 @@ app.post("/stage/end", async (c) => {
 
 app.post("/stage/role", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const reply = await stageRole(c.env, body, c.get("userId"));
-  return c.json(reply.body, reply.status);
+  try {
+    const row=await checkedStageMeeting(c,body?.room);
+    if(personalClosed(row))return c.json({error:"This meeting has ended."},403);
+    const reply=await stageRole(c.env,body,stageActorId(c,body),row?.owner_user_id);
+    return c.json(reply.body,reply.status);
+  }catch(e){return c.json({error:e instanceof Error?e.message:"Could not check the meeting record."},502);}
+});
+
+app.post("/stage/self-role", async (c) => {
+  const body=await c.req.json().catch(()=>({}));
+  if(typeof body?.room!=="string"||!roomKey(body.room))return c.json({error:"Give the room."},400);
+  try{
+    const row=await checkedStageMeeting(c,body.room);
+    if(personalClosed(row))return c.json({error:"This meeting has ended."},403);
+    const actor=stageActorId(c,body);
+    const devFixture=c.get("userId")==="local-dev"&&actor!=="local-dev"&&roomKey(body.room)==="stage-branding-test";
+    if(!row&&!devFixture&&!(actor===c.get("userId")&&await isStageHost(c))&&!await stageAllowed(c,body.room))return c.json({error:"Stage access required."},403);
+    const reply=await stageSelfRole(c.env,body,actor,row?.owner_user_id);
+    return c.json(reply.body,reply.status);
+  }catch(e){return c.json({error:e instanceof Error?e.message:"Could not verify your room role."},502);}
 });
 
 app.post("/stage/attendance", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const reply = await stageAttendance(c.env, body, c.get("userId"));
-  return c.json(reply.body, reply.status);
+  try {
+    const row=await checkedStageMeeting(c,body?.room);
+    const reply=await stageAttendance(c.env,body,stageActorId(c,body),row?.owner_user_id);
+    return c.json(reply.body,reply.status);
+  }catch(e){return c.json({error:e instanceof Error?e.message:"Could not check the meeting record."},502);}
 });
 
 app.post("/stage/presence", async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  if(!await isStageHost(c)&&!await stageAllowed(c,body.room,true))return c.json({error:"Stage access required."},403);
+  const body=await c.req.json().catch(()=>({}));
+  if(typeof body?.room!=="string"||!roomKey(body.room))return c.json({error:"Give the room."},400);
   try {
-    if (personalClosed(await stageMeetingRow(c.get("db"), body.room))) return c.json({ live: false, hosts: [], here: 0, ended: true });
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : "Could not check the meeting record." }, 502);
-  }
-  const reply = await stagePresence(c.env, body);
-  return c.json(reply.body, reply.status);
+    const row=await checkedStageMeeting(c,body.room);
+    const devFixture=c.get("userId")==="local-dev"&&stageActorId(c,body)!=="local-dev"&&roomKey(body.room)==="stage-branding-test";
+    if(!row&&!devFixture&&!await isStageHost(c)&&!await stageAllowed(c,body.room,true))return c.json({error:"Stage access required."},403);
+    if(personalClosed(row))return c.json({live:false,hosts:[],here:0,ended:true});
+    const reply=await stagePresence(c.env,body,row?.owner_user_id);
+    return c.json(reply.body,reply.status);
+  }catch(e){return c.json({error:e instanceof Error?e.message:"Could not check the meeting record."},502);}
 });
 
 /** The stars at the end of a session (17 Dec 2026): one row in stage_feedback per rating. */
@@ -918,9 +952,13 @@ app.get("/public/profile/:handle", async (c) => {
 });
 
 app.post("/stage/rename", async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const reply = await stageRename(c.env, body, c.get("userId"));
-  return c.json(reply.body, reply.status);
+  const body=await c.req.json().catch(()=>({}));
+  try {
+    const row=await checkedStageMeeting(c,body?.room);
+    if(personalClosed(row))return c.json({error:"This meeting has ended."},403);
+    const reply=await stageRename(c.env,body,stageActorId(c,body),row?.owner_user_id);
+    return c.json(reply.body,reply.status);
+  }catch(e){return c.json({error:e instanceof Error?e.message:"Could not check the meeting record."},502);}
 });
 
 /** Who is signed in, their plan, and which workspaces they can open. */

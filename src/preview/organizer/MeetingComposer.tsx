@@ -4,8 +4,8 @@
  * The line is read as you type and its parts become chips you can adjust.
  *
  * What you typed decides the right-hand side:
- *  - no time, or "now": a green room. Mic level, camera tile, the room
- *    link, and Go live. Creating and checking your devices are one step.
+ *  - no time, or "now": create the meeting, then enter its real before-joining screen.
+ *    Camera and microphone are off until the user chooses there.
  *  - a time: that day on a timeline next to your calendar. The meeting is
  *    a block you can drag; clashes show at once; guests abroad see their
  *    own clock.
@@ -15,8 +15,8 @@
  *
  * Marked "Proposed" where the live app does not do it yet.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight,
   AtSign,
@@ -25,17 +25,14 @@ import {
   Clock3,
   Copy,
   FileText,
-  Mic,
-  MicOff,
   Minus,
   Plus,
   Radio,
+  ShieldCheck,
   Sparkles,
   Timer,
   TriangleAlert,
   Users,
-  Video,
-  VideoOff,
   X,
 } from "lucide-react";
 import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -43,7 +40,6 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { SourceTile } from "@/widgets/sources";
 import { DatePicker } from "@/components/hairline/date-picker";
-import { useLocalPrejoin } from "@/app/stage/local-prejoin";
 import { initialDeviceIntent, stageEntryPath, type DeviceIntent } from "@/app/stage/prejoin-intent";
 
 export type CreatedMeeting = { name: string; path: string; start: Date | null; mins: number; guests: Person[]; intent?:DeviceIntent };
@@ -144,6 +140,16 @@ export function MeetingComposer({ onCreate, trigger, samples = true, owner=null 
 }
 
 function Composer({ onClose, onCreate, owner, inputRef,onSaving }: { onClose: () => void; onCreate: (m: CreatedMeeting) => Promise<CreatedMeeting>;owner:string|null;inputRef:React.RefObject<HTMLInputElement|null>;onSaving:(saving:boolean)=>void }) {
+  const layoutGroup=useId();
+  const reduced=Boolean(useReducedMotion());
+  const [desktop,setDesktop]=useState(()=>window.matchMedia("(min-width: 768px)").matches);
+  useEffect(()=>{
+    const mq=window.matchMedia("(min-width: 768px)");
+    const sync=()=>setDesktop(mq.matches);
+    mq.addEventListener("change",sync);
+    return ()=>mq.removeEventListener("change",sync);
+  },[]);
+  const ticketLayoutId=reduced?undefined:"meeting-ticket";
   const [text, setText] = useState("");
   const [ph, setPh] = useState(0);
   const p = useMemo(() => parse(text), [text]);
@@ -175,12 +181,10 @@ function Composer({ onClose, onCreate, owner, inputRef,onSaving }: { onClose: ()
   const title = p.title || "Untitled meeting";
   const guests = [...picked, ...p.emails.filter((e) => !picked.some((x) => x.email === e)).map((e) => ({ id: e, name: e, sub: "Email invite", email: e }))];
 
-  const prejoin=useLocalPrejoin(!scheduled&&!done&&!saving);
   async function submit() {
     if(savingRef.current)return;
     savingRef.current=true;setSaving(true);onSaving(true);setError("");
-    const intent=scheduled?initialDeviceIntent():prejoin.intent();
-    prejoin.stopAll();
+    const intent=initialDeviceIntent();
     const m: CreatedMeeting = {
       name: title,
       path: `/meet/${slug(title)}`,
@@ -193,9 +197,10 @@ function Composer({ onClose, onCreate, owner, inputRef,onSaving }: { onClose: ()
     finally{savingRef.current=false;if(mounted.current){setSaving(false);onSaving(false);}}
   }
 
-  if (done) return <Ticket m={done} owner={owner} onClose={onClose} />;
+  if (done) return <LayoutGroup id={layoutGroup}><Ticket m={done} owner={owner} onClose={onClose} layoutId={ticketLayoutId} reduced={reduced}/></LayoutGroup>;
 
   return (
+    <LayoutGroup id={layoutGroup}>
     <div className="grid min-w-0 md:min-h-[560px] md:grid-cols-[minmax(0,1fr)_380px]">
       {/* ---------------- left: the sentence ---------------- */}
       <div className="flex min-w-0 flex-col gap-4 p-4 md:gap-5 md:p-6">
@@ -324,7 +329,7 @@ function Composer({ onClose, onCreate, owner, inputRef,onSaving }: { onClose: ()
         </section>
         )}
 
-        <div className="mt-auto hidden md:block"><MeetingAction scheduled={scheduled} day={day} start={start} saving={saving} error={error} submit={submit} guests={guests}/></div>
+        <div className="mt-auto hidden md:block"><MeetingAction scheduled={scheduled} day={day} start={start} saving={saving} error={error} submit={submit} guests={guests} layoutId={desktop?ticketLayoutId:undefined}/></div>
       </div>
 
       {/* ---------------- right: what the time means ---------------- */}
@@ -336,18 +341,32 @@ function Composer({ onClose, onCreate, owner, inputRef,onSaving }: { onClose: ()
             </motion.div>
           ) : (
             <motion.div key="room" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.25 }} className="h-full">
-              <GreenRoom prejoin={prejoin} />
+              <BeforeJoiningNextStep />
             </motion.div>
           )}
         </AnimatePresence>
       </div>
-      <div className="p-4 md:hidden"><MeetingAction scheduled={scheduled} day={day} start={start} saving={saving} error={error} submit={submit} guests={guests}/></div>
+      <div className="p-4 md:hidden"><MeetingAction scheduled={scheduled} day={day} start={start} saving={saving} error={error} submit={submit} guests={guests} layoutId={!desktop?ticketLayoutId:undefined}/></div>
     </div>
+    </LayoutGroup>
   );
 }
 
-function MeetingAction({scheduled,day,start,saving,error,submit,guests}:{scheduled:boolean;day:Date|null;start:number|null;saving:boolean;error:string;submit:()=>Promise<void>;guests:Person[]}) {
-  return <div className="space-y-2 border-t border-line pt-4">{error&&<p role="alert" className="rounded-lg bg-bad-wash p-2 text-xs text-bad">{error}</p>}<p className="text-xs text-ink-3">{guests.length? `${guests.length} ${guests.length===1?"guest":"guests"} listed. Share the link once saved.`:"No guests listed yet. Share the link once saved."}</p><Button disabled={saving} onClick={()=>void submit()} className={cn("h-10 w-full rounded-full px-5",scheduled?"":"bg-bad text-white hover:bg-bad/90")}>{saving?"Saving meeting…":scheduled?<><CalendarDays/> Save for {dayName(day!)}, {hhmm(start!)}</>:<><Radio/>Create room</>}</Button></div>;
+// One shared layout element (only the currently visible action) becomes the real saved ticket.
+// The motion never owns the asynchronous save or controls its result.
+const TICKET_MOTION={type:"spring" as const,stiffness:360,damping:35,mass:0.85};
+function MeetingAction({scheduled,day,start,saving,error,submit,guests,layoutId}:{scheduled:boolean;day:Date|null;start:number|null;saving:boolean;error:string;submit:()=>Promise<void>;guests:Person[];layoutId?:string}) {
+  return (
+    <div className="space-y-2 border-t border-line pt-4">
+      {error&&<p role="alert" className="rounded-lg bg-bad-wash p-2 text-xs text-bad">{error}</p>}
+      <p className="text-xs text-ink-3">{guests.length? `${guests.length} ${guests.length===1?"guest":"guests"} listed. Share the link once saved.`:"No guests listed yet. Share the link once saved."}</p>
+      <motion.div layoutId={layoutId} transition={{layout:TICKET_MOTION}} style={{borderRadius:999}} className={cn("w-full",scheduled?"bg-primary":"bg-bad")}>
+        <Button disabled={saving} aria-busy={saving} onClick={()=>void submit()} className={cn("h-10 w-full rounded-full px-5",scheduled?"":"bg-bad text-white hover:bg-bad/90")}>
+          {saving?"Saving meeting.":scheduled?<><CalendarDays/> Save for {dayName(day!)}, {hhmm(start!)}</>:<><Radio/>Create room</>}
+        </Button>
+      </motion.div>
+    </div>
+  );
 }
 
 function Chip({ icon: Icon, children, tone }: { icon: typeof Clock3; children: React.ReactNode; tone?: "live" }) {
@@ -358,38 +377,21 @@ function Chip({ icon: Icon, children, tone }: { icon: typeof Clock3; children: R
   );
 }
 
-/* ------------------------------ green room ------------------------------ */
+/* ------------------------------ next step ------------------------------ */
 
-function GreenRoom({prejoin}:{prejoin:ReturnType<typeof useLocalPrejoin>}) {
-  const {devices,level,meterReady,toggle}=prejoin;
-  const videoRef=useRef<HTMLVideoElement>(null);
-  const cam=devices.camera.status==="on",mic=devices.mic.status==="on";
-  useEffect(()=>{const el=videoRef.current;if(!el)return;el.srcObject=devices.camera.stream;void el.play().catch(()=>{});return()=>{el.srcObject=null}},[devices.camera.stream]);
-  const status=(kind:"mic"|"camera")=>{const d=devices[kind];const name=kind==="mic"?"Microphone":"Camera";return d.status==="on"?`${name} on · ${d.message||"Device connected"}`:d.status==="off"?`${name} off`:d.status==="requesting"?`${name}: waiting for permission`:`${name}: ${d.message}`;};
-  return <div className="flex h-full flex-col gap-4 p-4 md:p-5">
-    <p className="text-xs font-medium text-ink-3">Green room · local device check</p>
-    <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-[#161513]">
-      {cam?<video ref={videoRef} autoPlay muted playsInline aria-label="Local camera preview" className="absolute inset-0 h-full w-full object-cover [transform:scaleX(-1)]"/>:<div className="absolute inset-0 grid place-items-center"><VideoOff className="size-12 rounded-full bg-white/10 p-3 text-white/60"/></div>}
-      <div role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={mic&&meterReady?Math.round(level*100):0} className="absolute bottom-3 left-3 flex h-8 items-end gap-[3px]">
-        {Array.from({length:5},(_,i)=><span key={i} className={cn("w-[3px] rounded-full transition-[height]",mic&&meterReady?"bg-[#7bd88f]":"bg-[#6b6760]")} style={{height:mic&&meterReady?Math.max(3,Math.min(25,level*(32-i*4))):3}}/>)}
-      </div>
-      <span className="absolute right-3 top-3 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">{cam?"Camera on":devices.camera.status==="requesting"?"Waiting for permission":"Camera off"}</span>
+function BeforeJoiningNextStep() {
+  return (
+    <div className="flex h-full min-w-0 items-center p-4 md:p-5">
+      <aside className="flex w-full items-start gap-3 rounded-2xl border border-line bg-surface p-3.5 md:p-4" aria-label="Before you join">
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-wash text-brand-ink"><ShieldCheck className="size-5" aria-hidden="true"/></span>
+        <div className="min-w-0">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Before you join</p>
+          <p className="mt-1 text-sm font-semibold text-ink">Check your microphone and camera before joining.</p>
+          <p className="mt-1 text-xs leading-relaxed text-ink-2">Both stay off until you turn them on.</p>
+        </div>
+      </aside>
     </div>
-    <div className="flex justify-center gap-2">
-      <RoundToggle on={mic} pending={devices.mic.status==="requesting"} onClick={()=>void toggle("mic")} label={mic?"Mute":devices.mic.status==="requesting"?"Cancel microphone request":"Unmute"} icon={mic?Mic:MicOff}/>
-      <RoundToggle on={cam} pending={devices.camera.status==="requesting"} onClick={()=>void toggle("camera")} label={cam?"Camera off":devices.camera.status==="requesting"?"Cancel camera request":"Camera on"} icon={cam?Video:VideoOff}/>
-    </div>
-    <div className="space-y-2 text-xs text-ink-2" aria-live="polite">
-      <p className="flex items-start gap-2"><Mic className="mt-0.5 size-3.5 shrink-0"/>{status("mic")}{mic&&!meterReady?" · Sound level unavailable":""}</p>
-      <p className="flex items-start gap-2"><Video className="mt-0.5 size-3.5 shrink-0"/>{status("camera")}</p>
-      <p className="text-ink-3">Preview stays on this device. The connection is checked in the actual room; nothing is shared until you join.</p>
-    </div>
-    <p className="mt-auto rounded-xl border border-line bg-surface p-3 text-xs text-ink-2">Your unique room link is available after the meeting is saved.</p>
-  </div>;
-}
-
-function RoundToggle({ on,pending,onClick,label,icon:Icon }: { on:boolean;pending:boolean;onClick:()=>void;label:string;icon:typeof Mic }) {
-  return <button type="button" aria-label={label} aria-pressed={on} aria-busy={pending} onClick={onClick} className={cn("grid size-11 place-items-center rounded-full border transition",on?"border-line bg-surface text-ink hover:bg-sunken":"border-bad/20 bg-bad-wash text-bad",pending&&"animate-pulse")}><Icon className="size-4.5"/></button>;
+  );
 }
 
 /* ------------------------------ day plan ------------------------------ */
@@ -515,16 +517,18 @@ function DayPlan({ day, start, mins, onMove, title, guests }: { day: Date; start
 
 /* ------------------------------ confirmation ------------------------------ */
 
-function Ticket({ m, onClose,owner }: { m: CreatedMeeting; onClose: () => void;owner:string|null }) {
+function Ticket({ m, onClose,owner,layoutId,reduced }: { m: CreatedMeeting; onClose: () => void;owner:string|null;layoutId?:string;reduced:boolean }) {
   const live = !m.start;
   const [copied,setCopied]=useState(false);
   const [copyError,setCopyError]=useState("");
   async function copyLink(){try{await navigator.clipboard.writeText(window.location.origin+m.path);setCopied(true);setCopyError("");}catch{setCopyError("Could not copy automatically. Select the room address above.");}}
   const days = m.start ? Math.round((new Date(m.start.getFullYear(), m.start.getMonth(), m.start.getDate()).getTime() - new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate()).getTime()) / 86400000) : 0;
   return (
-    <div className="grid min-h-[460px] grid-cols-[minmax(0,1fr)] place-items-center bg-paper p-4 sm:p-8">
-      <motion.div initial={{ opacity: 0, y: 24, rotateX: 25 }} animate={{ opacity: 1, y: 0, rotateX: 0 }} transition={{ type: "spring", stiffness: 160, damping: 18 }} className="w-full max-w-md [perspective:800px]">
-        <div className="flex overflow-hidden rounded-2xl bg-surface shadow-float">
+    <div className="grid min-h-[460px] grid-cols-[minmax(0,1fr)] place-items-center bg-paper p-4 sm:p-8" data-meeting-confirmation>
+      <div className="w-full max-w-md">
+        <p className="sr-only" role="status">Meeting saved.</p>
+        <motion.div layoutId={layoutId} transition={{layout:TICKET_MOTION}} style={{borderRadius:16}} className="overflow-hidden rounded-2xl bg-surface shadow-float">
+          <motion.div initial={reduced?false:{opacity:0}} animate={{opacity:1}} transition={{duration:reduced?0:0.18,delay:reduced?0:0.04}} className="flex min-w-0">
           <div className={cn("flex w-20 shrink-0 flex-col items-center justify-center gap-1 text-white sm:w-28", live ? "bg-bad" : "bg-ink")}>
             {live ? (
               <>
@@ -543,7 +547,7 @@ function Ticket({ m, onClose,owner }: { m: CreatedMeeting; onClose: () => void;o
             <span className="absolute -left-[9px] -top-2 size-4 rounded-full bg-paper" />
             <span className="absolute -bottom-2 -left-[9px] size-4 rounded-full bg-paper" />
             <p className="truncate text-base font-semibold text-ink">{m.name}</p>
-            <p className="num mt-0.5 text-[13px] text-ink-2">{live ? `Room open · ${m.mins} min booked` : `${hhmm(m.start!.getHours() * 60 + m.start!.getMinutes())} IST · ${m.mins} min · in ${days} day${days === 1 ? "" : "s"}`}</p>
+            <p className="num mt-0.5 text-[13px] text-ink-2">{live ? `Meeting saved · ${m.mins} min booked` : `${hhmm(m.start!.getHours() * 60 + m.start!.getMinutes())} IST · ${m.mins} min · in ${days} day${days === 1 ? "" : "s"}`}</p>
             <p className="mt-2 truncate font-mono text-[11px] text-ink-3">{window.location.host}{m.path}</p>
             <div className="mt-3 flex -space-x-1.5">
               {m.guests.slice(0, 5).map((g) => (
@@ -554,12 +558,13 @@ function Ticket({ m, onClose,owner }: { m: CreatedMeeting; onClose: () => void;o
               {!m.guests.length && <span className="text-xs text-ink-3">No guests yet</span>}
             </div>
           </div>
-        </div>
+          </motion.div>
+        </motion.div>
         {copyError&&<p role="alert" className="mt-2 text-center text-xs text-bad">{copyError}</p>}
-        <div className="mt-4 flex flex-wrap justify-center gap-2">
+        <motion.div initial={reduced?false:{opacity:0,y:4}} animate={{opacity:1,y:0}} transition={{duration:reduced?0:0.18,delay:reduced?0:0.08}} className="mt-4 flex flex-wrap justify-center gap-2">
           {!SAMPLES&&<Button size="sm" variant="outline" className="rounded-full" onClick={()=>void copyLink()}>{copied?<Check/>:<Copy/>}{copied?"Copied":"Copy link"}</Button>}
           {live ? (
-            <Button className="rounded-full bg-bad text-white hover:bg-bad/90" onClick={() => {if(SAMPLES){onClose();return;}window.location.assign(stageEntryPath(m.path,owner,m.intent??initialDeviceIntent()));}}>
+            <Button className="rounded-full bg-bad text-white hover:bg-bad/90" onClick={() => {if(SAMPLES){onClose();return;}window.location.assign(stageEntryPath(m.path,owner,initialDeviceIntent()));}}>
               Enter the room <ArrowRight />
             </Button>
           ) : (
@@ -579,8 +584,8 @@ function Ticket({ m, onClose,owner }: { m: CreatedMeeting; onClose: () => void;o
               </Button>
             </>
           )}
-        </div>
-      </motion.div>
+        </motion.div>
+      </div>
     </div>
   );
 }

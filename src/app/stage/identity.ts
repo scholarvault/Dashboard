@@ -44,7 +44,7 @@ async function send<T>(path: string, body: unknown, token: string | null): Promi
 function useDevIdentity(): StageIdentity {
   const as = new URLSearchParams(location.search).get("as");
   const audience = as === "audience";
-  const guest = as?.startsWith("guest") ? as : undefined;
+  const guest = as?.startsWith("guest") ? as : audience ? "guest-audience" : as === "speaker" ? "guest-speaker" : undefined;
   // Sign-in off on this machine: the account's real name with Demo data off, the sample one with it on.
   const [demo] = useDemo();
   const me = useMe();
@@ -55,7 +55,7 @@ function useDevIdentity(): StageIdentity {
     name: audience ? "Sample Attendee" : guest ? `Sample Guest ${guest.replace(/\D/g, "") || 1}` : own,
     devGuest: guest,
     devRole: audience ? "audience" : as === "speaker" ? "speaker" : undefined,
-    post: (path, body) => send(path, body, null),
+    post: (path, body) => send(path, guest && body && typeof body === "object" ? {...body,devGuest:guest} : body, null),
   };
 }
 

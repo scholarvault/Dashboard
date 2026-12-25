@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { Ban, ImagePlus, Loader2, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { deviceHints } from "../media-quality";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
 type Middleware = Parameters<Meeting["self"]["addVideoMiddleware"]>[0];
@@ -106,7 +107,11 @@ const loadLib = () => (lib ??= import("@cloudflare/realtimekit-virtual-backgroun
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const rawId = (m: Meeting) => m.self.videoEnabled && m.self.rawVideoTrack?.readyState === "live" ? m.self.rawVideoTrack.id : null;
 const processed = (m: Meeting) => Boolean(rawId(m) && m.self.videoTrack?.readyState === "live" && m.self.videoTrack.id !== rawId(m));
-type Session = { meeting: Meeting; live: boolean; desired: BgChoice; photo: string | null; middleware: Middleware | null; transformer: Transformer | null; applied: BgChoice; track: string | null; queue: Promise<void>; running: boolean; failedTrack: string | null };
+type Session = { meeting: Meeting; live: boolean; desired: BgChoice; photo: string | null; middleware: Middleware | null; transformer: Transformer | null; enhanced: boolean; applied: BgChoice; track: string | null; queue: Promise<void>; running: boolean; failedTrack: string | null };
+export function backgroundQuality(pipeline: "webgl2"|"canvas2dCpu", hints = deviceHints()) {
+  const enhanced = pipeline === "webgl2" && !hints.mobile && hints.cores >= 6 && (hints.memory === undefined || hints.memory >= 4);
+  return { enhanced, segmentationConfig: { model: "mlkit" as const, inputResolution: "256x256" as const, backend: "wasmSimd" as const, pipeline, targetFps: enhanced ? 30 : pipeline === "canvas2dCpu" ? 18 : 24, deferInputResizing: true }, postProcessingConfig: enhanced ? { smoothSegmentationMask: true, jointBilateralFilter: { sigmaSpace: 1.5, sigmaColor: 0.08 }, coverage: [0.45, 0.82] as [number,number], lightWrapping: 0.15, blendMode: "screen" as const } : { smoothSegmentationMask: true, jointBilateralFilter: { sigmaSpace: 1, sigmaColor: 0.1 }, coverage: [0.5, 0.75] as [number,number], lightWrapping: 0.3, blendMode: "screen" as const } };
+}
 const knownChoices: BgChoice[] = ["none", "soft-blur", "blur", "paper", "study", "dusk", "upload"];
 
 export function useBackground(meeting: Meeting | undefined) {
@@ -116,6 +121,7 @@ export function useBackground(meeting: Meeting | undefined) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [supported, setSupported] = useState<boolean | null>(null);
+  const [edgeProfile, setEdgeProfile] = useState<"enhanced"|"balanced"|null>(null);
   const session = useRef<Session | null>(null);
   const urls = useRef<Partial<Record<"paper" | "study" | "dusk", string>>>({});
 
@@ -136,7 +142,7 @@ export function useBackground(meeting: Meeting | undefined) {
           const removed = await s.meeting.self.removeVideoMiddleware(s.middleware);
           if (!removed.success) throw new Error("remove");
           s.middleware = null; s.applied = "none"; s.track = null;
-          if (s.live) setChoice("none");
+          if (s.live) { setChoice("none"); setEdgeProfile(null); }
         }
         if (!s.live || next === "none") return;
         const { default: VB } = await loadLib();
@@ -150,7 +156,10 @@ export function useBackground(meeting: Meeting | undefined) {
             if (pipeline !== null) {
               s.transformer?.destruct(); s.transformer = null;
               await s.meeting.self.setVideoMiddlewareGlobalConfig({ disablePerFrameCanvasRendering: true });
-              s.transformer = await VB.init({ meeting: s.meeting, segmentationConfig: { model: "mlkit", inputResolution: "256x256", backend: "wasmSimd", pipeline, targetFps: 24 } });
+              const actualPipeline = /Safari/i.test(navigator.userAgent) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(navigator.userAgent) ? "canvas2dCpu" : pipeline;
+              const q = backgroundQuality(actualPipeline);
+              s.transformer = await VB.init({ meeting: s.meeting, segmentationConfig: q.segmentationConfig, postProcessingConfig: q.postProcessingConfig });
+              s.enhanced = q.enhanced;
             }
             if (!s.live) return;
             const t = s.transformer!;
@@ -177,7 +186,7 @@ export function useBackground(meeting: Meeting | undefined) {
         }
         if (!applied) throw new Error("effect");
         s.applied = next; s.track = rawId(s.meeting); s.failedTrack = null;
-        if (s.live) setChoice(next);
+        if (s.live) { setChoice(next); setEdgeProfile(s.enhanced ? "enhanced" : "balanced"); }
       } catch (e) {
         if (!s.live) return;
         s.failedTrack = rawId(s.meeting);
@@ -196,9 +205,9 @@ export function useBackground(meeting: Meeting | undefined) {
     LEGACY.forEach(k => write(k, null));
     const keys = keysFor(meeting), photo = read(keys.upload), stored = read(keys.choice) as BgChoice;
     const saved = knownChoices.includes(stored) && (stored !== "upload" || photo) ? stored : "none";
-    const s: Session = { meeting, live: true, desired: saved, photo, middleware: null, transformer: null, applied: "none", track: null, queue: Promise.resolve(), running: false, failedTrack: null };
+    const s: Session = { meeting, live: true, desired: saved, photo, middleware: null, transformer: null, enhanced: false, applied: "none", track: null, queue: Promise.resolve(), running: false, failedTrack: null };
     session.current = s;
-    setUpload(photo); setChoice("none"); setDesired(saved); setBusy(false); setError(""); setSupported(null);
+    setUpload(photo); setEdgeProfile(null); setChoice("none"); setDesired(saved); setBusy(false); setError(""); setSupported(null);
     void loadLib().then(({default: VB}) => { if (s.live) { const ok = VB.isSupported() && typeof WebAssembly !== "undefined"; setSupported(ok); if (ok && saved !== "none") void enqueue(s, true); } }).catch(() => { if (s.live) setSupported(false); });
     let timer: ReturnType<typeof setTimeout>;
     const sync = () => {
@@ -242,7 +251,7 @@ export function useBackground(meeting: Meeting | undefined) {
     if (!s.live || s.applied === "upload") return;
     setUpload(null); s.photo = null; write(keysFor(s.meeting).upload, null);
   }
-  return { choice, desired, pending: desired !== "none" && desired !== choice, upload, busy, error, supported, apply, uploadPhoto, removePhoto };
+  return { choice, desired, edgeProfile, pending: desired !== "none" && desired !== choice, upload, busy, error, supported, apply, uploadPhoto, removePhoto };
 }
 export type BackgroundState = ReturnType<typeof useBackground>;
 
@@ -325,7 +334,7 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
         ) : bg.error ? (
           <span className="text-bad">{bg.error}</span>
         ) : (
-          bg.pending ? "Camera off or effect pending. Turn the camera on to check the live preview." : "Done on this device. Your photo isn't uploaded anywhere."
+          bg.pending ? "Camera off or effect pending. Turn the camera on to check the live preview." : bg.choice !== "none" && bg.edgeProfile === "enhanced" ? "Enhanced desktop edge refinement is active. Your photo stays on this device." : "Done on this device. Your photo isn't uploaded anywhere."
         )}
       </p>
     </div>

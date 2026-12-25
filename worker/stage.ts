@@ -51,150 +51,239 @@ async function rtk<T>(cfg: Cfg, path: string, init?: { method?: string; body?: u
 
 async function findMeeting(cfg: Cfg, title: string): Promise<string | null> {
   const found = await rtk<{ id: string; title?: string }[]>(cfg, `/meetings?search=${encodeURIComponent(title)}&per_page=50`);
-  return (found ?? []).find((m) => m.title === title)?.id ?? null;
+  const matches=(found??[]).filter(m=>m.title===title);
+  if(matches.length>1)throw Error("This room has multiple provider records. Contact support.");
+  return matches[0]?.id??null;
 }
 
 async function meetingFor(cfg: Cfg, title: string): Promise<string> {
   const hit = await findMeeting(cfg, title);
   if (hit) return hit;
-  const made = await rtk<{ id: string }>(cfg, "/meetings", { method: "POST", body: { title } });
-  return made.id;
+  await rtk<{ id: string }>(cfg, "/meetings", { method: "POST", body: { title } });
+  const confirmed=await findMeeting(cfg,title);
+  if(!confirmed)throw Error("RealtimeKit has not confirmed the room yet. Please retry.");
+  return confirmed;
 }
 
-type Participant = { id: string; name?: string; custom_participant_id?: string; preset_name?: string };
-const RANK: Record<string, number> = { sv_stage_attendee: 0, sv_stage_speaker: 1, sv_stage_host: 2 };
+type Participant = {id:string;name?:string;custom_participant_id?:string;preset_name?:string;created_at?:string};
+type Reply = {status:200|400|403|404|502|503;body:Record<string,unknown>};
+export type Who={userId:string;name:string;picture?:string};
+/** The caller's ability to create an RTK room is not a room role. Personal owners are authoritative. */
+export type StageTokenAuthority={canOpen:boolean;ownerId?:string};
+const cfgOf=(account:string,app:string,token:string):Cfg=>({base:`https://api.cloudflare.com/client/v4/accounts/${account}/realtime/kit/${app}`,token});
+const roleOf=(preset:string|undefined):StageRole=>preset===PRESET.host?"host":preset===PRESET.speaker?"speaker":"audience";
+const idFor=(user:string,suffix:StageRole)=>user+":"+suffix;
+function belongs(p:Participant,user:string){return (["host","speaker","audience"] as const).some(role=>p.custom_participant_id===idFor(user,role));}
+const createdTime=(p:Participant)=>Number.isFinite(Date.parse(p.created_at??""))?Date.parse(p.created_at!):Number.POSITIVE_INFINITY;
+const orderParticipants=(a:Participant,b:Participant)=>createdTime(a)-createdTime(b)||a.id.localeCompare(b.id);
+const rank:Record<StageRole,number>={audience:0,speaker:1,host:2};
 
-/**
- * One participant record per person per meeting: refresh it rather than adding a duplicate.
- * The name is set when the record is made, from the person's account; after that only a
- * host changes it (stageRename), so a rename holds when they rejoin. The picture follows
- * their account. keepPromotion: someone a host promoted in this meeting (co-host, speaker)
- * keeps that preset when they rejoin; only a host demotes them again (stageRole).
- */
-async function tokenFor(cfg: Cfg, meetingId: string, who: { id: string; name: string; picture?: string; preset: string; keepPromotion: boolean }): Promise<{ token: string; name: string }> {
-  const list = await rtk<Participant[]>(cfg, `/meetings/${meetingId}/participants?per_page=200`);
-  const mine = (list ?? []).find((p) => p.custom_participant_id === who.id);
-  if (!mine) {
-    const made = await rtk<{ token: string }>(cfg, `/meetings/${meetingId}/participants`, { method: "POST", body: { name: who.name, picture: who.picture, preset_name: who.preset, custom_participant_id: who.id } });
-    return { token: made.token, name: who.name };
+/** Read all pages; a host is not determined by the first 200 people on the roster. */
+async function participants(cfg:Cfg,meetingId:string):Promise<Participant[]> {
+  const out=new Map<string,Participant>();
+  for(let page=1;page<=100;page++){
+    const rows=await rtk<Participant[]>(cfg,`/meetings/${meetingId}/participants?per_page=200${page===1?"":`&page_no=${page}`}`)??[];
+    let added=0;
+    for(const row of rows)if(!out.has(row.id)){out.set(row.id,row);added++;}
+    if(rows.length<200)return [...out.values()];
+    if(!added)throw Error("Could not read all room participants.");
   }
-  const promoted = who.keepPromotion && (RANK[mine.preset_name ?? ""] ?? -1) > (RANK[who.preset] ?? -1);
-  await rtk(cfg, `/meetings/${meetingId}/participants/${mine.id}`, { method: "PATCH", body: { preset_name: promoted ? mine.preset_name : who.preset, ...(who.picture ? { picture: who.picture } : {}) } });
-  const fresh = await rtk<{ token: string }>(cfg, `/meetings/${meetingId}/participants/${mine.id}/token`, { method: "POST" });
-  return { token: fresh.token, name: mine.name || who.name };
+  throw Error("Room participant list is too large to verify safely.");
 }
-
-
-
-/**
- * Mints a token. `who.userId` is the Clerk user, or "local-dev" when the app runs
- * in dev on localhost with sign-in off. Name and picture come from the person's
- * Clerk account (read by the Worker, not sent by the page). `organizer` says
- * whether that user hosts; everyone else, e.g. with a shared link, joins as
- * audience and waits in the waiting room until a host lets them in.
- */
-type Reply = { status: 200 | 400 | 403 | 404 | 502 | 503; body: Record<string, unknown> };
-
-export type Who = { userId: string; name: string; picture?: string };
-
-/**
- * `organizer` here means "runs this platform's stage": the platform admin (or STAGE_HOSTS). Only they open new
- * rooms on the platform's Cloudflare account and host; anyone else can join a room that is already open, as
- * audience. Before 11 Dec 2026 any signed-in person could create a meeting by visiting /meet/<anything>.
- */
-export async function stageToken(env: StageEnv, body: { room?: string; role?: string }, who: Who, organizer: boolean): Promise<Reply> {
-  const { CLOUDFLARE_ACCOUNT_ID: account, REALTIMEKIT_APP_ID: app, CLOUDFLARE_API_TOKEN: token } = env;
-  if (!account || !app || !token) return { status: 503, body: { error: "The server is missing its RealtimeKit settings (CLOUDFLARE_ACCOUNT_ID, REALTIMEKIT_APP_ID, CLOUDFLARE_API_TOKEN)." } };
-
-  const room = slugOf(body.room ?? "");
-  const name = who.name.trim().slice(0, 60);
-  if (!room || !name) return { status: 400, body: { error: "Give the room and your name." } };
-  // Organizers host (they may ask to join as a speaker or audience instead); anyone else is audience.
-  const role: StageRole = !organizer ? "audience" : body.role === "speaker" || body.role === "audience" ? body.role : "host";
-
-  const cfg = cfgOf(account, app, token);
-  try {
-    const meetingId = organizer ? await meetingFor(cfg, `next:${room}`) : await findMeeting(cfg, `next:${room}`);
-    if (!meetingId) return { status: 404, body: { error: "This room is not open yet. The host opens it; try again once they have." } };
-    // Each role is its own participant record (<user>:<role>), so a promotion kept here only ever
-    // lifts the record a host promoted; a host demotes it again with stageRole.
-    const made = await tokenFor(cfg, meetingId, { id: `${who.userId}:${role}`, name, picture: who.picture, preset: PRESET[role], keepPromotion: true });
-    return { status: 200, body: { token: made.token, meetingId, role, name: made.name } };
-  } catch (e) {
-    return { status: 502, body: { error: e instanceof Error ? e.message : "RealtimeKit did not answer." } };
+/** Personal owner is immutable; legacy platform/conference rooms use earliest provider host marker. */
+function originalRecord(list:Participant[],ownerId?:string):Participant|undefined{
+  if(ownerId){const own=list.filter(p=>belongs(p,ownerId)).sort(orderParticipants);return own.find(p=>p.custom_participant_id===idFor(ownerId,"host"))??own[0];}
+  const candidates=list.filter(p=>p.custom_participant_id?.endsWith(":host")).sort(orderParticipants);
+  if(new Set(candidates.map(p=>p.custom_participant_id)).size>1){
+    if(candidates.some(p=>!Number.isFinite(createdTime(p)))||candidates.some(p=>p.custom_participant_id!==candidates[0].custom_participant_id&&createdTime(p)===createdTime(candidates[0])))throw Error("The original host is ambiguous. Contact support.");
   }
+  return candidates[0];
 }
-
-const cfgOf = (account: string, app: string, token: string): Cfg => ({ base: `https://api.cloudflare.com/client/v4/accounts/${account}/realtime/kit/${app}`, token });
-
-/** Checks the caller hosts this room: an organizer who joined as host, or a co-host a host promoted (any of their records on the host preset). */
-async function roomHost(env: StageEnv, roomRaw: string | undefined, userId: string): Promise<{ cfg: Cfg; meetingId: string; list: Participant[] } | Reply> {
-  const { CLOUDFLARE_ACCOUNT_ID: account, REALTIMEKIT_APP_ID: app, CLOUDFLARE_API_TOKEN: token } = env;
-  if (!account || !app || !token) return { status: 503, body: { error: "The server is missing its RealtimeKit settings." } };
-  const room = slugOf(roomRaw ?? "");
-  if (!room) return { status: 400, body: { error: "Give the room." } };
-  const cfg = cfgOf(account, app, token);
-  const meetingId = await findMeeting(cfg, `next:${room}`);
-  if (!meetingId) return { status: 404, body: { error: "No such room." } };
-  const list = (await rtk<Participant[]>(cfg, `/meetings/${meetingId}/participants?per_page=200`)) ?? [];
-  const hosts = list.some((p) => p.custom_participant_id?.startsWith(`${userId}:`) && p.preset_name === PRESET.host);
-  if (!hosts) return { status: 403, body: { error: "Only this room's hosts can do that." } };
-  return { cfg, meetingId, list };
+/** A non-original :host record was legacy global access, not an earned co-host grant. */
+function earnedRole(p:Participant,original:Participant|undefined):StageRole {
+  if(p.id===original?.id)return p.preset_name===PRESET.host?"host":"audience";
+  const key=p.custom_participant_id??"";
+  if(key.endsWith(":audience"))return roleOf(p.preset_name);
+  // A previously issued speaker identity remains usable, and may have been promoted by a host.
+  if(key.endsWith(":speaker"))return roleOf(p.preset_name);
+  return "audience";
 }
-
-/**
- * For a host's action on someone else in a room: the caller must host it (roomHost), and
- * finds the other person's record. Organizers' own host records can't be changed by anyone else.
- */
-async function hostAction(env: StageEnv, body: { room?: string; participant?: string }, userId: string): Promise<{ cfg: Cfg; meetingId: string; target: Participant } | Reply> {
-  const participant = String(body.participant ?? "");
-  if (!participant) return { status: 400, body: { error: "Give the participant." } };
-  const host = await roomHost(env, body.room, userId);
-  if ("status" in host) return host;
-  const target = host.list.find((p) => p.custom_participant_id === participant);
-  if (!target) return { status: 404, body: { error: "That person is not in this room." } };
-  if (participant.endsWith(":host") && !participant.startsWith(`${userId}:`)) return { status: 403, body: { error: "An organizer stays host." } };
-  return { cfg: host.cfg, meetingId: host.meetingId, target };
+function ownRecord(list:Participant[],user:string,original:Participant|undefined){
+  if(original&&belongs(original,user))return original;
+  const own=list.filter(p=>belongs(p,user));
+  // Reuse an earned co-host from the old speaker record rather than giving them a different identity.
+  return own.find(p=>p.custom_participant_id===idFor(user,"audience")&&earnedRole(p,original)==="host")??
+    own.find(p=>p.custom_participant_id===idFor(user,"speaker")&&earnedRole(p,original)==="host")??
+    own.find(p=>p.custom_participant_id===idFor(user,"audience"))??
+    own.find(p=>p.custom_participant_id===idFor(user,"speaker"));
 }
-
-/**
- * Changes someone's role in a room: make co-host (host preset), speaker, or
- * back to audience.
- *
- * `participant` is our custom participant id ("<userId>:<role>"), the one
- * the SDK reports as customParticipantId. RealtimeKit's in-call
- * updatePermissions did not reach the other person when tried on 8 Dec 2026
- * (no event, no error), so the role changes on the participant record and the
- * person's page reconnects to pick it up (the page does that on a
- * "sv-role" broadcast). Only the room's hosts may call this.
- */
-export async function stageRole(env: StageEnv, body: { room?: string; participant?: string; role?: string }, userId: string): Promise<Reply> {
-  try {
-    const found = await hostAction(env, body, userId);
-    if ("status" in found) return found;
-    const role: StageRole = body.role === "host" || body.role === "speaker" ? body.role : "audience";
-    await rtk(found.cfg, `/meetings/${found.meetingId}/participants/${found.target.id}`, { method: "PATCH", body: { preset_name: PRESET[role] } });
-    return { status: 200, body: { ok: true, role } };
-  } catch (e) {
-    return { status: 502, body: { error: e instanceof Error ? e.message : "RealtimeKit did not answer." } };
+async function addParticipant(cfg:Cfg,meetingId:string,who:Who,customId:string,preset:string) {
+  try {return await rtk<Participant&{token:string}>(cfg,`/meetings/${meetingId}/participants`,{method:"POST",body:{name:who.name,picture:who.picture,preset_name:preset,custom_participant_id:customId}});}
+  catch(e){
+    const existing=(await participants(cfg,meetingId)).find(p=>p.custom_participant_id===customId);
+    if(!existing)throw e;
+    return {...existing,token:""};
   }
 }
-
 /**
- * A host renames someone in the room. The name is on the participant record, which a
- * live call reads only when joining, so the person's page reconnects ("sv-rename").
+ * New entrants always receive the attendee preset (SKIP_ON_ACCEPT). A persisted co-host role belongs only
+ * to that room and same account's provider record; a global platform privilege is not a co-host grant.
+ * Personal meetings have a DB owner. An ownerless platform room has one earliest host marker, initially
+ * created with attendee permissions and no usable host token returned until the provider roster confirms it.
  */
-export async function stageRename(env: StageEnv, body: { room?: string; participant?: string; name?: string }, userId: string): Promise<Reply> {
-  const name = String(body.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-  if (!name) return { status: 400, body: { error: "Give the new name." } };
-  try {
-    const found = await hostAction(env, body, userId);
-    if ("status" in found) return found;
-    await rtk(found.cfg, `/meetings/${found.meetingId}/participants/${found.target.id}`, { method: "PATCH", body: { name } });
-    return { status: 200, body: { ok: true, name } };
-  } catch (e) {
-    return { status: 502, body: { error: e instanceof Error ? e.message : "RealtimeKit did not answer." } };
+export async function stageToken(env:StageEnv,body:{room?:string;role?:string},who:Who,authority:StageTokenAuthority):Promise<Reply>{
+  const {CLOUDFLARE_ACCOUNT_ID:account,REALTIMEKIT_APP_ID:app,CLOUDFLARE_API_TOKEN:token}=env;
+  if(!account||!app||!token)return {status:503,body:{error:"The server is missing its RealtimeKit settings (CLOUDFLARE_ACCOUNT_ID, REALTIMEKIT_APP_ID, CLOUDFLARE_API_TOKEN)."}};
+  const room=typeof body?.room==="string"?slugOf(body.room):"",name=who.name.trim().slice(0,60);
+  if(!room||!name)return {status:400,body:{error:"Give the room and your name."}};
+  const cfg=cfgOf(account,app,token),personalOwner=authority.ownerId===who.userId;
+  try{
+    const mayOpen=authority.ownerId?personalOwner:authority.canOpen;
+    const meetingId=mayOpen?await meetingFor(cfg,`next:${room}`):await findMeeting(cfg,`next:${room}`);
+    if(!meetingId)return {status:404,body:{error:"This room is not open yet. The host opens it; try again once they have."}};
+    let list=await participants(cfg,meetingId);
+    let original=originalRecord(list,authority.ownerId);
+    // The original host is never inferred from a requested role or global organizer membership.
+    if(!original&&mayOpen){
+      await addParticipant(cfg,meetingId,{...who,name},idFor(who.userId,"host"),PRESET.audience);
+      list=await participants(cfg,meetingId);original=originalRecord(list,authority.ownerId);
+      if(!original)throw Error("Could not establish the room host. Try again.");
+    }
+    // Previous global-host records on someone else's room are not room grants, even when an audience record exists.
+    const stale=list.filter(p=>p.custom_participant_id===idFor(who.userId,"host")&&p.id!==original?.id);
+    for(const legacy of stale)if(legacy.preset_name!==PRESET.audience)await rtk(cfg,`/meetings/${meetingId}/participants/${legacy.id}`,{method:"PATCH",body:{preset_name:PRESET.audience}});
+    let mine=ownRecord(list,who.userId,original),createdToken="";
+    if(!mine){
+      const legacy=stale[0];
+      const made=await addParticipant(cfg,meetingId,{...who,name:legacy?.name||name},idFor(who.userId,"audience"),PRESET.audience);
+      mine=made;createdToken=made.token;
+      if(!mine.id||!mine.custom_participant_id)throw Error("RealtimeKit did not return a participant.");
+    }
+    const isOriginal=mine.id===original?.id&&(authority.ownerId?personalOwner:true);
+    const role=isOriginal?"host":earnedRole(mine,original);
+    const desired=PRESET[role];
+    const changes:Record<string,string>={};
+    if(mine.preset_name!==desired)changes.preset_name=desired;
+    if(who.picture)changes.picture=who.picture;
+    if(Object.keys(changes).length){
+      await rtk(cfg,`/meetings/${meetingId}/participants/${mine.id}`,{method:"PATCH",body:changes});
+      createdToken="";
+    }
+    if(isOriginal&&!authority.ownerId){
+      const elected=originalRecord(await participants(cfg,meetingId));
+      if(elected?.id!==mine.id){
+        await rtk(cfg,`/meetings/${meetingId}/participants/${mine.id}`,{method:"PATCH",body:{preset_name:PRESET.audience}});
+        throw Error("The room host was established by another participant. Re-enter the room.");
+      }
+    }
+    const fresh=createdToken?{token:createdToken}:await rtk<{token:string}>(cfg,`/meetings/${meetingId}/participants/${mine.id}/token`,{method:"POST"});
+    if(!fresh.token)throw Error("RealtimeKit did not return a token.");
+    return {status:200,body:{token:fresh.token,meetingId,role,name:mine.name||name,participant:mine.custom_participant_id,originalHost:isOriginal,originalParticipant:original?.custom_participant_id??null}};
+  }catch(e){return {status:502,body:{error:e instanceof Error?e.message:"RealtimeKit did not answer."}};}
+}
+
+type RoomAccess={cfg:Cfg;meetingId:string;list:Participant[];original:Participant|undefined};
+async function roomAccess(env:StageEnv,roomRaw:string|undefined,ownerId?:string):Promise<RoomAccess|Reply>{
+  const {CLOUDFLARE_ACCOUNT_ID:account,REALTIMEKIT_APP_ID:app,CLOUDFLARE_API_TOKEN:token}=env;
+  if(!account||!app||!token)return {status:503,body:{error:"The server is missing its RealtimeKit settings."}};
+  const room=typeof roomRaw==="string"?slugOf(roomRaw):"";
+  if(!room)return {status:400,body:{error:"Give the room."}};
+  const cfg=cfgOf(account,app,token),meetingId=await findMeeting(cfg,`next:${room}`);
+  if(!meetingId)return {status:404,body:{error:"No such room."}};
+  const list=await participants(cfg,meetingId);
+  return {cfg,meetingId,list,original:originalRecord(list,ownerId)};
+}
+function isRoomHost(access:RoomAccess,userId:string){
+  return access.list.some(p=>belongs(p,userId)&&earnedRole(p,access.original)==="host");
+}
+/** Authorization comes only from current persisted role of an exact room-specific account record. */
+async function roomHost(env:StageEnv,roomRaw:string|undefined,userId:string,ownerId?:string):Promise<RoomAccess|Reply>{
+  const access=await roomAccess(env,roomRaw,ownerId);
+  if("status" in access)return access;
+  if(!isRoomHost(access,userId))return {status:403,body:{error:"Only this room's hosts can do that."}};
+  return access;
+}
+function targetRecord(access:RoomAccess,participant:unknown){
+  return typeof participant==="string"&&participant.trim()?access.list.find(p=>p.custom_participant_id===participant):undefined;
+}
+/** Only provider records with an actual join time and no leave time count as admitted. */
+async function activeParticipant(access:RoomAccess,target:Participant):Promise<SessionPerson[]>{
+  const found=await rtk<{sessions?:Session[]}>(access.cfg,`/sessions?associated_id=${access.meetingId}&per_page=3`);
+  const active:SessionPerson[]=[];
+  for(const session of found.sessions??[]){
+    if(session.status!=="LIVE")continue;
+    for(let page=1;page<=100;page++){
+      const got=await rtk<{participants?:SessionPerson[]}>(access.cfg,`/sessions/${session.id}/participants?per_page=200&include_peer_events=false${page===1?"":`&page_no=${page}`}`);
+      const rows=got.participants??[];
+      active.push(...rows.filter(p=>p.custom_participant_id===target.custom_participant_id&&!!p.joined_at&&!p.left_at));
+      if(rows.length<200)break;
+      if(page===100)throw Error("Could not verify the room's active participants.");
+    }
   }
+  return active;
+}
+/** Disconnect stale connections after a persisted rank decrease, not after a rename or ordinary no-op.
+ * The provider's kick endpoint supports exact custom participant IDs and never ends other people's sessions.
+ */
+async function ejectDemoted(access:RoomAccess,target:Participant):Promise<void>{
+  if(!target.custom_participant_id)throw Error("The participant identity could not be verified.");
+  try{
+    const result=await rtk<{action?:string}>(access.cfg,`/meetings/${access.meetingId}/active-session/kick`,{method:"POST",body:{custom_participant_ids:[target.custom_participant_id]}});
+    if(result?.action==="kick")return;
+  }catch{/* They may have left independently; a retry must not report a false failure or kick anyone else. */}
+  if((await activeParticipant(access,target)).length)throw Error("The role was saved but the old connection could not be disconnected. Retry the role change; the participant should leave and rejoin.");
+}
+export async function stageRole(env:StageEnv,body:{room?:string;participant?:string;role?:string},userId:string,ownerId?:string):Promise<Reply>{
+  const role=body?.role;
+  if(role!=="host"&&role!=="speaker"&&role!=="audience")return {status:400,body:{error:"Choose host, speaker or audience."}};
+  try{
+    const access=await roomHost(env,body?.room,userId,ownerId);
+    if("status" in access)return access;
+    const target=targetRecord(access,body.participant);
+    if(!target)return {status:404,body:{error:"That person is not in this room."}};
+    if(target.id===access.original?.id&&role!=="host")return {status:403,body:{error:"The original host stays host."}};
+    if(target.id!==access.original?.id&&target.custom_participant_id?.endsWith(":host")&&role!=="audience")return {status:403,body:{error:"That legacy participant must re-enter as an audience member before promotion."}};
+    const current=earnedRole(target,access.original),actual=roleOf(target.preset_name);
+    // For a retry, the provider participant record may already be downgraded while the live session still has its old preset.
+    const active=target.id===access.original?.id?[]:await activeParticipant(access,target);
+    if(role!==current&&role!=="audience"&&rank[role]>rank[current]&&!active.length)return {status:403,body:{error:"Admit this person to the meeting before promoting them."}};
+    const staleHigher=active.some(p=>!!p.preset_name&&rank[roleOf(p.preset_name)]>rank[role]);
+    const demoted=rank[actual]>rank[role]||staleHigher;
+    if(target.preset_name!==PRESET[role])await rtk(access.cfg,`/meetings/${access.meetingId}/participants/${target.id}`,{method:"PATCH",body:{preset_name:PRESET[role]}});
+    if(demoted&&active.length){
+      try{await ejectDemoted(access,target);}
+      catch(e){return {status:502,body:{error:e instanceof Error?e.message:"The role was saved, but disconnection could not be confirmed.",role,rejoinRequired:true,roleSaved:true}};}
+      return {status:200,body:{ok:true,role,rejoinRequired:true}};
+    }
+    return {status:200,body:{ok:true,role,rejoinRequired:false}};
+  }catch(e){return {status:502,body:{error:e instanceof Error?e.message:"RealtimeKit did not answer."}};}
+}
+/** A participant may rename their own meeting record; only a persisted host can rename someone else. */
+export async function stageRename(env:StageEnv,body:{room?:string;participant?:string;name?:string},userId:string,ownerId?:string):Promise<Reply>{
+  const name=typeof body?.name==="string"?body.name.replace(/\s+/g," ").trim().slice(0,60):"";
+  if(!name)return {status:400,body:{error:"Give the new name."}};
+  try{
+    const access=await roomAccess(env,body.room,ownerId);
+    if("status" in access)return access;
+    const target=body.participant===undefined?ownRecord(access.list,userId,access.original):targetRecord(access,body.participant);
+    if(!target)return {status:404,body:{error:"That person is not in this room."}};
+    if(!belongs(target,userId)&&!isRoomHost(access,userId))return {status:403,body:{error:"You can only rename yourself unless you host this room."}};
+    await rtk(access.cfg,`/meetings/${access.meetingId}/participants/${target.id}`,{method:"PATCH",body:{name}});
+    return {status:200,body:{ok:true,name,participant:target.custom_participant_id}};
+  }catch(e){return {status:502,body:{error:e instanceof Error?e.message:"RealtimeKit did not answer."}};}
+}
+
+/** Kicked clients may check only their own room record, without creating a room, refreshing a token or accessing anyone else's identity. */
+export async function stageSelfRole(env:StageEnv,body:{room?:string;participant?:string},userId:string,ownerId?:string):Promise<Reply>{
+  try{
+    const access=await roomAccess(env,body?.room,ownerId);
+    if("status" in access)return access;
+    const record=targetRecord(access,body.participant);
+    if(!record||!belongs(record,userId))return {status:403,body:{error:"Cannot verify your room role."}};
+    const sessions=await rtk<{sessions?:Session[]}>(access.cfg,`/sessions?associated_id=${access.meetingId}&per_page=3`);
+    if(!sessions.sessions?.some(s=>s.status==="LIVE"))return {status:403,body:{error:"This room is not active."}};
+    return {status:200,body:{role:earnedRole(record,access.original),name:record.name??""}};
+  }catch(e){return {status:502,body:{error:e instanceof Error?e.message:"Could not verify your room role."}};}
 }
 
 /** Personal meeting lifecycle. Conference session rows and schedules are intentionally not changed. */
@@ -216,7 +305,7 @@ export async function stageMeetingRow(db: SupabaseClient, roomRaw: unknown): Pro
   return rows[0] ?? null;
 }
 
-async function conferenceCollision(db: SupabaseClient, room: string): Promise<boolean> {
+export async function conferenceCollision(db: SupabaseClient, room: string): Promise<boolean> {
   // Older conference/meeting room keys may normalize to the same provider title.
   for (const [table, column] of [["conference_editions", "slug"], ["conference_live_sessions", "livekit_room_name"]] as const) {
     for (let offset = 0; ; offset += 500) {
@@ -264,7 +353,7 @@ export async function stageEnd(env: StageEnv, db: SupabaseClient, body: { room?:
     if (row?.owner_user_id === userId) {
       meetingId = await findMeeting(cfg, `next:${room}`);
     } else {
-      const host = await roomHost(env, room, userId);
+      const host = await roomHost(env, room, userId,row?.owner_user_id);
       if ("status" in host) return host;
       cfg = host.cfg;
       meetingId = host.meetingId;
@@ -310,9 +399,9 @@ type SessionPerson = { custom_participant_id?: string; display_name?: string; jo
  *
  *   POST /api/stage/attendance   { room }  →  { sessions: [{ id, startedAt, endedAt, people: [...] }] }
  */
-export async function stageAttendance(env: StageEnv, body: { room?: string }, userId: string): Promise<Reply> {
+export async function stageAttendance(env: StageEnv, body: { room?: string }, userId: string,ownerId?:string): Promise<Reply> {
   try {
-    const host = await roomHost(env, body.room, userId);
+    const host = await roomHost(env, body.room, userId,ownerId);
     if ("status" in host) return host;
     const found = await rtk<{ sessions?: Session[] }>(host.cfg, `/sessions?associated_id=${host.meetingId}&per_page=10`);
     const sessions = await Promise.all(
@@ -342,7 +431,7 @@ type LivePerson = { display_name?: string; preset_name?: string; left_at?: strin
  *
  *   POST /api/stage/presence   { room }  →  { live, hosts: [{ name }], here }
  */
-export async function stagePresence(env: StageEnv, body: { room?: string }): Promise<Reply> {
+export async function stagePresence(env: StageEnv, body: { room?: string },ownerId?:string): Promise<Reply> {
   const { CLOUDFLARE_ACCOUNT_ID: account, REALTIMEKIT_APP_ID: app, CLOUDFLARE_API_TOKEN: token } = env;
   if (!account || !app || !token) return { status: 503, body: { error: "The server is missing its RealtimeKit settings." } };
   const room = slugOf(body.room ?? "");
@@ -356,10 +445,12 @@ export async function stagePresence(env: StageEnv, body: { room?: string }): Pro
     if (!session) return { status: 200, body: { live: false, hosts: [], here: 0 } };
     const got = await rtk<{ participants?: LivePerson[] }>(cfg, `/sessions/${session.id}/participants?per_page=200&include_peer_events=false`);
     const here = (got?.participants ?? []).filter((p) => !p.left_at);
-    // One entry per person (a reconnect can leave two records), hosts and speakers first-named.
+    // Only room-authorized hosts can admit; a speaker is not a moderator.
+    const roster=here.some(p=>p.preset_name===PRESET.host)?await participants(cfg,meetingId):[];
+    const original=originalRecord(roster,ownerId);
     const seen = new Set<string>();
     const hosts = here
-      .filter((p) => p.preset_name === PRESET.host || p.preset_name === PRESET.speaker)
+      .filter(p=>p.preset_name===PRESET.host&&roster.some(record=>record.custom_participant_id===p.custom_participant_id&&earnedRole(record,original)==="host"))
       .filter((p) => {
         const k = p.custom_participant_id ?? p.display_name ?? "";
         return seen.has(k) ? false : (seen.add(k), true);

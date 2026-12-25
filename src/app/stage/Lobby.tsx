@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
 type Post = <T>(path: string, body: unknown) => Promise<T>;
-export type Ending = "left" | "withdrew" | "kicked" | "rejected" | "ended" | "dropped";
+export type Ending = "left" | "withdrew" | "kicked" | "role-changed" | "rejected" | "ended" | "dropped";
 
 const initialsOf = (name: string) =>
   name
@@ -163,6 +163,7 @@ const ENDINGS: Record<Ending, { icon: React.ElementType; title: string; line: st
   withdrew: { icon: DoorOpen, title: "You left the waiting room", line: "The host no longer sees your request. You can ask again any time.", tone: "plain" },
   ended: { icon: Check, title: "The session has ended", line: "Thanks for coming. The host ended it for everyone.", tone: "plain" },
   dropped: { icon: WifiOff, title: "Your connection dropped", line: "It happens. We'll take you back in.", tone: "warn" },
+  "role-changed": { icon: RotateCw, title: "Your meeting role changed", line: "Rejoin when you are ready. Your new permissions will apply.", tone: "plain" },
   kicked: { icon: ShieldX, title: "A host removed you", line: "If that was a mistake, ask the organizers for the link again.", tone: "bad" },
   rejected: { icon: Lock, title: "The host didn't let you in", line: "The room may be locked for now. You can ask again; the host sees each request.", tone: "warn" },
 };
@@ -293,6 +294,12 @@ export function Farewell({ title, ending, room, post }: { title: string; ending:
               <Button variant="outline" className="rounded-full" onClick={home}>
                 Back to ScholarVault
               </Button>
+            </>
+          )}
+          {ending === "role-changed" && (
+            <>
+              <Button className="rounded-full" onClick={rejoin}><LogIn /> Rejoin with new role</Button>
+              <Button variant="outline" className="rounded-full" onClick={home}>Back to ScholarVault</Button>
             </>
           )}
           {(ending === "ended" || ending === "kicked") && (
