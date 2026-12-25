@@ -14,6 +14,7 @@
 import type { Context, Hono } from "hono";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClerkClient } from "@clerk/backend";
+import { activeReviewEdition } from "../../workspace-access";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type C = Context<any>;
@@ -27,18 +28,20 @@ const norm = (s: unknown) =>
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
 
-/** Their emails: the profile's, and Clerk's verified ones (production matches invitations by verified email). */
+/** Verified Clerk addresses. The local-only dev bypass keeps existing read-only sample access. */
 async function emailsOf(c: C, db: SupabaseClient, userId: string): Promise<string[]> {
   const out = new Set<string>();
-  const prof = await db.from("user_profiles").select("email").eq("clerk_id", userId).maybeSingle();
-  if (prof.data?.email) out.add(String(prof.data.email).toLowerCase());
   const env = (c.env ?? {}) as Record<string, string | undefined>;
+  if (["localhost", "127.0.0.1", "[::1]"].includes(new URL(c.req.url).hostname) && env.LOCAL_USER_ID === userId) {
+    const prof = await db.from("user_profiles").select("email").eq("clerk_id", userId).maybeSingle();
+    if (prof.data?.email) out.add(String(prof.data.email).trim().toLowerCase());
+  }
   if (env.CLERK_SECRET_KEY && userId.startsWith("user_")) {
     try {
       const u = await createClerkClient({ secretKey: env.CLERK_SECRET_KEY, publishableKey: env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }).users.getUser(userId);
       for (const e of u.emailAddresses) if (e.verification?.status === "verified") out.add(e.emailAddress.toLowerCase());
     } catch {
-      /* a test instance may not know this id; the profile email still counts */
+      /* A failed Clerk read never authorizes an editable profile email in production. */
     }
   }
   return [...out];
@@ -73,12 +76,13 @@ export function mountReviewerReal(app: Hono<any>) { // eslint-disable-line @type
     const byAsg = new Map((reviews.data ?? []).map((r) => [r.assignment_id as string, r]));
 
     // Invitations to them: by account, or by one of their verified emails.
-    const invFilter = [`user_id.eq.${userId}`, `accepted_by_user_id.eq.${userId}`, ...emails.map((e) => `email.ilike.${e.replace(/[,()]/g, "")}`)].join(",");
-    const inv = await db
-      .from("conference_reviewer_invitations")
-      .select("id,status,due_at,expires_at,created_at,responded_at,invitation_message,edition:conference_editions(name,short_name,year),track:conference_tracks(name),submission:conference_submissions(submission_number,title)")
-      .or(invFilter)
-      .order("created_at", { ascending: false });
+    const invCols = "id,status,due_at,expires_at,created_at,responded_at,invitation_message,edition:conference_editions(name,short_name,year),track:conference_tracks(name),submission:conference_submissions(submission_number,title)";
+    const [byAccount, byEmail] = await Promise.all([
+      db.from("conference_reviewer_invitations").select(invCols).or(`user_id.eq.${userId},accepted_by_user_id.eq.${userId}`).order("created_at", { ascending: false }),
+      emails.length ? db.from("conference_reviewer_invitations").select(invCols).in("email", emails).order("created_at", { ascending: false }) : Promise.resolve({ data: [], error: null }),
+    ]);
+    if (byAccount.error || byEmail.error) return c.json({ error: "Reviewer invitations could not be verified." }, 502);
+    const inv = { data: [...new Map([...(byAccount.data ?? []), ...(byEmail.data ?? [])].map(row => [row.id, row])).values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))) };
 
     const editionIds = [...new Set(A.map((a) => one(a.submission as unknown as { conference_edition_id?: string })?.conference_edition_id).filter(Boolean) as string[])];
     const [forms, profile, persons] = await Promise.all([
@@ -242,7 +246,7 @@ export function mountReviewerReal(app: Hono<any>) { // eslint-disable-line @type
     if (!action) return c.json({ error: "Accept or decline." }, 400);
     const inv = await db
       .from("conference_reviewer_invitations")
-      .select("*, edition:conference_editions(name,slug,organization_id), submission:conference_submissions(id,title,submission_number,owner_user_id,authors:conference_submission_authors(email,user_id))")
+      .select("*, edition:conference_editions(name,slug,organization_id,status,lifecycle_status,ends_at), submission:conference_submissions(id,title,submission_number,owner_user_id,authors:conference_submission_authors(email,user_id))")
       .eq("id", c.req.param("id"))
       .maybeSingle();
     if (inv.error) return c.json({ error: inv.error.message }, 502);
@@ -256,7 +260,8 @@ export function mountReviewerReal(app: Hono<any>) { // eslint-disable-line @type
       await db.from("conference_reviewer_invitations").update({ status: "expired" }).eq("id", x.id).eq("status", "invited");
       return c.json({ error: "This invitation has expired." }, 410);
     }
-    const edition = one(x.edition as { organization_id?: string } | null);
+    const edition = one(x.edition as { organization_id?: string; status?: string; lifecycle_status?: string; ends_at?: string } | null);
+    if (action === "accept" && !activeReviewEdition(edition)) return c.json({ error: "This conference is no longer accepting reviewer invitations." }, 409);
     if (action === "decline") {
       const u = await db.from("conference_reviewer_invitations").update({ status: "declined", user_id: userId, responded_at: now, token_hash: null }).eq("id", x.id).eq("status", "invited");
       if (u.error) return c.json({ error: u.error.message }, 500);

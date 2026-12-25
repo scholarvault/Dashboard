@@ -32,7 +32,7 @@ export async function notifyOrganizers(db: SupabaseClient, editionId: string, n:
   }
 }
 
-export function mountExtras(app: Hono<any>) { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function mountExtras(app: Hono<any>, access?: { isPlatformAdmin: (c: C) => Promise<boolean> }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   /* ── drafts ─────────────────────────────────────────────── */
   app.get("/conferences/:slug/abstracts/draft", async (c: C) => {
     const db = c.get("db") as SupabaseClient;
@@ -340,12 +340,13 @@ export function mountExtras(app: Hono<any>) { // eslint-disable-line @typescript
   /* ── the signed-in person's notifications ────────────────── */
   app.get("/me/notifications", async (c: C) => {
     const db = c.get("db") as SupabaseClient;
-    const r = await db
+    const admin = access ? await access.isPlatformAdmin(c) : false;
+    let query = db
       .from("conference_notifications")
       .select("id,notification_type,title,body,action_url,action_label,severity,read_at,created_at,expires_at,edition:conference_editions(name,short_name,slug)")
-      .eq("user_id", c.get("userId"))
-      .order("created_at", { ascending: false })
-      .limit(60);
+      .eq("user_id", c.get("userId"));
+    if (!admin) query = query.neq("notification_type", "organizer_billing_checkout");
+    const r = await query.order("created_at", { ascending: false }).limit(60);
     if (r.error) return c.json({ error: r.error.message }, 502);
     const now = Date.now();
     const items = (r.data ?? []).filter((n) => !n.expires_at || Date.parse(n.expires_at as string) > now);
@@ -356,6 +357,7 @@ export function mountExtras(app: Hono<any>) { // eslint-disable-line @typescript
     const db = c.get("db") as SupabaseClient;
     const b = (await c.req.json().catch(() => ({}))) as { ids?: string[]; all?: boolean };
     let q = db.from("conference_notifications").update({ read_at: new Date().toISOString() }).eq("user_id", c.get("userId")).is("read_at", null);
+    if (!access || !(await access.isPlatformAdmin(c))) q = q.neq("notification_type", "organizer_billing_checkout");
     if (!b.all) q = q.in("id", (b.ids ?? []).slice(0, 100));
     const r = await q;
     if (r.error) return c.json({ error: r.error.message }, 502);

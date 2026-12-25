@@ -123,7 +123,7 @@ function siteStatus(s: string | null | undefined): "invited" | "confirmed" | "hi
 const nameKey = (n: string) => n.toLowerCase().replace(/^((dr|prof|assoc|asst|ts|mr|ms|mrs|ir|er)\.?\s+)+/, "").replace(/[^a-z]+/g, "");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function mountOrganizerReal(app: Hono<any>) {
+export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatformAdmin: (c: C) => Promise<boolean> }) {
   mount(app, "/conferences/:slug/applications", applications, ["GET", "PATCH"]);
   mount(app, "/conferences/:slug/leads", leads, ["GET", "PATCH"]);
   mount(app, "/conferences/organizer/:slug/people", people, ["GET", "POST", "PATCH"]);
@@ -476,9 +476,12 @@ export function mountOrganizerReal(app: Hono<any>) {
     const userId = c.get("userId") as string | undefined;
     if (!userId) return c.json({ error: "Sign in first." }, 401);
     const db = dbOf(c);
-    const n = await db.from("conference_notifications").select("id,conference_edition_id,notification_type,title,body,action_url,action_label,severity,audience,read_at,created_at,edition:conference_editions(slug,short_name,name)").eq("user_id", userId).like("notification_type", "organizer\\_%").neq("notification_type", "organizer_broadcast").order("created_at", { ascending: false }).limit(200);
+    const admin = platformAccess ? await platformAccess.isPlatformAdmin(c) : false;
+    let query = db.from("conference_notifications").select("id,conference_edition_id,notification_type,title,body,action_url,action_label,severity,audience,read_at,created_at,expires_at,edition:conference_editions(slug,short_name,name)").eq("user_id", userId).like("notification_type", "organizer\\_%").neq("notification_type", "organizer_broadcast");
+    if (!admin) query = query.neq("notification_type", "organizer_billing_checkout");
+    const n = await query.order("created_at", { ascending: false }).limit(200);
     if (n.error) return c.json({ error: n.error.message }, 502);
     // Only what organizers are told (notifyOrganizers: organizer_*); an organizer broadcast is a message to delegates.
-    return c.json({ items: n.data ?? [] });
+    return c.json({ items: (n.data ?? []).filter(item => item.notification_type !== "organizer_billing_checkout" || !item.expires_at || Date.parse(item.expires_at) > Date.now()) });
   });
 }

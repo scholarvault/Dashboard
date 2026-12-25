@@ -33,6 +33,7 @@ import { mountResearcherReal } from "./prod/real/researcher";
 import { mountReviewerReal } from "./prod/real/reviewer";
 import { mountOrganizerReal } from "./prod/real/organizer";
 import { mountPlatformReal } from "./prod/real/platform";
+import { mountWorkspaceApplications } from "./workspace-applications";
 import { Hono, type Context } from "hono";
 import { stageAttendance, stagePresence, stageRename, stageRole, stageToken, type StageEnv, type Who } from "./stage";
 import { buildConferenceIcs, resolveWhatsAppConfig, testOrganizerConnector, type ConnectorEnv } from "./connectors";
@@ -43,6 +44,7 @@ import { probeConnector } from "./connectors-live";
 import { checkVideo, openSecret, publicVideo, sealVideo, type VideoInput } from "./video";
 import { auditCitations } from "./tools";
 import { creditPacks, goldProduct } from "./credit-packs";
+import { beginCheckoutAttempt, markCheckoutOpened, markCheckoutCreationFailed, recordCheckoutWebhook, runCheckoutRecovery, listCheckoutAttempts, getCheckoutRecoveryPreference, setCheckoutRecoveryPreference, type CheckoutRecoveryEnv } from "./checkout-recovery";
 import { addCredits, getWallet, recordFree, recordTurn, spendCredits } from "./credits";
 import { documentScan } from "./document-scan";
 import { mountAiLearn, saveTurn } from "./ai-learn";
@@ -75,6 +77,7 @@ import {
 
 type Env = StageEnv &
   PushEnv &
+  CheckoutRecoveryEnv &
   ConnectorEnv &
   QuickPayEnv &
   AiEnv & {
@@ -439,7 +442,25 @@ app.use("/*", async (c, next) => {
   await next();
 });
 
-const ORGANIZER_ROLES = ["chair", "organizer", "certificate_manager"];
+// The same role policy drives /me and privileged creation; stage test-host grants are not workspace grants.
+import { ORGANIZER_ROLES, ORGANIZATION_CREATE_ROLES, resolveWorkspaceAccess } from "./workspace-access";
+
+async function verifiedWorkspaceEmails(c: Context<{ Bindings: Env; Variables: Vars }>): Promise<string[]> {
+  const userId = c.get("userId");
+  if (!userId.startsWith("user_") || !c.env.CLERK_SECRET_KEY || !c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) return [];
+  try {
+    const clerk = createClerkClient({ secretKey: c.env.CLERK_SECRET_KEY, publishableKey: c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY });
+    const u = await clerk.users.getUser(userId);
+    return u.emailAddresses.filter(e => e.verification?.status === "verified").map(e => e.emailAddress.trim().toLowerCase());
+  } catch {
+    // An unverified address does not confer invitation access; direct account grants still work.
+    return [];
+  }
+}
+
+async function workspaceAccess(c: Context<{ Bindings: Env; Variables: Vars }>, admin?: boolean, includeInvitations = false) {
+  return resolveWorkspaceAccess(c.get("db"), c.get("userId"), admin ?? await isPlatformAdmin(c), includeInvitations ? await verifiedWorkspaceEmails(c) : []);
+}
 
 /* ── platform admin ───────────────────────────────────────── */
 
@@ -499,15 +520,6 @@ for (const path of ["/organizer/whatsapp/*", "/organizer/quickpay/*", "/organize
 /* ── virtual stage ────────────────────────────────────────── */
 
 /** A token for the stage. Hosts and speakers must hold an organizer role somewhere; everyone else joins as audience. */
-/** Organizer of any conference (rooms are not tied to one conference yet). "local-dev" is dev on localhost. */
-async function isOrganizer(userId: string, db: SupabaseClient, hosts = "") {
-  if (userId === "local-dev") return true;
-  // A test deploy signs in with Clerk's test instance, whose ids aren't the ones in conference_members.
-  if (hosts.split(",").map((h) => h.trim()).includes(userId)) return true;
-  const members = await db.from("conference_members").select("role").eq("user_id", userId).eq("status", "active");
-  return (members.data ?? []).some((m) => ORGANIZER_ROLES.includes(m.role as string));
-}
-
 /**
  * Who is joining, from their Clerk account: the name others see and their photo (only one
  * they chose: Google's or an upload, not Clerk's generated placeholder). Email is never sent.
@@ -891,15 +903,14 @@ app.post("/stage/rename", async (c) => {
 app.get("/me", async (c) => {
   const userId = c.get("userId");
   const db = c.get("db");
-  const [profile, members, admin] = await Promise.all([
+  const [profile, admin] = await Promise.all([
     db.from("user_profiles").select("name,email,plan_tier,orcid_id,onboarding_completed,created_at,total_checks,is_founding_member,preferred_currency").eq("clerk_id", userId).maybeSingle(),
-    db.from("conference_members").select("role").eq("user_id", userId).eq("status", "active"),
     isPlatformAdmin(c),
   ]);
   if (profile.error) return c.json({ error: profile.error.message }, 502);
-  // A failed role read must not silently drop the organizer and reviewer workspaces.
-  if (members.error) return c.json({ error: members.error.message }, 502);
-  const roles = new Set((members.data ?? []).map((m) => m.role as string));
+  const access = await workspaceAccess(c, admin, true).catch(() => null);
+  if (!access) return c.json({ error: "Workspace permissions could not be verified. Try again." }, 502);
+  c.header("Cache-Control", "private, no-store");
   return c.json({
     userId,
     name: profile.data?.name ?? null,
@@ -916,7 +927,8 @@ app.get("/me", async (c) => {
       INR: {monthly: !!checkoutGold(c.env,"INR","monthly"), yearly: !!checkoutGold(c.env,"INR","yearly")},
       USD: {monthly: !!checkoutGold(c.env,"USD","monthly"), yearly: !!checkoutGold(c.env,"USD","yearly")},
     },
-    workspaces: { researcher: true, reviewer: roles.has("reviewer"), organizer: admin || ORGANIZER_ROLES.some((r) => roles.has(r)) },
+    workspaces: access.workspaces,
+    canCreateConference: access.canCreateConference,
     /** Runs the platform: WhatsApp engine, Money, everyone's AI usage. */
     admin,
   });
@@ -1055,6 +1067,9 @@ app.get("/organizer/editions", async (c) => {
  * call opens. `dryRun: true` checks everything and returns the rows without writing, for testing.
  */
 app.post("/organizer/editions", async (c) => {
+  const access = await workspaceAccess(c).catch(() => null);
+  if (!access) return c.json({ error: "Workspace permissions could not be verified." }, 503);
+  if (!access.canCreateConference) return c.json({ error: "Approved organizer access is required to create a conference." }, 403);
   const db = c.get("db");
   const userId = c.get("userId");
   const b = (await c.req.json().catch(() => ({}))) as { name?: string; short?: string; mode?: string; starts?: string; ends?: string; city?: string; dryRun?: boolean };
@@ -1075,7 +1090,7 @@ app.post("/organizer/editions", async (c) => {
   if (taken.data) return c.json({ error: `The address ${slug} is taken. Change the short name.` }, 409);
 
   // The organizer's organization: the one they belong to, or a new one named after them.
-  const om = await db.from("conference_organization_members").select("organization_id").eq("user_id", userId).eq("status", "active").limit(1).maybeSingle();
+  const om = await db.from("conference_organization_members").select("organization_id").eq("user_id", userId).eq("status", "active").in("role", ORGANIZATION_CREATE_ROLES).limit(1).maybeSingle();
   if (om.error) return c.json({ error: om.error.message }, 502);
   let orgId = (om.data?.organization_id as string | undefined) ?? null;
   const profile = await db.from("user_profiles").select("name").eq("clerk_id", userId).maybeSingle();
@@ -1316,12 +1331,13 @@ app.get("/research/certificates/:number/pdf", async (c) => {
 });
 
 /* ── the conference workflow, ported from production (worker/prod) ── */
-mountExtras(app);
+mountExtras(app, {isPlatformAdmin});
 // Designed-UI-on-real-data routes, one file per area (docs/13-real-data-rework-brief.md).
 mountResearcherReal(app);
 mountReviewerReal(app);
-mountOrganizerReal(app);
+mountOrganizerReal(app, {isPlatformAdmin});
 mountPlatformReal(app, { isPlatformAdmin });
+mountWorkspaceApplications(app, {isPlatformAdmin});
 mountConferenceWorkflow(app);
 // Learning from the chat: feedback, missing requests, the ai_training switch (worker/ai-learn.ts).
 mountAiLearn(app);
@@ -1339,21 +1355,22 @@ app.post("/access/apply", async (c) => {
   if (!role) return c.json({ error: "Say which access you're applying for." }, 400);
   const db = c.get("db");
   const userId = c.get("userId");
-  const open = await db.from("portal_access_requests").select("id, status").eq("user_id", userId).eq("requested_role", role).eq("status", "pending").maybeSingle();
-  if (open.data) return c.json({ ok: true, already: true });
+  const open = await db.from("portal_access_requests").select("id, status").eq("user_id", userId).eq("requested_role", role).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (open.error) return c.json({ error: "Could not verify your existing application." }, 502);
+  if (open.data && ["pending", "under_review", "approved"].includes(String(open.data.status))) return c.json({ ok: true, already: true });
   const profile = await db.from("user_profiles").select("name, email").eq("clerk_id", userId).maybeSingle();
-  let email = (profile.data?.email as string | undefined) ?? "";
+  const local = LOCAL.has(new URL(c.req.url).hostname) && (userId === c.env.LOCAL_USER_ID || userId === "local-dev");
+  const profileEmail = String(profile.data?.email ?? "").toLowerCase();
+  const verified = local ? [] : await verifiedWorkspaceEmails(c);
+  const email = local ? profileEmail : (verified.find(e => e === profileEmail) ?? verified[0] ?? "");
   let name = (b.fullName || (profile.data?.name as string | undefined) || "").trim();
-  if (!email && c.env.CLERK_SECRET_KEY) {
+  if (!name && !local && c.env.CLERK_SECRET_KEY) {
     try {
       const u = await createClerkClient({ secretKey: c.env.CLERK_SECRET_KEY, publishableKey: c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }).users.getUser(userId);
-      email = u.primaryEmailAddress?.emailAddress ?? "";
-      name = name || u.fullName || "";
-    } catch {
-      /* fall through to the check below */
-    }
+      name = u.fullName || "";
+    } catch { /* use verified email as name */ }
   }
-  if (!email) return c.json({ error: "Your account has no email address yet. Add one in Settings, then apply again." }, 409);
+  if (!email) return c.json({ error: "Your account needs a verified email address. Add or verify one in Settings, then apply again." }, 409);
   const { error } = await db.from("portal_access_requests").insert({
     user_id: userId,
     email,
@@ -2153,32 +2170,42 @@ app.post("/billing/dodo/checkout", async (c) => {
   const userId = c.get("userId");
   if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
   if (!c.env.DODO_API_KEY) return c.json({ error: "Payments are not switched on yet." }, 503);
-  const body = (await c.req.json().catch(() => ({}))) as { pack?: string; currency?: string; price?:number; credits?:number };
+  const body = (await c.req.json().catch(() => ({}))) as { pack?: string; currency?: string; price?:number; credits?:number; requestId?: string };
   const {data:profile,error} = await db.from("user_profiles").select("email, name, preferred_currency").eq("clerk_id", userId).maybeSingle();
-  if(error || !profile) return c.json({error:"Could not verify your billing details."},503);
+  if(error || !profile?.email) return c.json({error:"Could not verify your billing details."},503);
   const match = creditPacks(c.env,profile.preferred_currency==="USD"?"USD":"INR").find(p=>p.offer.id===body.pack);
   if(!match || !match.offer.ready || !match.productId) return c.json({error:"This pack is unavailable."},503);
   const {productId,offer:pack} = match;
   if(body.currency!==pack.currency || body.price!==pack.price || body.credits!==pack.credits) return c.json({error:"The offer changed. Refresh before purchasing."},409);
   const base = c.env.DODO_MODE === "live" ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
   const origin = new URL(c.req.url).origin;
+  const requestId = typeof body.requestId === "string" && /^[0-9a-f-]{36}$/i.test(body.requestId) ? body.requestId : crypto.randomUUID();
+  const key = `sv-pack-v2:${userId}:${productId}:${new URL(origin).hostname}:${requestId}`;
+  let attempt: { id: string };
+  try {
+    attempt = await beginCheckoutAttempt(db, { userId, email: profile.email, productId, product: `${pack.label} AI credits`, plan: `ai_${pack.id}`,
+      group: `pack:${pack.id}`, amountMinor: Math.round(pack.price * 100), currency: pack.currency, environment: c.env.DODO_MODE, origin, idempotencyKey: key });
+  } catch { return c.json({error:"Checkout tracking unavailable. Please try again shortly."},503); }
   const res = await fetch(`${base}/checkouts`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify({
       product_cart: [{ product_id: productId, quantity: 1 }],
       customer: profile?.email ? { email: profile.email, name: profile.name ?? undefined } : undefined,
       return_url: `${origin}/?credits=done`,
-      metadata: { user_id: userId, credits: String(pack.credits), pack: pack.id, currency: pack.currency, catalog:"ai-v2" },
+      metadata: { user_id: userId, credits: String(pack.credits), pack: pack.id, currency: pack.currency, catalog:"ai-v2", attempt_id: attempt.id },
       short_link: true,
     }),
   }).catch(() => null);
   if (!res || !res.ok) {
-    const detail = res ? await res.text().catch(() => "") : "network";
-    return c.json({ error: `Dodo refused the checkout (${res?.status ?? "network"}). ${detail.slice(0, 200)}` }, 502);
+    await markCheckoutCreationFailed(db, attempt.id).catch(() => undefined);
+    return c.json({ error: "Credit checkout could not open. Refresh your offer and try again." }, 502);
   }
-  const data = (await res.json()) as { checkout_url?: string; session_id?: string };
-  return c.json({ url: data.checkout_url ?? null, sessionId: data.session_id ?? null });
+  const data = await res.json().catch(() => ({})) as { checkout_url?: string; session_id?: string };
+  if (!data.checkout_url || !data.session_id) return c.json({ error: "Dodo didn't return a complete checkout session." }, 502);
+  try { await markCheckoutOpened(db, attempt.id, {sessionId: data.session_id}); }
+  catch { return c.json({error:"Checkout session could not be recorded. Please try again shortly."},503); }
+  return c.json({ url: data.checkout_url, sessionId: data.session_id });
 });
 
 /**
@@ -2220,25 +2247,35 @@ app.post("/billing/dodo/gold", async (c) => {
   if (body.expectedDiscount !== undefined && body.expectedDiscount !== (gift ? 20 : 0)) {
     return c.json({ error: "The Gold offer changed. Refresh to confirm your price before paying." }, 409);
   }
+  const key = `sv-gold-v2:${userId}:${productId}:${gift ? "gift:" : ""}${new URL(origin).hostname}:${new Date().toISOString().slice(0, 13)}`;
+  const price = currency === "INR" ? (period === "yearly" ? 5990 : 599) : (period === "yearly" ? 99 : 12);
+  let attempt: { id: string };
+  try {
+    attempt = await beginCheckoutAttempt(db, { userId, email: profile.email, productId, product: `Gold ${period}`, plan, group: "gold",
+      amountMinor: Math.round(price * 100 * (gift ? 0.8 : 1)), currency, environment: c.env.DODO_MODE, origin, idempotencyKey: key });
+  } catch { return c.json({error:"Checkout tracking unavailable. Please try again shortly."},503); }
   const res = await fetch(`${base}/checkouts`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": `sv-gold:${userId}:${productId}:${gift ? "gift:" : ""}${new Date().toISOString().slice(0, 13)}` },
+    headers: { Authorization: `Bearer ${c.env.DODO_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify({
       product_cart: [{ product_id: productId, quantity: 1 }],
       customer: { email: profile.email, name: profile.name ?? "Researcher" },
       return_url: `${origin}${back}${back.includes("?") ? "&" : "?"}gold=return`,
-      metadata: { type: "scholarvault_gold", userId, plan, currency, expectedProductId: productId, ...(gift ? { festivalGift: gift.key } : {}) },
+      metadata: { type: "scholarvault_gold", userId, plan, currency, expectedProductId: productId, attempt_id: attempt.id, ...(gift ? { festivalGift: gift.key } : {}) },
       feature_flags: { allow_discount_code: false },
       ...(gift ? { discount_code: c.env.DODO_GIFT_DISCOUNT_CODE!.trim() } : {}),
       short_link: true,
     }),
   }).catch(() => null);
   if (!res || !res.ok) {
+    await markCheckoutCreationFailed(db, attempt.id).catch(() => undefined);
     return c.json({ error: "Gold checkout could not open. Refresh your offer and try again." }, 502);
   }
-  const data = (await res.json()) as { checkout_url?: string };
-  if (!data.checkout_url) return c.json({ error: "Dodo didn't return a checkout page." }, 502);
-  return c.json({ url: data.checkout_url, plan, currency, gift: Boolean(gift) });
+  const data = await res.json().catch(() => ({})) as { checkout_url?: string; session_id?: string };
+  if (!data.checkout_url || !data.session_id) return c.json({ error: "Dodo didn't return a complete checkout session." }, 502);
+  try { await markCheckoutOpened(db, attempt.id, {sessionId: data.session_id}); }
+  catch { return c.json({error:"Checkout session could not be recorded. Please try again shortly."},503); }
+  return c.json({ url: data.checkout_url, sessionId: data.session_id, plan, currency, gift: Boolean(gift) });
 });
 
 /** Standard Webhooks: HMAC-SHA256 over "id.timestamp.body", base64, v1,<sig>. */
@@ -2264,7 +2301,7 @@ app.post("/billing/dodo/webhook", async (c) => {
   if (!secret) return c.json({ error: "No webhook key." }, 503);
   if (!(await dodoSignatureOk(raw, c.req.raw.headers, secret))) return c.json({ error: "Bad signature." }, 401);
 
-  const evt = JSON.parse(raw) as { type?: string; data?: { payment_id?: string; product_id?:string; product_cart?:{product_id?:string;quantity?:number}[]; metadata?: Record<string, string> } };
+  const evt = JSON.parse(raw) as { type?: string; data?: { payment_id?: string; checkout_session_id?: string; session_id?: string; currency?: string; product_id?:string; product_cart?:{product_id?:string;quantity?:number}[]; metadata?: Record<string, string> } };
   if (evt.type === "payment.succeeded") {
     const userId = evt.data?.metadata?.user_id;
     const credits = Number(evt.data?.metadata?.credits ?? 0);
@@ -2288,7 +2325,33 @@ app.post("/billing/dodo/webhook", async (c) => {
       } else return c.json({error:"Credit grant unavailable."},503);
     }
   }
+  // Checkout status is telemetry, not entitlement fulfillment. Legacy signed events without a tracked attempt stay compatible.
+  if (evt.data?.metadata?.attempt_id || evt.data?.checkout_session_id || evt.data?.session_id) {
+    const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: "Checkout record unavailable." }, 503);
+    const trackingDb = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    try { await recordCheckoutWebhook(trackingDb, c.env, evt); }
+    catch { return c.json({ error: "Checkout record pending." }, 503); }
+  }
   return c.json({ received: true });
+});
+
+app.get("/billing/checkout-recovery/preferences", async c => {
+  try { return c.json(await getCheckoutRecoveryPreference(c.get("db"), c.get("userId"))); }
+  catch { return c.json({error:"Checkout reminder preferences unavailable."},503); }
+});
+
+app.post("/billing/checkout-recovery/preferences", async c => {
+  const body = await c.req.json().catch(() => ({})) as { enabled?: unknown };
+  if (typeof body.enabled !== "boolean") return c.json({error:"Choose whether to receive checkout reminders."},400);
+  try { return c.json(await setCheckoutRecoveryPreference(c.get("db"), c.get("userId"), body.enabled)); }
+  catch { return c.json({error:"Could not save your checkout reminder preference."},503); }
+});
+
+app.get("/organizer/billing/checkout-attempts", async c => {
+  if (!(await isPlatformAdmin(c))) return c.json({error:"Only the ScholarVault team can open this."},403);
+  try { return c.json(await listCheckoutAttempts(c.get("db"))); }
+  catch { return c.json({error:"Checkout attempts unavailable."},503); }
 });
 
 app.get("/organizer/ai-usage", async (c) => {
@@ -2325,9 +2388,8 @@ app.get("/organizer/ai-usage", async (c) => {
 });
 
 async function requireOrganizer(c: Context<{ Bindings: Env; Variables: Vars }>): Promise<boolean> {
-  const userId = c.get("userId");
-  if (userId === "local-dev") return true;
-  return isOrganizer(userId, c.get("db"), c.env.STAGE_HOSTS);
+  const access = await workspaceAccess(c).catch(() => null);
+  return access?.workspaces.organizer === true;
 }
 
 app.get("/organizer/whatsapp/status", async (c) => {
@@ -3042,10 +3104,12 @@ app.onError((err, c) => {
 
 export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: Boolean(env.SENTRY_DSN), environment: env.SENTRY_ENVIRONMENT ?? "production", tracesSampleRate: 0.1 }), {
   fetch: app.fetch,
-  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     const url = env.SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL;
     if (!url || !env.SUPABASE_SERVICE_ROLE_KEY) return;
     const db = withPush(createClient(url, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), env, (p) => ctx.waitUntil(p));
-    ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
+    if (event.cron === "30 3 * * 1") ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
+    if (event.cron === "*/15 * * * *")
+      ctx.waitUntil(runCheckoutRecovery(db, env).then((r) => console.log(JSON.stringify({ at: "billing.checkout_recovery", ...r }))));
   },
 } satisfies ExportedHandler<Env>);

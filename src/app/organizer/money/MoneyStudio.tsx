@@ -1,10 +1,11 @@
 /**
- * Money: the organizer's payment desk, one row in the menu and four tabs.
+ * Money: the platform administrator's payment desk, with five tabs.
  *
  * QuickPay links, the ledger, invoices and the invoice settings all read and
  * write the live database.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
 import { useIsAdmin } from "@/app/api";
 import { SegmentedControl } from "@/components/hairline/segmented-control";
@@ -12,17 +13,22 @@ import { QuickPayLinks } from "./quickpay-links";
 import { MoneyLedger } from "./ledger";
 import { Invoices } from "./invoices";
 import { MoneySettings } from "./settings";
+import { CheckoutAttempts } from "./checkout-attempts";
 
-type Tab = "links" | "invoices" | "ledger" | "settings";
+type Tab = "links" | "invoices" | "ledger" | "settings" | "checkouts";
 
 export function MoneyStudio() {
-  const [tab, setTab] = useState<Tab>("links");
+  const href = useLocation().href;
+  const [tab, setTab] = useState<Tab>(() => new URLSearchParams(window.location.search).get("tab") === "checkouts" ? "checkouts" : "links");
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "checkouts") setTab("checkouts");
+  }, [href]);
   const admin = useIsAdmin();
   if (admin === undefined) return <div className="h-40 animate-pulse rounded-2xl border border-line bg-surface" aria-busy />;
   if (!admin) return <TeamOnly what="Money" />;
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <SegmentedControl
+      <div className="max-w-full overflow-x-auto"><SegmentedControl
         label="Money"
         radius="rounded"
         className="self-start"
@@ -32,10 +38,11 @@ export function MoneyStudio() {
           { value: "links", label: "QuickPay links" },
           { value: "invoices", label: "Invoices" },
           { value: "ledger", label: "Ledger" },
+          { value: "checkouts", label: "Checkout attempts" },
           { value: "settings", label: "Settings" },
         ]}
-      />
-      {tab === "links" ? <QuickPayLinks /> : tab === "ledger" ? <MoneyLedger /> : tab === "invoices" ? <Invoices /> : <MoneySettings />}
+      /></div>
+      {tab === "links" ? <QuickPayLinks /> : tab === "ledger" ? <MoneyLedger /> : tab === "invoices" ? <Invoices /> : tab === "checkouts" ? <CheckoutAttempts /> : <MoneySettings />}
     </div>
   );
 }

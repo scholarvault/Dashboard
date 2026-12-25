@@ -161,6 +161,15 @@ merge preview → main ──► GitHub: typecheck + lint ──► deploy
 
 GitHub needs one secret, `CLOUDFLARE_API_TOKEN` (Cloudflare → My Profile → API Tokens → *Edit Cloudflare Workers*), and two variables, `CLOUDFLARE_ACCOUNT_ID` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. The Worker's own settings (Supabase, Clerk, AI keys) are Cloudflare secrets: `pnpm deploy:secrets`, then `npx wrangler secret bulk .env.deploy-secrets.json --name dashboard`.
 
+## Workspace grants and checkout recovery
+
+- `/api/me` resolves account-specific workspace grants from active memberships, verified invitations and the latest reviewed access application. Research is available by default. The Worker enforces the same permission for conference creation; Clerk's platform admin allowlist remains separate. Completed review history stays available as records but is not alone a live Review grant.
+- Organizer Inbox includes an admin-only access application review panel. Existing conference memberships are not rewritten when an application is approved or withdrawn.
+- Organizer Money → Checkout attempts separates Dodo-verified Gold/AI-credit sessions from old `payment_attempts` click-only history. A checkout must be recorded before its provider URL is returned. Paid status is telemetry; the existing payment fulfillment handlers remain responsible for Gold and credit grants.
+- **Before deploying the recovery feature:** review and apply `supabase/migrations/pending/20261225_billing_checkout_recovery.sql` to the intended database. It creates an additive, service-role-only ledger, notification claims and preferences. Until that migration exists, new checkout sessions fail closed. Do not apply against the shared production project during local/preview testing.
+- A 15-minute status reconciliation checks Dodo sessions after at least one hour. The weekly conference audit still runs on its own cron. `DODO_CHECKOUT_RECOVERY_ENABLED=true` enables notices; `DODO_CHECKOUT_RECOVERY_EMAIL_ENABLED=true` separately enables a single optional Resend email. Both default off, and notices/emails are forbidden for test-mode or non-production-origin sessions even if enabled. Do not turn on Dodo's own recovery email sequence in parallel.
+- Run `node scripts/test-workspace-access.mjs`, `node scripts/test-workspace-applications.mjs`, `node scripts/test-checkout-recovery.mjs` and the guarded `scripts/test-checkout-recovery-schema.sql` fixture on a fresh isolated PostgreSQL test database. The original Dodo live Gold receiver and existing credit settlement stay untouched; test entitlement fulfillment separately before any paid launch.
+
 ## Data and privacy
 
 - The database is shared with the production app. Migrations here only **add** tables; nothing is deleted.

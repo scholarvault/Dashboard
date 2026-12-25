@@ -33,6 +33,7 @@ export type Me = {
   founding: boolean;
   currency: string;
   workspaces: { researcher: boolean; reviewer: boolean; organizer: boolean };
+  canCreateConference?: boolean;
   /** Runs the platform (Money, WhatsApp engine, AI usage). The Worker enforces it; this only tidies the screens. */
   admin?: boolean;
 };
@@ -107,9 +108,10 @@ export function SamplesOnly({ children }: { children: ReactNode }) {
 function useClerkRead<T>(key: string, path: string, off: boolean): Live<T> {
   // CLERK_ON is fixed for the life of the app, so the hook order is stable.
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, isSignedIn, userId } = useAuth();
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  const q = useQuery({ queryKey: [key], enabled: !off && Boolean(isSignedIn), queryFn: async () => get<T>(path, await getToken()) });
+  const q = useQuery({ queryKey: [key, userId], enabled: !off && Boolean(isSignedIn && userId), queryFn: async () => get<T>(path, await getToken()),
+    ...(key === "me" ? { staleTime: 0, refetchInterval: 30_000, refetchOnWindowFocus: "always" as const } : {}) });
   if (off || !isSignedIn) return PREVIEW;
   return { live: true, data: q.data, isLoading: q.isLoading, error: q.error };
 }
@@ -126,10 +128,10 @@ function useLocalRead<T>(key: string, path: string, off: boolean): Live<T> {
  * One reader per endpoint, chosen once at module load: no Clerk key and no
  * local bypass means nothing is read, and the widget keeps its sample.
  */
-function makeReader<T>(key: string, path: string): () => Live<T> {
+function makeReader<T>(key: string, path: string): (enabled?: boolean) => Live<T> {
   if (!CAN_READ) return () => PREVIEW as Live<T>;
-  if (CLERK_ON) return () => useClerkRead<T>(key, path, useSamplesOnly());
-  return () => useLocalRead<T>(key, path, useSamplesOnly());
+  if (CLERK_ON) return (enabled = true) => useClerkRead<T>(key, path, useSamplesOnly() || !enabled);
+  return (enabled = true) => useLocalRead<T>(key, path, useSamplesOnly() || !enabled);
 }
 
 /** Demo on, or the design preview: samples only, and no request leaves the page. */
@@ -149,7 +151,7 @@ export function useIsAdmin(): boolean | undefined {
   const me = useMe();
   if (!me.live) return import.meta.env.DEV;
   if (me.isLoading) return undefined;
-  return Boolean(me.data?.admin);
+  return !me.error && Boolean(me.data?.admin);
 }
 /** The conferences they run, with numbers counted from the real tables (worker: GET /organizer/editions). */
 export const useOrganizerEditions = makeReader<{ editions: import("./organizer/conferences").Conference[]; unmeasured: string[] }>("org-editions", "/organizer/editions");
@@ -289,9 +291,10 @@ export type FeedItem = { id: string; notification_type: string; title: string; b
 export function useNotificationFeed() {
   const [demo] = useDemo();
   const token = useTokenGetter();
-  const off = demo || !CAN_READ;
+  const account = useAccountScope();
+  const off = demo || !CAN_READ || (CLERK_ON && account === "signed-out");
   const q = useQuery({
-    queryKey: ["me-notifications"],
+    queryKey: ["me-notifications", account],
     enabled: !off,
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
@@ -300,6 +303,11 @@ export function useNotificationFeed() {
   return { live: !off, items: q.data?.items ?? [], unread: q.data?.unread ?? 0, isLoading: q.isLoading };
 }
 
+function useClerkAccountScope() {
+  return useAuth().userId ?? "signed-out";
+}
+/** Identity key for query cache isolation. Never use a mutable profile email as the cache key. */
+export const useAccountScope: () => string = CLERK_ON ? useClerkAccountScope : () => "local";
 function useClerkToken() {
   // eslint-disable-next-line react-hooks/rules-of-hooks
   const { getToken } = useAuth();

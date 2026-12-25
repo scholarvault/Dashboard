@@ -80,6 +80,7 @@ export function useReviewerOverview(): Live<ReviewerOverview> & { retry?: () => 
 export function useReviewerRefresh() {
   const qc = useQueryClient();
   return useCallback(() => {
+    void qc.invalidateQueries({ queryKey: ["me"] });
     void qc.invalidateQueries({ queryKey: ["reviewer-overview"] });
     void qc.invalidateQueries({ queryKey: ["review-home"] });
     void qc.invalidateQueries({ queryKey: ["review-assignment"] });

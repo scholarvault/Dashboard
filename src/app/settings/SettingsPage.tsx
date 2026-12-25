@@ -53,6 +53,7 @@ import { ShortcutSheet } from "@/components/hairline/shortcut-sheet";
 import { openWelcome, startTour } from "@/app/onboarding/onboarding";
 import { ReturnGuide } from "../onboarding/ReturnGuide";
 import { DeleteAccount } from "./DeleteAccount";
+import { CheckoutRecoverySwitch } from "./CheckoutRecoverySwitch";
 import { useDemo } from "@/app/demo";
 import { FestivalCalendar } from "@/app/admin/FestivalCalendar";
 import { AppSettings } from "@/app/install/AppSettings";
@@ -507,11 +508,14 @@ function Sounds() {
 
 function Notifications() {
   return (
-    <Group foot="Choosing which updates also come by email arrives with live accounts; until then nothing is emailed from here.">
+    <Group foot="Checkout reminders respect your email preferences. Other email notification controls are not available here yet.">
       <Row icon={Bell} label="In the app" hint="Papers, certificates, payments, reviews, deadlines and checks all arrive in your Inbox.">
         <PageButton page="inbox">Open Inbox</PageButton>
       </Row>
       <Row icon={Volume2} label="A sound when one arrives" hint="On by default. Turn it off in Sounds." />
+      <Row icon={Mail} label="Checkout recovery reminders" hint="Allow one reminder for an unfinished Gold or credit-pack purchase. Email is sent only if your email preferences permit it.">
+        <CheckoutRecoverySwitch />
+      </Row>
     </Group>
   );
 }

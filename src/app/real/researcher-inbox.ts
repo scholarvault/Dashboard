@@ -33,7 +33,7 @@ const useLocal = () => useSyncExternalStore((l) => (listeners.add(l), () => list
 
 function kindOf(t: string): NoticeKind {
   if (/credential|certificate/.test(t)) return "certificate";
-  if (/payment|registration|refund|invoice/.test(t)) return "payment";
+  if (/payment|registration|refund|invoice|billing_checkout_recovery/.test(t)) return "payment";
   if (/^review|reviewer/.test(t)) return "review";
   if (/submission|revision|abstract|decision|screening|paper/.test(t)) return "paper";
   if (/deadline|cfp|closing|saved_call/.test(t)) return "deadline";
@@ -41,7 +41,7 @@ function kindOf(t: string): NoticeKind {
   if (/usage|credit|plan|referral|billing|maintenance|policy|platform|welcome/.test(t)) return "platform";
   return "conference";
 }
-const ACTION = /revision_requested|changes_requested|payment_required|payment_failed|review_assigned|reviewer_invit|abstract_draft_saved|registration_pending|usage_reset|correction/;
+const ACTION = /revision_requested|changes_requested|payment_required|payment_failed|billing_checkout_recovery|review_assigned|reviewer_invit|abstract_draft_saved|registration_pending|usage_reset|correction/;
 
 function sourceOf(n: FeedItem): NoticeSource {
   if (n.notification_type === "abstract_draft_saved" || kindOf(n.notification_type) === "check") return "system";

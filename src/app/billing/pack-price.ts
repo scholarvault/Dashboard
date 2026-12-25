@@ -6,4 +6,4 @@ export function packPrice(pack: CreditPack, perCredit = false) {
   return (usd ? "$" : "₹") + (perCredit ? value.toFixed(usd ? 3 : 2) : usd ? value.toFixed(2) : value.toLocaleString("en-IN"));
 }
 
-export const packOrder = ({id,credits,price,currency}:CreditPack) => ({pack:id,credits,price,currency});
+export const packOrder = ({id,credits,price,currency}:CreditPack) => ({pack:id,credits,price,currency,requestId:crypto.randomUUID()});

@@ -183,7 +183,7 @@ function Workspace() {
   // New or returning, Gold or free: picks the board's arrangement (src/app/account-state.ts).
   const account = useAccount();
   // A reviewer with assignments gets the designed "Reviewing" board on real data.
-  const reviewHome = useReviewHome();
+  const reviewHome = useReviewHome(!me.error && me.data?.workspaces.reviewer === true);
   // The profile reads and writes the account when real data is on (src/app/profile/ProfileSync.tsx).
   useProfileSync();
   // Real papers into the designed papers pages (src/app/papers/usePapersSync.ts).
@@ -195,14 +195,19 @@ function Workspace() {
   // One conference only: there is nothing to overview, so its Home opens first.
   const page = params.page ?? (organizer && conferences.length === 1 ? "home" : HOME[role]);
 
-  // While sign-in loads: the same festive loading scene as the pages (a Christmas touch when decorations are on).
-  if (!auth.isLoaded || (auth.isSignedIn && !demo && pageFor(role,page).kind==="board" && (me.isLoading || (role==="researcher" && me.data && account.kind==="loading") || (role==="reviewer" && reviewHome.isLoading))))
+  // Real signed-in users are never authorized by the URL or by sample mode. Only the explicit local design preview allows every workspace.
+  const sampleAccess = DEMO_ALLOWED && (demo || (!CLERK_ON && !LOCAL_NO_SIGN_IN));
+  const allowedRoles: Role[] = WORKSPACES.filter(w => sampleAccess || w.id === "researcher" || (!me.error && me.data?.workspaces[w.id as Role] === true)).map(w => w.id as Role);
+  // All privileged pages wait for /me, not only the board.
+  if (!auth.isLoaded || (auth.isSignedIn && !sampleAccess && me.isLoading) ||
+      (auth.isSignedIn && !demo && pageFor(role,page).kind==="board" && ((role==="researcher" && me.data && account.kind==="loading") || (allowedRoles.includes(role) && role==="reviewer" && reviewHome.isLoading))))
     return (
       <div className="grid h-app place-items-center" role="status" aria-busy="true" aria-label="Opening your workspace">
         <FestiveLoading />
       </div>
     );
   if (!auth.isSignedIn) return <Navigate to={SIGN_IN[role]} />;
+  if (!allowedRoles.includes(role)) return <Navigate to="/$space" params={{ space: "research" }} replace />;
 
   const ws = WORKSPACES.find((w) => w.id === role)!;
   const label = pageLabel(role, page) ?? "Page";
@@ -216,7 +221,9 @@ function Workspace() {
         role={role}
         nav={page}
         onNav={go}
-        onRole={(r) => navigate({ to: "/$space", params: { space: SLUG[r] } })}
+        allowedRoles={allowedRoles}
+        canCreateConference={sampleAccess || (!me.error && me.data?.canCreateConference === true)}
+        onRole={(r) => { if (allowedRoles.includes(r)) void navigate({ to: "/$space", params: { space: SLUG[r] } }); }}
         onUserMenu={(id) => (id === "theme" ? toggleTheme() : id === "keys" ? openShortcuts() : id === "install" ? openInstall() : id === "out" ? signOut() : ["settings", "profile", "plan", "invite", "help"].includes(id) ? go(id) : undefined)}
         user={{ name: me.data?.name ?? auth.name ?? "Your account", avatar: photo ?? undefined, gold: ["gold", "institution"].includes(String(me.data?.plan ?? "").toLowerCase()), detail: me.data?.plan ? `${me.data.plan[0].toUpperCase()}${me.data.plan.slice(1)} plan` : LOCAL_NO_SIGN_IN ? "Sign-in off" : CLERK_ON ? undefined : "Preview mode" }}
         notice={<div className="flex flex-col gap-2"><SidebarScene />{role === "researcher" && <SidebarCredits />}{DEMO_ALLOWED && <DemoNotice on={demo} onChange={setDemo} />}</div>}

@@ -16,7 +16,8 @@ import { FOOTER, NAV, navFor, ORGANIZER_ALIAS, WORKSPACES } from "@/shell/nav";
 import { useCurrentConference } from "@/app/organizer/conferences";
 import { openNewConference, openSearch } from "@/app/organizer/ui";
 import { useFlow } from "@/app/flow/store";
-import { useReviewHome } from "@/app/api";
+import { usePost, useReviewHome } from "@/app/api";
+import { useQueryClient } from "@tanstack/react-query";
 import { useDemo } from "@/app/demo";
 import { useTheme } from "@/app/theme";
 import { useNewDot } from "@/app/help/releases";
@@ -47,6 +48,8 @@ export function AppShell({
   nav,
   onNav,
   onRole,
+  allowedRoles,
+  canCreateConference = true,
   onUserMenu,
   user = { name: "Shyam R", detail: role === "researcher" ? "Gold · 1,200 credits" : "Gold plan" },
   notice,
@@ -56,6 +59,9 @@ export function AppShell({
   nav: string;
   onNav: (id: string) => void;
   onRole: (r: Role) => void;
+  /** Omitted only by the local design preview. */
+  allowedRoles?: readonly Role[];
+  canCreateConference?: boolean;
   onUserMenu?: (id: string) => void;
   user?: ShellUser;
   /** `false` hides the plan card (live mode, until credits come from real data). */
@@ -73,6 +79,7 @@ export function AppShell({
   const installed = typeof document !== "undefined" && document.documentElement.classList.contains("sv-installed");
   const userMenu = USER_MENU.filter((m) => !("id" in m) || !((m.id === "plan" && role !== "researcher") || (m.id === "keys" && touchOnly) || (m.id === "install" && installed))).map((m) => ("id" in m && m.id === "theme" ? { ...m, label: theme.shown === "dark" ? "Light theme" : "Dark theme" } : m));
   const [askInstitution, setAskInstitution] = useState(false);
+  const [accessRequest, setAccessRequest] = useState<"reviewer" | "organizer" | null>(null);
   // The Inbox row counts what's really unread for this side, the same number as the bell.
   const flow = useFlow();
   const [demo] = useDemo();
@@ -83,12 +90,12 @@ export function AppShell({
   const admin = useIsAdmin();
   const base = role === "organizer" ? navFor("organizer", { conference, admin: admin === true }) : NAV[role];
   // Fixed sample counts in the nav (Papers 1, Assignments 3, Invitations 2) only with Demo data on; otherwise real ones.
-  const review = useReviewHome();
+  const review = useReviewHome(allowedRoles?.includes("reviewer") ?? true);
   const realBadge: Record<string, number | undefined> = demo
     ? {}
     : { papers: undefined, invitations: undefined, assignments: review.data?.items?.filter((x) => x.status !== "done").length || undefined };
   const fix = (items: typeof base[number]["items"]): typeof items =>
-    items.map((i) => {
+    items.filter(i => canCreateConference || i.id !== "new-conference").map((i) => {
       let next = i.id === "inbox" && role !== "reviewer" ? { ...i, badge: unread || undefined } : i;
       if (i.id in realBadge) next = { ...next, badge: realBadge[i.id] };
       return next.items ? { ...next, items: fix(next.items) } : next;
@@ -97,7 +104,7 @@ export function AppShell({
   const organizer = role === "organizer";
   // Pages reached from inside another (Screening from Abstracts) keep their row lit.
   const value = organizer ? (ORGANIZER_ALIAS[nav]?.under ?? nav) : nav;
-  const pick = (id: string) => (organizer && id === "new-conference" ? openNewConference() : onNav(id));
+  const pick = (id: string) => (organizer && id === "new-conference" ? (canCreateConference && openNewConference()) : onNav(id));
   return (
     <>
     <Sidebar
@@ -105,10 +112,12 @@ export function AppShell({
       footer={footer}
       value={value}
       onValueChange={pick}
-      workspaces={WORKSPACES.map((w) => ({ ...w, logo: appIcon, icon: WORKSPACE_ICON[w.id] }))}
+      workspaces={WORKSPACES.filter(w => !allowedRoles || allowedRoles.includes(w.id as Role)).map((w) => ({ ...w, logo: appIcon, icon: WORKSPACE_ICON[w.id] }))}
       workspace={workspace.id}
-      onWorkspaceChange={(id) => onRole(id as Role)}
+      onWorkspaceChange={(id) => { if (!allowedRoles || allowedRoles.includes(id as Role)) onRole(id as Role); }}
       workspaceActions={[
+        ...(allowedRoles && !allowedRoles.includes("reviewer") ? [{ id: "request-review", label: "Apply to review", onSelect: () => setAccessRequest("reviewer") }] : []),
+        ...(allowedRoles && !allowedRoles.includes("organizer") ? [{ id: "request-organize", label: "Apply to organize", onSelect: () => setAccessRequest("organizer") }] : []),
         { id: "join", label: "Use an invite code", onSelect: () => (onNav("invite"), scrollToInviteBox()) },
         { id: "institution", label: "Request institution access", onSelect: () => setAskInstitution(true) },
       ]}
@@ -135,7 +144,51 @@ export function AppShell({
       {children}
     </Sidebar>
     <InstitutionRequest open={askInstitution} onOpenChange={setAskInstitution} />
+    {accessRequest && <WorkspaceAccessRequest role={accessRequest} close={() => setAccessRequest(null)} />}
     </>
+  );
+}
+
+/** Requests are applications, not permissions. They only become available after staff approval. */
+function WorkspaceAccessRequest({ role, close }: { role: "reviewer" | "organizer" | null; close: () => void }) {
+  const post = usePost();
+  const query = useQueryClient();
+  const [affiliation, setAffiliation] = useState("");
+  const [details, setDetails] = useState("");
+  const [sending, setSending] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+  const submit = async () => {
+    if (!role || !details.trim() || sending) return;
+    setSending(true);
+    setMessage(null);
+    try {
+      const outcome = await post<{ok: boolean; already?: boolean}>("/access/apply", { role, affiliation: affiliation.trim(), details: { purpose: details.trim() } });
+      await query.invalidateQueries({ queryKey: ["me"] });
+      setSent(true);
+      setMessage(outcome.already ? "There is already an application on record for this workspace." : "Your application is with the editors. Your Research workspace remains available.");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Your request could not be sent. Please try again.");
+    } finally { setSending(false); }
+  };
+  return (
+    <Dialog open={Boolean(role)} onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{sent ? "Application received" : role === "reviewer" ? "Apply to review" : "Apply to organize"}</DialogTitle>
+          <DialogDescription>{sent ? message : "The editors review applications. Sending a request does not grant immediate access."}</DialogDescription>
+        </DialogHeader>
+        {!sent && <DialogPanel className="flex flex-col gap-3">
+          <label className="text-xs text-ink-2">Institution or affiliation<Input className="mt-1" value={affiliation} maxLength={300} onChange={e => setAffiliation(e.target.value)} /></label>
+          <label className="text-xs text-ink-2">{role === "reviewer" ? "Research expertise and ORCID (if available)" : "Conference or series you plan to organize"}<textarea className="mt-1 block min-h-24 w-full rounded-md border border-line bg-paper p-2 text-sm text-ink" value={details} maxLength={2000} onChange={e => setDetails(e.target.value)} /></label>
+          {message && <p role="alert" className="text-xs text-bad">{message}</p>}
+        </DialogPanel>}
+        <DialogFooter>
+          <DialogClose render={<Button variant="ghost" />}>{sent ? "Close" : "Cancel"}</DialogClose>
+          {!sent && <Button onClick={() => void submit()} disabled={!details.trim() || sending}>{sending ? "Sending..." : "Send application"}</Button>}
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
   );
 }
 

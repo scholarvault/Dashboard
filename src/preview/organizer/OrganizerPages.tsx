@@ -41,7 +41,9 @@ import { MessageComposer } from "@/app/organizer/messages/Composer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ago } from "@/app/api";
 import { needsRows, openConference, useConferences, type Conference } from "@/app/organizer/conferences";
-import { useOrgApi, useRealMode } from "@/app/real/organizer";
+import { useOrgApi, useRealMode, useOpenAuthed } from "@/app/real/organizer";
+import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogPanel, DialogFooter, DialogClose } from "@/components/ui/dialog";
+import { toast } from "@/components/hairline/toast-stack";
 
 /* ── Inbox (the bell, as a page) ──────────────────────────── */
 
@@ -57,18 +59,18 @@ const INBOX = [
 ];
 const TONE: Record<string, string> = { warn: "bg-warn-wash text-warn", info: "bg-info-wash text-info", bad: "bg-bad-wash text-bad", ok: "bg-ok-wash text-ok", ink: "bg-sunken text-ink-2" };
 
-type InboxItem = { id: number | string; icon: typeof Bell; tone: string; title: string; body: string; when: string; act: string; needs: boolean; href?: string; go?: () => void; read?: boolean };
+type InboxItem = { id: number | string; icon: typeof Bell; tone: string; title: string; body: string; when: string; act: string; needs: boolean; href?: string; go?: () => void; read?: boolean; billing?: boolean };
 type OrgNotice = { id: string; notification_type: string; title: string; body: string | null; action_url: string | null; action_label: string | null; severity: string | null; read_at: string | null; created_at: string; edition: { slug: string; short_name: string | null; name: string } | null };
 const NEED_ICON: Record<string, typeof Bell> = { toScreen: ClipboardCheck, overdueReviews: AlertTriangle, requests: UserPlus, failedPayments: HandCoins, corrections: Stamp };
-const NOTICE_ICON: Record<string, typeof Bell> = { organizer_abstract_received: ClipboardCheck, organizer_revision_received: Upload, organizer_payment_failed: HandCoins, organizer_registration_started: UserPlus };
+const NOTICE_ICON: Record<string, typeof Bell> = { organizer_abstract_received: ClipboardCheck, organizer_revision_received: Upload, organizer_payment_failed: HandCoins, organizer_billing_checkout: HandCoins, organizer_registration_started: UserPlus };
 
 /** The inbox on real records: what every conference you run is waiting on, then what organizers were told. */
-function useRealInbox(on: boolean): { items: InboxItem[]; loading: boolean; markRead: (id: string) => void } {
+function useRealInbox(on: boolean): { items: InboxItem[]; loading: boolean; markRead: (id: string) => Promise<void> } {
   const navigate = useNavigate();
   const api = useOrgApi();
   const qc = useQueryClient();
   const confs = useConferences();
-  const q = useQuery({ queryKey: ["org-inbox"], enabled: on, queryFn: () => api<{ items: OrgNotice[] }>("/real/organizer/inbox") });
+  const q = useQuery({ queryKey: ["org-inbox"], enabled: on, refetchInterval: 30_000, refetchOnWindowFocus: true, queryFn: () => api<{ items: OrgNotice[] }>("/real/organizer/inbox") });
   const open = (c: Conference, page: string) => () => (openConference(c.id), navigate({ to: "/$space/$page", params: { space: "organize", page } }));
   const needs: InboxItem[] = confs
     .filter((c) => c.live)
@@ -78,19 +80,85 @@ function useRealInbox(on: boolean): { items: InboxItem[]; loading: boolean; mark
   const notices: InboxItem[] = (q.data?.items ?? []).map((n) => {
     const c = confs.find((x) => x.id === n.edition?.slug);
     const local = n.action_url?.startsWith("/organize") ? n.action_url : undefined;
+    const billing = n.notification_type === "organizer_billing_checkout";
     return {
-      id: n.id, icon: NOTICE_ICON[n.notification_type] ?? Bell, tone: n.severity === "warning" || n.notification_type === "organizer_payment_failed" ? "warn" : n.read_at ? "ink" : "info",
-      title: n.title, body: [n.body, n.edition?.short_name ?? n.edition?.name].filter(Boolean).join(" · "), when: ago(n.created_at), act: n.action_label ?? "Open", needs: false, read: Boolean(n.read_at),
+      id: n.id, icon: NOTICE_ICON[n.notification_type] ?? Bell, tone: n.read_at ? "ink" : n.severity === "warning" || n.notification_type === "organizer_payment_failed" || billing ? "warn" : "info",
+      title: n.title, body: [n.body, n.edition?.short_name ?? n.edition?.name].filter(Boolean).join(" · "), when: ago(n.created_at), act: n.action_label ?? "Open", needs: billing && !n.read_at, billing, read: Boolean(n.read_at),
       href: local, go: !local && c ? open(c, n.notification_type === "organizer_abstract_received" || n.notification_type === "organizer_revision_received" ? "screening" : "registrations") : undefined,
     };
   });
-  const markRead = (id: string) =>
-    void api("/me/notifications/read", { method: "POST", body: JSON.stringify({ ids: [id] }) }).then(() => qc.invalidateQueries({ queryKey: ["org-inbox"] }));
+  const markRead = async (id: string) => {
+    await api("/me/notifications/read", { method: "POST", body: JSON.stringify({ ids: [id] }) });
+    await Promise.all([qc.invalidateQueries({ queryKey: ["org-inbox"] }), qc.invalidateQueries({queryKey:["me-notifications"]})]);
+  };
   return { items: [...needs, ...notices], loading: on && q.isLoading, markRead };
+}
+
+type AccessApplication = { id:string; requested_role:"reviewer"|"organizer"; status:string; full_name:string; email:string; affiliation:string|null; designation?:string|null; country?:string|null; details:unknown; has_resume:boolean; created_at:string; reviewed_at?:string|null; internal_notes?:string|null };
+const ACCESS_ACTIONS: Record<string, string> = {under_review:"Mark under review", approved:"Approve access", declined:"Decline application", withdrawn:"Withdraw access"};
+function AccessApplications() {
+  const api = useOrgApi();
+  const qc = useQueryClient();
+  const openAuthed = useOpenAuthed();
+  const [expanded,setExpanded] = useState(false);
+  const [filter,setFilter] = useState<"pending"|"approved"|"all">("pending");
+  const [selected,setSelected] = useState<{application:AccessApplication; status:string}|null>(null);
+  const [notes,setNotes] = useState("");
+  const [error,setError] = useState("");
+  const [saving,setSaving] = useState(false);
+  const q = useQuery({queryKey:["access-applications"],queryFn:()=>api<{applications:AccessApplication[]}>("/admin/access-requests"),refetchInterval:30_000,refetchOnWindowFocus:true});
+  const applications = q.data?.applications ?? [];
+  const pending = applications.filter(a => ["pending","under_review"].includes(a.status));
+  const rows = filter === "pending" ? pending : filter === "approved" ? applications.filter(a=>a.status==="approved") : applications;
+  const choose = (application:AccessApplication, status:string) => {setSelected({application,status});setNotes(application.internal_notes ?? "");setError("");};
+  const update = async () => {
+    if (!selected || saving) return;
+    setSaving(true);setError("");
+    try {
+      await api("/admin/access-requests",{method:"PATCH",body:JSON.stringify({id:selected.application.id,status:selected.status,expectedStatus:selected.application.status,notes})});
+      await qc.invalidateQueries({queryKey:["access-applications"]});
+      await qc.invalidateQueries({queryKey:["me"]});
+      setSelected(null);
+      toast.success("Application updated");
+    } catch(e) {setError(e instanceof Error ? e.message : "Could not update the application.");}
+    finally {setSaving(false);}
+  };
+  return <section className="overflow-hidden rounded-xl border border-line bg-surface">
+    <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)} className="flex w-full items-center gap-3 p-3 text-left">
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-info-wash text-info"><UserPlus className="size-4" /></span>
+      <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium text-ink">Workspace access applications</span><span className="block text-xs text-ink-3">{q.isError ? "Could not load" : q.isLoading ? "Checking applications..." : `${pending.length} awaiting review`}</span></span>
+      <span className="text-xs text-ink-3">{expanded ? "Hide" : "Manage"}</span>
+    </button>
+    {expanded && <div className="border-t border-line p-3">
+      <Seg value={filter} onChange={setFilter} options={[{value:"pending",label:`Pending ${pending.length}`},{value:"approved",label:"Approved"},{value:"all",label:"All"}]} />
+      {q.isError ? <p className="py-3 text-sm text-bad">Could not load the applications. <button onClick={()=>void q.refetch()} className="underline">Retry</button></p> : q.isLoading ? <p className="py-3 text-xs text-ink-3">Loading...</p> : rows.length===0 ? <p className="py-3 text-xs text-ink-3">No applications in this view.</p> : <ul className="mt-2 divide-y divide-line">
+      {rows.map(a => <li key={a.id} className="space-y-2 py-3">
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-ink">{a.full_name || a.email}</p><p className="break-all text-xs text-ink-3">{a.email}</p><p className="text-xs text-ink-3">{a.requested_role==="reviewer"?"Reviewer":"Organizer"} · {a.affiliation || "No affiliation"} · {ago(a.created_at)}</p></div>
+          <span className={cn("rounded-md px-2 py-1 text-[11px]",a.status==="approved"?"bg-ok-wash text-ok":["pending","under_review"].includes(a.status)?"bg-warn-wash text-warn":"bg-sunken text-ink-2")}>{a.status.replaceAll("_"," ")}</span>
+        </div>
+        <details className="text-xs text-ink-2"><summary className="cursor-pointer">Application details</summary><div className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-sunken p-2">{[a.designation,a.country].filter(Boolean).join(" · ")}{a.details != null && <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-xs">{typeof a.details === "string" ? a.details : JSON.stringify(a.details,null,2)}</pre>}{a.internal_notes && <p className="mt-2 text-ink-3">Internal notes: {a.internal_notes}</p>}</div></details>
+        <div className="flex flex-wrap gap-1.5">
+          {a.has_resume && <Button size="xs" variant="outline" onClick={()=>void openAuthed(`/admin/access-requests?resume=${encodeURIComponent(a.id)}`)}><FileDown /> Resume</Button>}
+          {["pending","under_review"].includes(a.status) && <>
+            {a.status==="pending" && <Button size="xs" variant="outline" onClick={()=>choose(a,"under_review")}>Review</Button>}
+            <Button size="xs" onClick={()=>choose(a,"approved")}>Approve</Button><Button size="xs" variant="ghost" onClick={()=>choose(a,"declined")}>Decline</Button>
+          </>}
+          {a.status==="approved" && <Button size="xs" variant="outline" onClick={()=>choose(a,"withdrawn")}>Withdraw access</Button>}
+        </div>
+      </li>)}</ul>}
+    </div>}
+    {selected && <Dialog open onOpenChange={v=>{if(!v && !saving)setSelected(null);}}><DialogPopup className="max-w-md">
+      <DialogHeader><DialogTitle>{ACCESS_ACTIONS[selected.status]}</DialogTitle><DialogDescription>{selected.application.full_name || selected.application.email} · {selected.application.requested_role}. {selected.status==="approved"?"This grants the requested workspace.":selected.status==="withdrawn"?"This removes this application’s grant; separate conference memberships and historical records are preserved.":"This changes the application status."} No email is sent automatically.</DialogDescription></DialogHeader>
+      <DialogPanel><label className="text-xs text-ink-2">Internal notes<textarea maxLength={3000} value={notes} onChange={e=>setNotes(e.target.value)} className="mt-1 block min-h-24 w-full rounded-lg border border-line bg-paper p-2 text-sm" /></label>{error && <p role="alert" className="mt-2 text-xs text-bad">{error}</p>}</DialogPanel>
+      <DialogFooter><DialogClose render={<Button variant="ghost" disabled={saving}/>}>Cancel</DialogClose><Button onClick={()=>void update()} disabled={saving}>{saving?"Saving...":ACCESS_ACTIONS[selected.status]}</Button></DialogFooter>
+    </DialogPopup></Dialog>}
+  </section>;
 }
 
 export function OrganizerInbox() {
   const navigate = useNavigate();
+  const admin = useIsAdmin();
   const real = useRealMode();
   const live = useRealInbox(real);
   const all: InboxItem[] = real ? live.items : INBOX;
@@ -114,6 +182,7 @@ export function OrganizerInbox() {
           </Button>
         )}
       </div>
+      {real && admin === true && <AccessApplications />}
       {live.loading ? (
         <div className="h-48 animate-pulse rounded-xl border border-line bg-surface" aria-busy="true" />
       ) : list.length === 0 ? (
@@ -138,8 +207,13 @@ export function OrganizerInbox() {
               <Button size="xs" variant={i.needs ? "default" : "outline"} onClick={() => ("go" in i && i.go ? i.go() : "href" in i && i.href && navigate({ href: i.href }))}>
                 {i.act}
               </Button>
-              {!(real && i.needs) && (
-                <Button size="xs" variant="ghost" onClick={() => (setDone((d) => new Set(d).add(i.id)), real && typeof i.id === "string" && !("read" in i && i.read) && live.markRead(i.id))}>
+              {!(real && i.needs && !i.billing) && !(real && i.billing && i.read) && (
+                <Button size="xs" variant="ghost" onClick={async () => {
+                  try {
+                    if (real && typeof i.id === "string" && !i.read) await live.markRead(i.id);
+                    if (!real || !i.billing) setDone(d => new Set(d).add(i.id));
+                  } catch (e) { toast.error(e instanceof Error ? e.message : "Could not mark notice read."); }
+                }}>
                   Done
                 </Button>
               )}
