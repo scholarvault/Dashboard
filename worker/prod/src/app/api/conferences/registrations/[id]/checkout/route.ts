@@ -3,6 +3,9 @@
 import { NextRequest, NextResponse } from "../../../../../../../shim/next-server";
 import { auth, currentUser } from "../../../../../../../shim/clerk";
 import DodoPayments from "dodopayments";
+import { openNativeConferenceCheckout, nativeGuestOrigin } from "../../../../../../../../conference-native-checkout";
+import { resolveConferenceDodoConfig } from "../../../../../../../../conference-dodo-config";
+import { scope } from "../../../../../../../shim/context";
 import { supabaseAdmin } from "../../../../../../../shim/supabase-admin";
 import {
   conferenceGoldPrice,
@@ -14,20 +17,6 @@ import {
   requestOmniwarePaymentUrl,
 } from "../../../../../../lib/billing/federalOmniware";
 
-function createDodoClient() {
-  const bearerToken = process.env.DODO_PAYMENTS_API_KEY?.trim();
-  if (!bearerToken) return null;
-
-  return new DodoPayments({
-    bearerToken,
-    // Conference payments deliberately default to Dodo test mode. Production must
-    // opt in explicitly after the product/category reconciliation checklist passes.
-    environment:
-      process.env.DODO_PAYMENTS_ENVIRONMENT === "live_mode"
-        ? "live_mode"
-        : "test_mode",
-  });
-}
 
 export async function POST(
   _request: NextRequest,
@@ -55,6 +44,22 @@ export async function POST(
       { error: "Registration not found" },
       { status: 404 },
     );
+  return beginConferenceCheckout(registration, user, userId);
+}
+
+/** Shared by the signed-in route and the token/cookie-verified native guest route.
+ * Callers must first prove ownership of the registration server-side. */
+export async function beginConferenceCheckout(
+  registration,
+  user,
+  userId: string,
+  options: { returnPath?: string } = {},
+) {
+  if (!registration || registration.user_id !== userId)
+    return NextResponse.json({ error: "Registration not found" }, { status: 404 });
+  if (options.returnPath && !/^\/c\/[^/?#]+\/guest\/registration\/[^/?#]+$/.test(options.returnPath))
+    return NextResponse.json({ error: "Invalid registration return path" }, { status: 400 });
+
   if (
     registration.payment_status === "paid" ||
     registration.payment_status === "waived"
@@ -108,6 +113,12 @@ export async function POST(
   const appUrl =
     process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://app.scholarvault.in");
 
+  const guestOrigin=options.returnPath?nativeGuestOrigin(scope().env.GUEST_NATIVE_PUBLIC_ORIGIN):null;
+  if(options.returnPath&&!guestOrigin)return NextResponse.json({error:"Native guest payment return is not configured"},503);
+  const returnTo = options.returnPath
+    ? `${guestOrigin}${options.returnPath}`
+    : `${appUrl}/dashboard/registrations?registration=${registration.id}`;
+
   // ==========================================
   // BRANCH 1: Domestic INR -> Federal Bank Omniware
   // ==========================================
@@ -121,7 +132,7 @@ export async function POST(
 
     const config = getOmniwareConfig();
     const orderId = `SVCONF_${registration.id.substring(0, 8)}_${Date.now().toString().slice(-6)}`;
-    const returnUrl = `${appUrl}/api/payments/federal/return`;
+    const returnUrl = `${guestOrigin??appUrl}/api/payments/federal/return`;
 
     const omniwareResult = await requestOmniwarePaymentUrl({
       order_id: orderId,
@@ -137,7 +148,7 @@ export async function POST(
       return_url: returnUrl,
       return_url_failure: returnUrl,
       return_url_cancel: returnUrl,
-      udf1: `${appUrl}/dashboard/registrations?registration=${registration.id}`,
+      udf1: returnTo,
       payment_options: "upi,nb,cc,dp",
       payment_page_display_text: `${registration.edition?.name || "ScholarVault Conference"} - Delegate Pass`,
       expiry_in_minutes: 30,
@@ -165,6 +176,7 @@ export async function POST(
           category_id: registration.category_id,
           omniware_uuid: omniwareResult.uuid,
           environment: config.environment,
+          ...(options.returnPath ? { guest_return_path: options.returnPath } : {}),
         },
         updated_at: now,
       });
@@ -205,13 +217,14 @@ export async function POST(
   // ==========================================
   // BRANCH 2: International / USD -> Dodo Payments
   // ==========================================
-  const dodo = createDodoClient();
-  if (!dodo)
+  const config=resolveConferenceDodoConfig(scope().env);
+  if (!config)
     return NextResponse.json(
       { error: "International card payment processor is not configured" },
       { status: 503 },
     );
 
+  const dodo=new DodoPayments({bearerToken:config.key,environment:config.environment});
   const configuredPrice =
     priceTier === "gold" || priceTier === "gold_bundle"
       ? conferenceGoldPrice(registration.category, expectedCurrency)
@@ -253,9 +266,30 @@ export async function POST(
     );
   const productId = configuredPrice.productId;
 
-  const session = await dodo.checkoutSessions.create(
+  const environment=config.environment;
+  const billingCurrency=registration.custom_answers?.billing_currency==="MYR"?"MYR":"USD";
+  // Return signed-in Dodo delegates to the same trusted native host; keep the existing Federal return unchanged.
+  const nativeOrigin=nativeGuestOrigin(new URL(scope().request.url).origin);
+  const dodoReturnTo=options.returnPath?returnTo:nativeOrigin?`${nativeOrigin}/research/conferences?payment=return`:`${appUrl}/dashboard/registrations?payment=return&registration=${registration.id}`;
+  // Never insert a pending Dodo row in conference_payments: the legacy
+  // canonical webhook inserts its paid row by payment ID, and the independent
+  // partial unique checkout-ID index would otherwise reject that upsert.
+  const result=await openNativeConferenceCheckout({
+    async reserve(replace){
+      const {data,error}=await supabaseAdmin.rpc("reserve_native_conference_checkout",{
+        p_registration:registration.id,p_owner:userId,p_product:productId,p_amount:expectedAmount,
+        p_billing_currency:billingCurrency,p_environment:environment,p_replace:replace,
+      });
+      if(error)return null;
+      return data;
+    },
+    retrieve:id=>dodo.checkoutSessions.retrieve(id),
+    create:key=>dodo.checkoutSessions.create(
     {
+      session_expires_in_minutes: 30,
       product_cart: [{ product_id: productId, quantity: 1 }],
+      // Dodo performs the adaptive MYR quote; canonical USD product/ledger stay intact.
+      ...(expectedCurrency === "USD" && registration.custom_answers?.billing_currency === "MYR" ? { billing_currency: "MYR" as const } : {}),
       customer: {
         email: customerEmail,
         name:
@@ -263,7 +297,7 @@ export async function POST(
           registration.attendee_snapshot?.name ||
           "Participant",
       },
-      return_url: `${appUrl}/dashboard/registrations?payment=return&registration=${registration.id}`,
+      return_url: dodoReturnTo,
       metadata: {
         type: "scholarvault_conference",
         registrationId: registration.id,
@@ -273,52 +307,19 @@ export async function POST(
         expectedAmount: expectedAmount.toFixed(2),
         expectedCurrency,
         goldBundle: priceTier === "gold_bundle" ? "true" : "false",
+        nativeDashboardCheckout: "v1",
+        checkoutEnvironment: environment,
       },
-    },
-    {
-      // Retrying the same unchanged registration returns the same provider result
-      // instead of creating multiple payable checkout sessions.
-      idempotencyKey: `sv-conf:${registration.id}:${registration.updated_at || registration.created_at || "initial"}`,
-    },
-  );
-  if (!session.checkout_url)
-    return NextResponse.json(
-      { error: "Payment provider did not return a checkout URL" },
-      { status: 502 },
-    );
 
-  const now = new Date().toISOString();
-  const { error: paymentError } = await supabaseAdmin
-    .from("conference_payments")
-    .insert({
-      registration_id: registration.id,
-      provider: "dodo",
-      provider_checkout_id: session.session_id,
-      amount: expectedAmount,
-      currency: expectedCurrency,
-      status: "pending",
-      metadata: {
-        category_id: registration.category_id,
-        product_id: productId,
-        environment:
-          process.env.DODO_PAYMENTS_ENVIRONMENT === "live_mode"
-            ? "live_mode"
-            : "test_mode",
-      },
-      updated_at: now,
-    });
-  if (paymentError?.code !== "23505") {
-    if (paymentError)
-      return NextResponse.json(
-        { error: "Payment attempt could not be recorded" },
-        { status: 500 },
-      );
-    await supabaseAdmin
-      .from("conference_registrations")
-      .update({ payment_status: "awaiting_payment", updated_at: now })
-      .eq("id", registration.id)
-      .eq("user_id", userId);
-  }
+    },{idempotencyKey:key}),
+    async finish(attemptId,sessionId,url){
+      const {data,error}=await supabaseAdmin.rpc("finish_native_conference_checkout",{p_attempt:attemptId,p_owner:userId,p_session:sessionId,p_url:url});
+      return error?null:data;
+    }
+  });
+  if(result.status!=="ready")
+    return NextResponse.json({error:result.status==="wait"?"Your existing checkout may still be processing. Check your registration status before retrying.":"Checkout tracking is unavailable. Please try again shortly."},{status:result.status==="wait"?409:503});
+
   const attemptId = String(
     registration.custom_answers?.funnel?.attempt_id || "",
   );
@@ -335,5 +336,5 @@ export async function POST(
       registrationId: registration.id,
       metadata: { provider: "dodo" },
     });
-  return NextResponse.json({ url: session.checkout_url });
+  return NextResponse.json({ url: result.url, sessionId: result.sessionId });
 }

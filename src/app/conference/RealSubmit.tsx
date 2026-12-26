@@ -1,11 +1,13 @@
+import { validateAbstractAttachment } from "./abstract-attachment";
 /**
  * Submit an abstract on real data (12 Dec 2026), for a signed-in author.
  *
  * Same rules and the same endpoint as production (POST /api/conferences/:slug/abstracts, ported in worker/prod):
- * title 5–500 characters, abstract 50–10,000, a track, 3–8 keywords, co-authors with name and email, one PDF up
+ * title 5–500 characters, abstract 50–10,000, a track, 3–8 keywords, co-authors with name and email, an optional PDF or DOCX up
  * to 20 MB, and the ethics declaration. While typing, the draft is saved on the server (PUT …/abstracts/draft)
  * and the attempt is logged to the funnel, so an author who leaves halfway finds it again and is reminded.
  */
+import { trackCompleted } from "@/lib/analytics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -122,13 +124,14 @@ export function RealSubmit() {
     !d.track_id && "a track",
     (kw.length < 3 || kw.length > 8) && "3 to 8 keywords",
     d.coauthors.some((a) => !a.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email.trim())) && "a name and email for each co-author",
-    !file && "the abstract PDF",
     !d.ethics && "the declaration",
   ].filter(Boolean) as string[];
 
   const submit = async () => {
     setError(null);
     funnel("abstract_submit_attempt");
+    const attachmentError = validateAbstractAttachment(file);
+    if (attachmentError) { setError(attachmentError); return; }
     if (problems.length) {
       setError(`Still needed: ${problems.join(", ")}.`);
       return;
@@ -144,11 +147,12 @@ export function RealSubmit() {
       form.set("coauthors", JSON.stringify(d.coauthors.map((a) => ({ name: a.name.trim(), email: a.email.trim(), institution: a.institution.trim() }))));
       form.set("custom_answers", JSON.stringify({ ethics_confirmed: true, ai_use: d.ai_use, submitted_from: "dashboard" }));
       form.set("attempt_id", attemptId(slug));
-      form.set("paper", file!);
+      if (file) form.set("paper", file);
       const r = await call(`/conferences/${encodeURIComponent(slug)}/abstracts`, { method: "POST", body: form });
       const s = r.submission as { submission_number: string; title: string };
       sessionStorage.removeItem(`sv:conference-attempt:${slug}:abstract`);
       burst("confetti");
+      if(s.submission_number)void trackCompleted("abstract_submission_completed",s.submission_number);
       setDone({ number: s.submission_number, title: s.title });
       void qc.invalidateQueries({ queryKey: ["research"] });
       void qc.invalidateQueries({ queryKey: ["me-notifications"] });
@@ -260,9 +264,11 @@ export function RealSubmit() {
 
       <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-line-strong p-4 hover:bg-sunken/60">
         <FileUp className="size-5 text-ink-3" />
-        <span className="min-w-0 flex-1 text-[13px]">{file ? <b className="font-medium">{file.name}</b> : "The abstract as a PDF, up to 20 MB"}</span>
-        <input type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <span className="min-w-0 flex-1 text-[13px]">{file ? <b className="font-medium">{file.name}</b> : "Attach a PDF or DOCX (optional), up to 20 MB"}</span>
+        <input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="sr-only" onChange={(e) => { setFile(e.currentTarget.files?.[0] ?? null); e.currentTarget.value = ""; }} />
       </label>
+      {file && <Button type="button" size="sm" variant="ghost" className="self-start" onClick={() => setFile(null)}>Remove attachment</Button>}
+      <p className="text-xs text-ink-3">You can submit the written abstract without attaching a file.</p>
 
       <div className="flex flex-col gap-2 rounded-xl bg-sunken/60 p-3 text-[13px]">
         <label className="flex items-start gap-2">

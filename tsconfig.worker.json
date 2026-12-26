@@ -5,6 +5,7 @@
     "lib": ["ES2023"],
     "module": "esnext",
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
     "types": ["./worker-configuration.d.ts"],
     "skipLibCheck": true,
     "noEmit": true,

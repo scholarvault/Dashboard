@@ -13,6 +13,8 @@
  */
 import { captureError, sendFeedback } from "@/lib/sentry";
 import { GoldReturn, GoldSheet } from "@/app/billing/gold";
+import { PurchaseReturn } from "@/app/billing/PurchaseReturn";
+import { CookieStrip } from "@/app/public/PublicFrame";
 import { SidebarScene } from "@/components/fx/winter";
 import { InviteLanding } from "./refer/InviteLanding";
 import { useApplyPendingInvite,readPendingInvite } from "./refer/pending-invite";
@@ -20,7 +22,7 @@ import { usePhoto } from "@/app/clerk";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { HandleSSOCallback, useAuth, useUser } from "@clerk/react";
 import { openShortcuts, ShortcutsDialog } from "./shortcuts";
-import { ToolExample } from "./help/ToolExamples";
+import { ToolGuide } from "./help/ToolExamples";
 import { FirstRun } from "./onboarding/FirstRun";
 import { signOut } from "./account";
 import { createRootRoute, createRoute, createRouter, Navigate, Outlet, redirect, useNavigate, useParams, useLocation, lazyRouteComponent } from "@tanstack/react-router";
@@ -73,6 +75,7 @@ const ORG_WIDE = new Set(["overview", "inbox", "messages", "money", "stories", "
 import { ConferencePage } from "./conference/ConferencePage";
 import { RegisterFlow } from "./conference/RegisterFlow";
 import { SubmitFlow } from "./conference/SubmitFlow";
+import { NativeGuestFlow, NativeGuestAccess, NativeGuestSubmissionRecord, NativeGuestRegistrationRecord } from "./conference/NativeGuestFlow";
 import { FlowBell, FlowToasts } from "./flow/FlowLayer";
 import { UpdateNotice } from "./help/UpdateNotice";
 import { toggleTheme } from "./theme";
@@ -97,7 +100,7 @@ function RegisterForAccount() {
   // The accepted-paper picker reads the account's real papers; opened directly, nothing else has loaded them yet.
   usePapersSync();
   const me = useMe();
-  return me.live && me.data ? <RegisterFlow /> : <OfficialForm kind="register" />;
+  return me.live && me.data ? <RegisterFlow /> : <NativeGuestFlow kind="register" />;
 }
 
 /** /p/:reference/register: the designed registration for a real accepted paper. */
@@ -132,7 +135,7 @@ function SubmitForAccount() {
     if(!auth.isLoaded||me.isLoading||!me.data)return <div className="grid min-h-48 place-items-center" role="status" aria-busy="true" aria-label="Opening your submission"><FestiveLoading /></div>;
     return <div className="mx-auto max-w-md space-y-3 p-6 text-center" role="alert"><p className="text-sm text-ink-2">Your account changed. Reload before starting your submission.</p><Button variant="outline" onClick={()=>location.reload()}>Reload</Button></div>;
   }
-  return me.live && me.data ? <SubmitFlow /> : <OfficialForm kind="submit" />;
+  return me.live && me.data ? <SubmitFlow /> : <NativeGuestFlow kind="submit" />;
 }
 
 /** A conference's public page: the sample with Demo data on, otherwise the real edition from Supabase. */
@@ -310,7 +313,7 @@ function Workspace() {
                 {organizer && !ORG_WIDE.has(page) ? <ConferenceCrumb fallback={ws.name} /> : <p className="truncate text-[11px] text-ink-3">{ws.name}</p>}
                 <h1 className="truncate text-sm font-semibold text-ink">{label}</h1>
               </div>
-              {role === "researcher" && <div className="ml-auto"><ToolExample key={page} page={page} /></div>}
+              {role === "researcher" && <div className="ml-auto"><ToolGuide key={page} page={page} /></div>}
               {role === "reviewer" ? !demo && <FlowBell side="author" reviewer className="ml-auto" /> : <FlowBell side={role === "organizer" ? "organizer" : "author"} className={role === "researcher" ? "shrink-0" : "ml-auto"} />}
             </header>
             <main data-workspace-scroll="" tabIndex={-1} className={p.kind === "full" ? "min-h-0 flex-1 pb-20 md:pb-0" : "min-h-0 flex-1 overflow-y-auto px-3 pb-28 pt-3 sm:px-5 sm:pt-5 md:pb-5"}>
@@ -332,6 +335,7 @@ function Workspace() {
       {/* Gold in one tap, from anywhere (src/app/billing/gold.tsx), and the welcome back from the checkout. */}
       <GoldSheet />
       <GoldReturn />
+      <PurchaseReturn />
       <UpdateNotice space={SLUG[role]} page={page} />
       <ShortcutsDialog />
 
@@ -383,7 +387,7 @@ function SsoCallback() {
 /* ── route tree ──────────────────────────────────────────── */
 
 const root = createRootRoute({
-  component: Outlet,
+  component: () => <><Outlet/><CookieStrip/></>,
   notFoundComponent: () => (
     <div className="grid h-app place-items-center">
       <NotBuilt label="This page" />
@@ -438,6 +442,9 @@ const confSubmit = createRoute({ getParentRoute: () => root, path: "/c/$slug/sub
 const confApply = createRoute({ getParentRoute: () => root, path: "/c/$slug/apply/$role", component: realConference(ApplyFlow, <OfficialForm kind="apply" />) });
 const legacyApply = createRoute({ getParentRoute: () => root, path: "/conferences/$slug/apply/$role", component: realConference(ApplyFlow, <OfficialForm kind="apply" />) });
 const confRegister = createRoute({ getParentRoute: () => root, path: "/c/$slug/register", component: realConference(RegisterFlow, <RegisterForAccount />) });
+const nativeGuestAccess = createRoute({ getParentRoute: () => root, path: "/c/$slug/guest/access", component: NativeGuestAccess });
+const nativeGuestSubmission = createRoute({ getParentRoute: () => root, path: "/c/$slug/guest/submission/$reference", component: NativeGuestSubmissionRecord });
+const nativeGuestRegistration = createRoute({ getParentRoute: () => root, path: "/c/$slug/guest/registration/$reference", component: NativeGuestRegistrationRecord });
 /** The paper passport, its email links, and production's old record links. */
 const passport = createRoute({ getParentRoute: () => root, path: "/p/$reference", component: PaperPage });
 const passportRegister = createRoute({ getParentRoute: () => root, path: "/p/$reference/register", component: PaperRegister });
@@ -475,7 +482,7 @@ const page = createRoute({ getParentRoute: () => space, path: "$page" });
 const item = createRoute({ getParentRoute: () => page, path: "$item" });
 
 export const router = createRouter({
-  routeTree: root.addChildren([index, legacyDashboard, preview, signIn, reviewSignIn, organizeSignIn, join, inviteLink, sso, conf, confSubmit, confRegister, confApply, legacyApply, passport, passportRegister, access, legacyAccess, legacyRecord, credential, legacyCredential, legacyCertificate, claim, legacyClaim, quickPay, sharedCv, showcase, team, meet, space.addChildren([page.addChildren([item])])]),
+  routeTree: root.addChildren([index, legacyDashboard, preview, signIn, reviewSignIn, organizeSignIn, join, inviteLink, sso, conf, confSubmit, confRegister, nativeGuestAccess, nativeGuestSubmission, nativeGuestRegistration, confApply, legacyApply, passport, passportRegister, access, legacyAccess, legacyRecord, credential, legacyCredential, legacyCertificate, claim, legacyClaim, quickPay, sharedCv, showcase, team, meet, space.addChildren([page.addChildren([item])])]),
   defaultPreload: "intent",
   defaultErrorComponent: RouteError,
 });

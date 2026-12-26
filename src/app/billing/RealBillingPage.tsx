@@ -33,6 +33,7 @@ import { AiMark } from "@/components/brand/ai-mark";
 import { useCredits, useCreditUsage, useMe, usePost, type CreditPack } from "@/app/api";
 import { REWARD } from "@/app/refer/refer";
 
+import { rememberAnalyticsCheckout } from "@/lib/analytics";
 import { packOrder, packPrice } from "./pack-price";
 const PRICES = { INR: { monthly: 599, yearly: 5990 }, USD: { monthly: 12, yearly: 99 } } as const;
 type Currency = keyof typeof PRICES;
@@ -172,8 +173,9 @@ export function RealBillingPage() {
     setBuyError(null);
     setBuying(pack.id);
     try {
-      const res = await post<{ url?: string | null; error?: string }>("/billing/dodo/checkout", packOrder(pack));
+      const res = await post<{ url?: string | null; sessionId?:string; error?: string }>("/billing/dodo/checkout", packOrder(pack));
       if (!res.url) throw new Error(res.error ?? "Checkout did not open.");
+      rememberAnalyticsCheckout(res.sessionId);
       window.location.href = res.url;
     } catch (e) {
       setBuyError(e instanceof Error ? e.message : "Checkout did not open.");

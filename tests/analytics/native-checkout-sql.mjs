@@ -1,0 +1,50 @@
+// Disposable Postgres WASM fixture using schema-only export from guest task.
+// No production connection. Set env paths to exported schema + PGlite ES module.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {randomUUID} from "node:crypto";
+const {PGlite}=await import(process.env.SV_PGLITE_ENTRY||process.env.PGLITE_ENTRY||"@electric-sql/pglite");
+const db=new PGlite();
+await db.exec(fs.readFileSync(process.env.SV_SCHEMA_FIXTURE||new URL("../fixtures/native-guest-schema.sql",import.meta.url),"utf8"));
+await db.exec("create unique index if not exists conference_payments_provider_checkout_unique on public.conference_payments(provider,provider_checkout_id) where provider_checkout_id is not null");
+await db.exec(fs.readFileSync(new URL("../../supabase/migrations/pending/20261226_native_conference_dodo_checkout.sql",import.meta.url),"utf8"));
+const one=async(sql,params=[])=> (await db.query(sql,params)).rows[0];
+const ed=randomUUID(),cat=randomUUID(),reg=randomUUID(),owner="guest_REG_FIX";
+await db.query("insert into public.conference_editions(id,series_id,organization_id,name,slug,status,created_by) values($1,$2,$3,'Fixture conference','fixture','registration_open','fixture_user')",[ed,randomUUID(),randomUUID()]);
+await db.query("insert into public.conference_registration_categories(id,conference_edition_id,name,code,participant_type,amount,currency) values($1,$2,'Delegate','fixture_delegate','delegate',129,'USD')",[cat,ed]);
+await db.query("insert into public.conference_registrations(id,conference_edition_id,category_id,user_id,registration_number,participant_type,participation_mode,amount_due,currency,payment_status,registration_status,custom_answers) values($1,$2,$3,$4,'REG_FIX','delegate','virtual',129,'USD','awaiting_payment','pending','{\"billing_currency\":\"MYR\"}')",[reg,ed,cat,owner]);
+await db.exec("set role service_role");
+const reserve=async(replace=null,who=owner,amount=129,billing="MYR")=>(await one("select public.reserve_native_conference_checkout($1,$2,'pdt_fixture',$3,$4,'live_mode',$5) x",[reg,who,amount,billing,replace])).x;
+await assert.rejects(reserve(null,"wrong-owner"));
+await assert.rejects(reserve(null,owner,1));
+await assert.rejects(reserve(null,owner,129,"USD"));
+const a=await reserve(),b=await reserve();
+assert.equal(a.id,b.id);assert.equal(a.idempotency_key,b.idempotency_key);assert.equal(a.state,"reserved");
+assert.equal((await one("select count(*)::int n from public.conference_payments")).n,0);
+await assert.rejects(one("select public.finish_native_conference_checkout($1,$2,'cks_Fixture123456','https://evil.invalid/pay') x",[a.id,owner]));
+const finish=async(id=a.id,session="cks_Fixture123456")=>(await one("select public.finish_native_conference_checkout($1,$2,$3,$4) x",[id,owner,session,"https://checkout.dodopayments.com/session/"+session])).x;
+await assert.rejects(one("select public.finish_native_conference_checkout($1,$2,'cks_Fixture123456','https://test.checkout.dodopayments.com/session/x') x",[a.id,owner]));
+const o=await finish(),o2=await finish();
+assert.equal(o.state,"open");assert.equal(o.provider_checkout_id,o2.provider_checkout_id);
+await assert.rejects(finish(a.id,"cks_OtherSession123"));
+const replacement=await reserve(a.id),r2=await reserve(a.id);
+assert.notEqual(replacement.id,a.id);assert.equal(replacement.id,r2.id);
+assert.equal((await one("select state from public.conference_native_checkout_attempts where id=$1",[a.id])).state,"closed");
+await finish(replacement.id,"cks_FinalSession123456");
+// Reproduce the legacy conflict when canonical table had a pending checkout row.
+await db.query("insert into public.conference_payments(registration_id,provider,provider_checkout_id,amount,currency,status) values($1,'dodo','cks_OldCollision123456',129,'USD','pending')",[reg]);
+await assert.rejects(db.query("insert into public.conference_payments(registration_id,provider,provider_checkout_id,provider_payment_id,amount,currency,status) values($1,'dodo','cks_OldCollision123456','pay_Old123456789',129,'USD','paid') on conflict(provider,provider_payment_id) do update set status='paid'",[reg]),/conference_payments_provider_checkout_unique/);
+await db.query("delete from public.conference_payments where provider_checkout_id='cks_OldCollision123456'");
+// New tracking table leaves canonical insert unblocked, even if nobody returns.
+await db.query("insert into public.conference_payments(registration_id,provider,provider_checkout_id,provider_payment_id,amount,currency,status) values($1,'dodo','cks_FinalSession123456','pay_Final123456789',129,'USD','paid') on conflict(provider,provider_payment_id) do update set status='paid'",[reg]);
+await db.query("insert into public.conference_payments(registration_id,provider,provider_checkout_id,provider_payment_id,amount,currency,status) values($1,'dodo','cks_FinalSession123456','pay_Final123456789',129,'USD','paid') on conflict(provider,provider_payment_id) do update set status='paid'",[reg]);
+assert.equal((await one("select count(*)::int n from public.conference_payments")).n,1);
+await db.query("update public.conference_registrations set payment_status='paid',registration_status='confirmed' where id=$1",[reg]);
+await assert.rejects(reserve());
+await db.exec("reset role");
+await db.exec("set role anon");
+await assert.rejects(db.query("select * from public.conference_native_checkout_attempts"));
+await assert.rejects(reserve());
+await db.exec("reset role");
+console.log("PASS exported schema fixture: durable reservation, repeat owner/price checks, finish/replacement, legacy partial unique conflict reproduced, separated canonical paid insert succeeds and duplicate stays single, anon denied.");
+await db.close();

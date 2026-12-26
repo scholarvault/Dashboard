@@ -41,8 +41,10 @@ import * as r19 from "./src/app/api/conferences/[slug]/registrations/route";
 import * as r20 from "./src/app/api/conferences/[slug]/submissions/route";
 import * as r21 from "./src/app/api/conferences/[slug]/submissions/[reference]/acceptance-letter/route";
 
+import { guestOptions, guestSubmissions, guestConfirm, guestSubmissionRecord, guestRegistrations, guestRegistrationRecord } from "./src/features/conferences/native-guest/routes";
+
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
-const METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE"] as const;
+const METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"] as const;
 
 /** The Worker env as process.env, with production's names for the settings this app calls differently. */
 function syncEnv(env: Record<string, unknown>) {
@@ -127,6 +129,12 @@ export function mountConferenceWorkflow(app: Hono<any>) {
   mount(app, "/conferences/submissions/:id/document", r12);
   mount(app, "/conferences/submissions/:id/feedback", r13);
   mount(app, "/conferences/:slug/abstracts", r14);
+  mount(app, "/conferences/:slug/guest/options", guestOptions);
+  mount(app, "/conferences/:slug/guest/submissions", guestSubmissions);
+  mount(app, "/conferences/:slug/guest/access/confirm", guestConfirm);
+  mount(app, "/conferences/:slug/guest/submissions/:reference", guestSubmissionRecord);
+  mount(app, "/conferences/:slug/guest/registrations", guestRegistrations);
+  mount(app, "/conferences/:slug/guest/registrations/:reference", guestRegistrationRecord);
   mount(app, "/conferences/:slug/funnel", r15);
   mount(app, "/conferences/:slug/notifications", r16);
   mount(app, "/conferences/:slug/payment-status", r17);

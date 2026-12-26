@@ -7,7 +7,7 @@
  *   TXT MD TEX BIB RIS CSV  as text
  *   images       not read yet: said plainly, with what to attach instead
  */
-export type Attached = { id: string; name: string; size: number; kind: string; text: string; pages?: number; error?: string };
+export type Attached = { id: string; name: string; size: number; kind: string; text: string; pages?: number; error?: string; truncated?: boolean };
 
 export const ATTACH_ACCEPT = ".pdf,.docx,.txt,.md,.tex,.bib,.ris,.csv";
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -53,11 +53,13 @@ export async function readAttachment(file: File, options?: { preserveLines: bool
   try {
     if (base.kind === "pdf") {
       const { text, pages } = await readPdf(file, options?.preserveLines);
-      if (!text.trim()) return { ...base, pages, text: "", error: "This PDF is a scan with no text layer. Attach the original document." };
-      return { ...base, pages, text: text.slice(0, MAX_CHARS) };
+      if (!text.trim()) return { ...base, pages, text: "", error: "No readable text in this PDF. Attach the original document or choose Scan." };
+      return { ...base, pages, text: text.slice(0, MAX_CHARS), truncated: text.length >= MAX_CHARS };
     }
-    if (base.kind === "docx") return { ...base, text: (await readDocx(file)).slice(0, MAX_CHARS) };
-    return { ...base, text: (await file.text()).slice(0, MAX_CHARS) };
+    if (!["docx","txt","md","tex","bib","ris","csv"].includes(base.kind)) return { ...base, text: "", error: "Unsupported document. Attach a PDF, Word or text file." };
+    const text = base.kind === "docx" ? await readDocx(file) : await file.text();
+    if (!text.trim()) return { ...base, text: "", error: "No readable text in this file. Replace it or paste the text." };
+    return { ...base, text: text.slice(0, MAX_CHARS), truncated: text.length > MAX_CHARS };
   } catch {
     return { ...base, text: "", error: "This file could not be read." };
   }

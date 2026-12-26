@@ -37,7 +37,7 @@ import { cn } from "@/lib/utils";
 import { renderToolOutput, TOOL_LABEL } from "./parts";
 import { LiveCardsView, type LiveCards } from "./live-cards";
 import { AiMark } from "@/components/brand/ai-mark";
-import { ATTACH_ACCEPT, readAttachment, sizeLabel, type Attached } from "./attachments";
+import { ATTACH_ACCEPT, readAttachment, type Attached } from "./attachments";
 import { aboutQuestion, takeAskAbout, type AskAbout } from "./ask-about";
 import { VoiceButton } from "./voice";
 import { FileText, Loader2, X } from "lucide-react";
@@ -231,9 +231,10 @@ function ComposerNote({ live, wallet, out, onTopUp }: { live: boolean; wallet: W
 
 const Examples=import.meta.env.DEV ? lazy(()=>import("./examples")) : null;
 export function ResearchChat(props:{className?:string;compact?:boolean;about?:AskAbout|null}){
+  const owner=useCvOwner();
   if(Examples&&!props.compact && new URLSearchParams(window.location.search).has("examples"))
     return <Suspense fallback={<p className="p-4">Loading examples…</p>}><Examples/></Suspense>
-  return <ChatWorkspace {...props}/>;
+  return <ChatWorkspace key={owner??"signed-out"} {...props}/>;
 }
 function ChatWorkspace({ className, compact = false, about }: { className?: string; compact?: boolean; about?: AskAbout | null }) {
   const [mode, setMode] = useState("ask");
@@ -246,6 +247,8 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   const [files, setFiles] = useState<(Attached & {source?:File})[]>([]);
   const [scan,setScan]=useState<{initial?:File;cv:boolean}|null>(null);
   const capacity=Math.max(0,30000-files.reduce((n,f)=>n+(f.source&&f.source===scan?.initial?0:f.text.length),0));
+  const attachmentEpoch = useRef(0);
+  const [restoredThread, setRestoredThread] = useState(false);
   const [reading, setReading] = useState(false);
   const credits = useCredits(LIVE);
   const me=useMe();
@@ -259,6 +262,12 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   async function loadThread(id: string): Promise<boolean> {
     const t: LocalThread | null = localThread(id) ?? (await fetchThread(id, await getToken()));
     if (!t || !t.turns.length) return false;
+    aboutRef.current = null;
+    attachmentEpoch.current++;
+    setReading(false);
+    setFiles([]);
+    setRestoredThread(true);
+    setScan(null);
     threadId.current = t.id;
     setPlan(null);
     setOpenThread(t.id);
@@ -268,9 +277,15 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   }
 
   function newChat() {
+    aboutRef.current = null;
     setPlan(null);
     stop();
     setTurns([]);
+    attachmentEpoch.current++;
+    setReading(false);
+    setFiles([]);
+    setScan(null);
+    setRestoredThread(false);
     setOut(false);
     setValue("");
     threadId.current = newThreadId();
@@ -299,7 +314,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   // eslint-disable-next-line react-hooks/rules-of-hooks
   const auth = CLERK_ON ? useAuth() : null;
 
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  useEffect(() => () => { timers.current.forEach(clearTimeout); abort.current?.abort(); }, []);
 
   // "Ask AI about this": the widget's text rides along as an attachment and the question is filled in, not sent.
   const aboutRef = useRef<AskAbout | null>(null);
@@ -409,8 +424,10 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
       return [{ role: "user", content: t.prompt }, ...(answer ? [{ role: "assistant", content: answer }] : [])];
     });
     history.push({ role: "user", content: prompt });
-    const sending = files.filter((f) => !f.error && f.text);
-    setFiles([]);
+    const sending = prepareFiles(files);
+    // Keep readable text in this conversation’s mounted composer, never in history or storage.
+    // Follow-ups resend it only while the visible attachment remains, with the same tariff.
+    setRestoredThread(false);
     setTurns((ts) => [...ts, { id, prompt, shown: 0, streaming: true, text: [], started: Date.now(), files: sending.map((f) => f.name), live: { text: "", reasoning: "", tools: [] } }]);
 
     const ctrl = new AbortController();
@@ -427,12 +444,10 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
         const body = (await res.json().catch(() => null)) as { error?: string; wallet?: Wallet } | null;
         if (res.status === 402 || body?.error === "no_credits") {
           setOut(true);
-          if(sending.length)setFiles(fs=>[...sending,...fs].slice(0,3));
           if (body?.wallet) credits.setWallet(body.wallet);
           patch(id, (l) => ({ ...l, out: true, cost: quote(prompt) }));
           return;
         }
-        if(sending.length)setFiles(fs=>[...sending,...fs].slice(0,3));
         setValue(prompt);
         patch(id, (l) => ({ ...l, error: body?.error ?? `The answer failed (${res.status}).` }));
         return;
@@ -492,10 +507,12 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
 
   /** Read up to three files on this device; only their text goes with the question. */
   async function attach(list: File[]) {
+    if(reading||busy)return;
+    if(list.length>3-files.length)toast.error("Attach up to three files at a time.");
+    const epoch=++attachmentEpoch.current;
     setReading(true);
-    const read = await Promise.all(list.slice(0, 3-files.length).map(async source => ({...await readAttachment(source),source})));
-    const index=read.findIndex(f=>/\.(png|jpe?g|webp)$/i.test(f.name)||(f.error&&/\.pdf$/i.test(f.name)));
-    if(index!==-1)setScan({initial:read.splice(index,1)[0].source,cv:/\b(cv|resume)\b/i.test(value)});
+    const read = await Promise.all(list.slice(0, 3-files.length).map(async source => ({...await readAttachment(source,{preserveLines:true}),source})));
+    if(epoch!==attachmentEpoch.current)return;
     setFiles((fs) => [...fs, ...read].filter((f, i, all) => all.findIndex((x) => x.id === f.id) === i).slice(0, 3));
     setReading(false);
   }
@@ -525,15 +542,14 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
   }
   function submit(prompt: string, confirmed=false) {
     if (!prompt.trim() || busy || reading) return;
-    const source=files.length===1?files[0].source:undefined;
-    if(source&&/\b(cv|resume)\b/i.test(prompt)&&/\b(create|build|make|extract|import)\b/i.test(prompt)){
-      setScan({initial:source,cv:true});return;
-    }
-    if(LIVE&&!(aboutRef.current&&prompt.trim()===aboutQuestion(aboutRef.current.title))&&mode==="deep"&&!["gold","institution"].includes(me.data?.plan??"")){setValue(prompt);setTopUp(true);return;}
-    if(!confirmed&&LIVE&&quote(prompt)>1&&!(aboutRef.current&&prompt.trim()===aboutQuestion(aboutRef.current.title))){setPlan({initial:prompt,planning:false});return;}
+    if(files.some(f=>f.error||!f.text.trim())){toast.error("A file could not be read. Replace, scan or remove it before sending.");return;}
+    if(files.reduce((n,f)=>n+f.text.length,0)>30000){toast.error("Files exceed the 30,000-character limit. Remove a file or attach a shorter extract.");return;}
+    const aboutOnly=aboutRef.current&&prompt.trim()===aboutQuestion(aboutRef.current.title)&&files.every(f=>f.id.startsWith("about-"));
+    if(LIVE&&!aboutOnly&&mode==="deep"&&!["gold","institution"].includes(me.data?.plan??"")){setValue(prompt);setTopUp(true);return;}
+    if(!confirmed&&LIVE&&quote(prompt)>1&&!aboutOnly){setPlan({initial:prompt,planning:false});return;}
     setValue("");
     const a = aboutRef.current;
-    if (LIVE && a && prompt.trim() === aboutQuestion(a.title)) {
+    if (LIVE && a && aboutOnly) {
       void submitAbout(prompt, a);
       return;
     }
@@ -644,12 +660,15 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
       <div className={cn("shrink-0 pb-3 pt-2", compact ? "px-3" : "")}>
         <div className="@container mx-auto max-w-3xl">
           {!compact && <div className="mb-1 flex justify-end gap-2"><button className="min-h-8 rounded-full border border-line bg-surface px-3 text-xs font-medium disabled:opacity-50" disabled={busy||reading||files.length>=3||!capacity} onClick={()=>setScan({cv:false})}>Scan document</button><button disabled={busy||reading} onClick={()=>setPlan({initial:value,planning:true})} className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium disabled:opacity-50"><FileText className="size-3.5"/>Plan research</button></div>}
+          {restoredThread && !files.length && <p role="status" className="mb-2 text-[11px] text-ink-3">Reattach any original documents to continue discussing their contents. Document text is not restored with chat history.</p>}
           <PromptComposer
+            key={threadId.current}
             value={value}
             onValueChange={setValue}
             onSubmit={submit}
             onStop={stop}
             status={status}
+            disabled={reading}
             placeholder="Ask, check or draft"
             onFilesSelected={(fs) => void attach(fs)}
             accept={ATTACH_ACCEPT+",.jpg,.jpeg,.png,.webp"}
@@ -664,7 +683,8 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
                     >
                       <FileText className="size-3.5 shrink-0" />
                       <span className="truncate">{f.name}</span>
-                      <span className="shrink-0 text-ink-3">{f.error ? "can't read" : f.pages ? `${f.pages} pp` : sizeLabel(f.size)}</span>
+                      <span className="shrink-0 text-ink-3">{f.error ? "can't read" : f.pages ? `${f.pages} pp · Ready` : "Ready"}</span>
+                      {f.error && f.source && /\.(pdf|png|jpe?g|webp)$/i.test(f.name) && <button type="button" className="underline" onClick={()=>setScan({initial:f.source,cv:false})}>Scan</button>}
                       <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((fs) => fs.filter((x) => x.id !== f.id))} className="tap relative -mr-0.5 grid size-4 place-items-center rounded-full hover:bg-sunken">
                         <X className="size-3" />
                       </button>
@@ -675,7 +695,9 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
                       <Loader2 className="size-3.5 animate-spin" /> Reading on this device
                     </span>
                   )}
-                  {files.find((f) => f.error) && <span className="basis-full text-[10.5px] text-warn">{files.find((f) => f.error)?.error}</span>}
+                  {files.find((f) => f.error) && <span role="alert" className="basis-full text-[11.5px] text-warn">{files.find((f) => f.error)?.error} Remove unreadable files before sending.</span>}
+                  {files.some(f=>f.truncated) && <span className="basis-full text-[11.5px] text-warn">Only the first 30,000 characters of a long document are available.</span>}
+                  {files.some(f=>!f.error&&!f.id.startsWith("about-")) && <span className="basis-full text-[11px] text-ink-3">Files stay attached for follow-ups until you remove them. Each send uses the quoted credits.</span>}
                 </div>
               ) : undefined
             }
@@ -723,7 +745,7 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
           <ComposerNote live={LIVE} wallet={credits.wallet} out={out} onTopUp={() => setTopUp(true)} />
         </div>
       </div>
-      {scan&&<Suspense fallback={<span role="status">Opening document tools…</span>}><ChatIntake {...scan} capacity={capacity} close={()=>setScan(null)} attach={text=>setFiles(fs=>[...fs.filter(f=>!scan.initial||f.source!==scan.initial),{id:crypto.randomUUID(),name:"Document.txt",size:text.length,kind:"txt",text}])}/></Suspense>}
+      {scan&&<Suspense fallback={<span role="status">Opening document tools…</span>}><ChatIntake {...scan} capacity={capacity} close={()=>setScan(null)} attach={text=>setFiles(fs=>[...fs.filter(f=>!scan.initial||f.source!==scan.initial),{id:crypto.randomUUID(),name:scan.initial?.name??"Document.txt",size:text.length,kind:"txt",text}])}/></Suspense>}
       {plan&&<PlanDialog quote={quote} initial={plan.initial} planning={plan.planning} live={LIVE} files={files.filter(f=>!f.error&&f.text).map(f=>f.name)} remaining={credits.wallet?.remaining} topUp={request=>{setValue(request);setPlan(null);setTopUp(true)}} close={()=>setPlan(null)} send={p=>{if(plan.retryId!==undefined)setTurns(ts=>ts.map(x=>x.id===plan.retryId&&x.live?{...x,live:{...x.live,resent:true}}:x));setPlan(null);if(LIVE)submit(p,true);else setValue(p)}}/>}
       {LIVE && (
         <HistorySheet

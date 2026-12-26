@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { trackResearchCompletion } from "@/lib/analytics";
+import { useEffect,useRef, useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Search, SlidersHorizontal } from "lucide-react";
 import { useTokenGetter } from "../api";
@@ -55,6 +56,8 @@ function ExplorerContent({scope}:{scope:string}){
   const [form,set]=useState(firstForm);
   const [filters,toggle]=useState(Boolean(saved.field||saved.mode||saved.country||saved.month||saved.calls));
   const [query,commit]=useState(form);
+  const requested=useRef<typeof initial|null>(null);
+  const tracked=useRef(new WeakSet<object>());
   useEffect(()=>{const timer=setTimeout(()=>commit(form),250);return ()=>clearTimeout(timer)},[form]);
   const index=useInfiniteQuery({
     queryKey:["real-researcher","catalogue",scope,query],
@@ -63,7 +66,11 @@ function ExplorerContent({scope}:{scope:string}){
       const t=await token();
       const r=await fetch("/api/real/researcher/catalogue?"+new URLSearchParams({...query,offset:String(pageParam)}),{signal,headers:t?{Authorization:"Bearer "+t}:{}});
       if(!r.ok) throw Error("Catalogue unavailable");
-      return r.json();
+      const page=await r.json() as Page;
+      if(pageParam===0&&!signal.aborted&&requested.current===query&&Array.isArray(page.items)&&Number.isFinite(page.total)&&Object.values(query).some(Boolean)&&!tracked.current.has(query)){
+        tracked.current.add(query);trackResearchCompletion("conference_finder");
+      }
+      return page;
     },
     getNextPageParam:(last,all)=>{const n=all.reduce((a,b)=>a+b.items.length,0);return last.items.length&&n<last.total?n:undefined},
     staleTime:60000,refetchInterval:300000,retry:1
@@ -79,11 +86,12 @@ function ExplorerContent({scope}:{scope:string}){
   const total=all?index.data?.pages[0]?.total:items.length;
   const select=(patch:Partial<typeof initial>)=>{
     const next={...form,...patch};
+    requested.current=next;
     setSource("All");set(next);
     writePreference(scope,"conference-filters",{...next,source:"All"},cleanExplorer);
   };
   const reset=(s="All")=>{
-    setSource(s);set(initial);toggle(false);
+    requested.current=null;setSource(s);set(initial);toggle(false);
     if(s==="All")clearPreference(scope,"conference-filters");
     else writePreference(scope,"conference-filters",{...DEFAULT_EXPLORER,source:s},cleanExplorer);
   };

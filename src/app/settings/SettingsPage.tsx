@@ -63,6 +63,7 @@ import { useIsAdmin,useAccountScope, useMe, useResearch } from "@/app/api";
 import { CLERK_ON } from "@/app/clerk";
 import { authorizedSpaces,preferenceSubject,readWorkspacePreferences,writeWorkspacePreferences,WORKSPACE_NAMES,type StartupWorkspace,type WorkspacePreferences,type WorkspaceSpace } from "@/app/workspace-preferences";
 import { AI_TRAINING_ICON, AiTrainingSwitch, aiTrainingHint, useAiTraining } from "@/chat/privacy-setting";
+import { CookieLink } from "@/app/public/PublicFrame";
 import { toast } from "@/components/hairline/toast-stack";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -666,7 +667,7 @@ function Privacy() {
         <Row icon={Download} label="Account summary" hint="Download your account details and a list of papers and certificates. Contact Help for a full export.">
           {account.data && records.data ? <Button size="sm" variant="outline" onClick={downloadData}>Download</Button> : <PageButton page="help">Request</PageButton>}
         </Row>
-        <Row icon={Cookie} label="Cookies and tracking" hint="Your browser stores session information, display preferences and some draft text. Use a private device when working with confidential material." />
+        <Row icon={Cookie} label="Cookies and tracking" hint="Essential cookies remember sign-in and preferences. Optional analytics counts visits, research steps and verified purchases only if you enable it."><CookieLink/></Row>
         <Row icon={CircleHelp} label="Ask about your data" hint="What we hold, correcting it, or removing something: write to us from Help and feedback.">
           <PageButton page="help">Write to us</PageButton>
         </Row>

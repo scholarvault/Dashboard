@@ -259,6 +259,7 @@ export async function POST(
         ...(body.custom_answers && typeof body.custom_answers === "object"
           ? body.custom_answers
           : {}),
+        billing_currency: (category.currency || edition.currency) === "USD" && body.custom_answers?.billing_currency === "MYR" ? "MYR" : (category.currency || edition.currency),
         pricing: {
           tier: goldPrice ? (goldMember ? "gold" : "gold_bundle") : "standard",
           standard_amount: standardAmount,

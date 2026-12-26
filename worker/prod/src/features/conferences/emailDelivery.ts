@@ -2,7 +2,7 @@
 // @ts-nocheck
 import { resend } from "../../lib/resend";
 import { supabaseAdmin } from "../../../shim/supabase-admin";
-import { keepAlive } from "../../../shim/context";
+import { keepAlive, scope } from "../../../shim/context";
 import { renderConferenceEmail, retryDelayMinutes, type ConferenceEmailRow } from "./emailOutbox";
 
 const MAX_ATTEMPTS = 5;
@@ -47,6 +47,7 @@ type DispatchOptions = {
   limit?: number;
   templateKey?: (typeof ALLOWED_TEMPLATES)[number];
   recipientEmail?: string;
+  nativeGuest?: boolean;
 };
 
 type DispatchResult = {
@@ -61,7 +62,17 @@ type DispatchResult = {
 };
 
 export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {}): Promise<DispatchResult> {
-  const deliveryEnabled = process.env.CONFERENCE_EMAIL_DELIVERY_ENABLED === "true";
+  let nativeAllowed = false;
+  if (options.nativeGuest) {
+    const env = scope().env;
+    const match = /^(guest_submission_confirmation|guest_waiver_confirmed|bank_transfer_submitted):([a-f0-9-]{36})$/i.exec(options.idempotencyKey || "");
+    if (!match || env.GUEST_NATIVE_ENABLED !== "true" || env.GUEST_NATIVE_EMAIL_ENABLED !== "true")
+      throw new Error("Native guest email is not enabled or key is invalid");
+    const { data, error } = await supabaseAdmin.from("conference_native_guest_requests").select("flow").eq("record_id",match[2]).eq("state","ready").maybeSingle();
+    if (error || !data || data.flow !== (match[1] === "guest_submission_confirmation" ? "abstract" : "registration")) throw new Error("Native guest email record is unavailable");
+    nativeAllowed = true;
+  }
+  const deliveryEnabled = options.nativeGuest ? nativeAllowed : process.env.CONFERENCE_EMAIL_DELIVERY_ENABLED === "true";
   const dryRun = !deliveryEnabled || process.env.NODE_ENV === "test" || process.env.CONFERENCE_EMAIL_DRY_RUN === "true";
   if (!dryRun && !process.env.RESEND_API_KEY) {
     throw new Error("RESEND_API_KEY is not configured");
@@ -75,11 +86,14 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
   // a message permanently. Skipped in dry-run: a read-only pass must not write.
   if (!dryRun) {
     const staleBefore = new Date(Date.now() - STALE_LEASE_MINUTES * 60_000).toISOString();
-    const { error: reclaimError } = await supabaseAdmin
+    let reclaim = supabaseAdmin
       .from("conference_email_outbox")
       .update({ status: "pending", next_attempt_at: null, last_error: "Reclaimed after a stalled delivery attempt" })
-      .eq("status", "processing")
-      .lt("created_at", staleBefore);
+      .eq("status", "processing");
+    if (options.nativeGuest) reclaim = reclaim.or(`next_attempt_at.lte.${now},and(next_attempt_at.is.null,created_at.lt.${staleBefore})`);
+    else reclaim = reclaim.lt("created_at", staleBefore);
+    if (options.idempotencyKey) reclaim = reclaim.eq("idempotency_key", options.idempotencyKey);
+    const { error: reclaimError } = await reclaim;
     if (reclaimError) console.warn("Stale conference email claims could not be reclaimed", reclaimError.message);
   }
 
@@ -119,7 +133,7 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
     const attempt = Number(row.attempts || 0) + 1;
     const { data: claimed, error: claimError } = await supabaseAdmin
       .from("conference_email_outbox")
-      .update({ status: "processing", attempts: attempt, last_error: null })
+      .update({ status: "processing", attempts: attempt, last_error: null, ...(options.nativeGuest ? { next_attempt_at: new Date(Date.now() + STALE_LEASE_MINUTES*60_000).toISOString() } : {}) })
       .eq("id", row.id)
       .eq("status", row.status)
       .select("id")

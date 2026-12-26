@@ -1,3 +1,4 @@
+import { trackResearchCompletion } from "@/lib/analytics";
 import {BeforeYouPay} from "@/chat/before-you-pay";
 import { useResearchJob } from "../research-jobs";
 /**
@@ -93,6 +94,7 @@ export function ConferenceCheck() {
       const r = await fetch("/api/audit", { method: "POST", headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: JSON.stringify({ query:t,...(initialTarget===t&&eventName?{eventName,eventDate:incoming.get("eventDate")}: {}) }) });
       const j = (await r.json().catch(() => ({}))) as { audit?: Audit; error?: string; code?: string };
       if (j.audit) {
+        if(r.ok&&!j.audit.reused)trackResearchCompletion("conference_check");
         setOffset(0);
         task.finish(j.audit,"Report ready");
         setAudit(j.audit);

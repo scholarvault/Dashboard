@@ -1,0 +1,216 @@
+// @ts-nocheck -- legacy conference schema is dynamic; explicit input, origin and ownership checks below.
+import {randomUUID} from "node:crypto";
+import {NextResponse} from "../../../../shim/next-server";
+import {scope,keepAlive} from "../../../../shim/context";
+import {cookies} from "../../../../shim/next-headers";
+import {supabaseAdmin as db} from "../../../../shim/supabase-admin";
+import {getEditionBySlug,createReference,checksum} from "../server";
+import {createGuestSecret,hashSecret,guestSessionCookie,getGuestSession} from "../guestAccess";
+import {prepareAbstractFile,AbstractFileError} from "../abstract-file";
+import {dispatchConferenceEmailOutbox} from "../emailDelivery";
+import {conferenceProductPrice,conferenceGoldPrice} from "../paymentPricing";
+import {verifyConferencePurchaseReceipt} from "../../../../../conference-purchase-receipt";
+import {beginConferenceCheckout} from "../../../app/api/conferences/registrations/[id]/checkout/route";
+import {GuestError,UUID,TOKEN,hash,sign,normEmail,string,attempt,requestOrigin,cors,isOpen,abstractWords,validateAbstract,bounded} from "./policy";
+
+const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"no-store"}});
+const fail=(message:string,status=400)=>json({ok:false,error:message},status);
+function active(){const env=scope().env;return env.GUEST_NATIVE_ENABLED==="true"&&env.GUEST_NATIVE_EMAIL_ENABLED==="true"&&env.CONFERENCE_EMAIL_DRY_RUN!=="true"&&!!env.RESEND_API_KEY&&typeof (env.GUEST_NATIVE_SIGNING_SECRET||env.SUPABASE_SERVICE_ROLE_KEY)==="string"&&String(env.GUEST_NATIVE_SIGNING_SECRET||env.SUPABASE_SERVICE_ROLE_KEY).length>=32&&env.GUEST_NATIVE_PUBLIC_ORIGIN===new URL(scope().request.url).origin;}
+function key(){return sign(String(scope().env.GUEST_NATIVE_SIGNING_SECRET||scope().env.SUPABASE_SERVICE_ROLE_KEY||""),"scholarvault:native-guest:v1");}
+function abuse(req:Request){return sign(key(),req.headers.get("CF-Connecting-IP")||"no-ip");}
+function fallback(e:any){return e.website_url?String(e.website_url).replace(/\/$/,""):null;}
+function currentOrigin(req:Request){return new URL(req.url).origin;}
+function registrationCookie(ref:string){return `sv_guest_reg_${ref.replace(/[^a-zA-Z0-9_-]/g,"")}`;}
+function validReference(v:string){return /^[A-Za-z0-9_-]{6,80}$/.test(v);}
+async function body(req:Request,max:number){
+ bounded(req,max);
+ if(!req.body)throw new GuestError("Missing form data.");
+ const reader=req.body.getReader(),chunks:Uint8Array[]=[];let count=0;
+ try{while(true){const r=await reader.read();if(r.done)break;count+=r.value.byteLength;if(count>max){await reader.cancel();throw new GuestError("Request is too large.",413);}chunks.push(r.value);}}
+ finally{reader.releaseLock();}
+ const bytes=Buffer.concat(chunks);return new Response(bytes,{headers:{"content-type":req.headers.get("content-type")||"application/json"}});
+}
+async function edition(slug:string){
+ const {data,error}=await getEditionBySlug(slug);if(error)throw new GuestError("Conference is temporarily unavailable.",503);if(!data)throw new GuestError("Conference not found.",404);return data;
+}
+async function ready(){
+ if(!active())return false;
+ const {error}=await db.from("conference_native_guest_requests").select("edition_id").limit(1);
+ return !error;
+}
+async function handle(req:Request,slug:string,fn:(e:any)=>Promise<Response>,sameOriginOnly=false){
+ let a:string|null=null;
+ try{
+  const e=await edition(slug);
+  a=requestOrigin(req,e,sameOriginOnly);
+  if(req.method==="OPTIONS")return cors(new Response(null,{status:204}),a);
+  if(!active())return cors(fail("Use the official conference form while native guest intake is unavailable.",503),a);
+  return cors(await fn(e),a);
+ }catch(err){if(err instanceof GuestError||err instanceof AbstractFileError)return cors(fail(err.message,err.status),a);console.error("native guest route",err?.code||err?.name||"failure");return cors(fail("We could not complete this request. Please retry or use the official conference form.",503),a);}
+}
+async function reserve(e:any,flow:string,id:string,email:string,payloadHash:string,req:Request){
+ const lease=randomUUID();
+ const {data,error}=await db.rpc("sv_guest_reserve",{p_edition:e.id,p_flow:flow,p_attempt:id,p_payload:payloadHash,p_email:sign(key(),email),p_abuse:abuse(req),p_lease:lease});
+ if(error)throw new GuestError("Guest intake is not ready. Use the official form.",503);
+ if(data?.status==="limited")throw new GuestError("Too many requests. Try again in an hour.",429);
+ if(data?.status==="busy")throw new GuestError("We are still processing this attempt. Try again shortly.",409);
+ if(data?.status==="conflict")throw new GuestError("This attempt already contains different details. Start a new attempt.",409);
+ if(!["ready","reserved"].includes(data?.status))throw new GuestError("Guest intake is temporarily unavailable.",503);
+ return {...data,lease};
+}
+async function release(e:any,flow:string,id:string,lease:string){
+ await db.from("conference_native_guest_requests").update({state:"failed",updated_at:new Date().toISOString()}).eq("edition_id",e.id).eq("flow",flow).eq("attempt_id",id).eq("lease_id",lease).eq("state","reserved");
+}
+async function schedule(k:string){await keepAlive(dispatchConferenceEmailOutbox({idempotencyKey:k,limit:1,nativeGuest:true}).catch(()=>undefined));}
+
+export const guestOptions={
+ GET:async(req:Request,{params}:any)=>{try{const {slug}=await params,e=await edition(slug);const enabled=await ready();return json({enabled,open:{abstracts:enabled&&isOpen(e,"submission"),registration:enabled&&isOpen(e,"registration")},abstractWords:abstractWords(e),website:fallback(e)});}catch{return fail("Conference is unavailable.",404);}}
+};
+export const guestSubmissions={
+ OPTIONS:async(req:Request,{params}:any)=>handle(req,(await params).slug,async()=>json({})),
+ POST:async(req:Request,{params}:any)=>handle(req,(await params).slug,async e=>{
+  if(!isOpen(e,"submission"))throw new GuestError("Abstract submission is not open.",409);
+  const form=await (await body(req,22*1024*1024)).formData().catch(()=>{throw new GuestError("Invalid submission form.");});
+  const d=validateAbstract(form,e);
+  const {data:track,error:trackError}=await db.from("conference_tracks").select("id").eq("id",d.track).eq("conference_edition_id",e.id).maybeSingle();
+  if(trackError||!track)throw new GuestError("Choose a valid conference track.",422);
+  const sourceFile=form.get("paper");
+  const file=await prepareAbstractFile(sourceFile,d.title,d.abstract);
+  // Generated PDFs include document timestamps/IDs, so dedupe on exact submitted text, not generated bytes.
+  const fileHash=checksum(file.bytes),payloadHash=hash(JSON.stringify({...d,source:sourceFile instanceof File?{checksum:fileHash,name:file.name,mime:file.mime}:"text-only"}));
+  const r=await reserve(e,"abstract",d.attemptId,d.email,payloadHash,req);
+  if(r.status==="ready")return json({ok:true,data:{reference:r.reference,status:"email_pending",existing:true}},200);
+  const ref=createReference("SV",e.series?.acronym||e.short_name),id=randomUUID();
+  const path=`${e.id}/guest/${id}/v1-${file.name.replace(/[^A-Za-z0-9._-]/g,"_").slice(-140)||"abstract."+file.extension}`;
+  const token=createGuestSecret();
+  const actionUrl=new URL(`/c/${encodeURIComponent(e.slug)}/guest/access`,currentOrigin(req));actionUrl.searchParams.set("token",token);
+  let uploaded=false;
+  try{
+   const up=await db.storage.from("conference-submissions").upload(path,file.bytes,{contentType:file.mime,upsert:false});
+   if(up.error)throw new Error("storage");
+   uploaded=true;
+   const result=await db.rpc("sv_guest_complete_abstract",{p_edition:e.id,p_attempt:d.attemptId,p_lease:r.lease,p_reference:ref,p_record:id,p_data:d,p_file:{path,name:file.name,mime:file.mime,size:file.bytes.length,checksum:fileHash},p_token_hash:hashSecret(token),p_action_url:actionUrl.toString()});
+   if(result.error||!result.data) {
+    // A response could be lost after commit. Check authoritative state before deleting a file.
+    const check=await db.from("conference_native_guest_requests").select("state,reference,record_id").eq("edition_id",e.id).eq("flow","abstract").eq("attempt_id",d.attemptId).maybeSingle();
+    if(check.data?.state==="ready"&&check.data.record_id===id){await schedule(`guest_submission_confirmation:${id}`);return json({ok:true,data:{reference:check.data.reference,status:"email_pending"}},201);}
+    // Only delete after confirmed transaction did not commit; otherwise leave recovery-safe orphan.
+    if(!check.error&&check.data?.state==="reserved"){await db.storage.from("conference-submissions").remove([path]);uploaded=false;await release(e,"abstract",d.attemptId,r.lease);}
+    throw new Error("abstract transaction");
+   }
+   await schedule(`guest_submission_confirmation:${id}`);
+   return json({ok:true,data:{reference:ref,status:"email_pending"}},201);
+  }catch(err){if(!uploaded)await release(e,"abstract",d.attemptId,r.lease).catch(()=>undefined);throw err;}
+ })
+};
+export const guestConfirm={
+ POST:async(req:Request,{params}:any)=>handle(req,(await params).slug,async e=>{
+  const b=await(await body(req,2048)).json().catch(()=>null),token=String(b?.token||"");
+  if(!TOKEN.test(token))throw new GuestError("This access link is invalid or expired.",410);
+  const session=createGuestSecret();
+  const {data,error}=await db.rpc("sv_guest_confirm",{p_edition:e.id,p_token_hash:hashSecret(token),p_session_hash:hashSecret(session)});
+  if(error)throw new GuestError("Unable to verify this link. Try again later.",503);
+  if(!data?.id||!data.reference)throw new GuestError("This access link is invalid, expired, or has already been used.",410);
+  (await cookies()).set(guestSessionCookie(data.id),session);
+  return json({ok:true,data:{reference:data.reference}});
+ },true)
+};
+export const guestSubmissionRecord={
+ GET:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{
+  if(!validReference(reference))return fail("Submission not found.",404);
+  const {data:s}=await db.from("conference_submissions").select("id,submission_number,title,submission_status,screening_status,review_status,decision_status,email_verification_status,submitted_at").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
+  if(!s||!await getGuestSession(req,s.id))return fail("Submission not found or access expired.",404);
+  return json({ok:true,data:s});
+ },true);}
+};
+
+async function guestRegistrationRow(e:any,id:string){const {data,error}=await db.from("conference_registrations").select("*, category:conference_registration_categories(*), edition:conference_editions(slug,name)").eq("conference_edition_id",e.id).eq("id",id).maybeSingle();if(error||!data||data.user_id!==`guest_${data.registration_number}`)throw new GuestError("Registration is unavailable.",404);return data;}
+async function guestCheckout(e:any,row:any,session:string,req:Request){
+ const path=`/c/${encodeURIComponent(e.slug)}/guest/registration/${encodeURIComponent(row.registration_number)}`;
+ if(["paid","waived"].includes(row.payment_status)||row.custom_answers?.transfer_status==="awaiting_verification")return {reference:row.registration_number,status:row.payment_status,returnPath:path};
+ // Dodo has its own protected provider-session reservation and 30-minute reuse policy.
+ if(String(row.currency).toUpperCase()==="USD"){
+  const resp=await beginConferenceCheckout(row,null,row.user_id,{returnPath:path});const b=await resp.json().catch(()=>null);
+  if(!resp.ok||!b?.url)throw new GuestError(b?.error||"Checkout could not be opened.",resp.status||502);
+  const url=new URL(String(b.url));if(url.protocol!=="https:")throw new GuestError("Checkout returned an invalid URL.",502);
+  return {reference:row.registration_number,url:url.toString(),sessionId:b.sessionId,returnPath:path,status:"awaiting_payment"};
+ }
+ const {data:claim,error}=await db.rpc("sv_guest_claim_checkout",{p_edition:e.id,p_record:row.id,p_session_hash:hashSecret(session)});
+ if(error||claim?.status==="forbidden")throw new GuestError("Registration is unavailable.",403);
+ if(claim?.status==="ready"&&claim.url)return {reference:row.registration_number,url:claim.url,returnPath:path,status:"awaiting_payment"};
+ if(claim?.status!=="claimed")throw new GuestError("A checkout attempt is already in progress. Please check your registration before trying again.",409);
+ // Shared existing provider flow: persisted category, currency, amount, and synthetic guest owner.
+ // On provider ambiguity retain checkout lease: do not accidentally create a second charge.
+ const resp=await beginConferenceCheckout(row,null,row.user_id,{returnPath:path});
+ const b=await resp.json().catch(()=>null);
+ if(!resp.ok||!b?.url)throw new GuestError(b?.error||"Checkout could not be opened. Use the registration reference to contact support.",resp.status||502);
+ const url=new URL(String(b.url));if(url.protocol!=="https:")throw new GuestError("Checkout returned an invalid URL.",502);
+ const update=await db.from("conference_native_guest_requests").update({checkout_url:url.toString()}).eq("edition_id",e.id).eq("flow","registration").eq("record_id",row.id).eq("email_session_hash",hashSecret(session));
+ if(update.error)throw new GuestError("Checkout is temporarily unavailable. Check your registration before trying again.",503);
+ return {reference:row.registration_number,url:url.toString(),returnPath:path,status:"awaiting_payment"};
+}
+export const guestRegistrations={
+ POST:async(req:Request,{params}:any)=>handle(req,(await params).slug,async e=>{
+  if(!isOpen(e,"registration"))throw new GuestError("Registration is not open.",409);
+  const b=await(await body(req,25*1024)).json().catch(()=>null);if(!b||typeof b!=="object")throw new GuestError("Invalid registration form.");
+  const id=attempt(b.attempt_id),name=string(b.name,2,150,"name"),email=normEmail(b.email),phone=string(b.phone,7,30,"phone"),country=string(b.country,2,100,"country"),city=string(b.city,0,100,"city"),institution=string(b.institution,0,250,"institution");
+  if(!/^[+0-9 ()-]+$/.test(phone))throw new GuestError("Enter a valid phone number.");
+  const catId=String(b.category_id||"");if(!UUID.test(catId))throw new GuestError("Choose a valid registration category.");
+  const billing=String(b.currency||"").toUpperCase();if(!["INR","USD","MYR"].includes(billing))throw new GuestError("Choose INR, USD or MYR.");
+  const currency=billing==="MYR"?"USD":billing;
+  const {data:cat,error:catError}=await db.from("conference_registration_categories").select("*").eq("id",catId).eq("conference_edition_id",e.id).eq("is_active",true).maybeSingle();
+  if(catError||!cat||String(cat.currency).toUpperCase()!==currency||cat.opens_at&&new Date(cat.opens_at)>new Date()||cat.closes_at&&new Date(cat.closes_at)<new Date())throw new GuestError("This registration category or currency is not available.");
+  const transfer=b.payment_method==="bank_transfer";if(transfer&&currency!=="INR")throw new GuestError("Bank transfer is available for INR only.");
+  const goldAddon=b.gold_addon===true;
+  const product=goldAddon?conferenceGoldPrice(cat,currency):conferenceProductPrice(cat,currency);
+  const amount=goldAddon?product?.amount:(currency==="USD"?product?.amount:Number(cat.amount));
+  if(!Number.isFinite(amount)||amount<0||currency==="USD"&&!product?.productId)throw new GuestError("Online pricing is not configured for this category.",409);
+  let subId:null|string=null;
+  const paper=String(b.submission_reference||"").trim(),coupon=String(b.coupon_code||"").trim().toUpperCase();
+  if(paper){
+   const {data:s}=await db.from("conference_submissions").select("id,submission_number,decision_status,email_verification_status,custom_answers").eq("conference_edition_id",e.id).eq("submission_number",paper).maybeSingle();
+   if(!s||!await getGuestSession(req,s.id)||s.email_verification_status!=="verified"||s.decision_status!=="accepted"||normEmail(s.custom_answers?.author_email)!==email)throw new GuestError("Confirm your accepted guest submission before registering as presenter or using its grant.",403);
+   subId=s.id;
+  }
+  if(cat.participant_type==="presenter"&&!subId)throw new GuestError("An accepted and verified abstract is required for presenter registration.");
+  if(coupon&&!subId)throw new GuestError("For a grant or promotional code, use the official registration form or verify your accepted abstract first.");
+  const utr=transfer?string(b.utr_number,6,60,"transfer reference"):null,bank=transfer?string(b.bank_name,2,100,"bank name"):null;
+  const d={name,email,phone,country,city,institution,billingCurrency:billing,provider:transfer?"bank_transfer":currency==="INR"?"federal_omniware":"dodo",priceTier:goldAddon?"gold_bundle":"standard",utr,bank};
+  const r=await reserve(e,"registration",id,email,hash(JSON.stringify({...d,catId,subId,coupon,amount})),req);
+  const session=sign(key(),`registration:${e.id}:${id}:${email}`),sessionHash=hashSecret(session);
+  let record=r.record_id,ref=r.reference;
+  if(r.status==="reserved"){
+   record=randomUUID();ref=createReference("SV",e.series?.acronym||e.short_name);
+   const result=await db.rpc("sv_guest_complete_registration",{p_edition:e.id,p_attempt:id,p_lease:r.lease,p_reference:ref,p_record:record,p_category:catId,p_currency:currency,p_amount:amount,p_data:d,p_session_hash:sessionHash,p_waiver_submission:subId,p_waiver_code:coupon||null});
+   if(result.error||!result.data){await release(e,"registration",id,r.lease).catch(()=>undefined);throw new GuestError("Registration could not be confirmed. Check eligibility or use the official form.",409);}
+   if(result.data.free)await schedule(`guest_waiver_confirmed:${record}`);
+   if(result.data.transfer&&!result.data.free)await schedule(`bank_transfer_submitted:${record}`);
+  }
+  const row=await guestRegistrationRow(e,record);
+  const {data:claim}=await db.from("conference_native_guest_requests").select("email_session_hash").eq("edition_id",e.id).eq("flow","registration").eq("record_id",record).gt("email_session_expires_at",new Date().toISOString()).maybeSingle();
+  if(!claim||claim.email_session_hash!==sessionHash)throw new GuestError("Registration session could not be verified.",403);
+  (await cookies()).set(registrationCookie(ref),session);
+  // Registration is durable before returning a separate checkout action; no provider call until cookie verified.
+  return json({ok:true,data:{reference:ref,status:row.payment_status,amount:row.amount_due,currency:row.currency,returnPath:`/c/${encodeURIComponent(e.slug)}/guest/registration/${encodeURIComponent(ref)}`}},201);
+ },true)
+};
+async function ownedRegistration(req:Request,e:any,ref:string){
+ if(!validReference(ref))throw new GuestError("Registration not found.",404);
+ const session=(await cookies()).get(registrationCookie(ref))?.value;
+ if(!session||!TOKEN.test(session))throw new GuestError("Registration not found or access expired.",404);
+ const {data:r}=await db.from("conference_native_guest_requests").select("record_id,email_session_hash").eq("edition_id",e.id).eq("flow","registration").eq("reference",ref).eq("state","ready").gt("email_session_expires_at",new Date().toISOString()).maybeSingle();
+ if(!r||r.email_session_hash!==hashSecret(session))throw new GuestError("Registration not found or access expired.",404);
+ return {row:await guestRegistrationRow(e,r.record_id),session};
+}
+export const guestRegistrationRecord={
+ GET:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{const {row}=await ownedRegistration(req,e,reference);return json({ok:true,data:{reference:row.registration_number,amount:row.amount_due,currency:row.currency,billingCurrency:row.custom_answers?.billing_currency||row.currency,status:row.payment_status,registrationStatus:row.registration_status,transferStatus:row.custom_answers?.transfer_status||null}});},true);},
+ POST:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{
+  const {row,session}=await ownedRegistration(req,e,reference);
+  const b=await(await body(req,4096)).json().catch(()=>null);
+  if(b?.action==="analytics_receipt"){
+   if(!/^cks_[A-Za-z0-9]{10,100}$/.test(String(b.sessionId||"")))return json({ok:true,receipt:null});
+   return json({ok:true,receipt:await verifyConferencePurchaseReceipt(db,row.id,row.user_id,b.sessionId,scope().env)});
+  }
+  return json({ok:true,data:await guestCheckout(e,row,session,req)});
+ },true);}
+};

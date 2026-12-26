@@ -16,6 +16,7 @@ import { StatusButton, type ActionStatus } from "@/components/hairline/status-bu
 import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogPanel } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { usePost, useTokenGetter } from "@/app/api";
+import { rememberAnalyticsCheckout } from "@/lib/analytics";
 
 export type Wallet = { periodStart: string; granted: number; used: number; purchased: number; remaining: number };
 import { packOrder, packPrice } from "@/app/billing/pack-price";
@@ -137,7 +138,7 @@ export function TopUpDialog({
     // The same purchase call as Plan and credits; opened in a new tab so the thread stays.
     const tab = window.open("", "_blank");
     try {
-      const data = await post<{ url?: string | null; error?: string }>("/billing/dodo/checkout", packOrder(pack)).catch((e: Error) => ({ url: null, error: e.message }));
+      const data = await post<{ url?: string | null; sessionId?:string; error?: string }>("/billing/dodo/checkout", packOrder(pack)).catch((e: Error) => ({ url: null, sessionId:undefined, error: e.message }));
       if (!data.url) {
         tab?.close();
         setStatus((s) => ({ ...s, [pack.id]: "error" }));
@@ -145,6 +146,7 @@ export function TopUpDialog({
         return;
       }
       setStatus((s) => ({ ...s, [pack.id]: "success" }));
+      rememberAnalyticsCheckout(data.sessionId);
       if (tab) {tab.opener=null;tab.location.href = data.url;}
       else window.location.assign(data.url);
       onOpenChange(false);

@@ -10,6 +10,7 @@
  * Nothing is charged in this build. The pay step is a simulation on this
  * device; no gateway is called.
  */
+import { rememberAnalyticsCheckout } from "@/lib/analytics";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
@@ -101,7 +102,8 @@ export function RegisterFlow() {
   const mine = papersFor(v.email, demo).filter((p) => p.decision === "accepted");
   const accepted = [...new Map([...(fromPaper?.decision === "accepted" ? [fromPaper] : []), ...mine].map((p) => [p.reference, p])).values()];
 
-  const [currency, setCurrency] = useState<"INR" | "USD">("INR");
+  const [billingCurrency,setBillingCurrency] = useState<"INR"|"USD"|"MYR">("INR");
+  const currency=billingCurrency==="MYR"?"USD":billingCurrency;
   const [cat, setCat] = useState(fromPaper ? "faculty_researcher" : "");
   const [paper, setPaper] = useState(fromPaper?.decision === "accepted" ? fromPaper.reference : "");
   // You (guests)
@@ -160,7 +162,8 @@ export function RegisterFlow() {
             </p>
           )}
           <Field label="Pay in">
-            <Choice value={currency} options={["INR", "USD"]} onChange={(c) => setCurrency(c as "INR" | "USD")} labels={{ INR: "₹ Rupees (India)", USD: "$ Dollars (outside India)" }} />
+            <Choice value={billingCurrency} options={["INR", "USD", "MYR"]} onChange={(c) => setBillingCurrency(c as "INR" | "USD" | "MYR")} labels={{ INR: "₹ Rupees (India)", USD: "$ Dollars", MYR: "RM Ringgit (Malaysia)" }} />
+            {billingCurrency==="MYR"&&<p className="text-xs text-ink-2">Prices below are the USD base fees. Dodo quotes the final MYR amount and any applicable tax before payment.</p>}
           </Field>
           <div role="radiogroup" aria-label="Category" className="flex flex-col gap-1.5">
             {e.fees.map((f) => (
@@ -253,7 +256,7 @@ export function RegisterFlow() {
                 <Input value={name} onChange={(x) => setName(x.target.value)} autoComplete="name" placeholder="Full name" />
               </Field>
               <Field label="WhatsApp" hint="Only for conference-day updates.">
-                <PhoneField value={phone} onChange={setPhone} country={currency === "INR" ? "IN" : "US"} />
+                <PhoneField value={phone} onChange={setPhone} country={billingCurrency==="MYR"?"MY":currency === "INR" ? "IN" : "US"} />
               </Field>
               <Field label="Institution">
                 <InstitutionField value={institution} onChange={setInstitution} />
@@ -359,7 +362,7 @@ export function RegisterFlow() {
               <MethodCard on={method === "bank"} onClick={() => setMethod("bank")} icon={<Landmark />} title="Bank transfer" line="NEFT, RTGS or IMPS from your institution. We check it in 1 to 2 working days." />
             </div>
           )}
-          {amount > 0 && currency === "USD" && <MethodCard on onClick={() => {}} icon={<CreditCard />} title="Card" line="Through Dodo Payments, in dollars." />}
+          {amount > 0 && currency === "USD" && <MethodCard on onClick={() => {}} icon={<CreditCard />} title="Card" line={billingCurrency==="MYR"?"Dodo confirms the final MYR amount before payment.":"Through Dodo Payments, in dollars."} />}
         </div>
       ),
     },
@@ -386,7 +389,7 @@ export function RegisterFlow() {
                     participation_mode: e.mode === "In person" ? "physical" : "virtual",
                     submission_id: paper ? realPaperId(paper) : null,
                     gold_addon: !goldMember && goldAddon,
-                    custom_answers: { submitted_from: "dashboard", institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
+                    custom_answers: { submitted_from: "dashboard", billing_currency:billingCurrency, institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
                   }),
                 });
                 const j = (await res.json().catch(() => ({}))) as { error?: string; registration?: { id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } };
@@ -395,7 +398,7 @@ export function RegisterFlow() {
                 if (j.registration.payment_status === "waived") burst("confetti");
               }
         }
-        done={demo ? <Checkout edition={e} label={fee?.label ?? ""} base={base} amount={amount} discount={applied?.label} money={money} demo={demo} paper={paper} gst={invoice && currency === "INR" ? gstin : ""} method={payMethod} email={email} outcome={previewOutcome} /> : <RealCheckout registration={real} label={fee?.label ?? ""} />}
+        done={demo ? <Checkout edition={e} label={fee?.label ?? ""} base={base} amount={amount} discount={applied?.label} money={money} demo={demo} paper={paper} gst={invoice && currency === "INR" ? gstin : ""} method={payMethod} email={email} outcome={previewOutcome} /> : <RealCheckout registration={real} label={fee?.label ?? ""} billingCurrency={billingCurrency} />}
       />
     </FlowFrame>
   );
@@ -549,7 +552,7 @@ function Row({ k, v, muted, strong }: { k: string; v: string; muted?: boolean; s
  * After a real registration: the payment page from the gateway (POST /api/conferences/registrations/:id/checkout,
  * ported): Federal Bank Omniware for rupees, Dodo for dollars. Nothing to pay: the seat is confirmed.
  */
-function RealCheckout({ registration: r, label }: { registration: { id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } | null; label: string }) {
+function RealCheckout({ registration: r, label, billingCurrency }: { registration: { id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } | null; label: string; billingCurrency: "INR"|"USD"|"MYR" }) {
   const token = useTokenGetter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -570,8 +573,9 @@ function RealCheckout({ registration: r, label }: { registration: { id: string; 
     try {
       const t = await token();
       const res = await fetch(`/api/conferences/registrations/${r.id}/checkout`, { method: "POST", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: "{}" });
-      const j = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+      const j = (await res.json().catch(() => ({}))) as { url?: string; sessionId?:string; error?: string };
       if (!res.ok || !j.url) throw new Error(j.error ?? "The payment page didn't open");
+      rememberAnalyticsCheckout(j.sessionId);
       window.location.href = j.url;
     } catch (e) {
       setError(e instanceof Error ? e.message : "The payment page didn't open");
@@ -583,14 +587,14 @@ function RealCheckout({ registration: r, label }: { registration: { id: string; 
       <div>
         <p className="text-[13px] font-semibold text-ink">Seat held · {r.registration_number}</p>
         <p className="text-[13px] text-ink-2">
-          {label}: <b className="num">{money}</b>. Pay now to confirm; the link is also in your email and inbox.
+          {label}: <b className="num">{money}</b>{billingCurrency==="MYR"?" USD base fee; final billing currency and amount shown by Dodo.":"."} Pay now to confirm; the link is also in your email and inbox.
         </p>
       </div>
       {error && <p className="rounded-lg bg-bad-wash px-3 py-2 text-xs text-bad">{error}</p>}
       <Button className="self-start" disabled={busy} onClick={() => void pay()}>
-        {r.currency === "USD" ? <CreditCard /> : <Smartphone />} {busy ? "Opening the payment page" : `Pay ${money}`}
+        {r.currency === "USD" ? <CreditCard /> : <Smartphone />} {busy ? "Opening the payment page" : billingCurrency==="MYR" ? "Continue to MYR checkout" : `Pay ${money}`}
       </Button>
-      <p className="text-[11px] text-ink-3">{r.currency === "USD" ? "Card payment through Dodo Payments." : "UPI, cards and net banking through Federal Bank Omniware."}</p>
+      <p className="text-[11px] text-ink-3">{r.currency === "USD" ? "Card payment through Dodo Payments. Malaysian ringgit is available when Dodo adaptive pricing is enabled; confirm the final currency and total at checkout." : "UPI, cards and net banking through Federal Bank Omniware."}</p>
     </div>
   );
 }

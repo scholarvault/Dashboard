@@ -28,6 +28,7 @@ import { giftForCheckout, giftState, giftVisit } from "./gift";
 import { createClerkClient } from "@clerk/backend";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mountConferenceWorkflow } from "./prod/mount";
+import { retryNativeGuestMail } from "./prod/src/features/conferences/native-guest/mail";
 import { mountExtras } from "./prod/extras";
 import { mountResearcherReal } from "./prod/real/researcher";
 import { mountReviewerReal } from "./prod/real/reviewer";
@@ -47,6 +48,8 @@ import { auditCitations } from "./tools";
 import { creditPacks, goldProduct } from "./credit-packs";
 import { beginCheckoutAttempt, markCheckoutOpened, markCheckoutCreationFailed, recordCheckoutWebhook, runCheckoutRecovery, listCheckoutAttempts, getCheckoutRecoveryPreference, setCheckoutRecoveryPreference, type CheckoutRecoveryEnv } from "./checkout-recovery";
 import { addCredits, getWallet, recordFree, recordTurn, spendCredits } from "./credits";
+import { verifyCheckout, PURCHASE_ORIGINS, SESSION_ID, type Attempt } from "./purchase-analytics";
+import { verifyConferencePurchaseReceipt } from "./conference-purchase-receipt";
 import { documentScan } from "./document-scan";
 import { mountAiLearn, saveTurn } from "./ai-learn";
 import { mountPush, withPush, type PushEnv } from "./push";
@@ -93,8 +96,12 @@ type Env = StageEnv &
     SENTRY_DSN?: string;
     SENTRY_ENVIRONMENT?: string;
     /** Dodo: money in, credits out. The key and the webhook secret are separate. */
+    PURCHASE_VERIFY_LIMIT?: RateLimit;
+    GUEST_INTAKE_LIMIT?: RateLimit;
     DODO_API_KEY?: string;
     DODO_MODE?: string;
+    DODO_PAYMENTS_ENVIRONMENT?: string;
+    DODO_PAYMENTS_API_KEY?: string;
     DODO_WEBHOOK_KEY?: string;
     DODO_AI_PACKS_ENABLED?: string;
     DODO_GOLD_MONTHLY_ENABLED?: string;
@@ -400,6 +407,15 @@ function later(c: { executionCtx: { waitUntil(p: Promise<unknown>): void } }) {
 
 /** Signed-in routes: a verified Clerk user and a read-only Supabase client. */
 app.use("/*", async (c, next) => {
+  // Pre-body throttling protects unauthenticated document parsing and provider calls.
+  // Transactional per-edition/email throttles apply again inside the guest intake.
+  if (c.req.method === "POST" && /^\/api\/conferences\/[^/]+\/guest\//.test(c.req.path)) {
+    if (!c.env.GUEST_INTAKE_LIMIT) return c.json({error:"Guest intake is temporarily unavailable."},503);
+    try {
+      const key="native-guest:"+(c.req.header("CF-Connecting-IP")??"unknown");
+      if (!(await c.env.GUEST_INTAKE_LIMIT.limit({key})).success) return c.json({error:"Too many requests. Please try again shortly."},429);
+    } catch {return c.json({error:"Guest intake is temporarily unavailable."},503);}
+  }
   if (
     c.req.path === "/api/health" ||
     c.req.path === "/api/push/key" ||
@@ -415,6 +431,7 @@ app.use("/*", async (c, next) => {
     c.req.path.startsWith("/api/public/credential/") ||
     c.req.path.startsWith("/api/public/paper/") ||
     c.req.path.startsWith("/api/public/invite/") ||
+    /^\/api\/conferences\/[^/]+\/guest\/(?:options|submissions(?:\/[^/]+)?|access\/confirm|registrations(?:\/[^/]+)?)$/.test(c.req.path) ||
     c.req.path === "/api/payments/federal/return"
   ) {
     return next();
@@ -1894,6 +1911,7 @@ app.post("/chat", async (c) => {
   // Up to three files, extracted to text in the browser. 30,000 characters in all (about 7,500 tokens), so a
   // turn with a draft stays a few paise; the shared tariff sets the quote.
   const attachments=prepareFiles(body.attachments??[]);
+  if(body.attachments?.length && (attachments.length!==body.attachments.length || attachments.some((f,i)=>f.text.length!==String(body.attachments?.[i]?.text??"").length)))return c.json({error:"One or more attached documents could not be read in full. Reattach readable text within the 30,000-character limit."},400);
   const messages = (body.messages ?? [])
     .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
     .map((m) => ({ role: m.role as string, content: String(m.content).slice(0, 20000) }));
@@ -2436,6 +2454,44 @@ app.post("/billing/dodo/webhook", async (c) => {
     catch { return c.json({ error: "Checkout record pending." }, 503); }
   }
   return c.json({ received: true });
+});
+
+// Read-only analytics receipt, not a payment/fulfillment/recovery route.
+// POST keeps the opaque checkout session out of URLs and referrers.
+app.post("/billing/analytics/verify-purchase", async (c) => {
+  c.header("Cache-Control","private, no-store");
+  const db=c.get("db"), userId=c.get("userId");
+  const origin=new URL(c.req.url).origin;
+  if (!db || !userId || !PURCHASE_ORIGINS.has(origin)) return c.json({receipt:null});
+  const body=await c.req.json().catch(()=>({})) as {sessionId?:unknown};
+  if(typeof body.sessionId!=="string" || !SESSION_ID.test(body.sessionId))return c.json({receipt:null});
+  try {
+    // Do not poll the payment provider without an account-scoped limit. Fail closed
+    // if the infrastructure is unavailable; checkout and fulfillment are unaffected.
+    if(!c.env.PURCHASE_VERIFY_LIMIT)return c.json({receipt:null},503);
+    if(!(await c.env.PURCHASE_VERIFY_LIMIT.limit({key:"purchase-analytics:"+userId})).success)return c.json({receipt:null},429);
+    const receipt=c.env.DODO_MODE==="live"&&c.env.DODO_API_KEY ? await verifyCheckout({sessionId:body.sessionId,userId,origin,mode:"live"},{
+      async findAttempt(sessionId,owner,site) {
+        const {data,error}=await db.from("billing_checkout_attempts")
+          .select("id,user_id,environment,origin,created_at,checkout_session_id,product_id,checkout_group,currency,amount_minor")
+          .eq("checkout_session_id",sessionId).eq("user_id",owner).eq("environment","live").eq("origin",site).maybeSingle();
+        if(error)throw Error("Purchase verification unavailable");
+        return data as Attempt|null;
+      },
+      async readProvider(path) {
+        const res=await fetch("https://live.dodopayments.com"+path,{
+          headers:{Authorization:"Bearer "+c.env.DODO_API_KEY},
+          signal:AbortSignal.timeout(8000),redirect:"error"
+        });
+        if(!res.ok)return null;
+        return res.json();
+      }
+    }).catch(()=>null) : null;
+    const conferenceReceipt=receipt?null:await verifyConferencePurchaseReceipt(db,null,userId,body.sessionId,c.env);
+    return c.json({receipt:receipt??conferenceReceipt});
+  } catch {
+    return c.json({receipt:null},503);
+  }
 });
 
 app.get("/billing/checkout-recovery/preferences", async c => {
@@ -3211,8 +3267,10 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     if (!url || !env.SUPABASE_SERVICE_ROLE_KEY) return;
     const db = withPush(createClient(url, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), env, (p) => ctx.waitUntil(p));
     if (event.cron === "30 3 * * 1") ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
-    if (event.cron === "*/15 * * * *")
+    if (event.cron === "*/15 * * * *") {
       ctx.waitUntil(runCheckoutRecovery(db, env).then((r) => console.log(JSON.stringify({ at: "billing.checkout_recovery", ...r }))));
+      ctx.waitUntil(retryNativeGuestMail(db, env as unknown as Record<string,unknown>));
+    }
     // Separate jobs: story source discovery daily at 06:30 IST; only explicitly approved
     // schedules become visible. Do not start the automation until its migration is applied.
     if (env.STORIES_AUTOMATION_ENABLED === "true") {

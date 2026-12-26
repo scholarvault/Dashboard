@@ -14,6 +14,7 @@ import { startPwa } from "./app/install/pwa";
 import { watchStaleBuild } from "./app/stale-build";
 import { initSentry, watchErrors } from "./lib/sentry";
 import { shareTarget } from "./app/install/share-target";
+import { trackPage } from "./lib/analytics";
 
 // Shared into the installed app (manifest share_target, GET /share?title&text&url): a link goes to Conference
 // check, anything else to Ask AI. Done before the router starts, so the address bar never shows /share.
@@ -40,6 +41,7 @@ installDragScroll();
 installHaptics(); // a tap under the finger on phones; see src/lib/haptics.ts
 startPwa(); // install prompt, installed state, the service worker (production), the app badge; src/app/install/pwa.ts
 
+router.subscribe("onResolved",()=>trackPage(location.pathname));
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <AuthProvider>

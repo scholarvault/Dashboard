@@ -9,6 +9,7 @@
  * Without a Clerk key the preview driver runs instead: nothing is sent, and
  * the card says "Preview".
  */
+import { trackCompleted } from "@/lib/analytics";
 import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
 import { useSignIn, useSignUp } from "@clerk/react";
 
@@ -81,7 +82,9 @@ export function ClerkAuthDriver({ children }: { children: ReactNode }) {
         }
         const v = await signUp.verifications.verifyEmailCode({ code: value });
         if (v.error) return { error: message(v.error) };
+        const signupId=signUp.id;
         const f = await signUp.finalize();
+        if(!f.error&&signupId)void trackCompleted("sign_up",signupId,"email");
         return f.error ? { error: message(f.error) } : {};
       },
       async oauth(p, after) {

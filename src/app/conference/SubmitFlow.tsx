@@ -1,3 +1,4 @@
+import { validateAbstractAttachment } from "./abstract-attachment";
 /**
  * Submit an abstract to a hosted conference, signed in or not.
  *
@@ -11,6 +12,7 @@
  * this device until it is sent. ?embed=1 drops the frame, for the kit that
  * puts this form on a conference's own website.
  */
+import { trackCompleted } from "@/lib/analytics";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, CalendarX2, Check, Plus, RotateCcw, Star, UserRoundCheck } from "lucide-react";
@@ -321,16 +323,16 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
     {
       id: "file",
       label: "Send",
-      title: "Attach and send",
-      description: "Attach the paper, answer two questions, and send.",
+      title: "Review and send",
+      description: "Add an optional file, answer two questions, and send your abstract.",
       content: (
         <div className="flex flex-col gap-3">
           <DropZoneMembrane
             accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             maxSize={20 * 1024 * 1024}
             multiple={false}
-            title="Drop your paper"
-            hint="PDF or DOCX, up to 20 MB. It stays on this device in this build."
+            title="Attach your abstract (optional)"
+            hint="PDF or DOCX, up to 20 MB. If you skip this, your written abstract will be saved as a document."
             onFilesChange={(f) => setFile(f[0] ?? null)}
           />
           <Field label="Are you a student or early-career researcher?" hint="Students can be considered for a full or half fee waiver.">
@@ -354,10 +356,8 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
         </div>
       ),
       validate: () => {
-        if (!file) return "Attach the paper as a PDF or DOCX.";
-        if (!/\.(pdf|docx)$/i.test(file.name)) return "The paper must be a PDF or DOCX.";
-        if (live && !/\.pdf$/i.test(file.name)) return "The paper must be a PDF.";
-        if (file.size > 20 * 1024 * 1024) return "The file is over 20 MB.";
+        const attachmentError = validateAbstractAttachment(file);
+        if (attachmentError) return attachmentError;
         if (early === "yes" && (mentor.name.trim().length < 2 || !EMAIL.test(mentor.email))) return "Add your mentor's name and email.";
         if (ai === "disclosed" && aiNote.trim().length < 10) return "Say briefly how AI was used.";
         if (!original) return "Confirm the work is original before you send it.";
@@ -391,12 +391,13 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
             "custom_answers",
             JSON.stringify({ ethics_confirmed: original, ai_use: ai, ai_note: ai === "disclosed" ? aiNote.trim() : null, early_career: early === "yes" ? { mentor_name: mentor.name.trim(), mentor_email: mentor.email.trim() } : null, presenting_author: youPresent ? "submitter" : "co-author", institution: institution?.label ?? null, department: department || null, country: countryOption(country?.value)?.label ?? null, phone: phone?.e164 ?? null, submitted_from: "dashboard" }),
           );
-          form.set("paper", file!);
+          if (file) form.set("paper", file);
           const t = await token();
           const res = await fetch(`/api/conferences/${encodeURIComponent(e.slug)}/abstracts`, { method: "POST", body: form, headers: t ? { Authorization: `Bearer ${t}` } : {} });
           const j = (await res.json().catch(() => ({}))) as { error?: string; submission?: { submission_number: string } };
           if (!res.ok || !j.submission) throw new Error(j.error ?? `The server answered ${res.status}`);
           clearAbstractDraft(scope,e.slug);
+          if(j.submission.submission_number)void trackCompleted("abstract_submission_completed",j.submission.submission_number);
           setRef(j.submission.submission_number);
           void qc.invalidateQueries({ queryKey: ["research"] });
           void qc.invalidateQueries({ queryKey: ["me-papers"] });

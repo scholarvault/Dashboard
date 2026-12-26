@@ -4,6 +4,7 @@
  * ported). It creates the registration "awaiting payment", tells the person and the organizers, and logs the
  * attempt to the funnel, so a delegate who stops at payment shows in Unpaid registrations.
  */
+import { trackCompleted } from "@/lib/analytics";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -38,7 +39,8 @@ export function RealRegister() {
     return json;
   };
   const opts = useQuery({ queryKey: ["reg-options", slug], queryFn: () => call<{ registrationOpen: boolean; categories: Category[] }>(`/conferences/${encodeURIComponent(slug)}/registration-options`) });
-  const [currency, setCurrency] = useState<"INR" | "USD">("INR");
+  const [billingCurrency,setBillingCurrency] = useState<"INR"|"USD"|"MYR">("INR");
+  const currency=billingCurrency==="MYR"?"USD":billingCurrency;
   const [pick, setPick] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,9 +59,10 @@ export function RealRegister() {
     try {
       const r = await call<{ registration: { registration_number: string; amount_due: number; currency: string; payment_status: string }; requiresPayment: boolean }>(`/conferences/${encodeURIComponent(slug)}/registrations`, {
         method: "POST",
-        body: JSON.stringify({ category_id: pick, participation_mode: "virtual", attempt_id: attemptId(slug), custom_answers: { submitted_from: "dashboard" } }),
+        body: JSON.stringify({ category_id: pick, participation_mode: "virtual", attempt_id: attemptId(slug), custom_answers: { submitted_from: "dashboard",billing_currency:billingCurrency } }),
       });
       burst("confetti");
+      if(r.registration.registration_number)void trackCompleted("registration_created",r.registration.registration_number);
       setDone({ number: r.registration.registration_number, amount: Number(r.registration.amount_due), currency: r.registration.currency, payment: r.registration.payment_status });
       void qc.invalidateQueries({ queryKey: ["my-submissions"] });
       void qc.invalidateQueries({ queryKey: ["me-notifications"] });
@@ -82,7 +85,7 @@ export function RealRegister() {
         </span>
         <h1 className="text-xl font-semibold tracking-tight">{done.payment === "waived" ? "You're registered" : "Registration started"}</h1>
         <p className="font-mono text-[13px]">{done.number}</p>
-        <p className="text-[13px] text-ink-2">{done.payment === "waived" ? "Nothing to pay. Your confirmation is on its way." : `${money(done.amount, done.currency)} to pay. The payment link is in your email and your inbox; your seat is held while it's pending.`}</p>
+        <p className="text-[13px] text-ink-2">{done.payment === "waived" ? "Nothing to pay. Your confirmation is on its way." : `${money(done.amount, done.currency)}${billingCurrency==="MYR"?" USD base fee; Dodo shows the final billing currency and amount":" to pay"}. The payment link is in your email and your inbox; your seat is held while it's pending.`}</p>
         <Button variant="outline" render={<Link to="/c/$slug" params={{ slug }} />}>
           Back to the conference
         </Button>
@@ -94,13 +97,14 @@ export function RealRegister() {
       <div className="flex items-end justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Register</h1>
         <div className="flex rounded-lg bg-sunken p-0.5 text-xs">
-          {(["INR", "USD"] as const).map((c) => (
-            <button key={c} type="button" onClick={() => (setCurrency(c), setPick(""))} className={cn("h-7 rounded-md px-3", currency === c ? "bg-surface shadow-card" : "text-ink-3")}>
-              {c === "INR" ? "In India" : "Outside India"}
+          {(["INR", "USD", "MYR"] as const).map((c) => (
+            <button key={c} type="button" onClick={() => (setBillingCurrency(c), setPick(""))} className={cn("h-7 rounded-md px-3", billingCurrency === c ? "bg-surface shadow-card" : "text-ink-3")}>
+              {c === "INR" ? "India" : c==="MYR"?"Malaysia":"USD"}
             </button>
           ))}
         </div>
       </div>
+      {billingCurrency==="MYR"&&<p className="text-xs text-ink-2">USD base fees are shown below; Dodo displays the final Malaysian ringgit amount before payment.</p>}
       <ul className="grid gap-2 sm:grid-cols-2">
         {cats.map((c) => (
           <li key={c.id}>

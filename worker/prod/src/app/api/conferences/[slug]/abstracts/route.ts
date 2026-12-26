@@ -15,7 +15,7 @@ import { recordConferenceFunnelEvent } from "../../../../../features/conferences
 import { scheduleConferenceEmail } from "../../../../../features/conferences/emailDelivery";
 import { qualifyReferralForResearcher } from "../../../../../lib/referrals";
 
-const MAX_PDF_SIZE = 20 * 1024 * 1024;
+import { AbstractFileError, prepareAbstractFile } from "../../../../../features/conferences/abstract-file";
 const ALLOWED_SUBMISSION_TYPES = new Set(["abstract", "proposal", "poster"]);
 
 export async function POST(
@@ -117,16 +117,6 @@ export async function POST(
       { error: "Each co-author must have a valid name and email" },
       { status: 400 },
     );
-  if (!(file instanceof File))
-    return NextResponse.json(
-      { error: "An abstract PDF is required" },
-      { status: 400 },
-    );
-  if (file.size < 5 || file.size > MAX_PDF_SIZE)
-    return NextResponse.json(
-      { error: "PDF must be smaller than 20 MB" },
-      { status: 413 },
-    );
   if (
     customAnswers.student_submission === "yes" &&
     (!String(customAnswers.mentor_name || "").trim() ||
@@ -156,12 +146,13 @@ export async function POST(
       { error: "The selected track is not available for this conference" },
       { status: 400 },
     );
-  const buffer = Buffer.from(await file.arrayBuffer());
-  if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-")
-    return NextResponse.json(
-      { error: "The uploaded file is not a valid PDF" },
-      { status: 415 },
-    );
+  let attachment;
+  try { attachment = await prepareAbstractFile(file, title, abstract); }
+  catch (error) {
+    if (error instanceof AbstractFileError) return NextResponse.json({ error: error.message }, { status: error.status });
+    return NextResponse.json({ error: "Could not prepare the abstract document." }, { status: 500 });
+  }
+  const { bytes: buffer, name: originalName, mime, extension } = attachment;
   const submissionNumber = createReference(
     "SV",
     edition.series?.acronym || edition.short_name,
@@ -197,13 +188,13 @@ export async function POST(
       { status: 500 },
     );
   const fileName =
-    file.name.replace(/[^A-Za-z0-9._-]/g, "_").slice(-140) ||
-    "abstract.pdf";
+    originalName.replace(/[^A-Za-z0-9._-]/g, "_").slice(-140) ||
+    `abstract.${extension}`;
   const storagePath = `${edition.id}/${userId}/${submission.id}/v1-${fileName}`;
   const { error: uploadError } = await supabaseAdmin.storage
     .from("conference-submissions")
     .upload(storagePath, buffer, {
-      contentType: "application/pdf",
+      contentType: mime,
       upsert: false,
     });
   if (uploadError) {
@@ -253,9 +244,9 @@ export async function POST(
       version_type: "original",
       storage_bucket: "conference-submissions",
       storage_path: storagePath,
-      original_filename: file.name,
-      mime_type: "application/pdf",
-      file_size: file.size,
+      original_filename: originalName,
+      mime_type: mime,
+      file_size: buffer.length,
       checksum: checksum(buffer),
       uploaded_by: userId,
     }),
@@ -344,16 +335,16 @@ export async function POST(
   if (primaryEmail) scheduleConferenceEmail(`abstract_received:${submission.id}`);
   if (!vaultDocumentId) {
     try {
-      const vaultStoragePath = `${userId}/${randomUUID()}.pdf`;
+      const vaultStoragePath = `${userId}/${randomUUID()}.${extension}`;
       const sanitizedTitle = title.replace(/[\\/\x00-\x1f\x7f]/g, " ").trim().slice(0, 120);
       const vaultDocName = sanitizedTitle
-        ? `${sanitizedTitle} - Abstract.pdf`.slice(0, 180)
-        : (file.name || "Abstract.pdf");
+        ? `${sanitizedTitle} - Abstract.${extension}`.slice(0, 180)
+        : (originalName || `Abstract.${extension}`);
 
       const { error: vaultUploadError } = await supabaseAdmin.storage
         .from("research-vault")
         .upload(vaultStoragePath, buffer, {
-          contentType: "application/pdf",
+          contentType: mime,
           upsert: false,
         });
 
@@ -361,12 +352,12 @@ export async function POST(
         await supabaseAdmin.from("vault_documents").insert({
           user_id: userId,
           name: vaultDocName,
-          document_type: "pdf",
+          document_type: extension,
           category: "Abstract Draft",
           author_text: user.fullName || "You",
           storage_path: vaultStoragePath,
-          mime_type: "application/pdf",
-          size_bytes: file.size,
+          mime_type: mime,
+          size_bytes: buffer.length,
           checksum_sha256: checksum(buffer),
         });
       }

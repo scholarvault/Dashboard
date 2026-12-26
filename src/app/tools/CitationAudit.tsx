@@ -1,3 +1,4 @@
+import { trackResearchCompletion } from "@/lib/analytics";
 import { useResearchJob } from "../research-jobs";
 /**
  * Citation audit (/research/cite): check a whole reference list before you
@@ -151,6 +152,7 @@ export function CitationAudit() {
         setUnknown(true);
         return;
       }
+      trackResearchCompletion("citation_audit");
       setReturned(answer.refs.length);
       setRefs(answer.refs);
       task.finish({ refs: answer.refs, coverage }, answer.refs.length + (answer.refs.length === 1 ? " result returned" : " results returned"));

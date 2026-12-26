@@ -14,6 +14,7 @@ import { toast } from "@/components/hairline/toast-stack";
 import { cn } from "@/lib/utils";
 import { useMe, usePost } from "@/app/api";
 import { useGift } from "@/app/gift/FestivalGift";
+import { rememberAnalyticsCheckout } from "@/lib/analytics";
 
 export const GOLD_PRICES = { INR: { monthly: 599, yearly: 5990 }, USD: { monthly: 12, yearly: 99 } } as const;
 type Currency = keyof typeof GOLD_PRICES;
@@ -59,8 +60,9 @@ export function GoldSheet() {
     if (!ready || busy) return;
     setBusy(true);
     try {
-      const r = await post<{ url?: string; error?: string }>("/billing/dodo/gold", { period, currency, expectedDiscount: off, back: location.pathname + location.search });
+      const r = await post<{ url?: string; sessionId?:string; error?: string }>("/billing/dodo/gold", { period, currency, expectedDiscount: off, back: location.pathname + location.search });
       if (!r.url) throw new Error(r.error ?? "The checkout didn't open.");
+      rememberAnalyticsCheckout(r.sessionId);
       window.location.href = r.url;
     } catch (e) {
       setBusy(false);

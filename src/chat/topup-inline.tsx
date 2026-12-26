@@ -16,6 +16,7 @@ import { UsageMeter } from "@/components/hairline/usage-meter";
 import { SlideConfirm } from "@/components/bencho/SlideConfirm";
 import { Button } from "@/components/ui/button";
 import { usePost } from "@/app/api";
+import { rememberAnalyticsCheckout } from "@/lib/analytics";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 import type { Pack, Wallet } from "./credits";
@@ -82,8 +83,9 @@ export function TopUpInline({
     // Opened first, in the tap, so a popup blocker lets it through; pointed at the checkout once it exists.
     const tab = window.open("", "_blank");
     try {
-      const res = await post<{ url?: string | null; error?: string }>("/billing/dodo/checkout", packOrder(pack));
+      const res = await post<{ url?: string | null; sessionId?:string; error?: string }>("/billing/dodo/checkout", packOrder(pack));
       if (!res.url) throw new Error(res.error ?? "Checkout did not open.");
+      rememberAnalyticsCheckout(res.sessionId);
       if (tab) {tab.opener=null;tab.location.href = res.url;}
       else window.location.assign(res.url);
       setPhase("waiting");

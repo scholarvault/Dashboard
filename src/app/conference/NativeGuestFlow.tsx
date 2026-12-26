@@ -1,0 +1,94 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useParams } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowUpRight, CheckCircle2, FileUp, Mail, ShieldCheck, Ticket } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { usePublicConference, OfficialForm } from "./real-edition";
+import { canMeasurePurchase, emitVerifiedPurchase, rememberAnalyticsCheckout, trackCompleted } from "@/lib/analytics";
+import { verifyAndDeliver } from "@/lib/purchase-delivery";
+import { validateAbstractAttachment } from "./abstract-attachment";
+
+type GuestOptions={enabled:boolean;open:{abstracts:boolean;registration:boolean};abstractWords:{min:number;max:number}|null;website:string|null};
+const field="w-full min-w-0 rounded-xl border border-line bg-paper px-3 py-2.5 text-base text-ink outline-none focus:border-brand sm:text-sm";
+function Field({label,children,hint}:{label:string;children:ReactNode;hint?:string}){return <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-ink">{label}{children}{hint&&<span className="text-xs font-normal text-ink-3">{hint}</span>}</label>;}
+function Card({children,title,description}:{children:ReactNode;title:string;description:string}){return <main className="mx-auto w-full max-w-xl px-4 py-6 sm:py-10"><div className="rounded-2xl border border-line bg-surface p-4 sm:p-6"><p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-brand"><ShieldCheck className="size-4"/>Hosted securely on ScholarVault</p><h1 className="text-xl font-semibold text-ink">{title}</h1><p className="mt-1 text-sm leading-relaxed text-ink-3">{description}</p><div className="mt-5">{children}</div></div></main>}
+function fallback(website:string|null,kind:"submit"|"register"){return website?`${website.replace(/\/$/,"")}/${kind==="submit"?"submit-paper":"register"}`:null;}
+function OfficialLink({website,kind}:{website:string|null;kind:"submit"|"register"}){const url=fallback(website,kind);return url?<a href={url} className="flex items-center justify-center gap-1 text-xs font-medium text-ink-3 underline-offset-4 hover:underline">Use the official conference form <ArrowUpRight className="size-3.5"/></a>:null;}
+function useSlug(){return (useParams({strict:false}) as {slug?:string}).slug??"";}
+async function call(path:string,init?:RequestInit){const r=await fetch(path,{...init,credentials:"same-origin"});const j=await r.json().catch(()=>({}));if(!r.ok||j.ok===false)throw new Error(typeof j.error==="string"?j.error:"Could not complete the request. Try again.");return j;}
+function endpoint(slug:string,suffix:string){return `/api/conferences/${encodeURIComponent(slug)}/guest/${suffix}`;}
+function options(slug:string){return {queryKey:["guest-options",slug],queryFn:()=>call(endpoint(slug,"options")) as Promise<GuestOptions>,enabled:!!slug,retry:false};}
+export function NativeGuestFlow({kind}:{kind:"submit"|"register"}){
+ const slug=useSlug(),opts=useQuery(options(slug)),conf=usePublicConference(slug);
+ if(opts.isLoading||conf.isLoading)return <Card title="Opening your form" description="Checking the conference's submission and registration settings."><p role="status" className="text-sm text-ink-3">One moment…</p></Card>;
+ if(!opts.data?.enabled||!conf.data)return <OfficialForm kind={kind}/>;
+ if(kind==="submit"&&!opts.data.open.abstracts||kind==="register"&&!opts.data.open.registration)return <OfficialForm kind={kind}/>;
+ return kind==="submit"?<GuestAbstract slug={slug} config={opts.data} conference={conf.data}/>:<GuestRegistration slug={slug} config={opts.data} conference={conf.data}/>;
+}
+type Conference=NonNullable<ReturnType<typeof usePublicConference>["data"]>;
+function GuestAbstract({slug,config,conference}:{slug:string;config:GuestOptions;conference:Conference}){
+ const [attemptId]=useState(()=>crypto.randomUUID()),[text,setText]=useState(""),[file,setFile]=useState<File|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[reference,setReference]=useState("");
+ const words=text.trim()?text.trim().split(/\s+/u).length:0;
+ async function submit(ev:FormEvent<HTMLFormElement>){ev.preventDefault();setError("");const problem=validateAbstractAttachment(file);if(problem){setError(problem);return;}setBusy(true);try{const form=new FormData(ev.currentTarget);form.set("attempt_id",attemptId);form.delete("paper");if(file)form.set("paper",file);const j=await call(endpoint(slug,"submissions"),{method:"POST",body:form});setReference(j.data.reference);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ if(reference)return <Card title="Check your email" description="Your abstract was received. Confirm your email address using the link to complete your submission."><div className="rounded-xl border border-line bg-paper p-4"><Mail className="mb-2 size-6 text-brand"/><p className="text-xs text-ink-3">Submission reference</p><p className="text-lg font-semibold text-ink">{reference}</p><p className="mt-2 text-sm text-ink-3">If the message has not arrived, check your spam folder. The verification link expires after 24 hours.</p></div></Card>;
+ return <Card title="Submit your abstract" description={`${conference.name} · No ScholarVault account is required. Your email will be verified after submitting.`}>
+ <form className="flex flex-col gap-4" onSubmit={submit}>
+ <div className="grid gap-3 sm:grid-cols-2"><Field label="Full name"><input name="author_name" required maxLength={150} className={field} autoComplete="name"/></Field><Field label="Email"><input name="author_email" type="email" required maxLength={254} className={field} autoComplete="email"/></Field><Field label="Institution"><input name="institution" maxLength={250} className={field}/></Field><Field label="Country"><input name="country" maxLength={100} className={field} autoComplete="country-name"/></Field></div>
+ <Field label="Conference track"><select name="track_id" required defaultValue="" className={field}><option value="" disabled>Select a track</option>{conference.tracks.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
+ <Field label="Abstract title"><input name="title" minLength={5} maxLength={500} required className={field}/></Field>
+ <Field label="Abstract" hint={config.abstractWords?`${words} / ${config.abstractWords.min}–${config.abstractWords.max} words`:`${words} words`}><textarea name="abstract" value={text} onChange={e=>setText(e.target.value)} minLength={50} maxLength={10000} required rows={8} className={field}/></Field>
+ <Field label="Keywords" hint="3–8 keywords, separated by commas."><input name="keywords" required maxLength={500} className={field}/></Field>
+ <Field label="Co-authors (optional)"><textarea name="coauthors" rows={2} maxLength={3000} className={field}/></Field>
+ <label className="flex flex-col gap-2 rounded-xl border border-dashed border-line-strong bg-paper p-4 text-sm text-ink"><span className="flex items-center gap-2 font-medium"><FileUp className="size-5 text-brand"/>Attach an abstract (optional)</span><span className="text-xs text-ink-3">PDF or DOCX, up to 20 MB. Without an attachment, your written abstract is converted to a PDF when supported.</span><input name="paper" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="text-xs" onChange={e=>{setFile(e.target.files?.[0]??null);setError("");}}/></label>
+ {file&&<Button type="button" size="sm" variant="ghost" className="self-start" onClick={()=>{setFile(null);const i=document.querySelector<HTMLInputElement>('input[name="paper"]');if(i)i.value="";}}>Remove attachment</Button>}
+ <label className="flex items-start gap-2 text-sm text-ink-2"><input type="checkbox" name="student_grant" value="yes" className="mt-1"/>Apply for a student grant, if eligible.</label>
+ <label className="flex items-start gap-2 text-sm text-ink-2"><input type="checkbox" name="ethics_confirmed" value="true" required className="mt-1"/>All authors agreed to submit this original work and it follows the conference's ethics policy.</label>
+ {error&&<p role="alert" className="rounded-xl bg-bad-wash p-3 text-sm text-bad">{error}</p>}
+ <Button type="submit" disabled={busy}>{busy?"Submitting…":"Submit abstract"}</Button>
+ <OfficialLink website={config.website} kind="submit"/>
+ </form></Card>;
+}
+function GuestRegistration({slug,config,conference}:{slug:string;config:GuestOptions;conference:Conference}){
+ const query=new URLSearchParams(location.search);
+ const [attemptId]=useState(()=>crypto.randomUUID()),[currency,setCurrency]=useState("INR"),[category,setCategory]=useState(""),[provider,setProvider]=useState("online"),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const ledger=currency==="MYR"?"USD":currency,fees=conference.fees.filter(f=>f.currency.toUpperCase()===ledger),fee=fees.find(f=>f.id===category);
+ async function submit(ev:FormEvent<HTMLFormElement>){ev.preventDefault();setError("");setBusy(true);try{const data=Object.fromEntries(new FormData(ev.currentTarget));const j=await call(endpoint(slug,"registrations"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...data,attempt_id:attemptId,category_id:category,currency,payment_method:provider==="bank_transfer"?"bank_transfer":currency==="INR"?"federal_omniware":"dodo"})});location.assign(j.data.returnPath);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ return <Card title="Register as a guest" description={`${conference.name} · Choose an available pass and complete the payment securely. No account needed.`}>
+ <form className="flex flex-col gap-4" onSubmit={submit}>
+ <Field label="Currency"><select className={field} value={currency} onChange={e=>{setCurrency(e.target.value);setCategory("");setProvider("online");}}><option value="INR">INR · India</option><option value="USD">USD · International</option><option value="MYR">MYR · Malaysia (adaptive currency)</option></select></Field>
+ {currency==="MYR"&&<p className="rounded-xl bg-paper p-3 text-xs text-ink-3">The price is shown in USD. Dodo will display the final MYR charge before payment; the merchant record remains in USD.</p>}
+ <Field label="Registration pass"><select value={category} onChange={e=>setCategory(e.target.value)} className={field} required><option value="" disabled>Choose your pass</option>{fees.map(f=><option key={f.id} value={f.id}>{f.name} · {new Intl.NumberFormat("en",{style:"currency",currency:ledger}).format(f.amount)}</option>)}</select></Field>
+ {!fees.length&&<p className="text-xs text-ink-3">No passes available in that currency. Choose another currency or the official form.</p>}
+ <div className="grid gap-3 sm:grid-cols-2"><Field label="Full name"><input className={field} name="name" required autoComplete="name"/></Field><Field label="Email"><input className={field} type="email" name="email" required autoComplete="email"/></Field><Field label="Phone"><input className={field} name="phone" type="tel" required autoComplete="tel"/></Field><Field label="Country"><input className={field} name="country" required autoComplete="country-name"/></Field><Field label="City"><input className={field} name="city"/></Field><Field label="Institution"><input className={field} name="institution"/></Field></div>
+ <Field label="Accepted abstract reference" hint="Required for presenter passes. Confirm your submission email before using this reference."><input className={field} name="submission_reference" defaultValue={query.get("paper")||""}/></Field>
+ <Field label="Grant code (optional)" hint="An eligible verified accepted abstract is needed for a grant code."><input className={field} name="coupon_code"/></Field>
+ <Field label="Payment method"><select className={field} value={provider} onChange={e=>setProvider(e.target.value)}><option value="online">{currency==="INR"?"Federal Bank · UPI, cards, net banking":"Dodo · International cards"}</option>{currency==="INR"&&<option value="bank_transfer">Already made a bank transfer</option>}</select></Field>
+ {provider==="bank_transfer"&&<><p className="text-xs text-ink-3">Only choose this if you have paid using the conference's official bank instructions. Your transfer is verified by the organizers.</p><Field label="Transfer reference / UTR"><input className={field} required name="utr_number"/></Field><Field label="Bank name"><input className={field} required name="bank_name"/></Field></>}
+ {fee&&<p className="rounded-xl border border-line bg-paper p-3 text-sm text-ink">Listed price <strong>{new Intl.NumberFormat("en",{style:"currency",currency:ledger}).format(fee.amount)}</strong></p>}
+ {error&&<p role="alert" className="rounded-xl bg-bad-wash p-3 text-sm text-bad">{error}</p>}
+ <Button type="submit" disabled={busy||!fee}>{busy?"Preparing registration…":<><Ticket className="size-4"/>Continue to registration</>}</Button><OfficialLink website={config.website} kind="register"/>
+ </form></Card>;
+}
+export function NativeGuestAccess(){
+ const slug=useSlug(),[busy,setBusy]=useState(false),[error,setError]=useState(""),[token]=useState(()=>new URLSearchParams(location.search).get("token")||"");
+ useEffect(()=>{history.replaceState(null,"",location.pathname);},[]);
+ async function confirm(){setBusy(true);setError("");try{const j=await call(endpoint(slug,"access/confirm"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})});location.replace(`/c/${encodeURIComponent(slug)}/guest/submission/${encodeURIComponent(j.data.reference)}`);}catch(e){setError((e as Error).message);setBusy(false);}}
+ return <Card title="Confirm your email" description="Verify your submission and open your private tracking page."><Button disabled={busy||!token} onClick={confirm}>{busy?"Verifying…":"Verify and view submission"}</Button>{error&&<p role="alert" className="mt-3 text-sm text-bad">{error}</p>}</Card>;
+}
+export function NativeGuestSubmissionRecord(){
+ const slug=useSlug(),{reference} =useParams({strict:false}) as {reference:string},q=useQuery({queryKey:["guest-submission-record",slug,reference],queryFn:()=>call(endpoint(slug,`submissions/${encodeURIComponent(reference)}`)),retry:false}),d=q.data?.data;
+ useEffect(()=>{if(d?.email_verification_status==="verified")void trackCompleted("abstract_submission_completed",reference);},[d?.email_verification_status,reference]);
+ return <Card title="Your abstract submission" description={reference}><div className="space-y-3">{q.isLoading?<p role="status">Opening your submission…</p>:d?<><p className="flex items-center gap-2 text-sm text-ok"><CheckCircle2 className="size-5"/>Email verified</p><p className="font-semibold text-ink">{d.title}</p><p className="text-sm text-ink-3">Status: {d.decision_status==="pending"?"Awaiting review":d.decision_status}</p>{d.decision_status==="accepted"&&<Button render={<a href={`/c/${encodeURIComponent(slug)}/register?paper=${encodeURIComponent(reference)}`}/>}>Register as presenter</Button>}</>:<p role="alert" className="text-sm text-bad">{q.error?.message||"Access is unavailable."}</p>}</div></Card>;
+}
+export function NativeGuestRegistrationRecord(){
+ const slug=useSlug(),{reference}=useParams({strict:false}) as {reference:string},[busy,setBusy]=useState(false),[error,setError]=useState(""),q=useQuery({queryKey:["guest-registration",slug,reference],queryFn:()=>call(endpoint(slug,`registrations/${encodeURIComponent(reference)}`)),retry:false}),d=q.data?.data;
+ async function checkout(){setBusy(true);setError("");try{const j=await call(endpoint(slug,`registrations/${encodeURIComponent(reference)}`),{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});if(j.data.url){rememberAnalyticsCheckout(j.data.sessionId);location.assign(j.data.url);}else await q.refetch();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ useEffect(()=>{if(d?.reference===reference)void trackCompleted("registration_created",reference);},[d?.reference,reference]);
+ useEffect(()=>{
+  if(d?.status!=="paid"||!canMeasurePurchase())return;
+  const ctrl=new AbortController();
+  try{void verifyAndDeliver({session:sessionStorage,persistent:localStorage,canMeasure:canMeasurePurchase,emit:emitVerifiedPurchase,async verify(sessionId,signal){if(!canMeasurePurchase())return null;const r=await fetch(endpoint(slug,`registrations/${encodeURIComponent(reference)}`),{method:"POST",signal,cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"analytics_receipt",sessionId})});return r.ok?(await r.json()).receipt??null:null;}},ctrl.signal).catch(()=>undefined);}catch{/* optional measurement */}
+  return()=>ctrl.abort();
+ },[d?.status,slug,reference]);
+ return <Card title="Your registration" description={reference}>{d?<div className="space-y-3"><p className="text-lg font-semibold text-ink">{new Intl.NumberFormat("en",{style:"currency",currency:d.currency}).format(d.amount)}</p><p className="text-sm text-ink-3">{d.status==="paid"||d.status==="waived"?"Registration confirmed":d.transferStatus?"Bank transfer awaiting verification":"Awaiting payment"}</p>{d.status!=="paid"&&d.status!=="waived"&&!d.transferStatus&&<Button disabled={busy} onClick={checkout}>{busy?"Opening secure checkout…":d.billingCurrency==="MYR"?"Continue to MYR checkout":"Continue to payment"}</Button>}<Button variant="outline" onClick={()=>q.refetch()}>Refresh status</Button>{error&&<p role="alert" className="text-sm text-bad">{error}</p>}</div>:<p role={q.isLoading?"status":"alert"} className="text-sm text-ink-3">{q.isLoading?"Checking registration…":q.error?.message||"Access unavailable."}</p>}</Card>;
+}
