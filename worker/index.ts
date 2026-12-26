@@ -3288,9 +3288,14 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     // A same-zone fetch on a Cloudflare Route goes to the proxied Vercel
     // origin. Preserve signatures, cookies and bodies for legacy integrations.
     if (/^\/api\/(?:webhooks\/(?:clerk|resend)|cron\/|dodo\/|banners(?:\/|$))/.test(path)
-        || /^\/api\/conferences\/[^/]+\/(?:public-registration-options|guest-checkout|trust-badge|leads|applications)(?:\/|$)/.test(path)
-        || /^\/(?:_next\/|conference\/[^/]+\/(?:access|submission)(?:\/|$)|docs(?:\/|$)|install\/?$)/.test(path)) {
+        || /^\/api\/conferences\/[^/]+\/(?:public-people|public-registration-options|guest-checkout|trust-badge|leads|applications|live)(?:\/|$)/.test(path)
+        || /^\/(?:_next\/|conference\/[^/]+\/(?:access|submission|embed|replay|live)(?:\/|$)|verify\/(?:conference-trust|conference)\/|docs(?:\/|$)|install\/?$)/.test(path)) {
       return fetch(request);
+    }
+    const legacy = path.match(/^\/conferences\/([a-zA-Z0-9_-]+)(?:\/(submit|register))?\/?$/);
+    if (legacy) {
+      url.pathname = "/c/" + legacy[1] + (legacy[2] ? "/" + legacy[2] : "");
+      return Response.redirect(url.href, 302);
     }
     if (path === "/login" || path === "/login/") {
       url.pathname = "/sign-in";
@@ -3310,9 +3315,10 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
       live.DODO_AI_PACKS_ENABLED = "false";
       live.DODO_API_KEY = undefined;
     }
-    if (live.PRODUCTION_GOLD_VERIFIED !== "true" && path.startsWith("/api/billing/dodo/gold")) {
-      return Response.json({error:"Gold checkout is temporarily unavailable during the upgrade."},{status:503});
-    }
+    // The existing subscription handler recognizes both annual products.
+    // Keep new monthly orders closed until it also recognizes the new IDs.
+    if (live.PRODUCTION_GOLD_VERIFIED !== "true") live.DODO_GOLD_MONTHLY_ENABLED = "false";
+    if (live.DODO_MODE !== "live" && (path === "/api/me" || path.startsWith("/api/billing/dodo/gold"))) live.DODO_API_KEY = undefined;
     return app.fetch(request, live, ctx);
   },
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
@@ -3322,7 +3328,7 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     if (event.cron === "30 3 * * 1") ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
     if (event.cron === "*/15 * * * *") {
       ctx.waitUntil(runCheckoutRecovery(db, env).then((r) => console.log(JSON.stringify({ at: "billing.checkout_recovery", ...r }))));
-      ctx.waitUntil(retryNativeGuestMail(db, env as unknown as Record<string,unknown>));
+      ctx.waitUntil(retryNativeGuestMail(db, { ...env, GUEST_NATIVE_PUBLIC_ORIGIN: "https://" + APP_HOST }));
     }
     // Separate jobs: story source discovery daily at 06:30 IST; only explicitly approved
     // schedules become visible. Do not start the automation until its migration is applied.

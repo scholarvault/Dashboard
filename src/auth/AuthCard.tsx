@@ -18,7 +18,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, AtSign, Building2, Check, KeyRound, Loader2, Mail, PenLine, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, AtSign, Building2, Check, Loader2, Mail, PenLine, ShieldCheck, X } from "lucide-react";
+import { APP_HOST } from "../production-host";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -99,6 +100,8 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
   const dark = tone === "dark";
   const c = COPY[role];
   const driver = useAuthDriver();
+  // The production Clerk instance enables all three. Development enables Google only.
+  const fullProviders = !driver.live || (typeof window !== "undefined" && window.location.hostname === APP_HOST);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>("start");
   // "Continue as you" from a sample person shows only with Demo data on (the creator's dev server); with Clerk,
@@ -110,7 +113,11 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [isNew, setIsNew] = useState(false);
-  const r = useMemo(() => read(value), [value]);
+  const r = useMemo(() => {
+    const result = read(value);
+    return !fullProviders && (result.kind === "orcid" || result.kind === "orcid-partial")
+      ? {kind:"typing"} as const : result;
+  }, [value, fullProviders]);
 
   async function oauth(id: string) {
     setBusy(id);
@@ -181,7 +188,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
                 </AnimatePresence>
 
                 {google&&!sent&&<Button variant="outline" className="mt-3 w-full" disabled={!!busy} onClick={()=>oauth("google")}><SourceTile id="google" size="sm" className="size-4 rounded border-0"/>Continue with Google <span className="text-xs opacity-75">Last used</span></Button>}
-                <SmartField dark={dark} value={value} onChange={setValue} r={r} sent={sent} onEdit={() => setSent(null)} onSubmit={submit} busy={busy} id={`auth-${role}`} />
+                <SmartField fieldLabel={fullProviders ? "Email or ORCID iD" : "Email address"} dark={dark} value={value} onChange={setValue} r={r} sent={sent} onEdit={() => setSent(null)} onSubmit={submit} busy={busy} id={`auth-${role}`} />
                 <AnimatePresence>
                   {error && (
                     <motion.p initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} role="alert" className={cn("mt-2 rounded-xl px-3 py-2 text-[12px]", dark ? "bg-[#ff8a7a]/10 text-[#ffb4a8]" : "bg-bad-wash text-bad")}>
@@ -195,11 +202,11 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
                     <motion.div key="code" {...fade}>
                       <CodeStep email={sent} isNew={isNew} dark={dark} onDone={() => setView("ready")} />
                     </motion.div>
-                  ) : (
+                  ) : fullProviders || !google ? (
                     <motion.div key="others" {...fade} className="mt-5">
                       <p className={cn("mb-2 text-[11px]", muted)}>Or continue with</p>
                       <div className="flex gap-2">
-                        {c.order.filter(p=>(p!=="linkedin"||!driver.live)&&(!google||p!=="google")).map((p) => (
+                        {c.order.filter(p=>p==="google" ? !google : fullProviders).map((p) => (
                           <Tooltip key={p}>
                             <TooltipTrigger
                               render={
@@ -216,15 +223,9 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
                             <TooltipPopup>Continue with {NAME[p]}</TooltipPopup>
                           </Tooltip>
                         ))}
-                        <Tooltip>
-                          <TooltipTrigger render={<button type="button" aria-label="Use a passkey" className={cn("grid h-11 flex-1 place-items-center rounded-xl border border-dashed", dark ? "border-white/20 text-white/70 hover:bg-white/5" : "border-line-strong text-ink-2 hover:bg-paper")} />}>
-                            <KeyRound className="size-4" />
-                          </TooltipTrigger>
-                          <TooltipPopup>Passkey · Proposed</TooltipPopup>
-                        </Tooltip>
                       </div>
                     </motion.div>
-                  )}
+                  ) : null}
                 </AnimatePresence>
               </motion.div>
             )}
@@ -263,7 +264,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
 }
 
 /** One field for an email address or an ORCID iD. Its button changes with what it reads. */
-function SmartField({ dark, value, onChange, r, sent, onEdit, onSubmit, busy, id }: { dark: boolean; value: string; onChange: (v: string) => void; r: Read; sent: string | null; onEdit: () => void; onSubmit: () => void; busy: string | null; id: string }) {
+function SmartField({ fieldLabel, dark, value, onChange, r, sent, onEdit, onSubmit, busy, id }: { fieldLabel:string; dark: boolean; value: string; onChange: (v: string) => void; r: Read; sent: string | null; onEdit: () => void; onSubmit: () => void; busy: string | null; id: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const ready = r.kind === "orcid" || r.kind === "google" || r.kind === "campus" || r.kind === "email";
   const lead: SourceId | null = r.kind === "orcid" || r.kind === "orcid-partial" ? "orcid" : r.kind === "google" ? "google" : null;
@@ -311,8 +312,8 @@ function SmartField({ dark, value, onChange, r, sent, onEdit, onSubmit, busy, id
           onChange={(e) => onChange(e.target.value)}
           autoComplete="username"
           spellCheck={false}
-          aria-label="Email or ORCID iD"
-          placeholder="Email or ORCID iD"
+          aria-label={fieldLabel}
+          placeholder={fieldLabel}
           className={cn("h-full min-w-0 flex-1 bg-transparent text-sm outline-none", dark ? "placeholder:text-white/65" : "placeholder:text-ink-3")}
         />
         {value && (

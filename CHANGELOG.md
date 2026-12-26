@@ -3,6 +3,7 @@
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
 ## 26 December 2026 - Production sign-in
+- **Sign-in options.** Restored LinkedIn on the production sign-in screens and removed the inactive passkey control. Existing public conference links remain available.
 - **Account continuity.** The app uses the existing production sign-in on app.scholarvault.in. Preview keeps its separate sign-in. Older login links open the new sign-in page.
 
 ## 26 December 2026 - Workspace preferences and Virtual Stage convenience

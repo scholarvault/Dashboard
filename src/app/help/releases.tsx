@@ -69,7 +69,7 @@ export function highlightsFor(space: Space, admin: boolean): Highlight[] {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
-  {id:"2026-12-26-sign-in",date:"2026-12-26",title:"Keep your ScholarVault account",tags:["improved"],body:<p>Use your existing sign-in method at app.scholarvault.in to open your workspaces. Older login links take you to the updated sign-in page.</p>},
+  {id:"2026-12-26-sign-in",date:"2026-12-26",title:"Keep your ScholarVault account",tags:["improved"],body:<p>Use your existing sign-in method at app.scholarvault.in. You can sign in with Google, ORCID, LinkedIn or an email code. Older login links take you to the updated sign-in page.</p>},
   {id:"2026-12-26-workspace-preferences",date:"2026-12-26",title:"Your preferred workspace",tags:["new"],body:<p>If you have multiple workspaces, choose a starting workspace, use the last used workspace, and optionally resume supported pages. Preferences are saved for your account in this browser.</p>},
   {id:"2026-12-26-workspace-convenience",date:"2026-12-26",title:"Shortcuts, saved filters and draft work",tags:["new"],body:<p>Pin useful pages and return to available unfinished work from Home. Supported conference filters and review queue preferences are remembered without saving your search text.</p>},
   {id:"2026-12-26-stage-presentation-rail",date:"2026-12-26",title:"An unobstructed presentation and clearer connection status",tags:["improved"],body:<p>The host pin is a compact icon and Stop sits by the dock, outside your presentation. The temporary file shortcut returns to More after two minutes. Connection information is easier to read, with detailed measurements available under Advanced details.</p>},

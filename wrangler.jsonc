@@ -10,14 +10,14 @@
   "keep_vars": true,
   "routes": [
     { "pattern": "preview.app.scholarvault.in", "custom_domain": true },
-    { "pattern": "app.scholarvault.in/api/health", "zone_id": "ec6359a12bfd8e4e0179496b873c9737" }
+    { "pattern": "app.scholarvault.in/*", "zone_id": "ec6359a12bfd8e4e0179496b873c9737" }
   ],
   // The React app is served as static assets; anything that is not a file
   // falls back to index.html so client routes work, and /api goes to the Worker.
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/login", "/login/", "/_next/*", "/conference/*", "/docs", "/docs/*", "/install", "/install/"]
+    "run_worker_first": ["/api/*", "/login", "/login/", "/_next/*", "/conference/*", "/conferences/*", "/verify/*", "/docs", "/docs/*", "/install", "/install/"]
   },
   "observability": { "enabled": true },
   // Account-scoped protection for optional verified-receipt polling; never used by checkout/fulfillment.
