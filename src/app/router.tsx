@@ -268,7 +268,7 @@ function Workspace() {
   const go = (id: string) => (id === HOME[role] && !(organizer && conferences.length === 1) ? navigate({ to: "/$space", params: { space: SLUG[role] } }) : navigate({ to: "/$space/$page", params: { space: SLUG[role], page: id } }));
 
   return (
-    <div className="h-app">
+    <div data-workspace-shell="" className="h-app overflow-clip">
       <WidgetAiProvider on={role === "researcher"}>
       <AppShell
         role={role}
@@ -316,7 +316,7 @@ function Workspace() {
               {role === "researcher" && <div className="ml-auto"><ToolGuide key={page} page={page} /></div>}
               {role === "reviewer" ? !demo && <FlowBell side="author" reviewer className="ml-auto" /> : <FlowBell side={role === "organizer" ? "organizer" : "author"} className={role === "researcher" ? "shrink-0" : "ml-auto"} />}
             </header>
-            <main data-workspace-scroll="" tabIndex={-1} className={p.kind === "full" ? "min-h-0 flex-1 pb-20 md:pb-0" : "min-h-0 flex-1 overflow-y-auto px-3 pb-28 pt-3 sm:px-5 sm:pt-5 md:pb-5"}>
+            <main data-workspace-scroll="" tabIndex={-1} className={p.kind === "full" ? "min-h-0 flex-1 pb-20 md:pb-0" : "min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 pb-28 pt-3 sm:px-5 sm:pt-5 md:pb-5"}>
               <WidgetStateProvider state={demo ? null : "empty"} strict={!demo}>
                 {p.kind === "full" || p.kind === "page" ? <p.C /> : p.kind === "widgets" ? <WidgetsPage role={role} ids={p.ids} /> : <NotBuilt label={label} />}
               </WidgetStateProvider>

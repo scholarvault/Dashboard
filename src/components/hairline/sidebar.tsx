@@ -948,7 +948,7 @@ export function Sidebar({
               aria-label={label}
               onScroll={onNavScroll}
               onKeyDown={onNavKey}
-              className="relative min-h-0 flex-1 overflow-y-auto overflow-x-clip px-2 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="relative min-h-0 flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain px-2 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               style={{
                 maskImage: `linear-gradient(to bottom, ${scrollEdge.top ? "black" : "transparent"}, black 20px, black calc(100% - 20px), ${scrollEdge.bottom ? "black" : "transparent"})`,
               }}

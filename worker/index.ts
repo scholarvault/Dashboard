@@ -28,6 +28,7 @@ import { giftForCheckout, giftState, giftVisit } from "./gift";
 import { createClerkClient } from "@clerk/backend";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mountConferenceWorkflow } from "./prod/mount";
+import { retryMarkedConferenceMail } from "./prod/src/features/conferences/emailDelivery";
 import { retryNativeGuestMail } from "./prod/src/features/conferences/native-guest/mail";
 import { abstractWords } from "./prod/src/features/conferences/native-guest/policy";
 import { mountExtras } from "./prod/extras";
@@ -85,6 +86,7 @@ import {
   type QuickPayEnv,
 } from "./quickpay";
 
+import {myPaperRows} from "./paper-access";
 import { APP_HOST, APP_CLERK_PUBLIC } from "../src/production-host";
 type Env = StageEnv &
   PushEnv &
@@ -1613,12 +1615,13 @@ const VAULT_LIMIT = { gold: 500 * 1024 * 1024, other: 200 * 1024 * 1024 };
 
 /** The signed-in researcher's own papers, certificates, registrations and Vault. */
 app.get("/research", async (c) => {
+  c.header("Cache-Control","private, no-store");
   const userId = c.get("userId");
   const db = c.get("db");
   const ed = "edition:conference_editions(name,short_name,year)";
   const [profile, subs, creds, regs, docs] = await Promise.all([
     db.from("user_profiles").select("plan_tier").eq("clerk_id", userId).maybeSingle(),
-    db.from("conference_submissions").select(`id,title,submission_number,conference_edition_id,submission_status,screening_status,review_status,decision_status,updated_at,${ed}`).eq("owner_user_id", userId).order("updated_at", { ascending: false }),
+    myPaperRows(db,userId,c.env,new URL(c.req.url).origin,`id,title,submission_number,conference_edition_id,submission_status,screening_status,review_status,decision_status,updated_at,${ed}`,{},"updated_at"),
     db.from("conference_credentials").select(`id,credential_number,credential_type,title,status,issued_at,conference_edition_id,${ed}`).eq("user_id", userId).order("created_at", { ascending: false }),
     registrations(db,userId,c.env),
     db.from("vault_documents").select("name,size_bytes,updated_at").eq("user_id", userId).order("updated_at", { ascending: false }),
@@ -3415,6 +3418,12 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
         ]).then(results=>{if(results.some(r=>r.status==="rejected"))console.error("Checkout recovery job unavailable");});
       })());
       ctx.waitUntil(retryNativeGuestMail(db, { ...env, GUEST_NATIVE_PUBLIC_ORIGIN: "https://" + APP_HOST }));
+      ctx.waitUntil((async () => {
+        const key = env.CLERK_PRODUCTION_SECRET_KEY;
+        if (env.CONFERENCE_EMAIL_DELIVERY_ENABLED !== "true" || !key || !await productionIdentity(key)) return;
+        const r = await retryMarkedConferenceMail(db, {...env});
+        if (r) console.log(JSON.stringify({at:"conference.marked_email_retry",processed:r.processed,sent:r.sent,failed:r.failed,skipped:r.skipped}));
+      })().catch(()=>console.error("Marked conference email retry unavailable")));
     }
     // Separate jobs: story source discovery daily at 06:30 IST; only explicitly approved
     // schedules become visible. Do not start the automation until its migration is applied.

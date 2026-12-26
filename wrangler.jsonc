@@ -27,7 +27,7 @@
   ],
   // Watched conferences are re-audited weekly (worker/audit/watch.ts): Mondays 03:30 UTC, 09:00 in India.
   "triggers": { "crons": ["30 3 * * 1", "*/15 * * * *", "0 1 * * *"] },
-  "vars": { "STORIES_AUTOMATION_ENABLED": "true", "STORIES_AI_SUMMARY_ENABLED": "false", "GUEST_NATIVE_ENABLED": "true", "GUEST_NATIVE_EMAIL_ENABLED": "true", "GUEST_NATIVE_PUBLIC_ORIGIN": "https://preview.app.scholarvault.in", "CONFERENCE_DOCX_MIME_MIGRATION_ENABLED": "false", "DODO_CHECKOUT_RECOVERY_ENABLED": "true", "DODO_CHECKOUT_RECOVERY_EMAIL_ENABLED": "false", "DODO_CHECKOUT_RECOVERY_GLOBAL_ENABLED": "false", "CONFERENCE_GUEST_RECOVERY_ENABLED": "true", "CONFERENCE_GUEST_RECOVERY_EMAIL_ENABLED": "false", "CONFERENCE_GUEST_RECOVERY_GLOBAL_ENABLED": "false" }
+  "vars": { "STORIES_AUTOMATION_ENABLED": "true", "STORIES_AI_SUMMARY_ENABLED": "false", "GUEST_NATIVE_ENABLED": "true", "GUEST_NATIVE_EMAIL_ENABLED": "true", "CONFERENCE_EMAIL_DELIVERY_ENABLED": "true", "GUEST_NATIVE_PUBLIC_ORIGIN": "https://preview.app.scholarvault.in", "CONFERENCE_DOCX_MIME_MIGRATION_ENABLED": "false", "DODO_CHECKOUT_RECOVERY_ENABLED": "true", "DODO_CHECKOUT_RECOVERY_EMAIL_ENABLED": "false", "DODO_CHECKOUT_RECOVERY_GLOBAL_ENABLED": "false", "CONFERENCE_GUEST_RECOVERY_ENABLED": "true", "CONFERENCE_GUEST_RECOVERY_EMAIL_ENABLED": "false", "CONFERENCE_GUEST_RECOVERY_GLOBAL_ENABLED": "false" }
   // Storage is Supabase only: no D1, KV or R2 bindings. Secrets
   // (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, model keys) go in with
   // `wrangler secret put`, never in this file.

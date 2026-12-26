@@ -24,6 +24,7 @@ import type { Context, Hono } from "hono";
 import { profileOrcid } from "../../orcid";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { notifyOrganizers } from "../extras";
+import {myPaperRows,myPaper} from "../../paper-access";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type C = Context<any>;
@@ -165,7 +166,7 @@ export function mountResearcherReal(app: Hono<any>) {
     const today = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
     const [saved, subs, regs, subDrafts, absDrafts, checks, checkCount, calls, members, open, items] = await Promise.all([
       d.from("saved_conference_editions").select(`created_at,edition:conference_editions(${ED})`).eq("user_id", me).order("created_at", { ascending: false }),
-      d.from("conference_submissions").select(`id,submission_number,title,submission_type,screening_status,decision_status,revision_due_at,updated_at,edition:conference_editions(${ED})`).eq("owner_user_id", me).order("updated_at", { ascending: false }),
+      myPaperRows(d,me,c.env,new URL(c.req.url).origin,`id,submission_number,title,submission_type,screening_status,decision_status,revision_due_at,updated_at,edition:conference_editions(${ED})`,{},"updated_at"),
       registrations(d,me,c.env),
       d.from("conference_submission_drafts").select(`id,title,step,updated_at,edition:conference_editions(${ED})`).eq("user_id", me).is("submitted_submission_id", null).order("updated_at", { ascending: false }).limit(10),
       d.from("scholar_abstract_drafts").select("id,title,word_count,target_format,kind,updated_at").eq("user_id", me).order("updated_at", { ascending: false }).limit(10),
@@ -402,7 +403,7 @@ export function mountResearcherReal(app: Hono<any>) {
     const topic = TOPIC[String(b.topic)] ? String(b.topic) : "question";
     const text = String(b.text ?? "").trim().slice(0, 4000);
     if (text.length < 6) return c.json({ error: "Write a few words first." }, 400);
-    const sub = await d.from("conference_submissions").select("id,submission_number,title,conference_edition_id,edition:conference_editions(name,short_name)").eq("submission_number", ref).eq("owner_user_id", me).maybeSingle();
+    const sub = await myPaper(d,me,c.env,new URL(c.req.url).origin,"id,submission_number,title,conference_edition_id,edition:conference_editions(name,short_name)",{reference:ref});
     if (sub.error) return c.json({ error: sub.error.message }, 502);
     if (!sub.data) return c.json({ error: "That paper isn't one of yours." }, 404);
     const ed = sub.data.edition as unknown as { name: string; short_name: string | null } | null;

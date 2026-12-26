@@ -136,25 +136,23 @@ export function BoardPage({
   const cols = columnsFor(width);
   // Keep dimensions only, per tab, account, board and viewport. A resized
   // widget must never inherit its old height at a different column span.
-  const sizeKey = sizeScope+":rows3:"+width;
+  const sizeKey = sizeScope+":rows4:"+width;
   const cached = useMemo<Record<string, number>>(()=>{
     try { return JSON.parse(sessionStorage.getItem(sizeKey) || "{}") ?? {} } catch { return {} }
   },[sizeKey]);
-  const sizes = useRef<Record<string, number>>({});
+  const sizes = useMemo<Record<string, number>>(() => ({...cached}), [cached]);
   useLayoutEffect(()=>{
-    const rows = {...cached};
-    sizes.current = rows;
     const flush = () => {
-      try { if(width) sessionStorage.setItem(sizeKey,JSON.stringify(rows)) } catch { /* storage disabled */ }
+      try { if(width) sessionStorage.setItem(sizeKey,JSON.stringify(sizes)) } catch { /* storage disabled */ }
     };
     window.addEventListener("pagehide",flush);
     return ()=>{window.removeEventListener("pagehide",flush);flush()};
-  },[sizeKey,width,cached]);
+  },[sizeKey,width,sizes]);
   const [heights, setHeights] = useState<Record<string, number>>({});
   useLayoutEffect(() => {
     const el = gridRef.current;
     if (!el) return;
-    const fit = () => setWidth(Math.round(el.getBoundingClientRect().width));
+    const fit = () => setWidth(el.clientWidth);
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
@@ -171,7 +169,7 @@ export function BoardPage({
       if(!e) return [];
       const w = compactDefaults ? (id === "ai" || id === "numbers" ? 2 : 1) : spans[id] ?? e.span;
       const key = id+":"+Math.min(w,cols);
-      return [{id,w,h:heights[sizeKey+key]??Math.ceil(cached[key]??60)}];
+      return [{id,w,h:heights[sizeKey+":"+key]??Math.ceil(cached[key]??60)}];
     });
     return new Map(pack(items, cols, { lookahead: auto ? 10 : 0, maxStretch: 6 }).map((p) => [p.id, p]));
   }, [order, catalog, spans, heights, cols, auto, compactDefaults, sizeKey, cached]);
@@ -228,7 +226,7 @@ export function BoardPage({
         </div>
       )}
 
-      <div data-workspace-scroll="" tabIndex={-1} className="@container min-h-0 flex-1 overflow-y-auto px-3 pb-44 pt-3 sm:px-5 sm:pt-5 md:pb-24">
+      <div data-workspace-scroll="" tabIndex={-1} className={cn("@container min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 pb-44 pt-3 sm:px-5 sm:pt-5", ai && scenario.agent && !empty ? "md:pb-24" : "md:pb-0")}>
         {role==="researcher"&&empty && <StageEntry />}
         {banner && scenario.banner && (
           <Alert variant={scenario.banner.tone} className="mb-4">
@@ -277,11 +275,12 @@ export function BoardPage({
               <Packed
                 key={id}
                 at={at}
+                measureKey={sizeKey+":"+key}
                 reserve={cached[key]}
                 onHeight={(px,loaded) => {
                   const h=Math.ceil(px/4);
-                  if(loaded) sizes.current[key]=px/4;
-                  setHeights(m=>m[sizeKey+key]===h?m:{...m,[sizeKey+key]:h});
+                  if(loaded) sizes[key]=px/4;
+                  setHeights(m=>m[sizeKey+":"+key]===h?m:{...m,[sizeKey+":"+key]:h});
                 }}
                 innerClassName={cn(editing && "[&>section]:outline-2 [&>section]:outline-offset-2 [&>section]:outline-dashed [&>section]:outline-line-strong")}
               >
@@ -403,7 +402,7 @@ const WidgetCell = memo(function WidgetCell({
  * to close a gap, the widget grows to fill; a measurement that only shows
  * the stretch is ignored, so stretching never feeds back into the layout.
  */
-function Packed({ at, reserve, onHeight, innerClassName, children }: { at: Placed; reserve?:number; onHeight: (px: number,loaded:boolean) => void; innerClassName?: string; children: ReactNode }) {
+function Packed({ at, measureKey, reserve, onHeight, innerClassName, children }: { at: Placed; measureKey: string; reserve?:number; onHeight: (px: number,loaded:boolean) => void; innerClassName?: string; children: ReactNode }) {
   const inner = useRef<HTMLDivElement>(null);
   const report = useRef(onHeight);
   report.current = onHeight;
@@ -411,43 +410,18 @@ function Packed({ at, reserve, onHeight, innerClassName, children }: { at: Place
   useLayoutEffect(() => {
     const el = inner.current;
     if (!el) return;
-    // Smoothness (13 Dec 2026): once the board has settled, a cell off screen skips style, layout and paint
-    // (and its running CSS animations) via content-visibility, held at its last natural height so the packer
-    // never sees a placeholder size. Turned on only after a quiet spell, so widgets that are still filling in
-    // (data, fonts) are measured at their real height first; a stretched height is never kept.
-    let natural = 0;
-    let settle = 0;
-    const skipOffscreen = () => {
-      if (!natural) return;
-      el.style.containIntrinsicSize = `${Math.max(0, natural - 16)}px`;
-      el.style.contentVisibility = "auto";
-    };
     const fit = () => {
-      // offsetHeight, not getBoundingClientRect: the Display size setting zooms the page (CSS zoom),
-      // and the rect comes back zoomed (90% at Compact) while the 4 px grid rows are not, so cells
-      // came out short and the next widget slid over this one.
       const px = el.offsetHeight;
       if (minPx && px <= minPx + 1) return;
-      natural = px;
-      if (el.style.contentVisibility) el.style.containIntrinsicSize = `${Math.max(0, px - 16)}px`;
-      else {
-        window.clearTimeout(settle);
-        settle = window.setTimeout(skipOffscreen, 1500);
-      }
       report.current(Math.max(1, px), !el.querySelector('section.sv-widget[data-state="loading"]'));
     };
-    // No fit() here (16 Dec 2026): measuring in each cell's layout effect forced a full layout per widget, ~30 in
-    // a row on load (about 250 ms). The observer's first report arrives after one layout and before paint, for
-    // every cell at once, and offsetHeight is free then.
     const ro = new ResizeObserver(fit);
     ro.observe(el);
-    return () => (ro.disconnect(), window.clearTimeout(settle));
-  }, [minPx]);
+    return () => ro.disconnect();
+  }, [measureKey,minPx]);
   return (
     <div className="min-w-0" style={{ gridColumn: `${at.col + 1} / span ${at.w}`, gridRow: `${at.row + 1} / span ${at.h + at.ext}` }}>
-      {/* overflow-clip-margin: content-visibility clips paint at the cell's edge, so leave room for snow caps,
-          shadows and small pop-outs; a hovered or focused cell rises so its pop-outs sit over its neighbours. */}
-      <div ref={inner} className={cn("relative flex flex-col pb-4 [overflow-clip-margin:64px] [&>section[data-state=loading]]:min-h-[var(--sv-reserve)] [&>section[data-state=loading]]:max-h-[var(--sv-reserve)] hover:z-10 focus-within:z-10 [&>section]:flex-1", innerClassName)} style={{minHeight:minPx||undefined,"--sv-reserve":reserve?Math.max(1,reserve*4-16)+"px":undefined} as React.CSSProperties}>
+      <div ref={inner} className={cn("relative flex flex-col pb-4 [&>section[data-state=loading]]:min-h-[var(--sv-reserve)] [&>section[data-state=loading]]:max-h-[var(--sv-reserve)] hover:z-10 focus-within:z-10 [&>section]:flex-1", innerClassName)} style={{minHeight:minPx||undefined,"--sv-reserve":reserve?Math.max(1,reserve*4-16)+"px":undefined} as React.CSSProperties}>
         {children}
       </div>
     </div>

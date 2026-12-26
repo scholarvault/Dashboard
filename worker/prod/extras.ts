@@ -9,6 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createWhatsAppAdapter } from "../whatsapp";
 import { resolveWhatsAppConfig } from "../connectors";
 import { profileOrcid } from "../orcid";
+import {myPaperRows} from "../paper-access";
 import { generateAcceptanceLetterPdf } from "./src/features/conferences/acceptanceLetterEngine";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -186,13 +187,10 @@ export function mountExtras(app: Hono<any>, access?: { isPlatformAdmin: (c: C) =
 
   /* ── the author's papers, in the designed pages' shape (records.ts Paper + store PaperFlow) ── */
   app.get("/me/papers", async (c: C) => {
+    c.header("Cache-Control","private, no-store");
     const db = c.get("db") as SupabaseClient;
     const userId = c.get("userId") as string;
-    const subs = await db
-      .from("conference_submissions")
-      .select("id,submission_number,title,abstract,keywords,submission_type,screening_status,review_status,decision_status,submitted_at,revision_due_at,custom_answers,guest_author_id,edition:conference_editions(slug,name,short_name,starts_at,ends_at,delivery_mode,series:conference_series(acronym)),track:conference_tracks(name),authors:conference_submission_authors(name,email,institution,author_order,is_corresponding,is_presenting),events:conference_submission_events(id,event_type,new_state,reason,created_at,visible_to_author),decisions:conference_decisions(decision,public_comments,decided_at),versions:conference_submission_versions(version_number,version_type,original_filename,file_size,checksum,storage_bucket,storage_path,created_at),registration:conference_registrations(registration_number,payment_status,amount_due,currency,category:conference_registration_categories(name))")
-      .eq("owner_user_id", userId)
-      .order("submitted_at", { ascending: false });
+    const subs = await myPaperRows(db,userId,c.env,new URL(c.req.url).origin,"id,submission_number,title,abstract,keywords,submission_type,screening_status,review_status,decision_status,submitted_at,revision_due_at,custom_answers,guest_author_id,edition:conference_editions(slug,name,short_name,starts_at,ends_at,delivery_mode,series:conference_series(acronym)),track:conference_tracks(name),authors:conference_submission_authors(name,email,institution,author_order,is_corresponding,is_presenting),events:conference_submission_events(id,event_type,new_state,reason,created_at,visible_to_author),decisions:conference_decisions(decision,public_comments,decided_at),versions:conference_submission_versions(version_number,version_type,original_filename,file_size,checksum,storage_bucket,storage_path,created_at),registration:conference_registrations(registration_number,payment_status,amount_due,currency,category:conference_registration_categories(name))");
     if (subs.error) return c.json({ error: subs.error.message }, 502);
     const rows = (subs.data ?? []) as any[]; // eslint-disable-line @typescript-eslint/no-explicit-any
     const ids = rows.map((r) => r.id as string);
@@ -274,14 +272,11 @@ export function mountExtras(app: Hono<any>, access?: { isPlatformAdmin: (c: C) =
 
   /* ── the author's papers and drafts, every conference ────── */
   app.get("/me/submissions", async (c: C) => {
+    c.header("Cache-Control","private, no-store");
     const db = c.get("db") as SupabaseClient;
     const userId = c.get("userId") as string;
     const [subs, drafts] = await Promise.all([
-      db
-        .from("conference_submissions")
-        .select("id,submission_number,title,submission_type,screening_status,review_status,decision_status,submitted_at,updated_at,edition:conference_editions(name,short_name,slug,status),track:conference_tracks(name),events:conference_submission_events(event_type,created_at,reason,visible_to_author),decisions:conference_decisions(decision,public_comments,decided_at),registration:conference_registrations(id,registration_number,payment_status,registration_status),versions:conference_submission_versions(version_number,version_type,original_filename,created_at)")
-        .eq("owner_user_id", userId)
-        .order("submitted_at", { ascending: false }),
+      myPaperRows(db,userId,c.env,new URL(c.req.url).origin,"id,submission_number,title,submission_type,screening_status,review_status,decision_status,submitted_at,updated_at,edition:conference_editions(name,short_name,slug,status),track:conference_tracks(name),events:conference_submission_events(event_type,created_at,reason,visible_to_author),decisions:conference_decisions(decision,public_comments,decided_at),registration:conference_registrations(id,registration_number,payment_status,registration_status),versions:conference_submission_versions(version_number,version_type,original_filename,created_at)"),
       db.from("conference_submission_drafts").select("id,title,updated_at,step,edition:conference_editions(name,short_name,slug)").eq("user_id", userId).is("submitted_submission_id", null).order("updated_at", { ascending: false }),
     ]);
     if (subs.error) return c.json({ error: subs.error.message }, 502);

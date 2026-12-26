@@ -295,6 +295,7 @@ export async function POST(
       { status: 500 },
     );
 
+  const registrationUrl = "/c/" + encodeURIComponent(slug) + "/register?registration=" + encodeURIComponent(registration.id);
   const writes: any[] = [
     supabaseAdmin.from("conference_notifications").insert({
       user_id: userId,
@@ -302,7 +303,7 @@ export async function POST(
       notification_type: free ? "registration_confirmed" : "payment_required",
       title: free ? "Registration confirmed" : "Complete conference payment",
       body: `${registrationNumber} for ${edition.name}`,
-      action_url: "/dashboard/registrations",
+      action_url: registrationUrl,
     }),
     supabaseAdmin.from("conference_audit_log").insert({
       organization_id: edition.organization_id,
@@ -400,6 +401,7 @@ export async function POST(
           shortName: edition.short_name || undefined,
           conferenceTag: edition.short_name || undefined,
           registrationNumber,
+          actionUrl: registrationUrl,
           amount,
           currency: category.currency,
         },

@@ -3,6 +3,8 @@
 import { NextRequest, NextResponse } from "../../../../../../shim/next-server";
 import { auth } from "../../../../../../shim/clerk";
 import { supabaseAdmin } from "../../../../../../shim/supabase-admin";
+import {scope} from "../../../../../../shim/context";
+import {myPaperRows} from "../../../../../../../paper-access";
 import { getEditionBySlug } from "../../../../../features/conferences/server";
 
 export async function GET(
@@ -19,14 +21,9 @@ export async function GET(
       { error: "Conference not found" },
       { status: 404 },
     );
-  const { data, error } = await supabaseAdmin
-    .from("conference_submissions")
-    .select(
-      "*, versions:conference_submission_versions(*), authors:conference_submission_authors(*)",
-    )
-    .eq("conference_edition_id", edition.id)
-    .eq("owner_user_id", userId)
-    .order("updated_at", { ascending: false });
+  const {env,request}=scope();
+  const {data,error}=await myPaperRows(supabaseAdmin,userId,env,new URL(request.url).origin,
+    "*, versions:conference_submission_versions(*), authors:conference_submission_authors(*)",{editionId:edition.id},"updated_at");
   if (error)
     return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json(

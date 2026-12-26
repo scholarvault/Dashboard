@@ -316,6 +316,7 @@ async function deliver(c: C, db: SupabaseClient, mails: OutMail[]) {
 }
 
 function emailReady(c: C): string | null {
+  if (new URL(c.req.url).origin !== "https://app.scholarvault.in" || c.env.CONFERENCE_EMAIL_DRY_RUN === "true") return "Email delivery is available only in production.";
   if (!c.env.RESEND_API_KEY) return "Resend has no API key on this server.";
   if (c.env.CONFERENCE_EMAIL_DELIVERY_ENABLED !== "true") return "Email delivery is switched off on this server (CONFERENCE_EMAIL_DELIVERY_ENABLED).";
   return null;

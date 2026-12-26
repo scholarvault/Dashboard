@@ -1,5 +1,6 @@
 // Ported from the production app (ScholarVault Web App v2) on 12 Dec 2026. Keep in step with it.
 // @ts-nocheck
+import { scope } from "../../../shim/context";
 export type ConferenceEmailRow = {
   id: string;
   template_key: string;
@@ -18,9 +19,11 @@ function escapeHtml(value: unknown) {
 }
 
 function absoluteAppUrl(path: unknown) {
-  const origin = (
-    process.env.NEXT_PUBLIC_APP_URL || "https://app.scholarvault.in"
-  ).replace(/\/$/, "");
+  let origin = "https://app.scholarvault.in";
+  try {
+    const requestOrigin = new URL(scope().request.url).origin;
+    if (requestOrigin === "https://app.scholarvault.in" || requestOrigin === "https://preview.app.scholarvault.in") origin = requestOrigin;
+  } catch { /* standalone template rendering defaults to production */ }
   const raw = String(path || "");
   if (/^https:\/\//i.test(raw)) return raw;
   return `${origin}${raw.startsWith("/") ? raw : `/${raw}`}`;

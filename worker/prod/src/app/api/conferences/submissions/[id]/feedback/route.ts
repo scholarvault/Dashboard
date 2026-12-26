@@ -2,6 +2,8 @@
 // @ts-nocheck
 import { NextRequest, NextResponse } from "../../../../../../../shim/next-server";
 import { auth } from "../../../../../../../shim/clerk";
+import {scope} from "../../../../../../../shim/context";
+import {myPaper} from "../../../../../../../../paper-access";
 import { supabaseAdmin } from "../../../../../../../shim/supabase-admin";
 
 export async function GET(
@@ -13,12 +15,9 @@ export async function GET(
   const { id } = await params;
 
   // 1. Verify the submission belongs to this user
-  const { data: submission } = await supabaseAdmin
-    .from("conference_submissions")
-    .select("id")
-    .eq("id", id)
-    .eq("owner_user_id", userId)
-    .maybeSingle();
+  const {env,request}=scope();
+  const {data:submission,error}=await myPaper(supabaseAdmin,userId,env,new URL(request.url).origin,"id",{id});
+  if(error)return NextResponse.json({error:"Could not load this submission."},{status:502});
   if (!submission) return NextResponse.json({ error: "Submission not found" }, { status: 404 });
 
   // 1.5 Get assignment IDs

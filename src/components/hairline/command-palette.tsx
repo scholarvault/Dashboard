@@ -737,23 +737,27 @@ export function CommandPalette({
       </div>
     ) : null;
 
+  const renderedPanel = portal && panel ? createPortal(panel, portal) : null;
+  // A hotkey/externally-controlled palette has no trigger to render inline.
+  // An empty inline-flex wrapper creates a line box after the viewport-sized
+  // workspace and makes the whole document scroll (including its sidebar).
+  if (!showTrigger) return renderedPanel;
+
   return (
     <div className={`inline-flex ${className}`} {...props}>
-      {showTrigger && (
-        <button
-          ref={triggerRef}
-          type="button"
-          aria-haspopup="dialog"
-          aria-expanded={isOpen}
-          onClick={() => setOpen(true)}
-          className={`cursor-pointer group inline-flex h-9 items-center gap-2 rounded-full bg-background pl-3 pr-1.5 text-[13px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] transition-[box-shadow,color] duration-300 hover:text-foreground hover:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--foreground)_22%,transparent)] ${FOCUS}`}
-          // When the palette folded back into the pill, it already looks exactly like it: take over without a fade.
-          style={{ opacity: mounted ? 0 : 1, transition: mounted || reduced || from ? "none" : "opacity 160ms ease-out" }}
-        >
-          <PillFace label={triggerLabel} keys={keys} />
-        </button>
-      )}
-      {portal && panel ? createPortal(panel, portal) : null}
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        onClick={() => setOpen(true)}
+        className={`cursor-pointer group inline-flex h-9 items-center gap-2 rounded-full bg-background pl-3 pr-1.5 text-[13px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] transition-[box-shadow,color] duration-300 hover:text-foreground hover:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--foreground)_22%,transparent)] ${FOCUS}`}
+        // When the palette folded back into the pill, it already looks exactly like it: take over without a fade.
+        style={{ opacity: mounted ? 0 : 1, transition: mounted || reduced || from ? "none" : "opacity 160ms ease-out" }}
+      >
+        <PillFace label={triggerLabel} keys={keys} />
+      </button>
+      {renderedPanel}
     </div>
   );
 }

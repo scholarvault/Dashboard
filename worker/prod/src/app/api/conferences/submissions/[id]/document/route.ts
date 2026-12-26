@@ -3,8 +3,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Submission relation payloads are validated at this API boundary. */
 
 import { NextRequest, NextResponse } from "../../../../../../../shim/next-server";
-import { auth, currentUser } from "../../../../../../../shim/clerk";
+import { auth } from "../../../../../../../shim/clerk";
 import { supabaseAdmin } from "../../../../../../../shim/supabase-admin";
+import {scope} from "../../../../../../../shim/context";
+import {myPaper,productionPaperEmails} from "../../../../../../../../paper-access";
 import { getGuestSession } from "../../../../../../features/conferences/guestAccess";
 
 /**
@@ -12,7 +14,7 @@ import { getGuestSession } from "../../../../../../features/conferences/guestAcc
  *
  * Access is granted to:
  *  - the signed-in owner (`owner_user_id`), or
- *  - a signed-in user whose verified email matches an author row, or
+ *  - a verified signed-in guest owner, or an explicitly linked coauthor with a verified address, or
  *  - a guest author holding a live magic-link session cookie.
  *
  * Everyone else gets 404, not 403, so submission IDs cannot be probed.
@@ -25,7 +27,7 @@ export async function GET(
 
   const { data: submission, error: submissionError } = await supabaseAdmin
     .from("conference_submissions")
-    .select("id,owner_user_id,authors:conference_submission_authors(email)")
+    .select("id,owner_user_id,authors:conference_submission_authors(email,user_id)")
     .eq("id", id)
     .maybeSingle();
 
@@ -44,16 +46,17 @@ export async function GET(
       return NextResponse.json({ error: "Unauthorized", code: "unauthorized" }, { status: 401 });
     }
 
-    if (submission.owner_user_id === userId) {
-      allowed = true;
-    } else {
-      const user = await currentUser();
-      const emails = new Set(
-        (user?.emailAddresses || []).map((entry) => entry.emailAddress.toLowerCase())
-      );
-      allowed = (submission.authors || []).some(
-        (author: any) => author.email && emails.has(String(author.email).toLowerCase())
-      );
+    const {env,request:raw}=scope();
+    // The same policy used for listing applies to direct private downloads.
+    const access=await myPaper(supabaseAdmin,userId,env,new URL(raw.url).origin,"id",{id:submission.id});
+    if(access.error)return NextResponse.json({error:"Could not load this submission."},{status:502});
+    allowed=!!access.data;
+    // Preserve an explicitly linked coauthor's existing download right on a
+    // signed-in submission. Never grant a guest paper belonging to another
+    // owner merely because someone entered an email in an author row.
+    if(!allowed&&submission.owner_user_id){
+      const emails=await productionPaperEmails(userId,env,new URL(raw.url).origin);
+      allowed=(submission.authors||[]).some((a:any)=>a.user_id===userId&&emails.includes(String(a.email||"").trim().toLowerCase()));
     }
   }
 

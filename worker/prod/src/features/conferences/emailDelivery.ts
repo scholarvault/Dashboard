@@ -1,11 +1,24 @@
 // Ported from the production app (ScholarVault Web App v2) on 12 Dec 2026. Keep in step with it.
 // @ts-nocheck
-import { resend } from "../../lib/resend";
+import { Resend } from "../../../shim/resend";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "../../../shim/supabase-admin";
-import { keepAlive, scope } from "../../../shim/context";
+import { keepAlive, runInRequest, scope } from "../../../shim/context";
 import { renderConferenceEmail, retryDelayMinutes, type ConferenceEmailRow } from "./emailOutbox";
 
 const MAX_ATTEMPTS = 5;
+const WORKER_MAIL_ORIGIN = "https://app.scholarvault.in";
+const WORKER_MAIL_MARKER = { __workerDeliveryOrigin: WORKER_MAIL_ORIGIN };
+const WORKER_RETRY_HOURS = 24;
+function normalDeliveryEnabled(env: Record<string, unknown>, request: Request) {
+  return env.CONFERENCE_EMAIL_DELIVERY_ENABLED === "true" && new URL(request.url).origin === WORKER_MAIL_ORIGIN;
+}
+function emailDryRun(env: Record<string, unknown>) {
+  return env.NODE_ENV === "test" || process.env.NODE_ENV === "test" || env.CONFERENCE_EMAIL_DRY_RUN === "true";
+}
+function retryCutoff() {
+  return new Date(Date.now() - WORKER_RETRY_HOURS * 3600_000).toISOString();
+}
 /**
  * A send that dies after claiming a row leaves it in "processing" forever: the
  * worker only selects pending/failed, so nothing ever picks it up again. Two
@@ -48,6 +61,7 @@ type DispatchOptions = {
   templateKey?: (typeof ALLOWED_TEMPLATES)[number];
   recipientEmail?: string;
   nativeGuest?: boolean;
+  workerRetry?: boolean;
 };
 
 type DispatchResult = {
@@ -62,9 +76,10 @@ type DispatchResult = {
 };
 
 export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {}): Promise<DispatchResult> {
+  const { env, request } = scope();
+  if (options.nativeGuest && options.workerRetry) throw new Error("Conflicting email scopes");
   let nativeAllowed = false;
   if (options.nativeGuest) {
-    const env = scope().env;
     const match = /^(guest_submission_confirmation|guest_waiver_confirmed|bank_transfer_submitted):([a-f0-9-]{36})$/i.exec(options.idempotencyKey || "");
     if (!match || env.GUEST_NATIVE_ENABLED !== "true" || env.GUEST_NATIVE_EMAIL_ENABLED !== "true")
       throw new Error("Native guest email is not enabled or key is invalid");
@@ -72,15 +87,16 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
     if (error || !data || data.flow !== (match[1] === "guest_submission_confirmation" ? "abstract" : "registration")) throw new Error("Native guest email record is unavailable");
     nativeAllowed = true;
   }
-  const deliveryEnabled = options.nativeGuest ? nativeAllowed : process.env.CONFERENCE_EMAIL_DELIVERY_ENABLED === "true";
-  const dryRun = !deliveryEnabled || process.env.NODE_ENV === "test" || process.env.CONFERENCE_EMAIL_DRY_RUN === "true";
-  if (!dryRun && !process.env.RESEND_API_KEY) {
+  const deliveryEnabled = options.nativeGuest ? nativeAllowed : normalDeliveryEnabled(env, request);
+  const dryRun = !deliveryEnabled || emailDryRun(env);
+  if (!dryRun && (typeof env.RESEND_API_KEY !== "string" || !env.RESEND_API_KEY)) {
     throw new Error("RESEND_API_KEY is not configured");
   }
 
   const requested = Number(options.limit || 20);
   const limit = Number.isFinite(requested) ? Math.min(50, Math.max(1, Math.floor(requested))) : 20;
   const now = new Date().toISOString();
+  const cutoff = options.workerRetry ? retryCutoff() : null;
 
   // Reclaim abandoned claims before selecting, so a crashed worker cannot strand
   // a message permanently. Skipped in dry-run: a read-only pass must not write.
@@ -90,9 +106,9 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
       .from("conference_email_outbox")
       .update({ status: "pending", next_attempt_at: null, last_error: "Reclaimed after a stalled delivery attempt" })
       .eq("status", "processing");
-    if (options.nativeGuest) reclaim = reclaim.or(`next_attempt_at.lte.${now},and(next_attempt_at.is.null,created_at.lt.${staleBefore})`);
-    else reclaim = reclaim.lt("created_at", staleBefore);
+    reclaim = reclaim.or(`next_attempt_at.lte.${now},and(next_attempt_at.is.null,created_at.lt.${staleBefore})`);
     if (options.idempotencyKey) reclaim = reclaim.eq("idempotency_key", options.idempotencyKey);
+    if (cutoff) reclaim = reclaim.contains("template_data", WORKER_MAIL_MARKER).gte("created_at", cutoff);
     const { error: reclaimError } = await reclaim;
     if (reclaimError) console.warn("Stale conference email claims could not be reclaimed", reclaimError.message);
   }
@@ -111,6 +127,7 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
   if (options.templateKey) query = query.eq("template_key", options.templateKey);
   if (options.recipientEmail) query = query.eq("recipient_email", options.recipientEmail);
 
+  if (cutoff) query = query.contains("template_data", WORKER_MAIL_MARKER).gte("created_at", cutoff);
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   const rows = data || [];
@@ -133,9 +150,10 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
     const attempt = Number(row.attempts || 0) + 1;
     const { data: claimed, error: claimError } = await supabaseAdmin
       .from("conference_email_outbox")
-      .update({ status: "processing", attempts: attempt, last_error: null, ...(options.nativeGuest ? { next_attempt_at: new Date(Date.now() + STALE_LEASE_MINUTES*60_000).toISOString() } : {}) })
+      .update({ status: "processing", attempts: attempt, last_error: null, next_attempt_at: new Date(Date.now() + STALE_LEASE_MINUTES*60_000).toISOString() })
       .eq("id", row.id)
       .eq("status", row.status)
+      .eq("attempts", Number(row.attempts || 0))
       .select("id")
       .maybeSingle();
 
@@ -146,9 +164,9 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
 
     try {
       const message = renderConferenceEmail(row as ConferenceEmailRow);
-      const response = await resend.emails.send({
-        from: process.env.CONFERENCE_EMAIL_FROM || "ScholarVault <notifications@scholarvault.in>",
-        replyTo: process.env.CONFERENCE_EMAIL_REPLY_TO || "support@scholarvault.in",
+      const response = await new Resend(String(env.RESEND_API_KEY)).emails.send({
+        from: typeof env.CONFERENCE_EMAIL_FROM === "string" && env.CONFERENCE_EMAIL_FROM ? env.CONFERENCE_EMAIL_FROM : "ScholarVault <notifications@scholarvault.in>",
+        replyTo: typeof env.CONFERENCE_EMAIL_REPLY_TO === "string" && env.CONFERENCE_EMAIL_REPLY_TO ? env.CONFERENCE_EMAIL_REPLY_TO : "support@scholarvault.in",
         to: [row.recipient_email],
         subject: message.subject,
         html: message.html,
@@ -223,10 +241,19 @@ export function scheduleConferenceEmail(idempotencyKey: string): Promise<Dispatc
 }
 
 async function scheduleConferenceEmailNow(idempotencyKey: string): Promise<DispatchResult | null> {
-  const deliveryEnabled = process.env.CONFERENCE_EMAIL_DELIVERY_ENABLED === "true";
-  const dryRun = !deliveryEnabled || process.env.NODE_ENV === "test" || process.env.CONFERENCE_EMAIL_DRY_RUN === "true";
-  if (dryRun) return null;
+  const { env, request } = scope();
+  if (!normalDeliveryEnabled(env, request) || emailDryRun(env)) return null;
   try {
+    const selected = await supabaseAdmin.from("conference_email_outbox")
+      .select("id,template_data,status,attempts").eq("idempotency_key", idempotencyKey).maybeSingle();
+    if (selected.error) throw new Error("Could not mark conference email for retry");
+    const row = selected.data;
+    if (!row || !["pending","failed"].includes(row.status)) return null;
+    const marked = await supabaseAdmin.from("conference_email_outbox")
+      .update({ template_data: { ...(row.template_data || {}), ...WORKER_MAIL_MARKER } })
+      .eq("id", row.id).eq("status", row.status).eq("attempts", Number(row.attempts || 0)).select("id").maybeSingle();
+    if (marked.error) throw new Error("Could not mark conference email for retry");
+    if (!marked.data) return null;
     const result = await dispatchConferenceEmailOutbox({ idempotencyKey, limit: 1 });
     if (result.dryRun || result.failed) {
       console.warn("Conference email not delivered immediately; retained for cron retry", { idempotencyKey, dryRun: result.dryRun, failed: result.failed });
@@ -236,4 +263,14 @@ async function scheduleConferenceEmailNow(idempotencyKey: string): Promise<Dispa
     console.error("Immediate conference email dispatch failed; retained for cron retry", error);
     return null;
   }
+}
+
+
+/** Retry only recent Worker-marked production events; never sweep the legacy queue. */
+export async function retryMarkedConferenceMail(db: SupabaseClient, env: Record<string, unknown>) {
+  if (env.CONFERENCE_EMAIL_DELIVERY_ENABLED !== "true" || emailDryRun(env)
+    || typeof env.RESEND_API_KEY !== "string" || !env.RESEND_API_KEY) return null;
+  const request = new Request(WORKER_MAIL_ORIGIN);
+  return runInRequest({ userId: null, env, db, request, cookies: new Map(), background: [] },
+    () => dispatchConferenceEmailOutbox({ workerRetry: true, limit: 20 }));
 }
