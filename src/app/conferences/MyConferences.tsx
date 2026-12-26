@@ -146,7 +146,7 @@ function realJourneys(ov: ResearcherOverview, papers: Paper[], certs: Credential
     const next: Step | undefined = changes
       ? { label: "Send the revised file", detail: `${ref(changes.id)} · changes asked`, href: `/p/${ref(changes.id)}`, due: changes.revisionDue ?? undefined, urgent: true }
       : reg && !paid && reg.status==="pending" && ["not_started","awaiting_payment","failed"].includes(reg.payment??"")
-        ? { label: "Complete your registration payment", detail: reg.number ?? "Registration started", href: "/research/papers", urgent: true }
+        ? { label: "Complete your registration payment", detail: reg.number ?? "Registration started", href: `/c/${encodeURIComponent(slug)}/register?registration=${encodeURIComponent(reg.id)}`, urgent: true }
         : accepted && !reg
           ? { label: "Register to present", detail: ref(accepted.id), href: `/p/${ref(accepted.id)}/register` }
           : waiting

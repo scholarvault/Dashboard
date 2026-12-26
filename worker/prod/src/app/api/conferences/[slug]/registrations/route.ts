@@ -15,6 +15,7 @@ import {
   conferenceProductPrice,
 } from "../../../../../features/conferences/paymentPricing";
 import { recordConferenceFunnelEvent } from "../../../../../features/conferences/funnelTracking";
+import { normalizeIndianPaymentPhone } from "../../../../../../../../src/lib/conference-payment-phone";
 
 export async function GET(
   _request: NextRequest,
@@ -239,10 +240,19 @@ export async function POST(
     "REG",
     edition.series?.acronym || edition.short_name,
   );
+  // Authenticated INR registrations use the same real contact requirement as
+  // guest checkout. Store the valid phone with the registration, not a dummy.
+  let payerPhone=normalizeIndianPaymentPhone(body.custom_answers?.phone);
+  if(!free && String(category.currency||edition.currency).toUpperCase()==="INR"&&!payerPhone){
+    const {data:profile}=await supabaseAdmin.from("user_profiles").select("phone").eq("clerk_id",userId).maybeSingle();
+    payerPhone=normalizeIndianPaymentPhone(profile?.phone);
+    if(!payerPhone)return NextResponse.json({error:"Enter a valid Indian mobile number for Federal Bank payment.",code:"PHONE_REQUIRED"},{status:422});
+  }
   const attendeeSnapshot = {
     name: user?.fullName || "Researcher",
     email: user?.primaryEmailAddress?.emailAddress || "",
     submission_title: submission?.title || null,
+    ...(payerPhone?{phone:payerPhone}:{}),
   };
   const { data: registration, error } = await supabaseAdmin
     .from("conference_registrations")

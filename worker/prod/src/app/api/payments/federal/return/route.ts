@@ -6,7 +6,7 @@ import { scheduleConferenceEmail } from "../../../../../features/conferences/ema
 import { supabaseAdmin } from "../../../../../../shim/supabase-admin";
 import { resend } from "../../../../../lib/resend";
 import { generateQuickPayReceiptPdf } from "../../../../../lib/quickpayReceiptPdf";
-import { nativeGuestOrigin } from "../../../../../../../conference-native-checkout";
+import { nativeGuestOrigin, nativeSignedFederalReturn, nativeFederalReturnWithStatus } from "../../../../../../../conference-native-checkout";
 import { scope } from "../../../../../../shim/context";
 
 function escapeHtml(str: string): string {
@@ -105,15 +105,19 @@ export async function POST(request: NextRequest) {
   const configuredGuestOrigin=nativeGuestOrigin(scope().env.GUEST_NATIVE_PUBLIC_ORIGIN);
   const guestReturn = nativeGuest && configuredGuestOrigin && new URL(request.url).origin===configuredGuestOrigin ? `${configuredGuestOrigin}${guestPath}` : null;
   if(nativeGuest&&!guestReturn)return NextResponse.json({error:"Native guest return origin unavailable"},503);
-  if (guestReturn && ["paid","waived"].includes(guestReg.payment_status) && guestReg.registration_status==="confirmed")
-    return NextResponse.redirect(guestReturn, 303);
-  if (guestReturn && isSuccess) {
+  const signedReturn=nativeSignedFederalReturn(new URL(request.url).origin,payment,payload.udf1,isQuickPay);
+  if (!isQuickPay && payment?.metadata?.native_return_path != null && !signedReturn)
+    return NextResponse.json({error:"Native registration return origin unavailable"},503);
+  const nativeReturn=guestReturn??signedReturn;
+  if (nativeReturn && ["paid","waived"].includes(guestReg.payment_status) && guestReg.registration_status==="confirmed")
+    return NextResponse.redirect(signedReturn?nativeFederalReturnWithStatus(signedReturn,"success"):nativeReturn, 303);
+  if (nativeReturn && isSuccess) {
     const paidAmount = Number(payload.amount);
     const due = Number(guestReg.amount_due);
     if (!transactionId || !payload.amount || !Number.isFinite(paidAmount) || !Number.isFinite(due) ||
       Math.round(paidAmount * 100) !== Math.round(due * 100) || Math.round(Number(payment.amount) * 100) !== Math.round(due * 100) ||
       payment.currency !== "INR" || guestReg.currency !== "INR" || (payload.currency && payload.currency !== "INR"))
-      return NextResponse.redirect(guestReturn, 303);
+      return NextResponse.redirect(signedReturn?nativeFederalReturnWithStatus(signedReturn,"verification"):nativeReturn, 303);
   }
 
   if (isSuccess) {
@@ -356,6 +360,7 @@ export async function POST(request: NextRequest) {
       ? `${conferenceHost}${conferenceHost.includes("?") ? "&" : "?"}status=success&order_id=${encodeURIComponent(orderId)}&reg=${encodeURIComponent(regNumber)}&tx=${encodeURIComponent(transactionId)}`
       : `${conferenceHost.replace(/\/+$/, "")}${returnPath}?status=success&order_id=${encodeURIComponent(orderId)}&reg=${encodeURIComponent(regNumber)}&tx=${encodeURIComponent(transactionId)}`;
 
+    if (signedReturn) return NextResponse.redirect(nativeFederalReturnWithStatus(signedReturn,"success"),303);
     if (guestReturn) return NextResponse.redirect(guestReturn, 303);
     return respondWithClientBridge({
       type: "FEDERAL_PAYMENT_SUCCESS",
@@ -431,7 +436,7 @@ export async function POST(request: NextRequest) {
               conferenceName: payment.registration?.edition?.name || "your conference",
               registrationNumber: payment.registration?.registration_number || orderId,
               amount: `₹${Number(payment.amount).toLocaleString("en-IN")}`,
-              actionUrl: `${conferenceHost}${returnPath}?category=${payment.registration?.category_id || ""}`,
+              actionUrl: signedReturn ?? guestReturn ?? `${conferenceHost}${returnPath}?category=${payment.registration?.category_id || ""}`,
             },
           },
           { onConflict: "idempotency_key" }
@@ -445,6 +450,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  if (signedReturn) return NextResponse.redirect(nativeFederalReturnWithStatus(signedReturn,isCancelled?"cancelled":isInProcess?"processing":"failed"),303);
   if (guestReturn) return NextResponse.redirect(guestReturn, 303);
   const isDashboardFail = conferenceHost.includes("/dashboard");
   const failBase = isDashboardFail ? conferenceHost : `${conferenceHost.replace(/\/+$/, "")}${returnPath}`;

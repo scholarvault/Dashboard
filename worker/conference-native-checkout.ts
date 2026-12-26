@@ -83,3 +83,31 @@ export function nativeGuestOrigin(value:unknown):string|null{
     return u.origin;
   }catch{return null}
 }
+
+/** The signed-in return is computed from the owned registration, not an arbitrary URL. */
+export function nativeSignedRegistrationPath(slug: unknown, id: unknown): string | null {
+  if (typeof slug !== "string" || !/^[a-z0-9-]{1,120}$/i.test(slug)
+    || typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+  return `/c/${encodeURIComponent(slug)}/register?registration=${encodeURIComponent(id)}`;
+}
+/** Called only after a verified Federal callback and exact order lookup. */
+export function nativeSignedFederalReturn(origin: unknown, payment: unknown, udf1: unknown, isQuickPay: boolean): string | null {
+  if (isQuickPay || !payment || typeof payment !== "object") return null;
+  const p = payment as { provider?: unknown; registration_id?: unknown; registration?: { id?: unknown; user_id?: unknown; edition?: { slug?: unknown } }; metadata?: { native_return_path?: unknown; native_return_origin?: unknown } };
+  const r = p.registration;
+  const base = nativeGuestOrigin(origin);
+  if (!base || p.provider !== "federal_omniware" || !r || r.id !== p.registration_id
+    || typeof r.user_id !== "string" || !r.user_id || r.user_id.startsWith("guest_")) return null;
+  const path = nativeSignedRegistrationPath(r.edition?.slug, r.id);
+  if (!path) return null;
+  if (p.metadata?.native_return_path === path && p.metadata.native_return_origin === base) return base + path;
+  // Migration-only compatibility: old signed-in checkout used exactly this
+  // own-origin URL. Never trust a general return URL supplied by the caller.
+  if (p.metadata?.native_return_path == null && udf1 === `${base}/dashboard/registrations?registration=${r.id}`) return base + path;
+  return null;
+}
+export function nativeFederalReturnWithStatus(url: string, status: "success" | "processing" | "failed" | "cancelled" | "verification"): string {
+  const u = new URL(url);
+  u.searchParams.set("payment", status);
+  return u.toString();
+}

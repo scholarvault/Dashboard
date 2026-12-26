@@ -25,6 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { useDemo } from "@/app/demo";
 import { EmailWithCode, InstitutionField, PhoneField, phoneProblem, type PhoneState } from "@/app/public/fields";
+import { normalizeIndianPaymentPhone } from "@/lib/conference-payment-phone";
 import type { PreviewStates } from "@/app/public/PublicFrame";
 import { usePageState } from "@/app/public/preview";
 import { findPaper, papersFor } from "@/app/public/records";
@@ -127,6 +128,19 @@ export function RegisterFlow() {
   const [method, setMethod] = useState<Method>("omniware");
   const token = useTokenGetter();
   const [real, setReal] = useState<{ id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } | null>(null);
+  const resumeId=new URLSearchParams(typeof window!=="undefined"?window.location.search:"").get("registration");
+  const validResume=typeof resumeId==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resumeId);
+  const resume=useQuery({
+    queryKey:["conference-registration-resume",e.slug,resumeId,v.email],
+    enabled:!demo&&v.signedIn&&validResume,retry:false,
+    queryFn:async()=>{
+      const t=await token();if(!t)throw new Error("Sign in to open your registration.");
+      const res=await fetch(`/api/conferences/${encodeURIComponent(e.slug)}/registrations`,{headers:{Authorization:`Bearer ${t}`},cache:"no-store"});
+      if(!res.ok)throw new Error("Could not open the registration.");
+      const j=await res.json() as {registrations?: {id:string;registration_number:string;amount_due:number;currency:string;payment_status:string;registration_status?:string;category?:{name?:string};attendee_snapshot?:{phone?:string};custom_answers?:{phone?:string;billing_currency?:string}}[]};
+      return j.registrations?.find(r=>r.id===resumeId)??null;
+    },
+  });
 
   const fee = e.fees.find((f) => f.id === cat);
   const standard = fee ? (currency === "INR" ? fee.inr : fee.usd) : 0;
@@ -246,6 +260,9 @@ export function RegisterFlow() {
               <p className="-mt-1 flex items-center gap-1 text-[11px] text-ink-3">
                 <Lock className="size-3" /> Ticket and receipt go to your account email.
               </p>
+              {currency === "INR" && amount > 0 && <Field label="Mobile number" hint="Federal Bank requires your actual Indian mobile number for online payment.">
+                <PhoneField value={phone} onChange={setPhone} country="IN" />
+              </Field>}
             </>
           ) : (
             <>
@@ -302,6 +319,7 @@ export function RegisterFlow() {
           if (bad) return bad;
           if (!institution) return "Add your institution.";
         }
+        if (v.signedIn && currency === "INR" && amount > 0 && !normalizeIndianPaymentPhone(phone?.e164)) return "Enter a valid Indian mobile number for Federal Bank payment.";
         if (!invoice || currency !== "INR") return;
         if (!GSTIN.test(gstin)) return "That GSTIN doesn't look right. It has 15 characters: state code, PAN, then three more.";
         if (billName.trim().length < 2) return "Add the name for the invoice.";
@@ -368,6 +386,14 @@ export function RegisterFlow() {
     },
   ];
 
+  if(!demo&&resumeId){
+    const r=resume.data;
+    return <FlowFrame edition={e} title="Register" states={STATES}>
+      {validResume&&v.signedIn&&resume.isLoading?<p role="status" className="p-4 text-sm text-ink-2">Opening your existing registration…</p>:
+       r?<div className="rounded-2xl border border-line bg-surface p-5"><RealCheckout registration={r} label={r.category?.name??"Conference pass"} billingCurrency={r.custom_answers?.billing_currency==="MYR"?"MYR":r.currency==="USD"?"USD":"INR"} paymentPhone={r.attendee_snapshot?.phone??r.custom_answers?.phone??""}/></div>:
+       <div className="space-y-3 rounded-xl border border-line bg-surface p-5"><p role="alert" className="text-sm text-ink-2">{!v.signedIn?"Sign in to open this registration.":"This registration couldn't be found for your account."}</p><Button variant="outline" render={<a href={`/c/${encodeURIComponent(e.slug)}/register`}/>}>Back to registration</Button></div>}
+      </FlowFrame>;
+  }
   return (
     <FlowFrame edition={e} title="Register" states={STATES}>
       <StepsForm
@@ -398,7 +424,7 @@ export function RegisterFlow() {
                 if (j.registration.payment_status === "waived") burst("confetti");
               }
         }
-        done={demo ? <Checkout edition={e} label={fee?.label ?? ""} base={base} amount={amount} discount={applied?.label} money={money} demo={demo} paper={paper} gst={invoice && currency === "INR" ? gstin : ""} method={payMethod} email={email} outcome={previewOutcome} /> : <RealCheckout registration={real} label={fee?.label ?? ""} billingCurrency={billingCurrency} />}
+        done={demo ? <Checkout edition={e} label={fee?.label ?? ""} base={base} amount={amount} discount={applied?.label} money={money} demo={demo} paper={paper} gst={invoice && currency === "INR" ? gstin : ""} method={payMethod} email={email} outcome={previewOutcome} /> : <RealCheckout registration={real} label={fee?.label ?? ""} billingCurrency={billingCurrency} paymentPhone={phone?.e164 ?? ""} />}
       />
     </FlowFrame>
   );
@@ -552,27 +578,31 @@ function Row({ k, v, muted, strong }: { k: string; v: string; muted?: boolean; s
  * After a real registration: the payment page from the gateway (POST /api/conferences/registrations/:id/checkout,
  * ported): Federal Bank Omniware for rupees, Dodo for dollars. Nothing to pay: the seat is confirmed.
  */
-function RealCheckout({ registration: r, label, billingCurrency }: { registration: { id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } | null; label: string; billingCurrency: "INR"|"USD"|"MYR" }) {
+function RealCheckout({ registration: r, label, billingCurrency, paymentPhone }: { registration: { id: string; registration_number: string; amount_due: number; currency: string; payment_status: string; attendee_snapshot?: { phone?: string }; custom_answers?: { phone?: string } } | null; label: string; billingCurrency: "INR"|"USD"|"MYR"; paymentPhone: string }) {
   const token = useTokenGetter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [enteredPhone, setEnteredPhone] = useState<string | null>(null);
   if (!r) return null;
+  const checkoutPhone = enteredPhone ?? (paymentPhone || r.attendee_snapshot?.phone || r.custom_answers?.phone || "");
   const money = new Intl.NumberFormat(r.currency === "USD" ? "en-US" : "en-IN", { style: "currency", currency: r.currency, maximumFractionDigits: 0 }).format(Number(r.amount_due));
-  if (r.payment_status === "waived")
+  if (r.payment_status === "waived" || r.payment_status === "paid")
     return (
       <div className="flex flex-col gap-2 p-1">
         <p className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-ok">
           <BadgeCheck className="size-4" /> Your seat is confirmed
         </p>
-        <p className="text-[13px] text-ink-2">{r.registration_number} · {label}. Nothing to pay. Your confirmation is on its way by email.</p>
+        <p className="text-[13px] text-ink-2">{r.registration_number} · {label}. {r.payment_status==="paid"?"Payment confirmed. Your confirmation and receipt are on their way by email.":"Nothing to pay. Your confirmation is on its way by email."}</p>
       </div>
     );
   const pay = async () => {
     setBusy(true);
     setError(null);
     try {
+      const phone = r.currency === "INR" ? normalizeIndianPaymentPhone(checkoutPhone) : null;
+      if (r.currency === "INR" && !phone) throw new Error("Enter a valid Indian mobile number to pay your existing registration.");
       const t = await token();
-      const res = await fetch(`/api/conferences/registrations/${r.id}/checkout`, { method: "POST", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: "{}" });
+      const res = await fetch(`/api/conferences/registrations/${r.id}/checkout`, { method: "POST", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify(phone ? { phone } : {}) });
       const j = (await res.json().catch(() => ({}))) as { url?: string; sessionId?:string; error?: string };
       if (!res.ok || !j.url) throw new Error(j.error ?? "The payment page didn't open");
       rememberAnalyticsCheckout(j.sessionId);
@@ -590,7 +620,8 @@ function RealCheckout({ registration: r, label, billingCurrency }: { registratio
           {label}: <b className="num">{money}</b>{billingCurrency==="MYR"?" USD base fee; final billing currency and amount shown by Dodo.":"."} Pay now to confirm; the link is also in your email and inbox.
         </p>
       </div>
-      {error && <p className="rounded-lg bg-bad-wash px-3 py-2 text-xs text-bad">{error}</p>}
+      {r.currency === "INR" && <Field label="Mobile number for payment" hint="Use your actual number (10 digits, optional +91). This is sent to Federal Bank for checkout."><Input type="tel" inputMode="tel" autoComplete="tel" value={checkoutPhone} onChange={e=>{setEnteredPhone(e.target.value);setError(null);}} placeholder="+91 98765 43210" aria-invalid={!!checkoutPhone&&!normalizeIndianPaymentPhone(checkoutPhone)}/></Field>}
+      {error && <p role="alert" className="rounded-lg bg-bad-wash px-3 py-2 text-xs text-bad">{error}</p>}
       <Button className="self-start" disabled={busy} onClick={() => void pay()}>
         {r.currency === "USD" ? <CreditCard /> : <Smartphone />} {busy ? "Opening the payment page" : billingCurrency==="MYR" ? "Continue to MYR checkout" : `Pay ${money}`}
       </Button>

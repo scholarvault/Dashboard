@@ -3,9 +3,10 @@
 import { NextRequest, NextResponse } from "../../../../../../../shim/next-server";
 import { auth, currentUser } from "../../../../../../../shim/clerk";
 import DodoPayments from "dodopayments";
-import { openNativeConferenceCheckout, nativeGuestOrigin } from "../../../../../../../../conference-native-checkout";
+import { openNativeConferenceCheckout, nativeGuestOrigin, nativeSignedRegistrationPath } from "../../../../../../../../conference-native-checkout";
 import { resolveConferenceDodoConfig } from "../../../../../../../../conference-dodo-config";
 import { scope } from "../../../../../../../shim/context";
+import { normalizeIndianPaymentPhone } from "../../../../../../../../../src/lib/conference-payment-phone";
 import { supabaseAdmin } from "../../../../../../../shim/supabase-admin";
 import {
   conferenceGoldPrice,
@@ -44,7 +45,10 @@ export async function POST(
       { error: "Registration not found" },
       { status: 404 },
     );
-  return beginConferenceCheckout(registration, user, userId);
+  const body = await _request.json().catch(() => ({}));
+  if (body?.phone !== undefined && !normalizeIndianPaymentPhone(body.phone))
+    return NextResponse.json({error:"Enter a valid Indian mobile number for Federal Bank payment.",code:"PHONE_REQUIRED"},{status:422});
+  return beginConferenceCheckout(registration, user, userId, {paymentPhone:body?.phone});
 }
 
 /** Shared by the signed-in route and the token/cookie-verified native guest route.
@@ -53,7 +57,7 @@ export async function beginConferenceCheckout(
   registration,
   user,
   userId: string,
-  options: { returnPath?: string } = {},
+  options: { returnPath?: string; paymentPhone?: string } = {},
 ) {
   if (!registration || registration.user_id !== userId)
     return NextResponse.json({ error: "Registration not found" }, { status: 404 });
@@ -115,8 +119,12 @@ export async function beginConferenceCheckout(
 
   const guestOrigin=options.returnPath?nativeGuestOrigin(scope().env.GUEST_NATIVE_PUBLIC_ORIGIN):null;
   if(options.returnPath&&!guestOrigin)return NextResponse.json({error:"Native guest payment return is not configured"},503);
+  const nativeOrigin=nativeGuestOrigin(new URL(scope().request.url).origin);
+  const signedPath=!options.returnPath&&nativeOrigin?nativeSignedRegistrationPath(registration.edition?.slug,registration.id):null;
+  const signedOrigin=signedPath?nativeOrigin:null;
   const returnTo = options.returnPath
     ? `${guestOrigin}${options.returnPath}`
+    : signedPath ? `${signedOrigin}${signedPath}`
     : `${appUrl}/dashboard/registrations?registration=${registration.id}`;
 
   // ==========================================
@@ -130,9 +138,26 @@ export async function beginConferenceCheckout(
       );
     }
 
+    // Never substitute a fabricated number. An owner can retry the existing
+    // held seat with their real phone; legacy registrations may lack a snapshot.
+    let payerPhone = normalizeIndianPaymentPhone(options.paymentPhone)
+      ?? normalizeIndianPaymentPhone(registration.attendee_snapshot?.phone)
+      ?? normalizeIndianPaymentPhone(registration.custom_answers?.phone);
+    if (!payerPhone && !options.returnPath) {
+      const {data:profile}=await supabaseAdmin.from("user_profiles").select("phone").eq("clerk_id",userId).maybeSingle();
+      payerPhone=normalizeIndianPaymentPhone(profile?.phone);
+    }
+    if (!payerPhone) return NextResponse.json({error:"Enter your valid Indian mobile number to continue with Federal Bank. Your seat is held; no payment has been made.",code:"PHONE_REQUIRED"},{status:422});
+    if (!options.returnPath && registration.attendee_snapshot?.phone!==payerPhone) {
+      const saved=await supabaseAdmin.from("conference_registrations")
+        .update({attendee_snapshot:{...registration.attendee_snapshot,phone:payerPhone}})
+        .eq("id",registration.id).eq("user_id",userId).eq("payment_status",registration.payment_status)
+        .select("id").maybeSingle();
+      if(saved.error||!saved.data)return NextResponse.json({error:"Registration changed. Refresh and check your payment status."},{status:409});
+    }
     const config = getOmniwareConfig();
     const orderId = `SVCONF_${registration.id.substring(0, 8)}_${Date.now().toString().slice(-6)}`;
-    const returnUrl = `${guestOrigin??appUrl}/api/payments/federal/return`;
+    const returnUrl = `${guestOrigin??signedOrigin??appUrl}/api/payments/federal/return`;
 
     const omniwareResult = await requestOmniwarePaymentUrl({
       order_id: orderId,
@@ -141,7 +166,7 @@ export async function beginConferenceCheckout(
       description: `${registration.edition?.name || "Conference"} Pass: ${registration.category?.name || "Delegate"}`,
       name: user?.fullName || registration.attendee_snapshot?.name || "Delegate",
       email: customerEmail,
-      phone: registration.attendee_snapshot?.phone || "9999999999",
+      phone: payerPhone,
       city: registration.attendee_snapshot?.city || "Bengaluru",
       country: "IND",
       zip_code: registration.attendee_snapshot?.zip_code || "560001",
@@ -157,7 +182,7 @@ export async function beginConferenceCheckout(
 
     if (!omniwareResult.success || !omniwareResult.url) {
       return NextResponse.json(
-        { error: omniwareResult.error || "Federal Bank gateway could not be initialized" },
+        { error: omniwareResult.error === "Forbidden" ? "Federal Bank could not open checkout. Your seat is still held and no payment was recorded. Please verify your mobile number and retry." : omniwareResult.error || "Federal Bank gateway could not be initialized" },
         { status: 502 },
       );
     }
@@ -177,6 +202,7 @@ export async function beginConferenceCheckout(
           omniware_uuid: omniwareResult.uuid,
           environment: config.environment,
           ...(options.returnPath ? { guest_return_path: options.returnPath } : {}),
+          ...(signedPath ? { native_return_path: signedPath, native_return_origin: signedOrigin } : {}),
         },
         updated_at: now,
       });
@@ -268,9 +294,8 @@ export async function beginConferenceCheckout(
 
   const environment=config.environment;
   const billingCurrency=registration.custom_answers?.billing_currency==="MYR"?"MYR":"USD";
-  // Return signed-in Dodo delegates to the same trusted native host; keep the existing Federal return unchanged.
-  const nativeOrigin=nativeGuestOrigin(new URL(scope().request.url).origin);
-  const dodoReturnTo=options.returnPath?returnTo:nativeOrigin?`${nativeOrigin}/research/conferences?payment=return`:`${appUrl}/dashboard/registrations?payment=return&registration=${registration.id}`;
+  // Return signed-in Dodo delegates to their existing owned registration.
+  const dodoReturnTo=options.returnPath?returnTo:signedPath?`${returnTo}&payment=return`:`${appUrl}/dashboard/registrations?payment=return&registration=${registration.id}`;
   // Never insert a pending Dodo row in conference_payments: the legacy
   // canonical webhook inserts its paid row by payment ID, and the independent
   // partial unique checkout-ID index would otherwise reject that upsert.
