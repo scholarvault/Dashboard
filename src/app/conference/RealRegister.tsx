@@ -4,6 +4,9 @@
  * ported). It creates the registration "awaiting payment", tells the person and the organizers, and logs the
  * attempt to the funnel, so a delegate who stops at payment shows in Unpaid registrations.
  */
+import type { ComboboxOption } from "@/components/hairline/combobox";
+import { RegistrationBillingCountry } from "./RegistrationBillingCountry";
+import { billingForCountry, ledgerForBilling, initialBillingCountry } from "./registration-billing-country";
 import { trackCompleted } from "@/lib/analytics";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "@tanstack/react-router";
@@ -39,8 +42,9 @@ export function RealRegister() {
     return json;
   };
   const opts = useQuery({ queryKey: ["reg-options", slug], queryFn: () => call<{ registrationOpen: boolean; categories: Category[] }>(`/conferences/${encodeURIComponent(slug)}/registration-options`) });
-  const [billingCurrency,setBillingCurrency] = useState<"INR"|"USD"|"MYR">("INR");
-  const currency=billingCurrency==="MYR"?"USD":billingCurrency;
+  const [billingCountry,setBillingCountry] = useState<ComboboxOption|null>(initialBillingCountry);
+  const billingCurrency=billingForCountry(billingCountry?.value);
+  const currency=ledgerForBilling(billingCurrency);
   const [pick, setPick] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +55,7 @@ export function RealRegister() {
     if (opts.data) funnel("registration_started");
   }, [Boolean(opts.data)]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const cats = (opts.data?.categories ?? []).filter((c) => c.currency === currency && c.registration_open);
+  const cats = billingCountry ? (opts.data?.categories ?? []).filter((c) => c.currency === currency && c.registration_open) : [];
   const register = async () => {
     setError(null);
     funnel("registration_submit_attempt");
@@ -59,7 +63,7 @@ export function RealRegister() {
     try {
       const r = await call<{ registration: { registration_number: string; amount_due: number; currency: string; payment_status: string }; requiresPayment: boolean }>(`/conferences/${encodeURIComponent(slug)}/registrations`, {
         method: "POST",
-        body: JSON.stringify({ category_id: pick, participation_mode: "virtual", attempt_id: attemptId(slug), custom_answers: { submitted_from: "dashboard",billing_currency:billingCurrency } }),
+        body: JSON.stringify({ category_id: pick, participation_mode: "virtual", attempt_id: attemptId(slug), custom_answers: { submitted_from: "dashboard",billing_currency:billingCurrency,billing_country:billingCountry?.value } }),
       });
       burst("confetti");
       if(r.registration.registration_number)void trackCompleted("registration_created",r.registration.registration_number);
@@ -94,17 +98,9 @@ export function RealRegister() {
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-8">
-      <div className="flex items-end justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Register</h1>
-        <div className="flex rounded-lg bg-sunken p-0.5 text-xs">
-          {(["INR", "USD", "MYR"] as const).map((c) => (
-            <button key={c} type="button" onClick={() => (setBillingCurrency(c), setPick(""))} className={cn("h-7 rounded-md px-3", billingCurrency === c ? "bg-surface shadow-card" : "text-ink-3")}>
-              {c === "INR" ? "India" : c==="MYR"?"Malaysia":"USD"}
-            </button>
-          ))}
-        </div>
-      </div>
-      {billingCurrency==="MYR"&&<p className="text-xs text-ink-2">USD base fees are shown below; Dodo displays the final Malaysian ringgit amount before payment.</p>}
+      <h1 className="text-2xl font-semibold tracking-tight">Register</h1>
+      <RegistrationBillingCountry value={billingCountry} onChange={next=>{if(ledgerForBilling(billingForCountry(next?.value))!==currency||!next)setPick("");setBillingCountry(next);}}/>
+      {billingCountry && !cats.length && <p role="status" className="text-xs text-ink-3">No available passes for this payment route. Contact the organizer for help.</p>}
       <ul className="grid gap-2 sm:grid-cols-2">
         {cats.map((c) => (
           <li key={c.id}>
@@ -116,7 +112,7 @@ export function RealRegister() {
         ))}
       </ul>
       {error && <p className="rounded-xl bg-bad-wash px-3 py-2 text-[13px] text-bad">{error}</p>}
-      <Button size="lg" disabled={!pick || busy} onClick={() => void register()}>
+      <Button size="lg" disabled={!billingCountry || !pick || busy} onClick={() => void register()}>
         {busy ? <Loader2 className="animate-spin" /> : null} Continue to payment <ArrowRight />
       </Button>
     </div>

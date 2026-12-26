@@ -18,6 +18,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   BookOpen,
+  Info,
   CirclePlay,
   LockKeyhole,
   Search,
@@ -266,7 +267,7 @@ export function ToolGuide({page}:{page:string}) {
   const guide=guideFor(page);
   if(!guide)return null;
   return <>
-    <button type="button" aria-label={`Read guide: ${guide.tool}`} onClick={()=>setOpen(true)} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-xs font-medium hover:bg-sunken pointer-coarse:min-h-11"><BookOpen className="size-4 text-brand-ink"/>Read guide</button>
+    <button type="button" aria-label={`Read guide: ${guide.tool}`} aria-haspopup="dialog" aria-expanded={open} title={`Read guide: ${guide.tool}`} onClick={()=>setOpen(true)} className="inline-flex size-11 shrink-0 items-center justify-center gap-1.5 rounded-xl text-ink-2 hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-8 sm:w-auto sm:rounded-full sm:border sm:border-line sm:bg-surface sm:px-2.5 sm:pointer-coarse:h-11"><Info aria-hidden className="size-[18px] shrink-0 sm:size-4 sm:text-brand-ink"/><span className="hidden whitespace-nowrap text-xs font-medium sm:inline">Read guide</span></button>
     <GuideSheet contextual guide={open?guide:null} onClose={()=>setOpen(false)}/>
   </>;
 }

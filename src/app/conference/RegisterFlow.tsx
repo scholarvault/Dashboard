@@ -13,7 +13,7 @@
 import { rememberAnalyticsCheckout } from "@/lib/analytics";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useParams, useLocation } from "@tanstack/react-router";
 import { BadgeCheck, Banknote, Crown, Clock3, CreditCard, Landmark, Lock, ReceiptText, RotateCcw, Smartphone, TicketPercent, TriangleAlert } from "lucide-react";
 import type { ComboboxOption } from "@/components/hairline/combobox";
 import { PayButton } from "@/components/hairline/pay-button";
@@ -31,10 +31,12 @@ import { usePageState } from "@/app/public/preview";
 import { findPaper, papersFor } from "@/app/public/records";
 import { GSTIN, IN_STATES, inr, usd, type Edition } from "./edition";
 import { useEdition } from "./ConferencePage";
-import { useTokenGetter } from "@/app/api";
+import { useTokenGetter, useAccountScope } from "@/app/api";
 import { realPaperId } from "@/app/flow/store";
 import { burst } from "@/components/fx/festive";
-import { Choice, Field, FlowFrame, Summary } from "./SubmitFlow";
+import { Field, FlowFrame, Summary } from "./SubmitFlow";
+import { RegistrationBillingCountry } from "./RegistrationBillingCountry";
+import { billingForCountry, ledgerForBilling, initialBillingCountry } from "./registration-billing-country";
 import { useViewer } from "./viewer";
 import { useConferenceOrigin, withConferenceOrigin, conferenceSearch } from "./navigation";
 
@@ -42,6 +44,9 @@ import { useConferenceOrigin, withConferenceOrigin, conferenceSearch } from "./n
 const PRESENTS = new Set(["student_scholar", "faculty_researcher", "industry_professional", "co_author"]);
 type Method = "omniware" | "bank" | "dodo";
 type Outcome = "paid" | "failed" | "verifying";
+type OwnedRegistration = { id: string; submission_id?: string | null; participant_type?: string; registration_number: string; amount_due: number; currency: string; payment_status: string; registration_status?: string; category?: { name?: string }; attendee_snapshot?: { phone?: string }; custom_answers?: { phone?: string; billing_currency?: string } };
+const REGISTRATION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const STATES: PreviewStates = {
   page: "pay",
   label: "Payment result",
@@ -105,9 +110,10 @@ export function RegisterFlow() {
   const mine = papersFor(v.email, demo).filter((p) => p.decision === "accepted");
   const accepted = [...new Map([...(fromPaper?.decision === "accepted" ? [fromPaper] : []), ...mine].map((p) => [p.reference, p])).values()];
 
-  const [billingCurrency,setBillingCurrency] = useState<"INR"|"USD"|"MYR">("INR");
-  const currency=billingCurrency==="MYR"?"USD":billingCurrency;
-  const [cat, setCat] = useState(fromPaper ? "faculty_researcher" : "");
+  const [billingCountry,setBillingCountry] = useState<ComboboxOption | null>(initialBillingCountry);
+  const billingCurrency = billingForCountry(billingCountry?.value);
+  const currency = ledgerForBilling(billingCurrency);
+  const [cat, setCat] = useState("");
   const [paper, setPaper] = useState(fromPaper?.decision === "accepted" ? fromPaper.reference : "");
   // You (guests)
   const [guestEmail, setGuestEmail] = useState("");
@@ -129,22 +135,40 @@ export function RegisterFlow() {
   const [codeError, setCodeError] = useState("");
   const [method, setMethod] = useState<Method>("omniware");
   const token = useTokenGetter();
-  const [real, setReal] = useState<{ id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } | null>(null);
-  const resumeId=new URLSearchParams(typeof window!=="undefined"?window.location.search:"").get("registration");
-  const validResume=typeof resumeId==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resumeId);
-  const resume=useQuery({
-    queryKey:["conference-registration-resume",e.slug,resumeId,v.email],
-    enabled:!demo&&v.signedIn&&validResume,retry:false,
-    queryFn:async()=>{
-      const t=await token();if(!t)throw new Error("Sign in to open your registration.");
-      const res=await fetch(`/api/conferences/${encodeURIComponent(e.slug)}/registrations`,{headers:{Authorization:`Bearer ${t}`},cache:"no-store"});
-      if(!res.ok)throw new Error("Could not open the registration.");
-      const j=await res.json() as {registrations?: {id:string;registration_number:string;amount_due:number;currency:string;payment_status:string;registration_status?:string;category?:{name?:string};attendee_snapshot?:{phone?:string};custom_answers?:{phone?:string;billing_currency?:string}}[]};
-      return j.registrations?.find(r=>r.id===resumeId)??null;
+  const [real, setReal] = useState<OwnedRegistration | null>(null);
+  const [conflict, setConflict] = useState<OwnedRegistration | null>(null);
+  const account = useAccountScope();
+  const searchStr = useLocation({ select: l => l.searchStr });
+  const resumeId = new URLSearchParams(searchStr).get("registration");
+  const validResume = !!resumeId && REGISTRATION_UUID.test(resumeId);
+  const paperId = paper ? realPaperId(paper) : null;
+  const owned = useQuery({
+    queryKey: ["conference-registration-resume", account, e.slug],
+    enabled: !demo && v.signedIn && account !== "signed-out" && (validResume || !!paperId),
+    retry: false, staleTime: 0,
+    queryFn: async () => {
+      const t = await token(); if (!t) throw new Error("Sign in to open your registration.");
+      const response = await fetch(`/api/conferences/${encodeURIComponent(e.slug)}/registrations`, { headers: { Authorization: `Bearer ${t}` }, cache: "no-store" });
+      if (!response.ok) throw new Error("Could not open the registration.");
+      const data = await response.json() as { registrations?: OwnedRegistration[] };
+      return data.registrations ?? [];
     },
   });
+  const matched = owned.data?.filter(r => r.submission_id === paperId && r.participant_type === "presenter" && r.registration_status !== "cancelled") ?? [];
+  const explicit = owned.data?.find(r => r.id === resumeId && r.registration_status !== "cancelled");
+  const existingUrl = (r: OwnedRegistration) => withConferenceOrigin(`/c/${encodeURIComponent(e.slug)}/register?registration=${encodeURIComponent(r.id)}`, from);
+  function existingCard(r: OwnedRegistration) {
+    const savedBilling = r.custom_answers?.billing_currency === "MYR" ? "MYR" : r.currency === "USD" ? "USD" : "INR";
+    const savedAmount = new Intl.NumberFormat(r.currency === "INR" ? "en-IN" : "en-US", { style: "currency", currency: r.currency }).format(Number(r.amount_due));
+    return <div key={r.id} className="space-y-3 rounded-xl border border-line bg-surface p-4">
+      <p className="text-sm font-semibold text-ink">{r.category?.name ?? "Presenter"} · {r.registration_number}</p>
+      <p className="text-sm text-ink-2">{savedAmount}{savedBilling === "MYR" ? " USD base fee" : ""} · {["paid","waived"].includes(r.payment_status) ? "Confirmed" : "Payment pending"}</p>
+      <Button render={<a href={existingUrl(r)}/>}>Open existing registration</Button>
+    </div>;
+  }
 
-  const fee = e.fees.find((f) => f.id === cat);
+  const availableFees = billingCountry ? e.fees.filter(f => demo || Boolean(f.ids?.[currency])) : [];
+  const fee = availableFees.find((f) => f.id === cat);
   const standard = fee ? (currency === "INR" ? fee.inr : fee.usd) : 0;
   // Gold (Demo data off, as production): a Gold member gets the category's Gold price automatically; anyone else may
   // add the Gold bundle. The server checks the plan again and charges the same; a waiver applies after it.
@@ -177,12 +201,15 @@ export function RegisterFlow() {
               For <span className="font-medium text-ink">{fromPaper.title}</span> ({fromPaper.reference})
             </p>
           )}
-          <Field label="Pay in">
-            <Choice value={billingCurrency} options={["INR", "USD", "MYR"]} onChange={(c) => setBillingCurrency(c as "INR" | "USD" | "MYR")} labels={{ INR: "₹ Rupees (India)", USD: "$ Dollars", MYR: "RM Ringgit (Malaysia)" }} />
-            {billingCurrency==="MYR"&&<p className="text-xs text-ink-2">Prices below are the USD base fees. Dodo quotes the final MYR amount and any applicable tax before payment.</p>}
-          </Field>
+          <RegistrationBillingCountry value={billingCountry} onChange={(next) => {
+            if (ledgerForBilling(billingForCountry(next?.value)) !== currency || !next) {
+              setCat(""); setGoldAddon(false); setInvoice(false);
+            }
+            setBillingCountry(next); setMethod("omniware"); setPhone(null);
+          }} />
+          {billingCountry && !availableFees.length && <p role="status" className="rounded-lg bg-sunken px-3 py-2 text-xs text-ink-2">No conference passes are available for this payment route. Contact the conference organizer for help.</p>}
           <div role="radiogroup" aria-label="Category" className="flex flex-col gap-1.5">
-            {e.fees.map((f) => (
+            {availableFees.map((f) => (
               <button key={f.id} type="button" role="radio" aria-checked={cat === f.id} onClick={() => setCat(f.id)} className={cn("flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left", cat === f.id ? "border-brand bg-brand-wash/50" : "border-line hover:bg-sunken/60")}>
                 <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", cat === f.id ? "border-brand" : "border-line-strong")}>{cat === f.id && <span className="size-2 rounded-full bg-brand" />}</span>
                 <span className="min-w-0 flex-1">
@@ -245,6 +272,7 @@ export function RegisterFlow() {
         </div>
       ),
       validate: () => {
+        if (!billingCountry) return "Choose your billing country.";
         if (!fee) return "Choose a category.";
         if (PRESENTS.has(fee.id) && !paper) return accepted.length ? "Choose the accepted paper you are presenting." : "This category needs an accepted paper.";
       },
@@ -275,7 +303,7 @@ export function RegisterFlow() {
                 <Input value={name} onChange={(x) => setName(x.target.value)} autoComplete="name" placeholder="Full name" />
               </Field>
               <Field label="WhatsApp" hint="Only for conference-day updates.">
-                <PhoneField value={phone} onChange={setPhone} country={billingCurrency==="MYR"?"MY":currency === "INR" ? "IN" : "US"} />
+                <PhoneField value={phone} onChange={setPhone} country={billingCountry?.value ?? "US"} />
               </Field>
               <Field label="Institution">
                 <InstitutionField value={institution} onChange={setInstitution} />
@@ -388,14 +416,31 @@ export function RegisterFlow() {
     },
   ];
 
-  if(!demo&&resumeId){
-    const r=resume.data;
+  if (!demo && resumeId) {
     return <FlowFrame edition={e} title="Register" states={STATES}>
-      {validResume&&v.signedIn&&resume.isLoading?<p role="status" className="p-4 text-sm text-ink-2">Opening your existing registration…</p>:
-       r?<div className="rounded-2xl border border-line bg-surface p-5"><RealCheckout registration={r} label={r.category?.name??"Conference pass"} billingCurrency={r.custom_answers?.billing_currency==="MYR"?"MYR":r.currency==="USD"?"USD":"INR"} paymentPhone={r.attendee_snapshot?.phone??r.custom_answers?.phone??""}/></div>:
-       <div className="space-y-3 rounded-xl border border-line bg-surface p-5"><p role="alert" className="text-sm text-ink-2">{!v.signedIn?"Sign in to open this registration.":"This registration couldn't be found for your account."}</p><Button variant="outline" render={<a href={withConferenceOrigin(`/c/${encodeURIComponent(e.slug)}/register`, from)}/>}>Back to registration</Button></div>}
-      </FlowFrame>;
+      {validResume && v.signedIn && owned.isLoading ? <p role="status" className="p-4 text-sm text-ink-2">Opening your existing registration…</p> :
+        explicit ? <div className="rounded-2xl border border-line bg-surface p-5">
+          <RealCheckout key={explicit.id} registration={explicit} label={explicit.category?.name ?? "Conference pass"} billingCurrency={explicit.custom_answers?.billing_currency === "MYR" ? "MYR" : explicit.currency === "USD" ? "USD" : "INR"} paymentPhone={explicit.attendee_snapshot?.phone ?? explicit.custom_answers?.phone ?? ""}/>
+        </div> :
+        <div className="space-y-3 rounded-xl border border-line bg-surface p-5">
+          <p role="alert" className="text-sm text-ink-2">{!v.signedIn ? "Sign in to open this registration." : owned.isError ? "We couldn't load your registration. Please try again." : "This registration couldn't be found for your account."}</p>
+          {owned.isError && <Button variant="outline" onClick={() => void owned.refetch()}>Try again</Button>}
+          <Button variant="outline" render={<a href="/research/conferences"/>}>My conferences</Button>
+        </div>}
+    </FlowFrame>;
   }
+  if (!demo && v.signedIn && (conflict || (paperId && (owned.isLoading || owned.isError || matched.length)))) {
+    return <FlowFrame edition={e} title="Register" states={STATES}>
+      {owned.isLoading && !conflict ? <p role="status" className="p-4 text-sm text-ink-2">Checking your existing registrations…</p> :
+        owned.isError && !conflict ? <div className="space-y-3 rounded-xl border border-line p-4"><p role="alert" className="text-sm text-ink-2">We couldn't verify your registration history. Please try again.</p><Button onClick={() => void owned.refetch()}>Retry</Button></div> :
+        <div className="space-y-3">
+          <p className="text-sm text-ink-2">This paper already has a registration. Continue with the existing category and fee below.</p>
+          {(conflict ? [conflict] : matched).map(existingCard)}
+          <Button variant="ghost" render={<a href="/research/conferences"/>}>My conferences</Button>
+        </div>}
+    </FlowFrame>;
+  }
+
   return (
     <FlowFrame edition={e} title="Register" states={STATES}>
       <StepsForm
@@ -417,16 +462,20 @@ export function RegisterFlow() {
                     participation_mode: e.mode === "In person" ? "physical" : "virtual",
                     submission_id: paper ? realPaperId(paper) : null,
                     gold_addon: !goldMember && goldAddon,
-                    custom_answers: { submitted_from: "dashboard", billing_currency:billingCurrency, institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
+                    custom_answers: { submitted_from: "dashboard", billing_currency:billingCurrency, billing_country:billingCountry?.value, institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
                   }),
                 });
-                const j = (await res.json().catch(() => ({}))) as { error?: string; registration?: { id: string; registration_number: string; amount_due: number; currency: string; payment_status: string } };
+                const j = (await res.json().catch(() => ({}))) as { error?: string; code?: string; registration?: OwnedRegistration };
+                if (res.status === 409 && j.code === "OWNED_REGISTRATION_EXISTS" && j.registration && REGISTRATION_UUID.test(j.registration.id)) {
+                  setConflict(j.registration);
+                  return;
+                }
                 if (!res.ok || !j.registration) throw new Error(j.error ?? `The server answered ${res.status}`);
                 setReal(j.registration);
                 if (j.registration.payment_status === "waived") burst("confetti");
               }
         }
-        done={demo ? <Checkout edition={e} label={fee?.label ?? ""} base={base} amount={amount} discount={applied?.label} money={money} demo={demo} paper={paper} gst={invoice && currency === "INR" ? gstin : ""} method={payMethod} email={email} outcome={previewOutcome} /> : <RealCheckout registration={real} label={fee?.label ?? ""} billingCurrency={billingCurrency} paymentPhone={phone?.e164 ?? ""} />}
+        done={demo ? <Checkout edition={e} label={fee?.label ?? ""} base={base} amount={amount} discount={applied?.label} money={money} demo={demo} paper={paper} gst={invoice && currency === "INR" ? gstin : ""} method={payMethod} email={email} outcome={previewOutcome} /> : <RealCheckout key={real?.id ?? "new"} registration={real} label={real?.category?.name ?? fee?.label ?? ""} billingCurrency={real?.custom_answers?.billing_currency === "MYR" ? "MYR" : real?.currency === "INR" ? "INR" : real?.currency === "USD" ? "USD" : billingCurrency} paymentPhone={real?.attendee_snapshot?.phone ?? real?.custom_answers?.phone ?? phone?.e164 ?? ""} />}
       />
     </FlowFrame>
   );
@@ -628,7 +677,7 @@ function RealCheckout({ registration: r, label, billingCurrency, paymentPhone }:
       <Button className="self-start" disabled={busy} onClick={() => void pay()}>
         {r.currency === "USD" ? <CreditCard /> : <Smartphone />} {busy ? "Opening the payment page" : billingCurrency==="MYR" ? "Continue to MYR checkout" : `Pay ${money}`}
       </Button>
-      <p className="text-[11px] text-ink-3">{r.currency === "USD" ? "Card payment through Dodo Payments. Malaysian ringgit is available when Dodo adaptive pricing is enabled; confirm the final currency and total at checkout." : "UPI, cards and net banking through Federal Bank Omniware."}</p>
+      <p className="text-[11px] text-ink-3">{r.currency === "USD" ? "International card payment through Dodo Payments. Confirm the final currency and total at checkout." : "UPI, cards and net banking through Federal Bank Omniware."}</p>
     </div>
   );
 }

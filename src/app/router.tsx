@@ -313,7 +313,7 @@ function Workspace() {
                 {organizer && !ORG_WIDE.has(page) ? <ConferenceCrumb fallback={ws.name} /> : <p className="truncate text-[11px] text-ink-3">{ws.name}</p>}
                 <h1 className="truncate text-sm font-semibold text-ink">{label}</h1>
               </div>
-              {role === "researcher" && <div className="ml-auto"><ToolGuide key={page} page={page} /></div>}
+              {role === "researcher" && <div className="ml-auto shrink-0"><ToolGuide key={page} page={page} /></div>}
               {role === "reviewer" ? !demo && <FlowBell side="author" reviewer className="ml-auto" /> : <FlowBell side={role === "organizer" ? "organizer" : "author"} className={role === "researcher" ? "shrink-0" : "ml-auto"} />}
             </header>
             <main data-workspace-scroll="" tabIndex={-1} className={p.kind === "full" ? "min-h-0 flex-1 pb-20 md:pb-0" : "min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 pb-28 pt-3 sm:px-5 sm:pt-5 md:pb-5"}>

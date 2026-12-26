@@ -1,4 +1,4 @@
-import { conferenceLinkProps } from "@/app/conference/navigation";
+import { conferenceLinkProps, withConferenceOrigin } from "@/app/conference/navigation";
 import {StageEntry} from "@/app/conferences/StageEntry";
 /**
  * My conferences (/research/conferences): every conference you're part of,
@@ -515,7 +515,7 @@ function JourneyCard({ j }: { j: Journey }) {
             <div className="flex items-center gap-2">
               {j.next.due && <Countdown at={j.next.due} label="left" />}
               {j.next.href && (
-                <Button size="sm" variant={j.next.urgent ? "default" : "outline"} render={<Link {...conferenceLinkProps(j.next.href, "conferences")} />} className="max-sm:flex-1">
+                <Button size="sm" variant={j.next.urgent ? "default" : "outline"} render={j.next.href.includes("?registration=") ? <a href={withConferenceOrigin(j.next.href,"conferences")}/> : <Link {...conferenceLinkProps(j.next.href, "conferences")} />} className="max-sm:flex-1">
                   {j.next.urgent ? "Do it now" : "Open"} <ArrowRight />
                 </Button>
               )}

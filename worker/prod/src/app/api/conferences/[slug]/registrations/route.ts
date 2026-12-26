@@ -212,6 +212,23 @@ export async function POST(
   // A verified guest paper may have a legacy registration under a different
   // identity. Never duplicate it or expose another registration's private details.
   if (submission && submission.owner_user_id === null) {
+    // The same verified guest paper may already have an owned registration
+    // under a different category. Let its owner resume it at the stored fee.
+    const { data: ownedLinked, error: ownedLinkedError } = await supabaseAdmin
+      .from("conference_registrations")
+      .select("id,registration_number,category_id,amount_due,currency,payment_status,registration_status,category:conference_registration_categories(name)")
+      .eq("conference_edition_id", edition.id).eq("submission_id", submissionId)
+      .eq("user_id", userId).neq("registration_status", "cancelled")
+      .order("created_at", { ascending: false }).limit(2);
+    if (ownedLinkedError) return NextResponse.json({ error: "Could not check existing registration" }, { status: 503 });
+    if (ownedLinked?.length === 1) return NextResponse.json({
+      error: "You already have a registration for this paper.", code: "OWNED_REGISTRATION_EXISTS",
+      registration: ownedLinked[0],
+    }, { status: 409 });
+    if (ownedLinked && ownedLinked.length > 1) return NextResponse.json({
+      error: "You have more than one existing registration for this paper. Open My conferences to choose.",
+      code: "MULTIPLE_OWNED_REGISTRATIONS",
+    }, { status: 409 });
     const { data: linked, error: linkedError } = await supabaseAdmin
       .from("conference_registrations").select("id")
       .eq("conference_edition_id", edition.id).eq("submission_id", submissionId)

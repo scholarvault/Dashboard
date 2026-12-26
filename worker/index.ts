@@ -86,7 +86,8 @@ import {
   type QuickPayEnv,
 } from "./quickpay";
 
-import {myPaperRows} from "./paper-access";
+import {myPaperRows, productionPaperEmails} from "./paper-access";
+import { expireCompanyQa } from "./expire-company-qa";
 import { APP_HOST, APP_CLERK_PUBLIC } from "../src/production-host";
 type Env = StageEnv &
   PushEnv &
@@ -101,6 +102,7 @@ type Env = StageEnv &
     GUEST_NATIVE_PUBLIC_ORIGIN?: string;
     CONFERENCE_DOCX_MIME_MIGRATION_ENABLED?: string;
     CONFERENCE_EMAIL_DELIVERY_ENABLED?: string;
+    SV_QA_EXPIRE_NATIVE_20261226?: string;
     PRODUCTION_PACKS_VERIFIED?: string;
     PRODUCTION_GOLD_VERIFIED?: string;
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
@@ -1404,31 +1406,44 @@ app.get("/review/home", async (c) => {
  * records linked to it, and person records with one of their verified emails that nobody else has claimed.
  */
 async function personIdsFor(c: Context<{ Bindings: Env; Variables: Vars }>, db: SupabaseClient, userId: string): Promise<string[]> {
-  const emails = new Set<string>();
-  const prof = await db.from("user_profiles").select("email").eq("clerk_id", userId).maybeSingle();
-  if (prof.data?.email) emails.add(String(prof.data.email).toLowerCase());
-  if (c.env.CLERK_SECRET_KEY && userId.startsWith("user_")) {
-    try {
-      const u = await createClerkClient({ secretKey: c.env.CLERK_SECRET_KEY, publishableKey: c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }).users.getUser(userId);
-      for (const e of u.emailAddresses) if (e.verification?.status === "verified") emails.add(e.emailAddress.toLowerCase());
-    } catch {
-      /* a test instance may not know this id; the profile email still counts */
-    }
-  }
-  const [links, people] = await Promise.all([
-    db.from("conference_identity_links").select("person_id").eq("user_id", userId),
-    emails.size ? db.from("conference_people").select("id").in("email_normalized", [...emails]).or(`user_id.is.null,user_id.eq.${userId}`) : Promise.resolve({ data: [] as { id: string }[] }),
+  // A profile's contact email is not proof of present Clerk ownership.
+  // If Clerk is unavailable, preserve explicit account/verified links only.
+  const emails = new Set(await productionPaperEmails(userId, c.env, new URL(c.req.url).origin));
+  const [direct, links, emailPeople] = await Promise.all([
+    db.from("conference_people").select("id").eq("user_id", userId),
+    db.from("conference_identity_links").select("person_id").eq("user_id", userId).not("verified_at", "is", null),
+    emails.size ? db.from("conference_people").select("id").in("email_normalized", [...emails]).is("user_id", null) : Promise.resolve({ data: [] as { id: string }[], error: null }),
   ]);
-  return [...new Set([...(links.data ?? []).map((x) => String(x.person_id)), ...(people.data ?? []).map((x) => String(x.id))])].filter(Boolean);
+  if (direct.error || links.error || emailPeople.error) throw new Error("Could not check certificate ownership.");
+  const uuid = (x: unknown): x is string => typeof x === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(x);
+  const owned = new Set((direct.data ?? []).map(x => x.id).filter(uuid));
+  const candidateIds = [...new Set([...(links.data ?? []).map(x => x.person_id), ...(emailPeople.data ?? []).map(x => x.id)].filter(uuid))].filter(id => !owned.has(id));
+  if (candidateIds.length) {
+    // Even a verified email must not override an already assigned account or
+    // a conflicting verified identity link.
+    const [people, conflicting] = await Promise.all([
+      db.from("conference_people").select("id").in("id", candidateIds).is("user_id", null),
+      db.from("conference_identity_links").select("person_id").in("person_id", candidateIds).neq("user_id", userId).not("verified_at", "is", null),
+    ]);
+    if (people.error || conflicting.error) throw new Error("Could not check certificate ownership.");
+    const blocked = new Set((conflicting.data ?? []).map(x => x.person_id));
+    for (const x of people.data ?? []) if (uuid(x.id) && !blocked.has(x.id)) owned.add(x.id);
+  }
+  return [...owned];
 }
 
 async function ownCredentials(c: Context<{ Bindings: Env; Variables: Vars }>, db: SupabaseClient, userId: string): Promise<CredRow[]> {
-  const persons = await personIdsFor(c, db, userId);
-  const filter = persons.length ? `user_id.eq.${userId},person_id.in.(${persons.join(",")})` : `user_id.eq.${userId}`;
+  let persons: string[] = [];
+  try { persons = await personIdsFor(c, db, userId); } catch { /* Still return explicit direct-owned credentials. */ }
+  // Person matching is a fallback ONLY when the credential has no explicit owner.
+  // A credential already assigned to another account must never be exposed by a
+  // matching email or stale person link.
+  const filter = persons.length ? `user_id.eq.${userId},and(user_id.is.null,person_id.in.(${persons.join(",")}))` : `user_id.eq.${userId}`;
   const r = await db.from("conference_credentials").select(CRED_COLS).or(filter).order("issued_at", { ascending: false });
   if (r.error) throw new Error(r.error.message);
   return (r.data ?? []) as unknown as CredRow[];
 }
+
 
 app.get("/research/certificates", async (c) => {
   const db = c.get("db");
@@ -3396,6 +3411,15 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     const db = withPush(createClient(url, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), env, (p) => ctx.waitUntil(p));
     if (event.cron === "30 3 * * 1") ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
     if (event.cron === "*/15 * * * *") {
+      // Exact user-authorized QA expiry check; automatic production-only, no payment initiation.
+      if (env.SV_QA_EXPIRE_NATIVE_20261226 === "true" && env.CLERK_PRODUCTION_SECRET_KEY) {
+        ctx.waitUntil((async () => {
+          if (!await productionIdentity(env.CLERK_PRODUCTION_SECRET_KEY!)) return;
+          const result = await expireCompanyQa(db, env);
+          console.log(JSON.stringify({ at: "conference.qa_expiry_20261226", result }));
+        })().catch(() => console.error("Conference QA expiry check unavailable")));
+      }
+
       // One-time authorized bucket-policy repair, only after verifying the production
       // Clerk instance. Remove/disable this flag after the observed update.
       if (env.CONFERENCE_DOCX_MIME_MIGRATION_ENABLED==="true" && env.CLERK_PRODUCTION_SECRET_KEY) {
