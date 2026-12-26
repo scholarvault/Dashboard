@@ -41,5 +41,5 @@ export function WorkspaceReturn() {
   if (!viewer.signedIn) return null;
   const origin = from === "review" && !me.data?.workspaces.reviewer || from === "organizer" && !me.data?.workspaces.organizer ? "home" : from ?? "home";
   const target = destinations[origin];
-  return <nav aria-label="Back to workspace" className="border-t border-line/60"><div className="mx-auto flex max-w-6xl px-4 sm:px-6"><Link to={target.to} className="inline-flex min-h-10 items-center gap-2 text-xs font-medium text-ink-2 hover:text-ink"><ArrowLeft aria-hidden className="size-4 shrink-0"/>Back to {target.label}</Link></div></nav>;
+  return <nav aria-label="Back to workspace" className="border-t border-line/60"><div className="mx-auto flex max-w-6xl px-4 sm:px-6"><Link to={target.to as string} className="inline-flex min-h-10 items-center gap-2 text-xs font-medium text-ink-2 hover:text-ink"><ArrowLeft aria-hidden className="size-4 shrink-0"/>Back to {target.label}</Link></div></nav>;
 }
