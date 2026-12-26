@@ -126,14 +126,14 @@ function AdminDesk({ userId }: { userId: string }) {
     finally { busyDiscover.current = false; }
   }
   return <div className="flex min-w-0 flex-col gap-4" data-stories-desk>
-      <section className="rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
+      <section className="@container min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5">
+        <div className="flex min-w-0 flex-col gap-3 @2xl:flex-row @2xl:items-start @2xl:justify-between" data-stories-header>
+          <div className="min-w-0 flex-1" data-stories-heading>
             <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-3"><ShieldCheck className="size-3.5 text-brand" /> Platform administration</p>
             <h2 className="mt-1 text-xl font-semibold tracking-tight text-ink sm:text-2xl">Research Stories</h2>
             <p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-ink-3">Discover source-linked research news, review original sources and prepare a useful reading edition. Nothing discovered is published automatically.</p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 @2xl:shrink-0" data-stories-actions>
             <Button variant="outline" size="sm" disabled={q.isFetching || discovery === "busy" || olderBusy} onClick={() => void q.refetch()}><RefreshCw className={cn("size-3.5", q.isFetching && "motion-safe:animate-spin")} /> Refresh</Button>
             <Button variant="outline" size="sm" disabled={q.isError || q.isLoading} onClick={() => setEditing("new")}><Plus className="size-4" /> New draft</Button>
             <Button size="sm" loading={discovery === "busy"} disabled={q.isError || q.isLoading || olderBusy} onClick={() => void discover()}><Rss className="size-4" /> {discovery === "busy" ? "Discovering" : "Discover"}</Button>
