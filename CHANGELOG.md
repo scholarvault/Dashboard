@@ -7,6 +7,11 @@ What changed in the ScholarVault Dashboard, newest first. The same notes appear 
 - **Saved conveniences.** Pin frequently used pages, resume available draft work, and remember supported browsing filters, review queues and sort preferences. Search text is not persisted by the filter preference feature.
 - **Virtual Stage.** Presentation navigation, the host pin and viewing actions sit outside the slide area. Stop presenting is next to the dock. The phone's temporary presentation shortcut remains for two minutes after a presentation ends and then returns to More. Connection status uses plain language with technical diagnostics under Advanced details.
 
+## 26 December 2026 - Research Stories editorial workflow
+- **Research Stories.** Field-first reading selections combine research interests, country, wider region, global relevance, followed topics and publication recency. Home stays focused on stories; the original source remains inside each article. Preferences synchronize across the signed-in account, with an offline/curated fallback.
+- **Platform admins only.** Discover source metadata into a review queue, edit a draft, approve it, publish immediately or schedule it. Source health, source controls and researcher suggestions are private to platform administrators. Discovery never publishes directly. Researchers can suggest a source from Settings; new automated feeds require a verified adapter.
+- **Activation.** Daily discovery queues metadata for review; only explicitly approved stories can be scheduled for publication. Optional capped AI enrichment remains off until explicitly configured.
+
 ## 25 December 2026 - Virtual Stage audio and presentation controls
 - **Meeting audio.** Independent playback of remote microphones and shared presentation audio, with an explicit reconnect action if playback is interrupted.
 - **Audio devices.** Distinguish system defaults and physical speakers; show selection and speaker-test failures instead of silently changing output.

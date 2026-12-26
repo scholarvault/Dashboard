@@ -52,6 +52,7 @@ import { mountAiLearn, saveTurn } from "./ai-learn";
 import { mountPush, withPush, type PushEnv } from "./push";
 import { mountAudit } from "./audit/routes";
 import { runWatches } from "./audit/watch";
+import { mountStoriesEditorial, runStoryDiscovery, publishScheduledStories } from "./stories-editorial";
 import { auditForUser } from "./audit/run";
 import { mountRecords, publicRecordOf, RECORD_COLS, type PublicRecord, type RecordSource } from "./records";
 import { emptyResult } from "./ai";
@@ -118,6 +119,10 @@ type Env = StageEnv &
     PLATFORM_ADMIN_EMAILS?: string;
     /** The platform admin(s) by Clerk user id, comma-separated. */
     PLATFORM_ADMIN_IDS?: string;
+    /** Enable after the Research Stories migration and source review. */
+    STORIES_AUTOMATION_ENABLED?: string;
+    /** Optional, capped draft enrichment using the existing Sarvam key; off until explicitly enabled. */
+    STORIES_AI_SUMMARY_ENABLED?: string;
     /** 32 random bytes, base64: encrypts keys organizers connect (their own video provider). */
     CONNECTOR_KEY?: string;
   };
@@ -417,7 +422,7 @@ app.use("/*", async (c, next) => {
   // Local only: with sign-in off on this computer, the stage and organizer
   // connector checks can still be tried. The hostname must be localhost, so a
   // deployed Worker never takes this path, in dev or in a local preview.
-  if ((c.req.path.startsWith("/api/stage/") || c.req.path.startsWith("/api/organizer/") || c.req.path.startsWith("/api/chat") || c.req.path.startsWith("/api/audit") || c.req.path.startsWith("/api/voice") || c.req.path.startsWith("/api/review/") || c.req.path.startsWith("/api/access/") || c.req.path.startsWith("/api/credits") || c.req.path.startsWith("/api/connectors") || c.req.path.startsWith("/api/billing/") || c.req.path.startsWith("/api/tools/") || c.req.path === "/api/me" || c.req.path.startsWith("/api/research") || c.req.path.startsWith("/api/conferences/") || c.req.path.startsWith("/api/me/") || c.req.path.startsWith("/api/credentials/") || c.req.path.startsWith("/api/referral/") || c.req.path.startsWith("/api/real/") || c.req.path.startsWith("/api/push/") || c.req.path.startsWith("/api/help/")) && LOCAL.has(new URL(c.req.url).hostname)) {
+  if ((c.req.path.startsWith("/api/stage/") || c.req.path.startsWith("/api/organizer/") || c.req.path.startsWith("/api/chat") || c.req.path.startsWith("/api/audit") || c.req.path.startsWith("/api/voice") || c.req.path.startsWith("/api/review/") || c.req.path.startsWith("/api/access/") || c.req.path.startsWith("/api/credits") || c.req.path.startsWith("/api/connectors") || c.req.path.startsWith("/api/billing/") || c.req.path.startsWith("/api/tools/") || c.req.path === "/api/me" || c.req.path.startsWith("/api/research") || c.req.path.startsWith("/api/conferences/") || c.req.path.startsWith("/api/me/") || c.req.path.startsWith("/api/credentials/") || c.req.path.startsWith("/api/referral/") || c.req.path.startsWith("/api/real/") || c.req.path.startsWith("/api/push/") || c.req.path.startsWith("/api/help/") || (c.req.path === "/api/admin/stories" && c.req.method === "GET")) && LOCAL.has(new URL(c.req.url).hostname)) {
     // LOCAL_USER_ID lets a local run read one real account's rows, so the
     // organizer pages can be checked against the data they will show.
     c.set("userId", c.env.LOCAL_USER_ID || "local-dev");
@@ -1433,6 +1438,7 @@ mountResearcherReal(app);
 mountReviewerReal(app);
 mountOrganizerReal(app, {isPlatformAdmin});
 mountPlatformReal(app, { isPlatformAdmin });
+mountStoriesEditorial(app, { isPlatformAdmin });
 mountWorkspaceApplications(app, {isPlatformAdmin});
 mountConferenceWorkflow(app);
 // Learning from the chat: feedback, missing requests, the ai_training switch (worker/ai-learn.ts).
@@ -3207,5 +3213,11 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     if (event.cron === "30 3 * * 1") ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
     if (event.cron === "*/15 * * * *")
       ctx.waitUntil(runCheckoutRecovery(db, env).then((r) => console.log(JSON.stringify({ at: "billing.checkout_recovery", ...r }))));
+    // Separate jobs: story source discovery daily at 06:30 IST; only explicitly approved
+    // schedules become visible. Do not start the automation until its migration is applied.
+    if (env.STORIES_AUTOMATION_ENABLED === "true") {
+      if (event.cron === "0 1 * * *") ctx.waitUntil(runStoryDiscovery(db, { summaryKey: env.STORIES_AI_SUMMARY_ENABLED === "true" ? env.SARVAM_API_KEY : undefined }).then((r) => console.log(JSON.stringify({ at: "stories.discovery", ...r }))));
+      if (event.cron === "*/15 * * * *") ctx.waitUntil(publishScheduledStories(db).then((r) => console.log(JSON.stringify({ at: "stories.publish", ...r }))));
+    }
   },
 } satisfies ExportedHandler<Env>);

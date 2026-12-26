@@ -69,7 +69,7 @@ import { ConferenceCrumb } from "./organizer/ui";
 const WorkspaceSearch = lazy(() => import("./WorkspaceSearch").then((m) => ({ default: m.WorkspaceSearch })));
 const OrganizerLayer = lazy(() => import("./organizer/OrganizerLayer").then((m) => ({ default: m.OrganizerLayer })));
 /** Organizer pages about one conference: their header names it, with the switcher. */
-const ORG_WIDE = new Set(["overview", "inbox", "messages", "money", "stage", "connectors", "settings", "plan", "invite", "help", "profile", "new", "series", "editions"]);
+const ORG_WIDE = new Set(["overview", "inbox", "messages", "money", "stories", "stage", "connectors", "settings", "plan", "invite", "help", "profile", "new", "series", "editions"]);
 import { ConferencePage } from "./conference/ConferencePage";
 import { RegisterFlow } from "./conference/RegisterFlow";
 import { SubmitFlow } from "./conference/SubmitFlow";

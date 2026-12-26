@@ -13,6 +13,8 @@ export type Story = {
   action: string;
   page?: string;
   date?: string;
+  /** When ScholarVault published this piece (not the source publication date). */
+  publishedAt?: string;
 };
 
 export const stories: Story[] = [

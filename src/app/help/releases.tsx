@@ -57,7 +57,7 @@ export const RELEASE = {
     {id:"stage-layout-organize",space:"organize",page:"stage",icon:Video,title:"A clearer Virtual Stage",line:"Fit-to-frame cameras, adaptive galleries and clearer presentation controls keep names and the dock out of each other's way.",cta:"Open Virtual Stage",art:"stage"},
     {id:"cv",space:"research",page:"cv",icon:Eye,title:"Bring your CV with you",line:"Scan a photo or PDF from Ask AI or Academic CV. Review the credit price, then choose the entries to keep.",cta:"Open Academic CV",art:"cv"},
     {id:"explorer",space:"research",page:"conferences",icon:CalendarClock,title:"Explore conferences",line:"Filter upcoming events by field, month or country. Save a shortlist from Explore or Ask AI and check the evidence before paying.",cta:"Open My conferences",art:"explorer"},
-    {id:"stories",space:"research",page:"home",icon:Globe,title:"Research Stories",line:"Follow new ideas between projects. Choose topics and save stories from Home.",cta:"Open Home",art:"stories"},
+    {id:"stories",space:"research",page:"home",icon:Globe,title:"Research Stories for your field",line:"Choose interests and an edition, then explore a mix of local, regional and global research from Home.",cta:"Open Home",art:"stories"},
     {id:"checkout-attempts",space:"organize",page:"money",icon:ShoppingCart,title:"Track checkout attempts",line:"Review Gold and AI credit-pack checkouts, their payment status and the separate historical attempt records.",cta:"Open Money",art:"money",admin:true},
     {id:"individuals",space:"organize",page:"messages",icon:CalendarClock,title:"Notify selected people",line:"In Broadcast, choose Individuals to preview an in-app message for specific people in your conference.",cta:"Open Messages",art:"individuals"},
   ] satisfies Highlight[],
@@ -72,6 +72,8 @@ export const ENTRIES: ChangelogEntry[] = [
   {id:"2026-12-26-workspace-preferences",date:"2026-12-26",title:"Your preferred workspace",tags:["new"],body:<p>If you have multiple workspaces, choose a starting workspace, use the last used workspace, and optionally resume supported pages. Preferences are saved for your account in this browser.</p>},
   {id:"2026-12-26-workspace-convenience",date:"2026-12-26",title:"Shortcuts, saved filters and draft work",tags:["new"],body:<p>Pin useful pages and return to available unfinished work from Home. Supported conference filters and review queue preferences are remembered without saving your search text.</p>},
   {id:"2026-12-26-stage-presentation-rail",date:"2026-12-26",title:"An unobstructed presentation and clearer connection status",tags:["improved"],body:<p>The host pin is a compact icon and Stop sits by the dock, outside your presentation. The temporary file shortcut returns to More after two minutes. Connection information is easier to read, with detailed measurements available under Advanced details.</p>},
+  {id:"2026-12-25-stories-relevance",date:RELEASE.date,title:"More relevant Research Stories",tags:["improved"],body:<p>Explore local, regional and global stories, ranked first by your research profile and interests. Customize reading preferences and suggest a trusted source from Settings. With account synchronization available, your saved stories and reading preferences follow you; the curated library remains available offline.</p>},
+  {id:"2026-12-25-stories-editorial",date:RELEASE.date,title:"Research Stories editorial desk",tags:["new"],body:<p>Platform admins can review source discoveries and suggested links, pause verified feeds, edit drafts and approve a story before scheduling or publishing. <Try page="stories" space="organize">Open Research Stories</Try></p>},
   {id:RELEASE.id,date:RELEASE.date,title:"Academic CV: guided creation",tags:["new"],body:<><p>Build your academic CV step by step with your own details, education, experience, research, publications and skills. Choose entries to include, review the A4 preview and export a PDF or Word document.</p><Try page="cv">Build your CV</Try></>},
   {id:"2026-12-25-cv-design",date:RELEASE.date,title:"Academic CV: more control over your design",tags:["improved"],body:<><p>Advanced Design shows how sections flow across pages. Reorder sections, start one on a new page or choose Auto flow. Six spacing controls adjust line height, letter spacing, word spacing, paragraph spacing, section spacing and margins. Add custom sections, adjust section styling and include links.</p><Try page="cv">Open Academic CV</Try></>},
   {id:"2026-12-25-stage-layout",date:RELEASE.date,title:"Virtual Stage: clearer presentations and galleries",tags:["improved"],body:<p>Camera video fits its frame instead of cropping. Your camera is first beside a presentation, with names below the video. The mobile gallery shows up to six participants per page; desktop adjusts to the available space. The call controls reserve room for the live activity strip and phone safe areas.</p>},
@@ -565,6 +567,8 @@ const ENTRY_SPACES: Record<string, Space[]> = {
   "2026-12-26-workspace-preferences":["research","review","organize"],
   "2026-12-26-workspace-convenience":["research","review","organize"],
   "2026-12-26-stage-presentation-rail":["research","organize"],
+  "2026-12-25-stories-relevance":["research"],
+  "2026-12-25-stories-editorial":["organize"],
   "2026-12-25-workspace-access": ["research", "review", "organize"],
   "2026-12-25-stage-layout": ["research", "organize"],
   "2026-12-25-stage-backgrounds": ["research", "organize"],
@@ -594,7 +598,7 @@ const ENTRY_SPACES: Record<string, Space[]> = {
 };
 
 /** The changelog for one workspace. */
-const ADMIN_ENTRIES = new Set(["2026-12-25-money-tabs","2026-12-25-checkout-attempts", "2026-12-25-access-applications", "2026-12-16-money"]);
+const ADMIN_ENTRIES = new Set(["2026-12-25-stories-editorial","2026-12-25-money-tabs","2026-12-25-checkout-attempts", "2026-12-25-access-applications", "2026-12-16-money"]);
 export function entriesFor(space: Space, admin = false) {
   return ENTRIES.filter((e) => (ENTRY_SPACES[e.id] ?? ["research"]).includes(space) && (!ADMIN_ENTRIES.has(e.id) || admin));
 }

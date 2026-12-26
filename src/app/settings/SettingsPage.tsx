@@ -58,6 +58,7 @@ import { CheckoutRecoverySwitch } from "./CheckoutRecoverySwitch";
 import { useDemo } from "@/app/demo";
 import { FestivalCalendar } from "@/app/admin/FestivalCalendar";
 import { AppSettings } from "@/app/install/AppSettings";
+import { StorySettings } from "./StorySettings";
 import { useIsAdmin,useAccountScope, useMe, useResearch } from "@/app/api";
 import { CLERK_ON } from "@/app/clerk";
 import { authorizedSpaces,preferenceSubject,readWorkspacePreferences,writeWorkspacePreferences,WORKSPACE_NAMES,type StartupWorkspace,type WorkspacePreferences,type WorkspaceSpace } from "@/app/workspace-preferences";
@@ -83,9 +84,10 @@ import { seasonOn, setFestive, useFestiveSwitch } from "@/components/fx/festive"
 import { accountsOn, openAccount, signOut } from "@/app/account";
 import { shortcutsFor } from "@/app/shortcuts";
 
-type SectionId = "account" | "workspace" | "app" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
+type SectionId = "account" | "stories" | "workspace" | "app" | "appearance" | "sounds" | "notifications" | "plan" | "connections" | "privacy" | "help";
 const SECTIONS: { id: SectionId; label: string; icon: typeof Bell; line: string }[] = [
   { id: "account", label: "Account", icon: UserRound, line: "Sign-in, security and devices" },
+  { id: "stories", label: "Research Stories", icon: Globe, line: "Reading interests, regions and source suggestions" },
   { id: "workspace", label: "Workspace", icon: LayoutDashboard, line: "Starting workspace and where you left off" },
   { id: "app", label: "App", icon: Smartphone, line: "Install, permissions, sound and haptics" },
   { id: "appearance", label: "Appearance", icon: Palette, line: "Theme, size and reading aids" },
@@ -119,17 +121,19 @@ function useSection(): [SectionId | "", (id: SectionId | "") => void] {
 
 export function SettingsPage() {
   const [requestedSection, go] = useSection();
+  const {space} = useParams({strict:false}) as {space?:string};
+  const research=space==="research";
   const me = useMe();
   const accountScope=useAccountScope();
   const subject=preferenceSubject(me,accountScope,CLERK_ON);
   const spaces=authorizedSpaces(subject?me.data?.workspaces:null);
   const multi=!!subject&&spaces.length>1;
-  const section=requestedSection==="workspace"&&!multi?"":requestedSection;
+  const section=(requestedSection==="workspace"&&!multi||requestedSection==="stories"&&!research)?"":requestedSection;
   useEffect(()=>{
     if(requestedSection==="workspace"&&!multi&&!me.isLoading)go("");
   },[requestedSection,multi,me.isLoading]); // eslint-disable-line react-hooks/exhaustive-deps
   const [filter,setFilter] = useState("");
-  const visible=SECTIONS.filter(s=>s.id!=="workspace"||multi);
+  const visible=SECTIONS.filter(s=>(s.id!=="workspace"||multi)&&(s.id!=="stories"||research));
   const filtered = visible.filter(s=>(s.label+" "+s.line+" "+({account:"password email two factor profile sessions",help:"guide tour",appearance:"dark oled black gold cyan mint blue violet rose accent color font text contrast",sounds:"audio volume",privacy:"delete account"} as Record<string,string>)[s.id]).toLowerCase().includes(filter.trim().toLowerCase()));
   const shown = section || "account";
   const S = SECTIONS.find((s) => s.id === shown)!;
@@ -209,6 +213,8 @@ function Body({ id }: { id: SectionId }) {
   switch (id) {
     case "account":
       return <Account />;
+    case "stories":
+      return <StorySettings />;
     case "workspace":
       return <WorkspaceSettings />;
     case "app":

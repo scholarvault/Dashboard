@@ -4,20 +4,20 @@ import { Link } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
 import { isSampleProfile, useProfile } from "@/app/profile/profile";
 import { useDemo } from "@/app/demo";
-import { countryOption } from "@/app/countries";
-import { useLocalChoice } from "@/app/use-local-choice";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { Widget } from "./kit";
-import { useIsAdmin } from "@/app/api";
-import { parseEdition, useEdition } from "./story-feed";
+import { useEdition } from "./story-feed";
+import { useStoryPreferences, localDay } from "./story-preferences";
+import { STORY_REGIONS, dailyStories, editionCountry, mergeStoryCollections, rankStories, regionAffinity, topicMatch } from "./story-ranking";
 import { stories as library, type Story } from "./story-edition";
 
 
 const chip = "shrink-0 rounded-full border px-3 py-2 text-xs transition-colors";
 const choice = (active: boolean) => cn(chip, active ? "border-ink bg-ink text-paper" : "border-line text-ink-2 hover:bg-sunken");
 const meta = "text-[11px] font-medium leading-4 text-ink-3";
-const source = (s: Story) => s.source + " · " + (s.date ?? "1 min read");
+const storyDate = (s: Story) => s.date ?? (s.publishedAt ? new Date(s.publishedAt).toLocaleDateString("en-IN", {day:"numeric",month:"short",year:"numeric"}) : "Curated guide");
+const source = (s: Story) => s.source + " · " + storyDate(s);
 
 export function ResearchStories() {
   return <StoryDesk />;
@@ -35,79 +35,52 @@ export type ReadingSelection = {
 export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.ReactNode}) {
   const p = useProfile();
   const feed=useEdition();
-  const admin=useIsAdmin();
-  const [preview,setPreview]=useState<Story[] | null>(null);
-  const [feedError,setFeedError]=useState("");
-  const local=admin && import.meta.env.DEV ? preview : null;
-  const stories=[...(local ?? feed.data ?? []),...library];
+  const stories=mergeStoryCollections(feed.data?.stories ?? [],library);
   const categories=["For you",...new Set(stories.map(s=>s.category)), "Saved"];
   const [demo] = useDemo();
   const profile = demo || !isSampleProfile(p) ? p : null;
-  const [region, setRegion] = useLocalChoice("story-region", "Profile");
-  const [read, setRead] = useLocalChoice<string[]>("story-read", []);
-  const [saved, setSaved] = useLocalChoice<string[]>("story-saved", []);
-  const [interests, setInterests] = useLocalChoice<string[]>("story-interests", []);
-  const [followed] = useLocalChoice<string[]>("followed-topics", []);
-  const [hidden, setHidden] = useLocalChoice<string[]>("story-hidden", []);
+  const {preferences: prefs, set, status, canSync}=useStoryPreferences();
+  const {region,read,saved,interests,followed,hidden,briefing:progress}=prefs;
+  const [followInput,setFollowInput]=useState("");
   const [topic, setTopic] = useState("For you");
   const [panel, setPanel] = useState<"edition" | "reader" | "settings" | null>(null);
   const [queue, setQueue] = useState<Story[]>([]);
+  const [readingDaily,setReadingDaily]=useState(false);
   const [story, setStory] = useState(stories[0]);
   const reduce = useReducedMotion();
-  const country = region === "Profile" ? (countryOption(profile?.country)?.label ?? "Global") : region;
-  const areas = [...followed, ...(profile?.areas ?? []), profile?.title ?? ""].filter(Boolean);
-  function match(s: Story) {
-    return s.topics.find((t) =>
-      areas.some(
-        (a) =>
-          a
-            .toLowerCase()
-            .split(/[^\p{L}\p{N}]+/u)
-            .includes(t.toLowerCase()) ||
-          (t.length > 3 && a.toLowerCase().includes(t.toLowerCase())),
-      ),
-    );
-  }
-  function score(s: Story) {
-    return (
-      (s.region === country && country !== "Global" ? 5 : 0) +
-      (match(s) ? 6 : 0) +
-      (interests.includes(s.category) ? 8 : 0) -
-      (read.includes(s.id) ? 15 : 0)
-    );
-  }
-  const edition = stories
-    .filter((s) => !hidden.includes(s.id) && (s.region === "Global" || country === "Global" || country === s.region))
-    .sort((a, b) => score(b) - score(a));
+  const country=editionCountry(region,profile?.country);
+  const fields=[...(profile?.areas??[]),profile?.department??"",profile?.title??""].filter(Boolean);
+  const areas=[...followed,...fields];
+  const match=(s:Story)=>topicMatch(s,areas);
+  const edition=rankStories(stories,{country,fields,followed,interests,read,hidden});
   const chosen=categories.includes(topic)?topic:"For you";
-  const list =
-    chosen === "Saved" ? stories.filter((s) => saved.includes(s.id)) : edition.filter((s) => chosen === "For you" || chosen === s.category);
-  const unread = edition.filter((s) => !read.includes(s.id)).length;
-  const [day,setDay]=useState(()=>new Date().toDateString());
+  const list=chosen==="Saved"?stories.filter(s=>saved.includes(s.id)&&!hidden.includes(s.id)):edition.filter(s=>chosen==="For you"||chosen===s.category);
+  const featured=list.slice(0,6);
+  const unread=edition.filter(s=>!read.includes(s.id)).length;
+  const [day,setDay]=useState(()=>localDay());
   useEffect(()=>{
-    const refresh=()=>setDay(new Date().toDateString());
+    const refresh=()=>setDay(localDay());
     const timer=window.setInterval(refresh,60000);
     window.addEventListener("focus",refresh);
     return ()=>{window.clearInterval(timer);window.removeEventListener("focus",refresh)};
   },[]);
-  const [progress,mark]=useLocalChoice<{day:string;ids:string[]}>("briefing-read",{day:"",ids:[]});
   const completed=progress.day===day?progress.ids:[];
-  const daily=edition.filter(item=>!read.includes(item.id)).slice(0,Math.max(0,3-completed.length));
-  const open = (s: Story) => {
-    if(daily.some(item=>item.id===s.id)&&!completed.includes(s.id))mark({day,ids:[...completed,s.id]});
-    if (panel !== "reader") setQueue(list);
-    setStory(s);
-    setPanel("reader");
-    if (!read.includes(s.id)) setRead([...read, s.id]);
+  const daily=dailyStories(edition,read,completed);
+  const open = (s:Story,fromDaily=panel==="reader"&&readingDaily) => {
+    const today=localDay();
+    if(fromDaily||daily.some(item=>item.id===s.id))set("briefing",old=>{
+      const ids=old.day===today?old.ids:[];
+      return {day:today,ids:ids.includes(s.id)||ids.length>=3?ids:[...ids,s.id]};
+    });
+    if(panel!=="reader"){setQueue(list);setReadingDaily(fromDaily);}
+    setStory(s);setPanel("reader");
+    set("read",old=>old.includes(s.id)?old:[...old,s.id]);
   };
-  const toggle = (items: string[], id: string) => (items.includes(id) ? items.filter((v) => v !== id) : [...items, id]);
-  const why =
-    match(story) ??
-    (interests.includes(story.category)
-      ? story.category
-      : story.region !== "Global" && country === story.region
-        ? country + " edition"
-        : "Global selection");
+  const toggle=(items:string[],id:string)=>items.includes(id)?items.filter(v=>v!==id):[...items,id];
+  const affinity=regionAffinity(story.region,country);
+  const why=match(story)??(interests.includes(story.category)?story.category:affinity==="local"?country+" edition":affinity==="regional"?"Regional perspective":affinity==="global"?"Global selection":"International perspective");
+  const editionLabel=feed.data?.kind==="published"?"Published edition + curated guides":"Curated reading";
+  const availableRegions=[...new Set([...STORY_REGIONS, country, ...stories.map(s=>s.region)])];
   const cover = (s: Story, cls: string) => (
     <img src={"/stories/" + s.cover + ".webp"} loading="lazy" decoding="async" alt="" className={cn("object-cover", cls)} />
   );
@@ -134,7 +107,7 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
           {saved.includes(s.id) && <Bookmark className="size-3 fill-current" aria-label="Saved" />}
         </span>
         <span className="mt-0.5 block text-[13px] font-semibold leading-[1.32] text-ink">{s.title}</span>
-        <span className={meta}>{source(s)}</span>
+        <span className={meta}>{storyDate(s)}</span>
       </span>
     </button>
   );
@@ -143,7 +116,7 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
   return (
     <>
     {render?render({edition,daily,country,
-      readStory:(item,selection)=>{open(item);setQueue(selection)},
+      readStory:(item,selection)=>{const isDaily=daily.some(s=>s.id===item.id);open(item,isDaily);setReadingDaily(isDaily);setQueue(selection)},
       browse:t=>{setTopic(t);setPanel("edition")},preferences:()=>setPanel("settings")
     }):<Widget
       title="Research Stories"
@@ -174,7 +147,7 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
       {topic==="For you" && daily.length>0 && (
         <button className="mb-3 flex min-h-11 w-full items-center gap-2 rounded-xl bg-sunken px-3 text-left text-xs font-medium" onClick={()=>{
           const picks=daily;
-          open(picks[0]);setQueue(picks);
+          open(picks[0],true);setReadingDaily(true);setQueue(picks);
         }}>
           <span className="flex gap-1" aria-hidden>{[0,1,2].map(i=><span key={i} className={cn("h-1 w-3 rounded-full",i<daily.length?"bg-brand":"bg-line")}/>)}</span>
           Read today’s selection <span className="ml-auto text-ink-2">{daily.length} unread</span><ChevronRight className="size-4" />
@@ -182,8 +155,8 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
       )}
       {lead ? (
         <div className={cn("grid min-w-0 gap-1", list.length > 1 && "@xl:grid-cols-[1.15fr_1fr] @xl:gap-5")}>
-          <StoryRail key={topic + country + list.map((s) => s.id).join()} items={list}>
-            {list.map((item) => (
+          <StoryRail key={topic + country + featured.map((s) => s.id).join()} items={featured}>
+            {featured.map((item) => (
               <button
                 key={item.id}
                 className="shrink-0 snap-start snap-always group relative isolate flex min-h-[208px] w-full flex-col justify-end overflow-hidden rounded-xl bg-zinc-900 p-4 text-left text-white @xl:min-h-[228px]"
@@ -197,7 +170,7 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
                 <span className="mt-7 max-w-[32ch] text-[21px] font-semibold leading-[1.13] tracking-[-0.025em] text-balance @2xl:text-2xl">
                   {item.title}
                 </span>
-                <span className="mt-2 text-xs text-white/90">{source(item)}</span>
+                <span className="mt-2 text-xs text-white/90">{storyDate(item)}</span>
               </button>
             ))}
           </StoryRail>
@@ -205,11 +178,11 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
         </div>
       ) : (
         <p className="rounded-xl bg-sunken p-4 text-sm text-ink-2">
-          {topic === "Saved" ? "Save a story in the reader to find it here." : "No pieces in this selection. Try another topic or edition."}
+          {topic === "Saved" ? "Save a story in the reader to find it here. Saved pieces may be unavailable if their published edition is offline." : "No pieces in this selection. Try another topic or edition."}
         </p>
       )}
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-3">
-        <span className={meta}>{local ? "Local preview" : "Curated"} · {country}</span>
+        <span className={meta}>{editionLabel} · {country}</span>
         <button
           className="inline-flex items-center gap-1 text-xs font-semibold"
           onClick={() => {
@@ -250,15 +223,15 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
           >
             {panel === "settings" ? (
               <div className="space-y-5 text-sm">
-                <p>Choose an edition. Global includes all regions. Your profile country and research areas help order your reading.</p>
+                <p>Choose an edition. Local, regional and global stories are mixed; your profile, followed topics and interests help order the selection.</p>
                 <div className="flex flex-wrap gap-2">
-                  {["Profile", "India", "United States", "Global"].map((r) => (
+                  {availableRegions.map((r) => (
                     <button
                       key={r}
                       className={choice(region === r)}
                       aria-pressed={region === r}
                       onClick={() => {
-                        setRegion(r);
+                        set("region",r);
                         setTopic("For you");
                       }}
                     >
@@ -273,36 +246,31 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
                       key={t}
                       className={choice(interests.includes(t))}
                       aria-pressed={interests.includes(t)}
-                      onClick={() => setInterests(toggle(interests, t))}
+                      onClick={() => set("interests",old=>toggle(old,t))}
                     >
                       {t}
                     </button>
                   ))}
                 </div>
                 {!!hidden.length && (
-                  <button className="underline" onClick={() => setHidden([])}>
+                  <button className="underline" onClick={() => set("hidden",[])}>
                     Restore hidden stories ({hidden.length})
                   </button>
                 )}
-                <p className="text-xs text-ink-2">Your reading history, preferences and bookmarks stay in this browser.</p>
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <button disabled={feed.isFetching || !!local} className={choice(false)} onClick={()=>void feed.refetch()}>{feed.isFetching?"Checking…":"Refresh stories"}</button>
-                  <span role="status">{local?"Local preview only":feed.isError?"Showing the last available stories":feed.dataUpdatedAt?"Checked "+new Date(feed.dataUpdatedAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):""}</span>
+                <h3 className="font-semibold">Followed topics</h3>
+                <div className="flex flex-wrap gap-2">
+                  {followed.map(t=><button type="button" key={t} className={choice(true)} aria-label={"Unfollow "+t} onClick={()=>set("followed",old=>old.filter(v=>v!==t))}>{t} ×</button>)}
                 </div>
-                {admin && import.meta.env.DEV && <details className="rounded-xl border border-line p-3">
-                  <summary className="cursor-pointer font-medium">Preview an edition</summary>
-                  <p className="my-2 text-xs text-ink-2">Open an edited copy of the <a href="/stories/edition.json" download className="underline">edition file</a>. Only this tab changes. Reload to exit.</p>
-                  <input type="file" accept=".json" aria-label="Preview story file" className="w-full text-xs" onChange={async e=>{
-                    const file=e.target.files?.[0];e.target.value="";if(!file)return;
-                    try{
-                      if(file.size>250000)throw Error("Choose a file under 250 KB.");
-                      const items=parseEdition(JSON.parse(await file.text()));
-                      setPreview(items);setTopic("For you");setFeedError("");setPanel("edition");
-                    }catch(err){setFeedError(err instanceof SyntaxError?"Check your JSON formatting.":String(err))}
-                  }}/>
-                  {feedError && <p role="alert" className="text-xs text-bad">{feedError}</p>}
-                  {local && <button className="mt-2 underline" onClick={()=>setPreview(null)}>Exit preview</button>}
-                </details>}
+                <form className="flex min-w-0 gap-2" onSubmit={e=>{e.preventDefault();const term=followInput.trim();if(term){set("followed",old=>old.some(t=>t.toLowerCase()===term.toLowerCase())?old:[...old,term]);setFollowInput("");}}}>
+                  <input aria-label="Follow a topic" placeholder="e.g. Bioinformatics" value={followInput} maxLength={120} onChange={e=>setFollowInput(e.target.value)} className="min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 py-2 text-base sm:text-sm" />
+                  <button className={choice(false)} disabled={!followInput.trim()}>Follow</button>
+                </form>
+                <p className="text-xs text-ink-2">{demo?"Sample preferences stay on this device.":canSync?status==="synced"?"Your reading history, preferences and bookmarks sync to your account.":status==="unavailable"?"Sync is temporarily unavailable. Your changes are kept on this device and will retry.":status==="syncing"?"Preferences stay on this device while account sync is in progress.":"Your preferences stay on this device.":"Your reading history, preferences and bookmarks stay on this device."}</p>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <button disabled={feed.isFetching} className={choice(false)} onClick={()=>void feed.refetch()}>{feed.isFetching?"Checking…":"Refresh stories"}</button>
+                  <span role="status">{editionLabel}{feed.data?.kind==="published"&&feed.data.updatedAt?" · Updated "+new Date(feed.data.updatedAt).toLocaleDateString("en-IN"):" · Not live news"}</span>
+                </div>
+                <Link to="/$space/$page" params={{space:"research",page:"settings"}} hash="stories" onClick={()=>setPanel(null)} className="block text-xs text-brand-ink underline underline-offset-4">More Research Stories settings</Link>
                 <button className={choice(true)} onClick={() => setPanel(null)}>
                   Done
                 </button>
@@ -323,7 +291,7 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
                   <button
                     className="flex items-center gap-1 py-1"
                     aria-pressed={saved.includes(story.id)}
-                    onClick={() => setSaved(toggle(saved, story.id))}
+                    onClick={() => set("saved",old=>toggle(old,story.id))}
                   >
                     <Bookmark className={cn("size-4", saved.includes(story.id) && "fill-current")} />
                     {saved.includes(story.id) ? "Saved" : "Save"}
@@ -370,7 +338,7 @@ export function StoryDesk({render}:{render?:(selection:ReadingSelection)=>React.
                 <div className="mt-4 flex justify-between border-t border-line pt-4 text-xs">
                   <button
                     onClick={() => {
-                      setHidden([...hidden, story.id]);
+                      set("hidden",old=>old.includes(story.id)?old:[...old,story.id]);
                       setPanel("edition");
                     }}
                   >
