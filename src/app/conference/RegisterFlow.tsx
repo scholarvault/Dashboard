@@ -36,6 +36,7 @@ import { realPaperId } from "@/app/flow/store";
 import { burst } from "@/components/fx/festive";
 import { Choice, Field, FlowFrame, Summary } from "./SubmitFlow";
 import { useViewer } from "./viewer";
+import { useConferenceOrigin, withConferenceOrigin, conferenceSearch } from "./navigation";
 
 /** Categories that present a paper need an accepted one to register against. */
 const PRESENTS = new Set(["student_scholar", "faculty_researcher", "industry_professional", "co_author"]);
@@ -92,6 +93,7 @@ function useRegistrationOptions(slug: string, on: boolean) {
 }
 
 export function RegisterFlow() {
+  const from = useConferenceOrigin();
   const e = useEdition();
   const v = useViewer();
   const [demo] = useDemo();
@@ -391,7 +393,7 @@ export function RegisterFlow() {
     return <FlowFrame edition={e} title="Register" states={STATES}>
       {validResume&&v.signedIn&&resume.isLoading?<p role="status" className="p-4 text-sm text-ink-2">Opening your existing registration…</p>:
        r?<div className="rounded-2xl border border-line bg-surface p-5"><RealCheckout registration={r} label={r.category?.name??"Conference pass"} billingCurrency={r.custom_answers?.billing_currency==="MYR"?"MYR":r.currency==="USD"?"USD":"INR"} paymentPhone={r.attendee_snapshot?.phone??r.custom_answers?.phone??""}/></div>:
-       <div className="space-y-3 rounded-xl border border-line bg-surface p-5"><p role="alert" className="text-sm text-ink-2">{!v.signedIn?"Sign in to open this registration.":"This registration couldn't be found for your account."}</p><Button variant="outline" render={<a href={`/c/${encodeURIComponent(e.slug)}/register`}/>}>Back to registration</Button></div>}
+       <div className="space-y-3 rounded-xl border border-line bg-surface p-5"><p role="alert" className="text-sm text-ink-2">{!v.signedIn?"Sign in to open this registration.":"This registration couldn't be found for your account."}</p><Button variant="outline" render={<a href={withConferenceOrigin(`/c/${encodeURIComponent(e.slug)}/register`, from)}/>}>Back to registration</Button></div>}
       </FlowFrame>;
   }
   return (
@@ -443,6 +445,7 @@ function MethodCard({ on, onClick, icon, title, line }: { on: boolean; onClick: 
 }
 
 function Checkout(props: { edition: Edition; label: string; base: number; amount: number; discount?: string; money: (n: number) => string; demo: boolean; paper: string; gst: string; method: Method; email: string; outcome: "paid" | "failed" }) {
+  const from = useConferenceOrigin();
   const { edition, label, base, amount, discount, money, demo, paper, gst, method, email, outcome } = props;
   const [result, setResult] = useState<Outcome | null>(null);
   return (
@@ -494,7 +497,7 @@ function Checkout(props: { edition: Edition; label: string; base: number; amount
           }}
         />
       )}
-      <Link to="/c/$slug" params={{ slug: edition.slug }} className="self-center text-xs text-ink-3 hover:text-ink">
+      <Link to="/c/$slug" params={{ slug: edition.slug }} search={conferenceSearch(from) as never} className="self-center text-xs text-ink-3 hover:text-ink">
         Back to {edition.name}
       </Link>
     </div>

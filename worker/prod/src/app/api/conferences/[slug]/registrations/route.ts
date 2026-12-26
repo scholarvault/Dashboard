@@ -5,6 +5,8 @@
 import { NextRequest, NextResponse } from "../../../../../../shim/next-server";
 import { scheduleConferenceEmail } from "../../../../../features/conferences/emailDelivery";
 import { auth, currentUser } from "../../../../../../shim/clerk";
+import { scope } from "../../../../../../shim/context";
+import { myPaper } from "../../../../../../../paper-access";
 import { supabaseAdmin } from "../../../../../../shim/supabase-admin";
 import {
   createReference,
@@ -133,13 +135,14 @@ export async function POST(
 
   let submission: any = null;
   if (submissionId) {
-    const { data } = await supabaseAdmin
-      .from("conference_submissions")
-      .select("id,title,decision_status,owner_user_id,custom_answers")
-      .eq("id", submissionId)
-      .eq("conference_edition_id", edition.id)
-      .eq("owner_user_id", userId)
-      .maybeSingle();
+    const { env, request: scopedRequest } = scope();
+    const { data, error: submissionError } = await myPaper(
+      supabaseAdmin, userId, env, new URL(scopedRequest.url).origin,
+      "id,title,decision_status,owner_user_id,custom_answers",
+      { id: submissionId, editionId: edition.id },
+    );
+    if (submissionError)
+      return NextResponse.json({ error: "Could not verify submission access" }, { status: 503 });
     submission = data;
     if (!submission)
       return NextResponse.json(
@@ -193,9 +196,10 @@ export async function POST(
     .eq("user_id", userId)
     .eq("category_id", category.id)
     .neq("registration_status", "cancelled");
-  const { data: existing } = submissionId
+  const { data: existing, error: existingError } = submissionId
     ? await existingQuery.eq("submission_id", submissionId).maybeSingle()
     : await existingQuery.is("submission_id", null).maybeSingle();
+  if (existingError) return NextResponse.json({ error: "Could not check existing registration" }, { status: 503 });
   if (existing)
     return NextResponse.json({
       registration: existing,
@@ -204,6 +208,17 @@ export async function POST(
         existing.payment_status,
       ),
     });
+
+  // A verified guest paper may have a legacy registration under a different
+  // identity. Never duplicate it or expose another registration's private details.
+  if (submission && submission.owner_user_id === null) {
+    const { data: linked, error: linkedError } = await supabaseAdmin
+      .from("conference_registrations").select("id")
+      .eq("conference_edition_id", edition.id).eq("submission_id", submissionId)
+      .neq("registration_status", "cancelled").limit(1);
+    if (linkedError) return NextResponse.json({ error: "Could not check existing registration" }, { status: 503 });
+    if (linked?.length) return NextResponse.json({ error: "A registration already exists for this submission. Open your existing registration or contact support." }, { status: 409 });
+  }
 
   const standardAmount = Number(category.amount || 0);
   let amount = goldPrice?.amount ?? standardProduct?.amount ?? standardAmount;

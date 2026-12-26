@@ -1,3 +1,4 @@
+import { conferenceLinkProps } from "@/app/conference/navigation";
 import {StageEntry} from "@/app/conferences/StageEntry";
 /**
  * My conferences (/research/conferences): every conference you're part of,
@@ -437,7 +438,7 @@ function Ribbon({ pins }: { pins: Pin[] }) {
             return (
               <Hint key={p.label} label={`${p.label} · ${fmt(p.at, { weekday: "short", day: "numeric", month: "short" })}`}>
                 {p.href ? (
-                  <Link to={p.href} aria-label={p.label} className="tap absolute inset-y-0 w-4 -translate-x-1/2 outline-none" style={{ left: `${x(p.at)}%` }}>
+                  <Link {...conferenceLinkProps(p.href, "conferences")} aria-label={p.label} className="tap absolute inset-y-0 w-4 -translate-x-1/2 outline-none" style={{ left: `${x(p.at)}%` }}>
                     {dot}
                   </Link>
                 ) : (
@@ -514,7 +515,7 @@ function JourneyCard({ j }: { j: Journey }) {
             <div className="flex items-center gap-2">
               {j.next.due && <Countdown at={j.next.due} label="left" />}
               {j.next.href && (
-                <Button size="sm" variant={j.next.urgent ? "default" : "outline"} render={<Link to={j.next.href} />} className="max-sm:flex-1">
+                <Button size="sm" variant={j.next.urgent ? "default" : "outline"} render={<Link {...conferenceLinkProps(j.next.href, "conferences")} />} className="max-sm:flex-1">
                   {j.next.urgent ? "Do it now" : "Open"} <ArrowRight />
                 </Button>
               )}
@@ -528,7 +529,7 @@ function JourneyCard({ j }: { j: Journey }) {
             <ul className="divide-y divide-line rounded-xl border border-line">
               {j.papers.map((p) => (
                 <li key={p.reference}>
-                  <Link to="/p/$reference" params={{ reference: p.reference }} className="flex flex-col items-start gap-1 px-3 py-2 text-left transition-colors hover:bg-paper sm:flex-row sm:items-center sm:gap-3">
+                  <Link to="/p/$reference" params={{ reference: p.reference }} search={{ from: "conferences" } as never} className="flex flex-col items-start gap-1 px-3 py-2 text-left transition-colors hover:bg-paper sm:flex-row sm:items-center sm:gap-3">
                     <span className="w-full min-w-0 flex-1">
                       <span className="block text-[13px] text-ink sm:truncate">{p.title}</span>
                       <span className="num block text-[11px] text-ink-3">
@@ -538,9 +539,9 @@ function JourneyCard({ j }: { j: Journey }) {
                     <PaperState p={p} />
                   </Link>
                   <div className="space-y-2 px-3 pb-3 text-xs">
-                    <Link to="/p/$reference" params={{reference:p.reference}} className="font-medium underline">Track submission</Link>
+                    <Link to="/p/$reference" params={{reference:p.reference}} search={{ from: "conferences" } as never} className="font-medium underline">Track submission</Link>
                     {p.abstract && <details><summary className="cursor-pointer font-medium">View submitted abstract</summary><p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{p.abstract}</p></details>}
-                    {p.screening==="revision_required" || /revision/.test(p.decision) ? <Link to="/p/$reference" params={{reference:p.reference}} className="block font-semibold underline">Submit revision</Link> :
+                    {p.screening==="revision_required" || /revision/.test(p.decision) ? <Link to="/p/$reference" params={{reference:p.reference}} search={{ from: "conferences" } as never} className="block font-semibold underline">Submit revision</Link> :
                       <details><summary className="cursor-pointer font-medium">Request a revision</summary><p className="my-2 text-ink-2">Ask the organizers to reopen your submission. You can send a revised PDF and update the abstract once they approve.</p><WriteForm p={p} revision/></details>}
                   </div>
                 </li>
@@ -549,7 +550,7 @@ function JourneyCard({ j }: { j: Journey }) {
           </div>
         )}
         {j.page && (
-          <Link to={j.page} className="tap relative w-fit text-xs font-medium text-ink-2 hover:text-ink">
+          <Link {...conferenceLinkProps(j.page, "conferences")} className="tap relative w-fit text-xs font-medium text-ink-2 hover:text-ink">
             The conference page <ArrowRight className="inline size-3" />
           </Link>
         )}
@@ -657,7 +658,7 @@ function SavedCall({ c }: { c: Call }) {
       <div className="flex flex-wrap items-center gap-2">
         {c.closes && (days(c.closes)<0?<span className="text-xs">Call closed</span>:<Countdown at={c.closes} label="to close" />)}
         {c.real?.url && !c.real.slug && publicLink(c.real.url)&&<a href={publicLink(c.real.url)} target="_blank" rel="noreferrer" className="text-xs underline">Website</a>}
-        {c.real?.slug && <Link className="text-xs underline" to="/c/$slug" params={{slug:c.real.slug}}>Details</Link>}
+        {c.real?.slug && <Link className="text-xs underline" to="/c/$slug" params={{slug:c.real.slug}} search={{ from: "conferences" } as never}>Details</Link>}
         <CheckLink name={c.name} url={c.real?.url} starts={c.real?.starts}/>
         <HintGroup>
           <Hint label="Remove from saved conferences">

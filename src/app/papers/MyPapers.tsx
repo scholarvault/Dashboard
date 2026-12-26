@@ -390,11 +390,11 @@ function Detail({ r, flow }: { r: Row; flow?: PaperFlow }) {
           </div>
         )}
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" render={<Link to="/p/$reference" params={{ reference: p.reference }} />}>
+          <Button size="sm" render={<Link to="/p/$reference" params={{ reference: p.reference }} search={{ from: "papers" } as never} />}>
             {r.state === "changes" ? "Send the revised file" : "Open the paper's page"} <ArrowRight />
           </Button>
           {r.state === "accepted" && r.mine && p.registration?.payment !== "paid" && (
-            <Button size="sm" variant="outline" render={<Link to="/p/$reference/register" params={{ reference: p.reference }} />}>
+            <Button size="sm" variant="outline" render={<Link to="/p/$reference/register" params={{ reference: p.reference }} search={{ from: "papers" } as never} />}>
               Register
             </Button>
           )}

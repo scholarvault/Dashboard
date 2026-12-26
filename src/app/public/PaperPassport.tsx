@@ -32,6 +32,7 @@ import { useDemo } from "@/app/demo";
 import { useViewer } from "@/app/conference/viewer";
 import { inr, usd } from "@/app/conference/edition";
 import { ErrorState, PublicFrame } from "./PublicFrame";
+import { useConferenceOrigin, withConferenceOrigin, conferenceSearch } from "@/app/conference/navigation";
 import { usePageState } from "./preview";
 import { findPaper, paperUrl, SAMPLE_REFERENCES, type Paper, type PaperEvent, type PublicPaper } from "./records";
 import { AcceptanceRecord } from "./AcceptanceRecord";
@@ -61,6 +62,7 @@ const when = (iso: string, opts: Intl.DateTimeFormatOptions = { day: "numeric", 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function PaperPassport() {
+  const from = useConferenceOrigin();
   const { reference } = useParams({ strict: false }) as { reference: string };
   const [demo] = useDemo();
   useFlow(); // the sample round trip changes the record: re-read it on every step
@@ -86,9 +88,9 @@ export function PaperPassport() {
     },
   });
   const mark = paper
-    ? { text: paper.edition.mark, name: paper.edition.name, to: `/c/${paper.edition.slug}` }
+    ? { text: paper.edition.mark, name: paper.edition.name, to: withConferenceOrigin(`/c/${paper.edition.slug}`, from) }
     : pub.data
-      ? { text: pub.data.edition.short.replace(/\s*\d{4}$/, "").slice(0, 3), name: pub.data.edition.short, to: `/c/${pub.data.edition.slug}` }
+      ? { text: pub.data.edition.short.replace(/\s*\d{4}$/, "").slice(0, 3), name: pub.data.edition.short, to: withConferenceOrigin(`/c/${pub.data.edition.slug}`, from) }
       : undefined;
 
   let body: ReactNode;
@@ -99,7 +101,7 @@ export function PaperPassport() {
   else body = <Passport paper={paper} view={view} />;
 
   return (
-    <PublicFrame mark={mark} states={STATES} width={!paper && pub.data ? "lg" : "md"}>
+    <PublicFrame mark={mark} states={STATES} conferenceNavigation width={!paper && pub.data ? "lg" : "md"}>
       {body}
     </PublicFrame>
   );
@@ -320,7 +322,7 @@ function Unlock({ paper, signedIn, onUnlock }: { paper: Paper; signedIn: boolean
               <MailCheck /> Email me a code
             </Button>
             {!signedIn && (
-              <Button size="sm" variant="ghost" render={<Link to="/sign-in" onClick={() => sessionStorage.setItem("sv:after", location.pathname)} />}>
+              <Button size="sm" variant="ghost" render={<Link to="/sign-in" onClick={() => sessionStorage.setItem("sv:after", location.pathname + location.search)} />}>
                 Sign in
               </Button>
             )}
@@ -450,6 +452,7 @@ function EmailTick({ email }: { email: NonNullable<PaperEvent["email"]> }) {
 }
 
 function NextStep({ paper: p }: { paper: Paper }) {
+  const from = useConferenceOrigin();
   const [claimed, setClaimed] = useState(false);
   const [demo] = useDemo();
   const flow = usePaperFlow(p.reference);
@@ -515,7 +518,7 @@ function NextStep({ paper: p }: { paper: Paper }) {
     ) : (
       <>
         <Head icon={<Ticket />} title="Register to present" line="Accepted papers present after one author registers. You can register here without an account." />
-        <Button className="self-start" render={<Link to="/p/$reference/register" params={{ reference: p.reference }} />}>
+        <Button className="self-start" render={<Link to="/p/$reference/register" params={{ reference: p.reference }} search={conferenceSearch(from) as never} />}>
           Register now
         </Button>
       </>

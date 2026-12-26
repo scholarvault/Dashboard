@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { CLERK_ON } from "@/app/clerk";
 import { useDemo } from "@/app/demo";
 import { useViewer, ViewerChip } from "@/app/conference/viewer";
+import { WorkspaceReturn } from "@/app/conference/navigation";
 import { FlowBell, FlowToasts } from "@/app/flow/FlowLayer";
 import { setPreview, usePreview } from "./preview";
 
@@ -34,7 +35,7 @@ function AuthorInbox() {
 
 export type PreviewStates = { page: string; label: string; options: { value: string; label: string }[] };
 
-export function PublicFrame({ children, mark, width = "md", states }: { children: ReactNode; mark?: { text: string; name: string; to?: string }; width?: "sm" | "md" | "lg"; states?: PreviewStates }) {
+export function PublicFrame({ children, mark, width = "md", states, conferenceNavigation }: { children: ReactNode; mark?: { text: string; name: string; to?: string }; width?: "sm" | "md" | "lg"; states?: PreviewStates; conferenceNavigation?: boolean }) {
   return (
     <div className="flex min-h-dvh flex-col bg-paper text-ink">
       <header className="sticky top-0 z-30 border-b border-line bg-paper/90 backdrop-blur">
@@ -52,6 +53,7 @@ export function PublicFrame({ children, mark, width = "md", states }: { children
           <AuthorInbox />
           <ViewerChip />
         </div>
+        {conferenceNavigation && <WorkspaceReturn />}
       </header>
       <main className={cn("mx-auto w-full flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pt-10", { sm: "max-w-md", md: "max-w-2xl", lg: "max-w-5xl" }[width])}>
         <PublicErrorBoundary>{children}</PublicErrorBoundary>

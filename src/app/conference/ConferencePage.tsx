@@ -20,6 +20,7 @@ import { Tag } from "@/widgets/kit";
 import { day, inr, SAMPLE_EDITION, usd, type Edition } from "./edition";
 import { APPLY_ROLES } from "./ApplyFlow";
 import { useViewer, ViewerChip } from "./viewer";
+import { conferenceSearch, useConferenceOrigin, WorkspaceReturn } from "./navigation";
 
 /** The real edition, when a page sits inside <RealEdition> (Demo data off). Otherwise the sample. */
 export const EditionContext = createContext<(Edition & { live?: PublicConference }) | null>(null);
@@ -46,6 +47,7 @@ const SECTIONS = [
 
 export function ConferencePage() {
   const e = useEdition();
+  const from = useConferenceOrigin();
   const viewer = useViewer();
   const ended = e.ends && new Date(e.ends+"T23:59:59.999").getTime() < Date.now();
   const stageAvailable=e.live && e.mode!=="In person" && e.starts && !/^(cancelled|canceled|completed|draft|archived)$/i.test(e.live.status)
@@ -92,12 +94,12 @@ export function ConferencePage() {
             <div className="mt-6 flex flex-wrap items-center gap-2">
               {ended && <Tag>Conference concluded</Tag>}
               {canSubmit && (
-                <Button render={<Link to="/c/$slug/submit" params={{ slug: e.slug }} />} size="lg">
+                <Button render={<Link to="/c/$slug/submit" params={{ slug: e.slug }} search={conferenceSearch(from) as never} />} size="lg">
                   <Upload /> Submit an abstract
                 </Button>
               )}
               {canRegister && (
-                <Button render={<Link to="/c/$slug/register" params={{ slug: e.slug }} />} size="lg" variant="outline">
+                <Button render={<Link to="/c/$slug/register" params={{ slug: e.slug }} search={conferenceSearch(from) as never} />} size="lg" variant="outline">
                   <Ticket /> Register
                 </Button>
               )}
@@ -202,7 +204,7 @@ export function ConferencePage() {
             <Section id="help" icon={<HandHeart />} title="Help run it" line="Speak, review or join the committee. No account needed to offer.">
               <div className="grid gap-2 sm:grid-cols-3">
                 {APPLY_ROLES.map((r) => (
-                  <Link key={r.id} to="/c/$slug/apply/$role" params={{ slug: e.slug, role: r.id }} className="group flex flex-col gap-1 rounded-xl border border-line bg-surface p-3.5 hover:bg-sunken/60">
+                  <Link key={r.id} to="/c/$slug/apply/$role" params={{ slug: e.slug, role: r.id }} search={conferenceSearch(from) as never} className="group flex flex-col gap-1 rounded-xl border border-line bg-surface p-3.5 hover:bg-sunken/60">
                     <span className="flex items-center justify-between text-[14px] font-semibold text-ink">
                       {r.title} <ArrowRight className="size-4 text-ink-3 transition-transform group-hover:translate-x-0.5" />
                     </span>
@@ -221,10 +223,10 @@ export function ConferencePage() {
 
       {/* Phones: the two actions stay in reach. */}
       {(canSubmit || canRegister) && <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-line bg-paper/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
-        {canSubmit && <Button render={<Link to="/c/$slug/submit" params={{ slug: e.slug }} />} className="flex-1">
+        {canSubmit && <Button render={<Link to="/c/$slug/submit" params={{ slug: e.slug }} search={conferenceSearch(from) as never} />} className="flex-1">
           <Upload /> Submit
         </Button>}
-        {canRegister && <Button render={<Link to="/c/$slug/register" params={{ slug: e.slug }} />} variant="outline" className="flex-1">
+        {canRegister && <Button render={<Link to="/c/$slug/register" params={{ slug: e.slug }} search={conferenceSearch(from) as never} />} variant="outline" className="flex-1">
           <Ticket /> Register
         </Button>}
       </div>}
@@ -236,11 +238,12 @@ export function ConferencePage() {
 }
 
 export function PublicBar({ edition, back }: { edition: Edition; back?: boolean }) {
+  const from = useConferenceOrigin();
   return (
     <div className="sticky top-0 z-30 border-b border-line bg-paper/90 backdrop-blur">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:px-6">
         {back ? (
-          <Link to="/c/$slug" params={{ slug: edition.slug }} className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
+          <Link to="/c/$slug" params={{ slug: edition.slug }} search={conferenceSearch(from) as never} className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
             <span className="grid size-7 shrink-0 place-items-center rounded-md bg-ink text-[9px] font-bold text-paper">{edition.mark}</span>
             <span className="truncate">{edition.name}</span>
           </Link>
@@ -253,6 +256,7 @@ export function PublicBar({ edition, back }: { edition: Edition; back?: boolean 
         <span className="ml-auto" />
         <ViewerChip />
       </div>
+      <WorkspaceReturn />
     </div>
   );
 }

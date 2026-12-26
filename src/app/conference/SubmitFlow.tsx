@@ -35,6 +35,7 @@ import { Tag } from "@/widgets/kit";
 import { countryOption } from "@/app/countries";
 import { CountryField, EmailWithCode, guessCountry, InstitutionField, PhoneField, phoneProblem, type PhoneState } from "@/app/public/fields";
 import { PublicFrame, type PreviewStates } from "@/app/public/PublicFrame";
+import { conferenceSearch, useConferenceOrigin, withConferenceOrigin } from "./navigation";
 import { usePageState } from "@/app/public/preview";
 import { day, type Edition } from "./edition";
 import { useEdition } from "./ConferencePage";
@@ -411,6 +412,7 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
 const KEYWORDS = ["research data", "caching", "provenance", "reproducibility", "retractions", "citation analysis", "peer review", "ai disclosure", "search", "multilingual", "open access", "metadata", "data integrity", "digital libraries"];
 
 function Closed({ edition, why }: { edition: Edition; why: Availability }) {
+  const from = useConferenceOrigin();
   const close = edition.dates.find((d) => d.id === "abs");
   return (
     <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-center">
@@ -425,15 +427,15 @@ function Closed({ edition, why }: { edition: Edition; why: Availability }) {
       </p>
       <div className="flex flex-wrap justify-center gap-2">
         {why === "closed" ? (
-          <Button size="sm" render={<Link to="/c/$slug/register" params={{ slug: edition.slug }} />}>
+          <Button size="sm" render={<Link to="/c/$slug/register" params={{ slug: edition.slug }} search={conferenceSearch(from) as never} />}>
             Register to attend
           </Button>
         ) : (
-          <Button size="sm" render={<Link to="/sign-in" onClick={() => sessionStorage.setItem("sv:after", location.pathname)} />}>
+          <Button size="sm" render={<Link to="/sign-in" onClick={() => sessionStorage.setItem("sv:after", location.pathname + location.search)} />}>
             Sign in to submit
           </Button>
         )}
-        <Button size="sm" variant="ghost" render={<Link to="/c/$slug" params={{ slug: edition.slug }} />}>
+        <Button size="sm" variant="ghost" render={<Link to="/c/$slug" params={{ slug: edition.slug }} search={conferenceSearch(from) as never} />}>
           Back to {edition.name}
         </Button>
       </div>
@@ -444,11 +446,12 @@ function Closed({ edition, why }: { edition: Edition; why: Availability }) {
 /* ── pieces shared with the registration flow ─────────────── */
 
 export function FlowFrame({ edition, title, states, children }: { edition: Edition; title: string; states?: PreviewStates; children: ReactNode }) {
+  const from = useConferenceOrigin();
   const embed = typeof location !== "undefined" && new URLSearchParams(location.search).get("embed") === "1";
   const head = (
     <>
       {!embed && (
-        <Link to="/c/$slug" params={{ slug: edition.slug }} className="mb-4 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
+        <Link to="/c/$slug" params={{ slug: edition.slug }} search={conferenceSearch(from) as never} className="mb-4 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
           <ArrowLeft className="size-3.5" /> {edition.name}
         </Link>
       )}
@@ -467,7 +470,7 @@ export function FlowFrame({ edition, title, states, children }: { edition: Editi
       </div>
     );
   return (
-    <PublicFrame mark={{ text: edition.mark, name: edition.name, to: `/c/${edition.slug}` }} states={states}>
+    <PublicFrame mark={{ text: edition.mark, name: edition.name, to: withConferenceOrigin(`/c/${edition.slug}`, from) }} conferenceNavigation states={states}>
       <div className="mx-auto max-w-xl">
         {head}
         {children}
@@ -555,6 +558,7 @@ function AuthorRow({ index, name, sub, presenting, onPresenting }: { index: numb
 const WAITING_SAMPLE = "SV-ICDS-261205-7A1";
 
 function Done({ reference, email, edition, guest, real = false }: { reference: string; email: string; edition: Edition; guest: boolean; real?: boolean }) {
+  const from = useConferenceOrigin();
   const next = useMemo(() => edition.dates.find((d) => d.id === "dec"), [edition]);
   return (
     <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-center">
@@ -568,7 +572,7 @@ function Done({ reference, email, edition, guest, real = false }: { reference: s
         {guest ? "Everything shows on the paper's own page; the link is in the email." : "You can follow it under Papers in your workspace."}
       </p>
       <div className="flex flex-wrap justify-center gap-2">
-        <Button render={<Link to="/p/$reference" params={{ reference: real && reference ? reference : WAITING_SAMPLE }} />} size="sm">
+        <Button render={<Link to="/p/$reference" params={{ reference: real && reference ? reference : WAITING_SAMPLE }} search={conferenceSearch(from) as never} />} size="sm">
           Open the paper's page
         </Button>
         {!guest && (
@@ -576,7 +580,7 @@ function Done({ reference, email, edition, guest, real = false }: { reference: s
             Open Papers
           </Button>
         )}
-        <Button render={<Link to="/c/$slug" params={{ slug: edition.slug }} />} size="sm" variant="ghost">
+        <Button render={<Link to="/c/$slug" params={{ slug: edition.slug }} search={conferenceSearch(from) as never} />} size="sm" variant="ghost">
           Back to {edition.name}
         </Button>
       </div>
