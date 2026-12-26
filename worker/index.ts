@@ -80,6 +80,7 @@ import {
   type QuickPayEnv,
 } from "./quickpay";
 
+import { APP_HOST, APP_CLERK_PUBLIC } from "../src/production-host";
 type Env = StageEnv &
   PushEnv &
   CheckoutRecoveryEnv &
@@ -88,6 +89,11 @@ type Env = StageEnv &
   AiEnv & {
     AI_DAILY_INR?:string; AI_USER_DAILY_INR?:string;
     CLERK_SECRET_KEY?: string;
+    CLERK_PRODUCTION_SECRET_KEY?: string;
+    ASSETS?: Fetcher;
+    GUEST_NATIVE_PUBLIC_ORIGIN?: string;
+    PRODUCTION_PACKS_VERIFIED?: string;
+    PRODUCTION_GOLD_VERIFIED?: string;
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
     SUPABASE_URL?: string;
     NEXT_PUBLIC_SUPABASE_URL?: string;
@@ -149,6 +155,7 @@ app.get("/health", (c) =>
   c.json({
     ok: true,
     service: "scholarvault-next",
+    identityVerified: new URL(c.req.url).hostname === APP_HOST && c.req.method === "GET" || undefined,
     clerk: Boolean(c.env.CLERK_SECRET_KEY && c.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY),
     supabase: Boolean((c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL) && c.env.SUPABASE_SERVICE_ROLE_KEY),
     realtimekit: Boolean(c.env.CLOUDFLARE_ACCOUNT_ID && c.env.REALTIMEKIT_APP_ID && c.env.CLOUDFLARE_API_TOKEN),
@@ -3261,7 +3268,53 @@ app.onError((err, c) => {
 });
 
 export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: Boolean(env.SENTRY_DSN), environment: env.SENTRY_ENVIRONMENT ?? "production", tracesSampleRate: 0.1 }), {
-  fetch: app.fetch,
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const { CLERK_PRODUCTION_SECRET_KEY: liveKey, ...base } = env;
+    const asset = !path.startsWith("/api/") && base.ASSETS;
+    if (url.hostname !== APP_HOST) return asset ? asset.fetch(request) : app.fetch(request, base, ctx);
+
+    if (path === "/api/dodo/webhook" && request.method === "POST") {
+      // Only select a receiver here. Each receiver verifies the original signature
+      // against the unchanged raw bytes before acting on any metadata.
+      const event = await request.clone().json<{data?:{metadata?:{catalog?:string}}}>().catch(() => null);
+      if (event?.data?.metadata?.catalog === "ai-v2") {
+        url.pathname = "/api/billing/dodo/webhook";
+        return app.fetch(new Request(url, request), base, ctx);
+      }
+    }
+
+    // A same-zone fetch on a Cloudflare Route goes to the proxied Vercel
+    // origin. Preserve signatures, cookies and bodies for legacy integrations.
+    if (/^\/api\/(?:webhooks\/(?:clerk|resend)|cron\/|dodo\/|banners(?:\/|$))/.test(path)
+        || /^\/api\/conferences\/[^/]+\/(?:public-registration-options|guest-checkout|trust-badge|leads|applications)(?:\/|$)/.test(path)
+        || /^\/(?:_next\/|conference\/[^/]+\/(?:access|submission)(?:\/|$)|docs(?:\/|$)|install\/?$)/.test(path)) {
+      return fetch(request);
+    }
+    if (path === "/login" || path === "/login/") {
+      url.pathname = "/sign-in";
+      return Response.redirect(url.href, 302);
+    }
+    if (asset) return asset.fetch(request);
+    if (!liveKey?.startsWith("sk_live_")) return Response.json({error:"Sign-in is temporarily unavailable."},{status:503});
+    const live = {
+      ...base, CLERK_SECRET_KEY: liveKey, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: APP_CLERK_PUBLIC,
+      GUEST_NATIVE_PUBLIC_ORIGIN: url.origin,
+    };
+    if (path === "/api/health" && request.method === "GET") {
+      if (!await productionIdentity(liveKey)) return Response.json({ok:false,clerk:false},{status:503});
+    }
+    // Never open a new paid checkout before its fulfillment path is verified.
+    if (live.PRODUCTION_PACKS_VERIFIED !== "true" && (path === "/api/credits" || path.startsWith("/api/billing/dodo/checkout"))) {
+      live.DODO_AI_PACKS_ENABLED = "false";
+      live.DODO_API_KEY = undefined;
+    }
+    if (live.PRODUCTION_GOLD_VERIFIED !== "true" && path.startsWith("/api/billing/dodo/gold")) {
+      return Response.json({error:"Gold checkout is temporarily unavailable during the upgrade."},{status:503});
+    }
+    return app.fetch(request, live, ctx);
+  },
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     const url = env.SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL;
     if (!url || !env.SUPABASE_SERVICE_ROLE_KEY) return;
@@ -3279,3 +3332,14 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     }
   },
 } satisfies ExportedHandler<Env>);
+
+let identityCheck: { until: number; ok: Promise<boolean> } | undefined;
+function productionIdentity(secretKey: string) {
+  if (!identityCheck || identityCheck.until <= Date.now()) {
+    const ok = createClerkClient({ secretKey, publishableKey: APP_CLERK_PUBLIC }).domains.list()
+      .then(({data}) => data.some(domain => /^(?:https:\/\/)?clerk\.scholarvault\.in\/?$/.test(domain.frontendApiUrl) && !domain.isSatellite))
+      .catch(() => false);
+    identityCheck = { until: Date.now() + 60_000, ok };
+  }
+  return identityCheck.ok;
+}

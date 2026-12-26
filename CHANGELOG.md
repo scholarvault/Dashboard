@@ -2,6 +2,9 @@
 
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
+## 26 December 2026 - Production sign-in
+- **Account continuity.** The app uses the existing production sign-in on app.scholarvault.in. Preview keeps its separate sign-in. Older login links open the new sign-in page.
+
 ## 26 December 2026 - Workspace preferences and Virtual Stage convenience
 - **Workspace preferences.** Choose a starting workspace or the last used workspace, with optional resume of supported pages. Choices are scoped to the signed-in account in this browser; direct links and access restrictions take precedence.
 - **Saved conveniences.** Pin frequently used pages, resume available draft work, and remember supported browsing filters, review queues and sort preferences. Search text is not persisted by the filter preference feature.

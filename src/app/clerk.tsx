@@ -12,7 +12,10 @@ import { ClerkProvider, useUser } from "@clerk/react";
 import { setProfilePhoto, useProfilePhoto } from "@/app/profile/profile";
 import { ClerkAuthDriver } from "@/auth/driver";
 
-const KEY: string | undefined = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ?? import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+import { APP_HOST, APP_CLERK_PUBLIC } from "../production-host";
+const KEY: string | undefined = typeof window !== "undefined" && window.location.hostname === APP_HOST
+  ? APP_CLERK_PUBLIC
+  : import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ?? import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 /** The page is served from this computer, so the Worker's localhost trust applies. */
 const HOST = typeof window === "undefined" ? "" : window.location.hostname;
 const LOCAL_HOST = HOST === "localhost" || HOST === "127.0.0.1" || HOST === "::1" || HOST === "[::1]";
