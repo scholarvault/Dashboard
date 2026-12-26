@@ -3287,9 +3287,17 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
 
     // A same-zone fetch on a Cloudflare Route goes to the proxied Vercel
     // origin. Preserve signatures, cookies and bodies for legacy integrations.
-    if (/^\/api\/(?:webhooks\/(?:clerk|resend)|cron\/|dodo\/|banners(?:\/|$))/.test(path)
-        || /^\/api\/conferences\/[^/]+\/(?:public-people|public-registration-options|guest-checkout|trust-badge|leads|applications|live)(?:\/|$)/.test(path)
-        || /^\/(?:_next\/|conference\/[^/]+\/(?:access|submission|embed|replay|live)(?:\/|$)|verify\/(?:conference-trust|conference)\/|docs(?:\/|$)|install\/?$)/.test(path)) {
+    // The standalone conference sites send the old form (track name, no
+    // attempt ID). Keep their original validation, CORS and receipt flow.
+    const origin = request.headers.get("Origin");
+    const oldForm = /^\/api\/conferences\/[^/]+\/guest\/submissions$/.test(path) && origin && origin !== url.origin;
+    const oldPage = request.headers.get("Referer")?.startsWith(url.origin+"/conference/");
+    if (oldForm || (oldPage && path.startsWith("/api/conferences/"))
+        || path === "/conference-embed.js"
+        || /^\/api\/(?:webhooks\/(?:clerk|resend)|cron\/|dodo\/|banners(?:\/|$))/.test(path)
+        || /^\/api\/credentials\/[^/]+\/(?:preview|download|feedback)$/.test(path)
+        || /^\/api\/conferences\/[^/]+\/(?:public-people|public-registration-options|guest-checkout|trust-badge|leads|applications|live|banners|funnel)(?:\/|$)/.test(path)
+        || /^\/(?:_next\/|conference\/[^/]+\/(?:access|submission|embed|replay|live)(?:\/|$)|verify\/(?:certificate|conference-trust|conference)\/|docs(?:\/|$)|install\/?$)/.test(path)) {
       return fetch(request);
     }
     const legacy = path.match(/^\/conferences\/([a-zA-Z0-9_-]+)(?:\/(submit|register))?\/?$/);
@@ -3299,6 +3307,11 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     }
     if (path === "/login" || path === "/login/") {
       url.pathname = "/sign-in";
+      const target = url.searchParams.get("next")?.match(/^\/dashboard\/conferences\/([\w-]+)\/(submit|register)$/);
+      if (target) {
+        url.searchParams.set("returnTo", "/c/" + target[1] + "/" + target[2]);
+        url.searchParams.delete("next");
+      }
       return Response.redirect(url.href, 302);
     }
     if (asset) return asset.fetch(request);

@@ -17,7 +17,7 @@
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/login", "/login/", "/_next/*", "/conference/*", "/conferences/*", "/verify/*", "/docs", "/docs/*", "/install", "/install/"]
+    "run_worker_first": ["/api/*", "/login", "/login/", "/_next/*", "/conference-embed.js", "/conference/*", "/conferences/*", "/verify/*", "/docs", "/docs/*", "/install", "/install/"]
   },
   "observability": { "enabled": true },
   // Account-scoped protection for optional verified-receipt polling; never used by checkout/fulfillment.

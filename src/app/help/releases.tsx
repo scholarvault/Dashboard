@@ -69,6 +69,7 @@ export function highlightsFor(space: Space, admin: boolean): Highlight[] {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {id:"2026-12-26-public-links",date:"2026-12-26",title:"Conference links and guest submissions",tags:["improved"],body:<p>Use the conference website or the ScholarVault conference page to submit an abstract. Existing certificate links remain available for verification.</p>},
   {id:"2026-12-26-sign-in",date:"2026-12-26",title:"Keep your ScholarVault account",tags:["improved"],body:<p>Use your existing sign-in method at app.scholarvault.in. You can sign in with Google, ORCID, LinkedIn or an email code. Older login links take you to the updated sign-in page.</p>},
   {id:"2026-12-26-workspace-preferences",date:"2026-12-26",title:"Your preferred workspace",tags:["new"],body:<p>If you have multiple workspaces, choose a starting workspace, use the last used workspace, and optionally resume supported pages. Preferences are saved for your account in this browser.</p>},
   {id:"2026-12-26-workspace-convenience",date:"2026-12-26",title:"Shortcuts, saved filters and draft work",tags:["new"],body:<p>Pin useful pages and return to available unfinished work from Home. Supported conference filters and review queue preferences are remembered without saving your search text.</p>},
@@ -567,6 +568,7 @@ export const ENTRIES: ChangelogEntry[] = [
 const ENTRY_SPACES: Record<string, Space[]> = {
   "2026-12-26-workspace-preferences":["research","review","organize"],
   "2026-12-26-sign-in":["research","review","organize"],
+  "2026-12-26-public-links":["research","organize"],
   "2026-12-26-workspace-convenience":["research","review","organize"],
   "2026-12-26-stage-presentation-rail":["research","organize"],
   "2026-12-25-stories-relevance":["research"],
