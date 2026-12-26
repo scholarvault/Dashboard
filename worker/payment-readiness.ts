@@ -41,8 +41,8 @@ export async function checkBilling(env:Config, request:typeof fetch = fetch) {
 
 let cached:{until:number;result:ReturnType<typeof checkBilling>}|undefined;
 export function billingReadiness(env:Config) {
-  if(!cached || cached.until<=Date.now()) {
-    cached={until:Date.now()+900_000,result:checkBilling(env).catch(()=>closed)};
-  }
-  return cached.result;
+  if(cached && cached.until>Date.now()) return cached.result;
+  const result=checkBilling(env).catch(()=>({...closed,configured:!!env.DODO_API_KEY,modeValid:false}));
+  cached={until:Date.now()+900_000,result};
+  return result;
 }

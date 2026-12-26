@@ -1,5 +1,10 @@
 /** Pure state classification, consent and template helpers; exercised without providers. */
 export const RECOVERY_APP= "https://app.scholarvault.in";
+/** A production rollout must explicitly opt in a pilot inbox or global recipient cohort. */
+export function recoveryCohortAllowed(email:unknown,pilot:unknown,global:unknown) {
+  if(typeof email!=="string"||!email.trim())return false;
+  return global==="true"||(typeof pilot==="string"&&pilot.split(",").some(x=>x.trim().toLowerCase()===email.trim().toLowerCase()));
+}
 export type CheckoutStatus = "initiated" | "checkout_open" | "processing" | "abandoned" | "failed" | "paid" | "recovered";
 export type ProviderSession = { id?: string; customer_email?: string | null; payment_id?: string | null; payment_status?: string | null };
 export type CheckoutObservation = { status: "abandoned" | "failed" | "processing" | "paid"; suppress?: boolean };
@@ -7,9 +12,9 @@ export type CheckoutObservation = { status: "abandoned" | "failed" | "processing
 export function classifyCheckout(session: ProviderSession): CheckoutObservation | null {
   switch (session.payment_status) {
     case "succeeded": return session.payment_id ? { status: "paid" } : null;
-    case "failed": return { status: "failed" };
+    case "failed": return session.payment_id ? { status: "failed" } : null;
     case "cancelled": return { status: "failed", suppress: true };
-    case null: return session.payment_id ? { status: "processing" } : { status: "abandoned" };
+    case null: return session.payment_id ? { status: "processing" } : session.payment_id===null?{ status: "abandoned" }:null;
     case "processing": case "requires_customer_action": case "requires_merchant_action": case "requires_payment_method":
     case "requires_confirmation": case "requires_capture": case "partially_captured": case "partially_captured_and_capturable":
       return { status: "processing" };

@@ -29,6 +29,7 @@ import { createClerkClient } from "@clerk/backend";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mountConferenceWorkflow } from "./prod/mount";
 import { retryNativeGuestMail } from "./prod/src/features/conferences/native-guest/mail";
+import { abstractWords } from "./prod/src/features/conferences/native-guest/policy";
 import { mountExtras } from "./prod/extras";
 import { mountResearcherReal } from "./prod/real/researcher";
 import { mountReviewerReal } from "./prod/real/reviewer";
@@ -46,6 +47,9 @@ import { probeConnector } from "./connectors-live";
 import { checkVideo, openSecret, publicVideo, sealVideo, type VideoInput } from "./video";
 import { auditCitations } from "./tools";
 import { creditPacks, goldProduct } from "./credit-packs";
+import { AI_PACK_ATTEMPT_ID, matchAiPackPayment } from "./dodo-ai-pack";
+import { runGuestConferenceRecovery } from "./conference-guest-checkout-recovery";
+import { enableConferenceDocxMime } from "./conference-storage-maintenance";
 import { billingReadiness } from "./payment-readiness";
 import { beginCheckoutAttempt, markCheckoutOpened, markCheckoutCreationFailed, recordCheckoutWebhook, runCheckoutRecovery, listCheckoutAttempts, getCheckoutRecoveryPreference, setCheckoutRecoveryPreference, type CheckoutRecoveryEnv } from "./checkout-recovery";
 import { addCredits, getWallet, recordFree, recordTurn, spendCredits } from "./credits";
@@ -93,6 +97,7 @@ type Env = StageEnv &
     CLERK_PRODUCTION_SECRET_KEY?: string;
     ASSETS?: Fetcher;
     GUEST_NATIVE_PUBLIC_ORIGIN?: string;
+    CONFERENCE_DOCX_MIME_MIGRATION_ENABLED?: string;
     PRODUCTION_PACKS_VERIFIED?: string;
     PRODUCTION_GOLD_VERIFIED?: string;
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
@@ -241,7 +246,7 @@ app.get("/public/conference/:slug", async (c) => {
   const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const ed = await db
     .from("conference_editions")
-    .select("id,name,short_name,slug,year,description,website_url,venue_name,city,country,delivery_mode,timezone,starts_at,ends_at,submission_opens_at,submission_closes_at,registration_opens_at,registration_closes_at,status,currency,series:conference_series(name,acronym),organization:conference_organizations(name)")
+    .select("id,name,short_name,slug,year,description,website_url,venue_name,city,country,delivery_mode,timezone,starts_at,ends_at,submission_opens_at,submission_closes_at,registration_opens_at,registration_closes_at,status,currency,settings,series:conference_series(name,acronym),organization:conference_organizations(name)")
     .eq("slug", c.req.param("slug"))
     .maybeSingle();
   if (ed.error) return c.json({ error: ed.error.message }, 502);
@@ -291,6 +296,7 @@ app.get("/public/conference/:slug", async (c) => {
     currency: e.currency,
     series: e.series,
     organization: e.organization?.name ?? null,
+    abstractWords: abstractWords(e),
     open: {
       abstracts: e.status === "submission_open" && !(t(e.submission_closes_at) < Date.now()),
       registration: !(t(e.registration_closes_at) < Date.now()) && (cats.data ?? []).length > 0 && e.status !== "completed",
@@ -2320,6 +2326,8 @@ app.post("/billing/dodo/checkout", async (c) => {
     body: JSON.stringify({
       product_cart: [{ product_id: productId, quantity: 1 }],
       customer: profile?.email ? { email: profile.email, name: profile.name ?? undefined } : undefined,
+      billing_currency: pack.currency,
+      feature_flags: { allow_currency_selection: false, allow_discount_code: false, allow_editing_addons: false, allow_customer_editing_email: false },
       return_url: `${origin}/?credits=done`,
       metadata: { user_id: userId, credits: String(pack.credits), pack: pack.id, currency: pack.currency, catalog:"ai-v2", attempt_id: attempt.id },
       short_link: true,
@@ -2411,16 +2419,26 @@ async function dodoSignatureOk(raw: string, headers: Headers, secret: string): P
   const id = headers.get("webhook-id");
   const ts = headers.get("webhook-timestamp");
   const sig = headers.get("webhook-signature");
-  if (!id || !ts || !sig) return false;
-  const keyB64 = secret.startsWith("whsec_") ? secret.slice(6) : secret;
-  const keyBytes = Uint8Array.from(atob(keyB64), (ch) => ch.charCodeAt(0));
-  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${id}.${ts}.${raw}`));
-  const mine = btoa(String.fromCharCode(...new Uint8Array(mac)));
-  return sig.split(" ").some((part) => {
-    const [v, value] = part.split(",");
-    return v === "v1" && value === mine;
-  });
+  if (!id || !ts || !sig || !/^\d{1,16}$/.test(ts)) return false;
+  const stamp = Number(ts);
+  // Standard Webhooks: a retry receives a fresh signature; stale and
+  // future-dated deliveries must not be accepted, even if the MAC is valid.
+  if (!Number.isSafeInteger(stamp) || Math.abs(Math.floor(Date.now() / 1000) - stamp) > 300) return false;
+  try {
+    const keyB64 = secret.startsWith("whsec_") ? secret.slice(6) : secret;
+    const keyBytes = Uint8Array.from(atob(keyB64), ch => ch.charCodeAt(0));
+    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const message = new TextEncoder().encode(`${id}.${ts}.${raw}`);
+    for (const part of sig.split(/\s+/)) {
+      const [version, value] = part.split(",");
+      if (version !== "v1" || !value) continue;
+      try {
+        const mac = Uint8Array.from(atob(value), ch => ch.charCodeAt(0));
+        if (mac.byteLength === 32 && await crypto.subtle.verify("HMAC", key, mac, message)) return true;
+      } catch { /* malformed candidates do not bypass verification */ }
+    }
+    return false;
+  } catch { return false; }
 }
 
 app.post("/billing/dodo/webhook", async (c) => {
@@ -2429,28 +2447,48 @@ app.post("/billing/dodo/webhook", async (c) => {
   if (!secret) return c.json({ error: "No webhook key." }, 503);
   if (!(await dodoSignatureOk(raw, c.req.raw.headers, secret))) return c.json({ error: "Bad signature." }, 401);
 
-  const evt = JSON.parse(raw) as { type?: string; data?: { payment_id?: string; checkout_session_id?: string; session_id?: string; currency?: string; product_id?:string; product_cart?:{product_id?:string;quantity?:number}[]; metadata?: Record<string, string> } };
+  let evt: { type?: string; data?: { payment_id?: string; checkout_session_id?: string; session_id?: string; currency?: string; product_id?: string; product_cart?: { product_id?: string; quantity?: number }[]; metadata?: Record<string, string> } };
+  try {
+    evt = JSON.parse(raw);
+    if (!evt || typeof evt !== "object" || Array.isArray(evt)) return c.json({ error: "Invalid event." }, 400);
+  } catch { return c.json({ error: "Invalid event." }, 400); }
+
   if (evt.type === "payment.succeeded") {
-    const userId = evt.data?.metadata?.user_id;
-    const credits = Number(evt.data?.metadata?.credits ?? 0);
+    const metadata = evt.data?.metadata;
+    const userId = metadata?.user_id;
+    const credits = Number(metadata?.credits ?? 0);
     const ref = evt.data?.payment_id;
-    if (credits > 0 && (!ref || !userId)) return c.json({error:"Incomplete payment."},400);
-    if (ref && userId && credits > 0) {
+    if (metadata?.catalog === "ai-v2") {
+      // Every newly sold pack must prove a server-created checkout, signed
+      // payment status, product and exact amount/currency before touching wallet.
+      const attemptId = metadata.attempt_id;
+      const currency = metadata.currency;
+      if (!userId || !ref || typeof attemptId !== "string" || !AI_PACK_ATTEMPT_ID.test(attemptId)
+          || (currency !== "INR" && currency !== "USD")) return c.json({ error: "Incomplete payment." }, 400);
+      const pack = creditPacks(c.env, currency).find(p => p.offer.id === metadata.pack);
+      if (!pack?.productId) return c.json({ error: "Unknown offer." }, 400);
       const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
-      if (url && c.env.SUPABASE_SERVICE_ROLE_KEY) {
+      if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: "Credit grant unavailable." }, 503);
+      const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+      const attempt = await db.from("billing_checkout_attempts")
+        .select("id,user_id,email,product_id,checkout_group,amount_minor,currency,environment,checkout_session_id")
+        .eq("id", attemptId).maybeSingle();
+      if (attempt.error || !attempt.data?.checkout_session_id) return c.json({ error: "Checkout record pending." }, 503);
+      if (!matchAiPackPayment(evt.data, pack, attempt.data, c.env.DODO_MODE)) return c.json({ error: "Payment does not match the checkout." }, 400);
+      const wallet = await getWallet(db, userId);
+      // Existing receipt RPC has a unique payment_id and atomic credit grant;
+      // duplicate signed retries are safe, even if tracking below needs retry.
+      const result = await db.rpc("apply_ai_pack_v2", { p_user: userId, p_period: wallet.periodStart, p_credits: pack.offer.credits, p_payment: ref });
+      if (result.error || result.data !== true) return c.json({ error: "Credit grant pending." }, 503);
+    } else {
+      // Existing legacy signed-event fulfillment is unchanged.
+      if (credits > 0 && (!ref || !userId)) return c.json({ error: "Incomplete payment." }, 400);
+      if (ref && userId && credits > 0) {
+        const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
+        if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: "Credit grant unavailable." }, 503);
         const db = createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-        if (evt.data?.metadata?.catalog==="ai-v2") {
-          const currency = evt.data.metadata.currency;
-          if (currency!=="INR" && currency!=="USD") return c.json({error:"Unknown currency."},400);
-          const pack=creditPacks(c.env,currency).find(p=>p.offer.id===evt.data?.metadata?.pack);
-          const cart=evt.data.product_cart;
-          const product=cart?.[0]?.product_id ?? evt.data.product_id;
-          if (!pack?.productId || product!==pack.productId || (cart && (cart.length!==1 || (cart[0]?.quantity??1)!==1)) || pack.offer.credits!==credits) return c.json({error:"Unknown offer."},400);
-          const wallet=await getWallet(db,userId);
-          const result=await db.rpc("apply_ai_pack_v2",{p_user:userId,p_period:wallet.periodStart,p_credits:credits,p_payment:ref});
-          if (result.error || result.data!==true) return c.json({error:"Credit grant pending."},503);
-        } else if (!(await addCredits(db, userId, credits, ref))) return c.json({error:"Credit grant pending."},503);
-      } else return c.json({error:"Credit grant unavailable."},503);
+        if (!(await addCredits(db, userId, credits, ref))) return c.json({ error: "Credit grant pending." }, 503);
+      }
     }
   }
   // Checkout status is telemetry, not entitlement fulfillment. Legacy signed events without a tracked attempt stay compatible.
@@ -3308,6 +3346,12 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
         || /^\/(?:_next\/|conference\/[^/]+\/(?:access|submission|embed|replay|live)(?:\/|$)|verify\/(?:certificate|conference-trust|conference)\/|docs(?:\/|$)|install\/?$)/.test(path)) {
       return fetch(request);
     }
+    // Completed SVRIAS public links used to redirect to its official site. Keep
+    // these page aliases closed without intercepting records, credentials or replays.
+    if ((request.method === "GET" || request.method === "HEAD")
+        && /^\/conferences\/(?:research-integrity-responsible-ai-summit-2026|svrias-2026)(?:\/(?:about|call-for-papers|programme|people|registration|register|partners|publication|downloads|submit|badge))?\/?$/.test(path)) {
+      return Response.redirect("https://researchintegrity2026.scholarvault.in/", 302);
+    }
     const legacy = path.match(/^\/conferences\/([a-zA-Z0-9_-]+)(?:\/(submit|register))?\/?$/);
     if (legacy) {
       url.pathname = "/c/" + legacy[1] + (legacy[2] ? "/" + legacy[2] : "");
@@ -3348,7 +3392,28 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     const db = withPush(createClient(url, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), env, (p) => ctx.waitUntil(p));
     if (event.cron === "30 3 * * 1") ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
     if (event.cron === "*/15 * * * *") {
-      ctx.waitUntil(runCheckoutRecovery(db, env).then((r) => console.log(JSON.stringify({ at: "billing.checkout_recovery", ...r }))));
+      // One-time authorized bucket-policy repair, only after verifying the production
+      // Clerk instance. Remove/disable this flag after the observed update.
+      if (env.CONFERENCE_DOCX_MIME_MIGRATION_ENABLED==="true" && env.CLERK_PRODUCTION_SECRET_KEY) {
+        ctx.waitUntil((async()=>{
+          if (!await productionIdentity(env.CLERK_PRODUCTION_SECRET_KEY!)) return;
+          const result=await enableConferenceDocxMime(db);
+          console.log(JSON.stringify({at:"conference.docx_mime_migration",result}));
+        })());
+      }
+      ctx.waitUntil((async()=>{
+        const key=env.CLERK_PRODUCTION_SECRET_KEY;
+        const wantsNotifications=env.DODO_CHECKOUT_RECOVERY_ENABLED==="true"||env.CONFERENCE_GUEST_RECOVERY_ENABLED==="true";
+        const verified=wantsNotifications&&typeof key==="string"&&!!key&&await productionIdentity(key);
+        // No fallback to preview credentials, including for an explicit admin ID.
+        const productionEnv=verified?{...env,CLERK_SECRET_KEY:key,NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:APP_CLERK_PUBLIC}:
+          {...env,CLERK_SECRET_KEY:undefined,NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:undefined,
+            DODO_CHECKOUT_RECOVERY_ENABLED:"false",CONFERENCE_GUEST_RECOVERY_ENABLED:"false"};
+        await Promise.allSettled([
+          runCheckoutRecovery(db,productionEnv).then(r=>console.log(JSON.stringify({at:"billing.checkout_recovery",...r}))),
+          runGuestConferenceRecovery(db,productionEnv).then(r=>console.log(JSON.stringify({at:"conference.guest_checkout_recovery",...r}))),
+        ]).then(results=>{if(results.some(r=>r.status==="rejected"))console.error("Checkout recovery job unavailable");});
+      })());
       ctx.waitUntil(retryNativeGuestMail(db, { ...env, GUEST_NATIVE_PUBLIC_ORIGIN: "https://" + APP_HOST }));
     }
     // Separate jobs: story source discovery daily at 06:30 IST; only explicitly approved

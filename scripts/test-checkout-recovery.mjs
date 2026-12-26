@@ -5,6 +5,7 @@ import { classifyCheckout, emailRecoveryAllowed, recoveryEmail } from '../worker
 test('Dodo null payment status is incomplete; an existing payment remains pending', () => {
   assert.deepEqual(classifyCheckout({ payment_status: null, payment_id: null }), {status:'abandoned'});
   assert.deepEqual(classifyCheckout({ payment_status: null, payment_id:'pay_waiting' }), {status:'processing'});
+  assert.equal(classifyCheckout({payment_status:null}),null);
   assert.equal(classifyCheckout({}), null);
 });
 test('never nudge when processing, capturing or customer action is in progress', () => {
@@ -13,7 +14,8 @@ test('never nudge when processing, capturing or customer action is in progress',
   }
 });
 test('failed, cancelled and verified successful states are distinct', () => {
-  assert.deepEqual(classifyCheckout({payment_status:'failed'}),{status:'failed'});
+  assert.deepEqual(classifyCheckout({payment_status:'failed',payment_id:'pay_failed'}),{status:'failed'});
+  assert.equal(classifyCheckout({payment_status:'failed'}),null);
   assert.deepEqual(classifyCheckout({payment_status:'cancelled'}),{status:'failed',suppress:true});
   assert.deepEqual(classifyCheckout({payment_status:'succeeded',payment_id:'pay_complete'}),{status:'paid'});
   assert.equal(classifyCheckout({payment_status:'succeeded'}),null);

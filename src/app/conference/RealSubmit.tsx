@@ -118,9 +118,14 @@ export function RealSubmit() {
   }, [d, loaded, done]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const kw = useMemo(() => [...new Map(d.keywords.split(",").map((k) => k.trim()).filter(Boolean).map((k) => [k.toLowerCase(), k])).values()], [d.keywords]);
+  const limits = conf.data?.abstractWords;
+  const count = words(d.abstract);
+  const wordProblem = limits && (count < limits.min || count > limits.max)
+    ? `an abstract of ${limits.min}–${limits.max} words (currently ${count})` : null;
   const problems = [
     d.title.trim().length < 5 && "a title (5 characters or more)",
     d.abstract.trim().length < 50 && "an abstract (50 characters or more)",
+    wordProblem,
     !d.track_id && "a track",
     (kw.length < 3 || kw.length > 8) && "3 to 8 keywords",
     d.coauthors.some((a) => !a.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email.trim())) && "a name and email for each co-author",
@@ -206,9 +211,9 @@ export function RealSubmit() {
 
       <label className="flex flex-col gap-1.5">
         <span className="flex justify-between text-[13px] font-medium">
-          Abstract <span className="num text-[11px] font-normal text-ink-3">{words(d.abstract)} words</span>
+          Abstract <span className={cn("num text-[11px] font-normal", count > 0 && wordProblem ? "text-bad" : "text-ink-3")} aria-live="polite">{count} {limits ? `/ ${limits.min}–${limits.max}` : ""} words</span>
         </span>
-        <Textarea value={d.abstract} onChange={(e) => setD({ ...d, abstract: e.target.value })} rows={9} maxLength={10000} placeholder="Background, what you did, what you found, why it matters." />
+        <Textarea aria-invalid={count > 0 && !!wordProblem} value={d.abstract} onChange={(e) => setD({ ...d, abstract: e.target.value })} rows={9} maxLength={10000} placeholder="Background, what you did, what you found, why it matters." />
       </label>
 
       <div className="grid gap-4 sm:grid-cols-2">

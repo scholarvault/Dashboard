@@ -37,6 +37,7 @@ export type PublicConference = {
   series: { name: string | null; acronym: string | null } | null;
   organization: string | null;
   open: { abstracts: boolean; registration: boolean };
+  abstractWords?: { min: number; max: number } | null;
   tracks: { id: string; name: string; code: string | null; description: string | null }[];
   fees: { id: string; name: string; code: string | null; type: string; amount: number; currency: string }[];
   people: { role: string; name: string; institution: string | null }[];
@@ -92,7 +93,7 @@ export function toEdition(p: PublicConference): Edition & { live: PublicConferen
     dates,
     fees: [...byName.values()],
     gstRate: 0,
-    abstractWords: { min: 150, max: 300 },
+    abstractWords: p.abstractWords ?? { min: 150, max: 300 },
     keywordsMin: 3,
     keywordsMax: 8,
     types: [{ id: "abstract", label: "Abstract", line: "As set in the call for papers" }],

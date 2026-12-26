@@ -11,6 +11,7 @@ import {dispatchConferenceEmailOutbox} from "../emailDelivery";
 import {conferenceProductPrice,conferenceGoldPrice} from "../paymentPricing";
 import {verifyConferencePurchaseReceipt} from "../../../../../conference-purchase-receipt";
 import {beginConferenceCheckout} from "../../../app/api/conferences/registrations/[id]/checkout/route";
+import {guestRecoveryEnabled} from "../../../../../conference-guest-checkout-recovery-core";
 import {GuestError,UUID,TOKEN,hash,sign,normEmail,string,attempt,requestOrigin,cors,isOpen,abstractWords,validateAbstract,bounded} from "./policy";
 
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"no-store"}});
@@ -125,6 +126,33 @@ export const guestSubmissionRecord={
 };
 
 async function guestRegistrationRow(e:any,id:string){const {data,error}=await db.from("conference_registrations").select("*, category:conference_registration_categories(*), edition:conference_editions(slug,name)").eq("conference_edition_id",e.id).eq("id",id).maybeSingle();if(error||!data||data.user_id!==`guest_${data.registration_number}`)throw new GuestError("Registration is unavailable.",404);return data;}
+function recoveryEnabled(req:Request,row:any){
+ return String(row.currency).toUpperCase()==="USD"&&guestRecoveryEnabled(scope().env,row.attendee_snapshot?.email,currentOrigin(req));
+}
+async function recoveryView(req:Request,row:any){
+ if(currentOrigin(req)!=="https://app.scholarvault.in"||String(row.currency).toUpperCase()!=="USD")return {recoveryEmailAvailable:false,recoveryOptedIn:false,recoveryAbandoned:false};
+ const enabled=recoveryEnabled(req,row);
+ const {data:g,error}=await db.from("conference_guest_checkout_recovery").select("consented_at,revoked_at,notified_at,attempt_id").eq("registration_id",row.id).maybeSingle();
+ if(error)return {recoveryEmailAvailable:false,recoveryOptedIn:false,recoveryAbandoned:false};
+ const verified=enabled?await getGuestSession(req,row.submission_id):null;
+ const available=enabled&&!!verified&&(await db.rpc("sv_guest_recovery_consent_verified",{p_registration:row.id,p_submission_session:verified.id})).data===true;
+ const opted=!!g?.consented_at&&!g.revoked_at;
+ let abandoned=false;
+ if(enabled&&g?.notified_at&&g.attempt_id&&row.payment_status==="awaiting_payment"&&row.registration_status==="pending"){
+  const {data:a}=await db.from("conference_native_checkout_attempts").select("id").eq("registration_id",row.id).eq("environment","live_mode").in("state",["open","reserved"]).maybeSingle();
+  abandoned=a?.id===g.attempt_id;
+ }
+ return {recoveryEmailAvailable:available,recoveryOptedIn:opted,recoveryAbandoned:abandoned};
+}
+async function setRecovery(e:any,row:any,session:string,req:Request,intent:"track"|"opt_in"|"opt_out"){
+ // Only the owned registration cookie permits preference changes. Email consent
+ // also needs a verified linked abstract session (checked again in SQL).
+ if(intent!=="opt_out"&&!recoveryEnabled(req,row))return false;
+ const verified=intent==="opt_in"?await getGuestSession(req,row.submission_id):null;
+ if(intent==="opt_in"&&!verified)return false;
+ const r=await db.rpc("sv_guest_recovery_track",{p_edition:e.id,p_registration:row.id,p_session_hash:hashSecret(session),p_intent:intent,p_submission_session:verified?.id??null,p_origin:currentOrigin(req)});
+ return !r.error&&r.data===true;
+}
 async function guestCheckout(e:any,row:any,session:string,req:Request){
  const path=`/c/${encodeURIComponent(e.slug)}/guest/registration/${encodeURIComponent(row.registration_number)}`;
  if(["paid","waived"].includes(row.payment_status)||row.custom_answers?.transfer_status==="awaiting_verification")return {reference:row.registration_number,status:row.payment_status,returnPath:path};
@@ -133,6 +161,8 @@ async function guestCheckout(e:any,row:any,session:string,req:Request){
   const resp=await beginConferenceCheckout(row,null,row.user_id,{returnPath:path});const b=await resp.json().catch(()=>null);
   if(!resp.ok||!b?.url)throw new GuestError(b?.error||"Checkout could not be opened.",resp.status||502);
   const url=new URL(String(b.url));if(url.protocol!=="https:")throw new GuestError("Checkout returned an invalid URL.",502);
+  // Tracking is an optional post-checkout operation, never a payment failure.
+  if(recoveryEnabled(req,row))try{await setRecovery(e,row,session,req,"track");}catch{/* fail closed: no recovery */}
   return {reference:row.registration_number,url:url.toString(),sessionId:b.sessionId,returnPath:path,status:"awaiting_payment"};
  }
  const {data:claim,error}=await db.rpc("sv_guest_claim_checkout",{p_edition:e.id,p_record:row.id,p_session_hash:hashSecret(session)});
@@ -161,6 +191,7 @@ export const guestRegistrations={
   const {data:cat,error:catError}=await db.from("conference_registration_categories").select("*").eq("id",catId).eq("conference_edition_id",e.id).eq("is_active",true).maybeSingle();
   if(catError||!cat||String(cat.currency).toUpperCase()!==currency||cat.opens_at&&new Date(cat.opens_at)>new Date()||cat.closes_at&&new Date(cat.closes_at)<new Date())throw new GuestError("This registration category or currency is not available.");
   const transfer=b.payment_method==="bank_transfer";if(transfer&&currency!=="INR")throw new GuestError("Bank transfer is available for INR only.");
+ if(currency==="INR"&&!transfer&&!/^(?:91)?[6-9]\d{9}$/.test(phone.replace(/\D/g,"")))throw new GuestError("Enter a valid 10-digit Indian mobile number (with optional +91) for online INR payment.");
   const goldAddon=b.gold_addon===true;
   const product=goldAddon?conferenceGoldPrice(cat,currency):conferenceProductPrice(cat,currency);
   const amount=goldAddon?product?.amount:(currency==="USD"?product?.amount:Number(cat.amount));
@@ -203,10 +234,16 @@ async function ownedRegistration(req:Request,e:any,ref:string){
  return {row:await guestRegistrationRow(e,r.record_id),session};
 }
 export const guestRegistrationRecord={
- GET:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{const {row}=await ownedRegistration(req,e,reference);return json({ok:true,data:{reference:row.registration_number,amount:row.amount_due,currency:row.currency,billingCurrency:row.custom_answers?.billing_currency||row.currency,status:row.payment_status,registrationStatus:row.registration_status,transferStatus:row.custom_answers?.transfer_status||null}});},true);},
+ GET:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{const {row}=await ownedRegistration(req,e,reference);return json({ok:true,data:{reference:row.registration_number,amount:row.amount_due,currency:row.currency,billingCurrency:row.custom_answers?.billing_currency||row.currency,status:row.payment_status,registrationStatus:row.registration_status,transferStatus:row.custom_answers?.transfer_status||null,...await recoveryView(req,row).catch(()=>({recoveryEmailAvailable:false,recoveryOptedIn:false,recoveryAbandoned:false}))}});},true);},
  POST:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{
   const {row,session}=await ownedRegistration(req,e,reference);
   const b=await(await body(req,4096)).json().catch(()=>null);
+  if(b?.action==="recovery_opt_in"||b?.action==="recovery_opt_out"){
+   const enabled=b.action==="recovery_opt_in";
+   if(!await setRecovery(e,row,session,req,enabled?"opt_in":"opt_out"))
+    throw new GuestError("Unable to change reminder preference. Email reminders need a verified accepted abstract.",403);
+   return json({ok:true,data:{recoveryOptedIn:enabled}});
+  }
   if(b?.action==="analytics_receipt"){
    if(!/^cks_[A-Za-z0-9]{10,100}$/.test(String(b.sessionId||"")))return json({ok:true,receipt:null});
    return json({ok:true,receipt:await verifyConferencePurchaseReceipt(db,row.id,row.user_id,b.sessionId,scope().env)});

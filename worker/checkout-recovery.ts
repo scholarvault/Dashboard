@@ -5,12 +5,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClerkClient } from "@clerk/backend";
 import { Resend } from "./prod/shim/resend";
-import { RECOVERY_APP as APP, classifyCheckout, emailRecoveryAllowed, recoveryEmail, type CheckoutStatus, type CheckoutObservation, type ProviderSession, type Prefs } from "./checkout-recovery-core";
+import { RECOVERY_APP as APP, recoveryCohortAllowed, classifyCheckout, emailRecoveryAllowed, recoveryEmail, type CheckoutStatus, type CheckoutObservation, type ProviderSession, type Prefs } from "./checkout-recovery-core";
 export { classifyCheckout, emailRecoveryAllowed, recoveryEmail, type CheckoutStatus, type CheckoutObservation } from "./checkout-recovery-core";
 
 export type CheckoutRecoveryEnv = {
   DODO_API_KEY?: string; DODO_MODE?: string;
   DODO_CHECKOUT_RECOVERY_ENABLED?: string; DODO_CHECKOUT_RECOVERY_EMAIL_ENABLED?: string;
+  DODO_CHECKOUT_RECOVERY_PILOT_EMAILS?: string; DODO_CHECKOUT_RECOVERY_GLOBAL_ENABLED?: string;
+  CONFERENCE_GUEST_RECOVERY_ENABLED?: string; CONFERENCE_GUEST_RECOVERY_EMAIL_ENABLED?: string;
+  CONFERENCE_GUEST_RECOVERY_PILOT_EMAILS?: string; CONFERENCE_GUEST_RECOVERY_GLOBAL_ENABLED?: string;
   RESEND_API_KEY?: string; DODO_CHECKOUT_RECOVERY_FROM?: string;
   PLATFORM_ADMIN_IDS?: string; PLATFORM_ADMIN_EMAILS?: string;
   CLERK_SECRET_KEY?: string; NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
@@ -82,7 +85,7 @@ async function getSession(env: CheckoutRecoveryEnv, a: Attempt): Promise<Provide
     if (!r.ok) return null;
     const session = await r.json() as ProviderSession;
     return session.id === a.checkout_session_id &&
-      (!session.customer_email || session.customer_email.toLowerCase() === a.email.toLowerCase()) ? session : null;
+      (typeof session.customer_email==="string" && session.customer_email.toLowerCase() === a.email.toLowerCase()) ? session : null;
   } catch { return null; }
 }
 async function observe(db: SupabaseClient, a: Attempt, state: CheckoutObservation["status"], payment: string | null) {
@@ -146,14 +149,20 @@ export async function setCheckoutRecoveryPreference(db: SupabaseClient, userId: 
   if (r.error || r.data !== true) throw new Error("Could not save reminder preferences");
   return { enabled };
 }
-async function recipients(env: CheckoutRecoveryEnv): Promise<string[]> {
-  const ids = new Set((env.PLATFORM_ADMIN_IDS ?? "").split(",").map(x => x.trim()).filter(Boolean));
+/** Call only with the production tenant verified by the scheduler. Explicit IDs
+ * must also be present in that tenant: stale preview IDs cannot receive notices. */
+export async function verifiedRecoveryAdmins(env: CheckoutRecoveryEnv): Promise<string[]> {
+  if(!env.CLERK_SECRET_KEY||!env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY)return [];
+  const explicit = [...new Set((env.PLATFORM_ADMIN_IDS ?? "").split(",").map(x => x.trim()).filter(Boolean))];
   const emails = [...new Set((env.PLATFORM_ADMIN_EMAILS ?? "").split(",").map(x => x.trim().toLowerCase()).filter(Boolean))];
-  if (emails.length && env.CLERK_SECRET_KEY && env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
-    // Match the exact verified email in this configured Clerk tenant, never duplicate/unverified profile rows.
-    const clerk = createClerkClient({ secretKey: env.CLERK_SECRET_KEY, publishableKey: env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY });
-    const users = await clerk.users.getUserList({ emailAddress: emails, limit: 100 });
-    for (const u of users.data) if (u.emailAddresses.some(e => e.verification?.status === "verified" && emails.includes(e.emailAddress.toLowerCase()))) ids.add(u.id);
+  const clerk = createClerkClient({ secretKey: env.CLERK_SECRET_KEY, publishableKey: env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY });
+  const ids=new Set<string>();
+  for(const id of explicit) {
+    try{const u=await clerk.users.getUser(id);if(u.id===id&&!u.banned&&u.emailAddresses.some(e=>e.verification?.status==="verified"))ids.add(id);}catch{/* Unknown or preview-only ID. */}
+  }
+  if(emails.length) {
+    const users=await clerk.users.getUserList({emailAddress:emails,limit:100});
+    for(const u of users.data)if(!u.banned&&u.emailAddresses.some(e=>e.verification?.status==="verified"&&emails.includes(e.emailAddress.toLowerCase())))ids.add(u.id);
   }
   return [...ids];
 }
@@ -204,7 +213,8 @@ export async function runCheckoutRecovery(db: SupabaseClient, env: CheckoutRecov
       counts.observed++;
       if (state.suppress) { await suppress(db, a.id); continue; }
       if (observed !== "failed" && observed !== "abandoned") continue;
-      if (env.DODO_CHECKOUT_RECOVERY_ENABLED !== "true" || a.environment !== "live" || a.origin !== APP || a.suppressed_at) continue;
+      if (env.DODO_CHECKOUT_RECOVERY_ENABLED !== "true" || a.environment !== "live" || a.origin !== APP || a.suppressed_at ||
+          !recoveryCohortAllowed(a.email,env.DODO_CHECKOUT_RECOVERY_PILOT_EMAILS,env.DODO_CHECKOUT_RECOVERY_GLOBAL_ENABLED)) continue;
       const profile = await db.from("user_profiles").select("email,plan_tier,notification_preferences").eq("clerk_id", a.user_id).maybeSingle();
       if (profile.error || !profile.data?.email) continue;
       const p = (profile.data.notification_preferences ?? {}) as Prefs;
@@ -214,7 +224,7 @@ export async function runCheckoutRecovery(db: SupabaseClient, env: CheckoutRecov
         continue;
       }
       if (!a.notified_at) {
-        admins ??= await recipients(env);
+        admins ??= await verifiedRecoveryAdmins(env);
         // If admin recipients cannot be verified, wait rather than silently losing the required internal notice.
         if (!admins.length) { counts.errors++; continue; }
         const allowed = env.DODO_CHECKOUT_RECOVERY_EMAIL_ENABLED === "true" && !!env.RESEND_API_KEY && emailRecoveryAllowed(p) &&

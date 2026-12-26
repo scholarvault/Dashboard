@@ -16,6 +16,7 @@ import { scheduleConferenceEmail } from "../../../../../features/conferences/ema
 import { qualifyReferralForResearcher } from "../../../../../lib/referrals";
 
 import { AbstractFileError, prepareAbstractFile } from "../../../../../features/conferences/abstract-file";
+import { abstractWords } from "../../../../../features/conferences/native-guest/policy";
 const ALLOWED_SUBMISSION_TYPES = new Set(["abstract", "proposal", "poster"]);
 
 export async function POST(
@@ -87,6 +88,13 @@ export async function POST(
     return NextResponse.json(
       { error: "Abstract must contain 50 to 10,000 characters" },
       { status: 400 },
+    );
+  const limits = abstractWords(edition);
+  const count = abstract.split(/\s+/u).length;
+  if (limits && (count < limits.min || count > limits.max))
+    return NextResponse.json(
+      { error: `This conference requires ${limits.min}–${limits.max} words. Your abstract has ${count}.` },
+      { status: 422 },
     );
   if (!trackId)
     return NextResponse.json(
