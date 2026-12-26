@@ -155,6 +155,43 @@ export async function beginConferenceCheckout(
         .select("id").maybeSingle();
       if(saved.error||!saved.data)return NextResponse.json({error:"Registration changed. Refresh and check your payment status."},{status:409});
     }
+    // Production signed-in INR uses the retained, verified origin once. Never
+    // fall back or replay automatically after an ambiguous gateway response.
+    if (!options.returnPath && signedOrigin === "https://app.scholarvault.in" && signedPath &&
+      scope().env.FEDERAL_SIGNED_CHECKOUT_LEGACY_ORIGIN === "true") {
+      const authorization = scope().request.headers.get("Authorization");
+      if (!authorization?.startsWith("Bearer "))
+        return NextResponse.json({ error: "Please sign in again before payment." }, { status: 401 });
+      try {
+        const response = await fetch(new Request(signedOrigin + "/api/conferences/registrations/" +
+          encodeURIComponent(registration.id) + "/checkout", {
+          method: "POST", redirect: "manual",
+          headers: { Authorization: authorization, "Content-Type": "application/json",
+            Origin: signedOrigin, "X-SV-Signed-Federal-Relay": "1" },
+          body: JSON.stringify({ phone: payerPhone }),
+        }));
+        const type = response.headers.get("content-type") || "";
+        if (response.redirected || (response.status >= 300 && response.status < 400) ||
+          !/^application\/json(?:\s*;|\s*$)/i.test(type)) {
+          console.warn(JSON.stringify({ at: "conference.federal_relay", status: response.status, format: type.includes("html") ? "html" : "other" }));
+          return NextResponse.json({ error: "Federal Bank checkout is temporarily unavailable. Your seat is still held." }, { status: 503 });
+        }
+        const result = await response.json().catch(() => null);
+        if (response.ok && typeof result?.url === "string") {
+          try {
+            const url = new URL(result.url);
+            if (url.protocol === "https:" && !url.username && !url.password) return NextResponse.json({ url: result.url });
+          } catch { /* fail closed, never replay */ }
+        }
+        console.warn(JSON.stringify({ at: "conference.federal_relay", status: response.status, format: "json" }));
+        return NextResponse.json({ error: response.status === 401 ? "Please sign in again before payment." :
+          response.status === 422 ? "Enter a valid Indian mobile number." :
+          "Federal Bank checkout is temporarily unavailable. Your seat is still held." },
+          { status: [401,404,409,422].includes(response.status) ? response.status : 503 });
+      } catch {
+        return NextResponse.json({ error: "Federal Bank checkout is temporarily unavailable. Your seat is still held." }, { status: 503 });
+      }
+    }
     const config = getOmniwareConfig();
     const orderId = `SVCONF_${registration.id.substring(0, 8)}_${Date.now().toString().slice(-6)}`;
     const returnUrl = `${guestOrigin??signedOrigin??appUrl}/api/payments/federal/return`;
@@ -166,7 +203,7 @@ export async function beginConferenceCheckout(
       description: `${registration.edition?.name || "Conference"} Pass: ${registration.category?.name || "Delegate"}`,
       name: user?.fullName || registration.attendee_snapshot?.name || "Delegate",
       email: customerEmail,
-      phone: payerPhone,
+      phone: payerPhone.slice(-10),
       city: registration.attendee_snapshot?.city || "Bengaluru",
       country: "IND",
       zip_code: registration.attendee_snapshot?.zip_code || "560001",
@@ -182,7 +219,7 @@ export async function beginConferenceCheckout(
 
     if (!omniwareResult.success || !omniwareResult.url) {
       return NextResponse.json(
-        { error: omniwareResult.error === "Forbidden" ? "Federal Bank could not open checkout. Your seat is still held and no payment was recorded. Please verify your mobile number and retry." : omniwareResult.error || "Federal Bank gateway could not be initialized" },
+        { error: "Federal Bank could not open checkout. Your seat is still held. Please try again later.", code: "FEDERAL_CHECKOUT_UNAVAILABLE" },
         { status: 502 },
       );
     }

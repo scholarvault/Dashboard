@@ -176,6 +176,12 @@ export async function requestOmniwarePaymentUrl(
 
     const json = await response.json().catch(() => null);
 
+    if (!json?.data?.url && String(params.order_id).startsWith("SVCONF_")) {
+      const code = String(json?.error?.code ?? "");
+      console.warn(JSON.stringify({ at: "conference.federal_provider", status: response.status,
+        format: response.headers.get("content-type")?.includes("json") ? "json" : response.headers.get("content-type")?.includes("html") ? "html" : "other",
+        providerCode: /^[0-9]{1,8}$/.test(code) ? code : undefined }));
+    }
     if (json?.data?.url) {
       return {
         success: true,
@@ -196,6 +202,8 @@ export async function requestOmniwarePaymentUrl(
       error: response.statusText || "Gateway initialization failed",
     };
   } catch (err: any) {
+    if (String(params.order_id).startsWith("SVCONF_"))
+      console.warn(JSON.stringify({ at: "conference.federal_provider", status: "network_error" }));
     return {
       success: false,
       error: err.message || "Network error connecting to Omniware gateway",
