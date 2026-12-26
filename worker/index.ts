@@ -46,6 +46,7 @@ import { probeConnector } from "./connectors-live";
 import { checkVideo, openSecret, publicVideo, sealVideo, type VideoInput } from "./video";
 import { auditCitations } from "./tools";
 import { creditPacks, goldProduct } from "./credit-packs";
+import { billingReadiness } from "./payment-readiness";
 import { beginCheckoutAttempt, markCheckoutOpened, markCheckoutCreationFailed, recordCheckoutWebhook, runCheckoutRecovery, listCheckoutAttempts, getCheckoutRecoveryPreference, setCheckoutRecoveryPreference, type CheckoutRecoveryEnv } from "./checkout-recovery";
 import { addCredits, getWallet, recordFree, recordTurn, spendCredits } from "./credits";
 import { verifyCheckout, PURCHASE_ORIGINS, SESSION_ID, type Attempt } from "./purchase-analytics";
@@ -3273,6 +3274,13 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     const path = url.pathname;
     const { CLERK_PRODUCTION_SECRET_KEY: liveKey, ...base } = env;
     const asset = !path.startsWith("/api/") && base.ASSETS;
+    // Time-limited release check on the preview alias. Returns readiness booleans only.
+    if (url.hostname === "preview-dashboard.thescholarvault.workers.dev" && path === "/api/health" &&
+        request.method === "GET" && request.headers.has("X-Release-Check") && Date.now()<Date.parse("2026-12-26T13:30:00Z")) {
+      const bytes = new TextEncoder().encode(request.headers.get("X-Release-Check") ?? "");
+      const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
+      if (digest === "03a6efccc55f382cd8c8cd00899fd6605c6865b161faa4fb197273c5c920bdf5") return Response.json(await billingReadiness(base),{headers:{"Cache-Control":"private, no-store"}});
+    }
     if (url.hostname !== APP_HOST) return asset ? asset.fetch(request) : app.fetch(request, base, ctx);
 
     if (path === "/api/dodo/webhook" && request.method === "POST") {
