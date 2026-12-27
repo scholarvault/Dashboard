@@ -80,12 +80,12 @@ function readRealCode(code: string, grant: Grant | undefined): { off: number; la
   return grant.kind === "full" ? { off: 1, label: "Full fee waiver" } : { off: 0.5, label: "50% fee concession" };
 }
 
-/** Production's registration options: Gold member price per category, or the optional Gold bundle (Demo data off). */
+/** Production's registration options: authenticated Gold member price (Demo data off). */
 type GoldOption = { gold_available: boolean; gold_amount: number | null; gold_savings: number | null };
-function useRegistrationOptions(slug: string, on: boolean) {
+function useRegistrationOptions(slug: string, account: string, on: boolean) {
   const token = useTokenGetter();
   return useQuery({
-    queryKey: ["registration-options", slug],
+    queryKey: ["registration-options", slug, account],
     enabled: on,
     staleTime: 60_000,
     queryFn: async () => {
@@ -175,18 +175,17 @@ export function RegisterFlow() {
   const availableFees = billingCountry ? e.fees.filter(f => demo || Boolean(f.ids?.[currency])) : [];
   const fee = availableFees.find((f) => f.id === cat);
   const standard = fee ? (currency === "INR" ? fee.inr : fee.usd) : 0;
-  // Gold (Demo data off, as production): a Gold member gets the category's Gold price automatically; anyone else may
-  // add the Gold bundle. The server checks the plan again and charges the same; a waiver applies after it.
-  const options = useRegistrationOptions(e.slug, !demo);
-  const goldMember = Boolean(options.data?.goldMember);
-  const [goldAddon, setGoldAddon] = useState(false);
+  // Only existing authenticated Gold members receive an eligible INR member price.
+  // The server checks membership again and applies any waiver afterwards.
+  const options = useRegistrationOptions(e.slug, account, !demo && v.signedIn && account !== "signed-out");
+  const goldMember = Boolean(v.signedIn && options.data?.goldMember);
   const goldOf = (f: typeof fee, cur: "INR" | "USD") => {
     const id = f?.ids?.[cur];
     const o = id ? options.data?.byId[id] : undefined;
     return o?.gold_available && o.gold_amount ? { amount: Number(o.gold_amount), savings: Number(o.gold_savings ?? 0) } : null;
   };
-  const gold = demo ? null : goldOf(fee, currency);
-  const goldActive = Boolean(gold && (goldMember || goldAddon));
+  const gold = demo || currency !== "INR" || !goldMember ? null : goldOf(fee, currency);
+  const goldActive = Boolean(gold);
   const base = goldActive && gold ? gold.amount : standard;
   const amount = Math.round(base * (1 - (applied?.off ?? 0)));
   const money = (n: number) => (currency === "INR" ? inr(n) : usd(n));
@@ -208,7 +207,7 @@ export function RegisterFlow() {
           )}
           <RegistrationBillingCountry value={billingCountry} preferUsd={preferUsd} onCurrencyChange={setPreferUsd} onChange={(next) => {
             if (ledgerForBilling(billingForCountry(next?.value)) !== currency || !next) {
-              setCat(""); setGoldAddon(false); setInvoice(false);
+              setCat(""); setInvoice(false);
             }
             setBillingCountry(next); setPreferUsd(false); setMethod("omniware"); setPhone(null);
           }} />
@@ -223,10 +222,10 @@ export function RegisterFlow() {
                   <span className="block truncate text-[11px] text-ink-3">{f.who}</span>
                 </span>
                 {(() => {
-                  const g = goldMember || (goldAddon && f.id === cat) ? goldOf(f, currency) : null;
+                  const g = goldMember && currency === "INR" ? goldOf(f, currency) : null;
                   const list = currency === "INR" ? f.inr : f.usd;
                   const fmt = currency === "INR" ? inr : usd;
-                  const quote = localPrice.quote(f.ids?.USD, g?.amount ?? list, !!g);
+                  const quote = localPrice.quote(f.ids?.USD, list);
                   if (quote) return <span className="flex shrink-0 flex-col items-end text-right leading-tight"><span className="num text-[14px] font-semibold text-ink">≈ {formatLocalQuote(quote)}</span><span className="num text-[11px] text-ink-3">{usd(g?.amount ?? list)} base</span></span>;
                   return g ? (
                     <span className="flex shrink-0 flex-col items-end leading-tight">
@@ -244,17 +243,6 @@ export function RegisterFlow() {
             <p className="flex items-center gap-2 rounded-lg bg-brand-wash/50 px-3 py-2 text-xs text-ink-2">
               <Crown className="size-4 shrink-0 text-brand" /> ScholarVault Gold is active: the Gold member price is applied, you save {money(gold.savings)}.
             </p>
-          )}
-          {gold && !goldMember && (
-            <label className={cn("flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-2.5", goldAddon ? "border-brand bg-brand-wash/50" : "border-line hover:bg-sunken/60")}>
-              <Switch checked={goldAddon} onCheckedChange={setGoldAddon} aria-label="Add ScholarVault Gold" className="mt-0.5" />
-              <span className="min-w-0 flex-1 text-xs text-ink-2">
-                <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
-                  <Crown className="size-3.5 text-brand" /> Add ScholarVault Gold
-                </span>
-                Register with the Gold bundle for {(() => { const quote = localPrice.quote(fee?.ids?.USD, gold.amount, true); return quote ? `≈ ${formatLocalQuote(quote)} (${usd(gold.amount)} base)` : money(gold.amount); })()} instead of {money(standard)}{billingCurrency === "MYR" ? " USD base" : ""}. Optional: register without it.
-              </span>
-            </label>
           )}
           {fee && PRESENTS.has(fee.id) && (
             <Field label="Your accepted paper" hint="Presenters register against an accepted paper.">
@@ -374,13 +362,12 @@ export function RegisterFlow() {
           {!demo && fee && (
             <dl className="flex flex-col gap-1.5 rounded-xl border border-line bg-surface p-3 text-[13px]">
               <Row k={`${fee.label} · standard fee`} v={money(standard)} muted={goldActive || Boolean(applied)} />
-              {goldActive && gold && !goldMember && <Row k="ScholarVault Gold bundle" v="Included" muted />}
-              {goldActive && gold && gold.savings > 0 && <Row k={goldMember ? "Gold member price" : "Gold bundle price"} v={`− ${money(gold.savings)}`} muted />}
+              {goldActive && gold && gold.savings > 0 && <Row k="Gold member price" v={`− ${money(gold.savings)}`} muted />}
               {applied && <Row k={applied.label} v={`− ${money(base - amount)}`} muted />}
               <div className="my-0.5 border-t border-line" />
               <Row k={billingCurrency === "MYR" && amount > 0 ? "USD base fee due" : "Total"} v={amount > 0 ? money(amount) : "Nothing to pay"} strong />
               {billingCurrency === "MYR" && amount > 0 && !applied && (() => {
-                const quote = localPrice.quote(fee.ids?.USD, amount, goldActive);
+                const quote = localPrice.quote(fee.ids?.USD, amount);
                 return quote ? <><div className="my-0.5 border-t border-line"/><Row k="Estimated MYR total" v={formatLocalQuote(quote)} strong/><p className="text-xs text-ink-3">Dodo calculates the final exchange rate and applicable tax when you pay.</p></> : <p className="text-xs text-ink-3">Your final ringgit total will appear at secure checkout.</p>;
               })()}
               {billingCurrency === "MYR" && amount > 0 && applied && <p className="text-xs text-ink-3">Dodo confirms the final ringgit price after your code is applied.</p>}
@@ -474,7 +461,6 @@ export function RegisterFlow() {
                     category_id: categoryId,
                     participation_mode: e.mode === "In person" ? "physical" : "virtual",
                     submission_id: paper ? realPaperId(paper) : null,
-                    gold_addon: !goldMember && goldAddon,
                     custom_answers: { submitted_from: "dashboard", billing_currency:billingCurrency, billing_country:billingCountry?.value, institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
                   }),
                 });

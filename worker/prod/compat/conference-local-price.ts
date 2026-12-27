@@ -2,11 +2,11 @@ import DodoPayments from "dodopayments";
 import { NextRequest, NextResponse } from "../shim/next-server";
 import { scope } from "../shim/context";
 import { supabaseAdmin } from "../shim/supabase-admin";
-import { conferenceGoldPrice, conferenceProductPrice } from "../src/features/conferences/paymentPricing";
+import { conferenceProductPrice } from "../src/features/conferences/paymentPricing";
 import { resolveConferenceDodoConfig } from "../../conference-dodo-config";
 import { parseMalaysiaQuote, verifyQuoteProduct, type MalaysiaQuote } from "../../conference-local-quote";
 
-type QuoteEntry = { standard?: MalaysiaQuote; gold?: MalaysiaQuote };
+type QuoteEntry = { standard?: MalaysiaQuote };
 type Payload = { country: "MY"; quotedAt: string; categories: Record<string, QuoteEntry> };
 const TTL = 5 * 60_000;
 let cached: { expires: number; data: Payload } | undefined;
@@ -35,18 +35,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       // Read-only price previews, bounded to known active categories. No tax IDs,
       // email, names, customer IDs, checkout sessions, or registration mutation.
       await Promise.all(eligible.map(async category => {
-        const entry: QuoteEntry = {};
-        for (const [tier, product] of [["standard", conferenceProductPrice(category, "USD")], ["gold", conferenceGoldPrice(category, "USD")]] as const) {
-          if (!product) continue;
-          try {
-            const providerProduct = await client.products.retrieve(product.productId);
-            if (!verifyQuoteProduct(providerProduct, product)) continue;
-            const result = await client.checkoutSessions.preview({ product_cart: [{ product_id: product.productId, quantity: 1 }], billing_address: { country: "MY" }, billing_currency: "MYR" });
-            const quote = parseMalaysiaQuote(result, product, providerProduct);
-            if (quote) entry[tier] = quote;
-          } catch { /* A missing quote never blocks the existing checkout. */ }
-        }
-        if (entry.standard || entry.gold) categories[category.id] = entry;
+        // International registrations use the standard USD product, even for Gold members.
+        const product = conferenceProductPrice(category, "USD");
+        if (!product) return;
+        try {
+          const providerProduct = await client.products.retrieve(product.productId);
+          if (!verifyQuoteProduct(providerProduct, product)) return;
+          const result = await client.checkoutSessions.preview({ product_cart: [{ product_id: product.productId, quantity: 1 }], billing_address: { country: "MY" }, billing_currency: "MYR" });
+          const quote = parseMalaysiaQuote(result, product, providerProduct);
+          if (quote) categories[category.id] = { standard: quote };
+        } catch { /* A missing quote never blocks the existing checkout. */ }
       }));
       const data: Payload = { country: "MY", quotedAt: new Date().toISOString(), categories };
       cached = { data, expires: Date.now() + (Object.keys(categories).length ? TTL : 60_000) };

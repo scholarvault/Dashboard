@@ -14,6 +14,7 @@ import {
 } from "../src/lib/billing/federalOmniware";
 import DodoPayments from "dodopayments";
 import { DODO_PRODUCTS } from "../billing-catalog";
+import { CONFERENCE_GOLD_BUNDLE_UNAVAILABLE } from "../src/features/conferences/paymentPricing";
 
 // USD fallback pricing map for SVRIAS 2026 tiers
 const USD_PRICING_MAP: Record<string, number> = {
@@ -89,8 +90,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     );
   }
   if (coupon === "GOLDMEMBER" || coupon === "GOLD") {
+    const couponCurrency = String(request.nextUrl.searchParams.get("currency") || "").toUpperCase();
+    if (couponCurrency && couponCurrency !== "INR")
+      return appendCors(NextResponse.json({ valid: false, error: "This code applies to INR registration only." }, { status: 400 }), origin, edition.allowed_embed_origins || ["*"]);
     return appendCors(
-      NextResponse.json({ valid: true, code: coupon, discount_percent: 5, label: "ScholarVault Gold Member Price Activated" }),
+      NextResponse.json({ valid: true, code: coupon, currency: "INR", discount_percent: 5, label: "ScholarVault Gold Member Price Activated (INR only)" }),
       origin,
       edition.allowed_embed_origins || ["*"],
     );
@@ -190,7 +194,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const abstractId = String(body.paper_id || body.abstract_id || "").trim();
   const categoryIdentifier = String(body.category_id || body.category_code || body.category || "").trim();
   let paymentMethod = String(body.payment_method || "federal_omniware").trim(); // "federal_omniware" | "dodo" | "bank_transfer"
-  const goldAddon = body.gold_addon === true;
+  // This endpoint is also available to a guest without verified Gold membership.
+  if (body.gold_addon === true) {
+    return appendCors(NextResponse.json({ error: CONFERENCE_GOLD_BUNDLE_UNAVAILABLE }, { status: 409 }), origin, edition.allowed_embed_origins || ["*"]);
+  }
   const couponCode = String(body.coupon_code || "").trim().toUpperCase();
   const utrNumber = String(body.utr_number || "").trim();
   const bankName = String(body.bank_name || "").trim();
@@ -217,6 +224,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   } else if (requestedCurrency === "INR" && paymentMethod !== "dodo") {
     currency = "INR";
   }
+  // Legacy INR coupon rules remain separate; reject a stale international Gold
+  // coupon before persisting a registration instead of suggesting a USD discount.
+  if (currency !== "INR" && (couponCode === "GOLDMEMBER" || couponCode === "GOLD"))
+    return appendCors(NextResponse.json({ error: "This code applies to INR registration only." }, { status: 400 }), origin, edition.allowed_embed_origins || ["*"]);
   if(!isOpen(edition,"registration") || !categoryIdentifier || !["dodo","federal_omniware","bank_transfer"].includes(paymentMethod)) return appendCors(NextResponse.json({error:"Check the registration window, category and payment method."},{status:400}),origin,edition.allowed_embed_origins);
   const normalizedCategory = categoryIdentifier.toLowerCase().replace(/_(inr|usd)$/, "");
 
@@ -279,29 +290,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
 
   // Calculate Authoritative Pricing
-  let baseAmount = currency === "USD"
+  const baseAmount = currency === "USD"
     ? (matchedCategory.currency === "USD" && matchedCategory.amount ? Number(matchedCategory.amount) : (USD_PRICING_MAP[matchedCategory.code] || USD_PRICING_MAP[normalizedCategory] || 199))
     : Number(matchedCategory.amount || 4999);
-
-  if (currency === "INR" && goldAddon) {
-    if (matchedCategory.gold_amount) {
-      baseAmount = Number(matchedCategory.gold_amount);
-    } else {
-      const goldFallbacks: Record<string, number> = {
-        student_scholar: 2399,
-        student_scholar_inr: 2399,
-        faculty_researcher: 4898,
-        faculty_researcher_inr: 4898,
-        co_author: 2099,
-        co_author_inr: 2099,
-        industry_professional: 9898,
-        industry_professional_inr: 9898,
-        listener: 1898,
-        listener_inr: 1898,
-      };
-      baseAmount = goldFallbacks[matchedCategory.code] || goldFallbacks[normalizedCategory] || Math.round(baseAmount * 0.9);
-    }
-  }
 
   let finalAmount = baseAmount;
   let matchedWaiverSubmission: any = null;
@@ -398,7 +389,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         bank_name: bankName || null,
         transfer_status: paymentMethod === "bank_transfer" ? "awaiting_verification" : null,
         coupon_code: couponCode || null,
-        gold_addon: goldAddon,
+        gold_addon: false,
         source: "futuristic_website",
         waiver_applied: waiverType ? { type: waiverType, submission_id: matchedWaiverSubmission?.id, code: couponCode } : null,
       },

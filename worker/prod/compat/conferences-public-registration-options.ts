@@ -1,7 +1,6 @@
 // ScholarVault v2 3d309c4. Retain the public API contract.
 import { NextRequest, NextResponse } from "../shim/next-server";
 import {
-  conferenceGoldPrice,
   conferenceProductPrice,
 } from "../src/features/conferences/paymentPricing";
 import { appendCors } from "../src/features/conferences/server";
@@ -40,7 +39,6 @@ async function responseFor(request: NextRequest, slug: string) {
   const safe = (categories || []).map((category: any) => {
     const currency = category.currency || edition.currency;
     const standard = conferenceProductPrice(category, currency);
-    const gold = conferenceGoldPrice(category, currency);
     const opensAt = category.opens_at ? new Date(category.opens_at) : null;
     const closesAt = category.closes_at ? new Date(category.closes_at) : null;
     return {
@@ -51,8 +49,9 @@ async function responseFor(request: NextRequest, slug: string) {
       participation_mode: category.participation_mode,
       currency,
       amount: standard?.amount ?? Number(category.amount || 0),
-      gold_available: Boolean(gold),
-      gold_amount: gold?.amount ?? null,
+      // Public guests cannot buy a Gold bundle. Preserve response keys for legacy clients.
+      gold_available: false,
+      gold_amount: null,
       registration_open:
         registrationOpen && (!opensAt || opensAt <= now) && (!closesAt || closesAt >= now),
     };

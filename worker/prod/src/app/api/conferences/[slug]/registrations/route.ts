@@ -13,7 +13,8 @@ import {
   getEditionBySlug,
 } from "../../../../../features/conferences/server";
 import {
-  conferenceGoldPrice,
+  conferenceMemberPrice,
+  CONFERENCE_GOLD_BUNDLE_UNAVAILABLE,
   conferenceProductPrice,
 } from "../../../../../features/conferences/paymentPricing";
 import { recordConferenceFunnelEvent } from "../../../../../features/conferences/funnelTracking";
@@ -172,18 +173,7 @@ export async function POST(
   const goldMember =
     profile?.plan_tier === "gold" ||
     String(user?.publicMetadata?.plan_tier || "").toLowerCase() === "gold";
-  const goldPrice =
-    goldMember || goldAddon
-      ? conferenceGoldPrice(category, category.currency || edition.currency)
-      : null;
-  if (goldAddon && !goldPrice)
-    return NextResponse.json(
-      {
-        error:
-          "The ScholarVault Gold bundle is unavailable for this category and currency",
-      },
-      { status: 409 },
-    );
+  const goldPrice = conferenceMemberPrice(category, category.currency || edition.currency, goldMember);
   const standardProduct = conferenceProductPrice(
     category,
     category.currency || edition.currency,
@@ -236,6 +226,11 @@ export async function POST(
     if (linkedError) return NextResponse.json({ error: "Could not check existing registration" }, { status: 503 });
     if (linked?.length) return NextResponse.json({ error: "A registration already exists for this submission. Open your existing registration or contact support." }, { status: 409 });
   }
+
+  // An owned held registration was returned above at its saved price. For a
+  // new registration, stale or hand-edited clients cannot opt into a bundle.
+  if (goldAddon && !goldMember)
+    return NextResponse.json({ error: CONFERENCE_GOLD_BUNDLE_UNAVAILABLE }, { status: 409 });
 
   const standardAmount = Number(category.amount || 0);
   let amount = goldPrice?.amount ?? standardProduct?.amount ?? standardAmount;
@@ -303,7 +298,7 @@ export async function POST(
           : {}),
         billing_currency: (category.currency || edition.currency) === "USD" && body.custom_answers?.billing_currency === "MYR" ? "MYR" : (category.currency || edition.currency),
         pricing: {
-          tier: goldPrice ? (goldMember ? "gold" : "gold_bundle") : "standard",
+          tier: goldPrice ? "gold" : "standard",
           standard_amount: standardAmount,
           amount,
           currency: category.currency || edition.currency,
@@ -348,11 +343,7 @@ export async function POST(
         registration_number: registrationNumber,
         category: category.code,
         amount,
-        pricing_tier: goldPrice
-          ? goldMember
-            ? "gold"
-            : "gold_bundle"
-          : "standard",
+        pricing_tier: goldPrice ? "gold" : "standard",
         waiver: waiverApplied,
       },
     }),

@@ -8,7 +8,7 @@ import {getEditionBySlug,createReference,checksum} from "../server";
 import {createGuestSecret,hashSecret,guestSessionCookie,getGuestSession} from "../guestAccess";
 import {prepareAbstractFile,AbstractFileError} from "../abstract-file";
 import {dispatchConferenceEmailOutbox} from "../emailDelivery";
-import {conferenceProductPrice,conferenceGoldPrice} from "../paymentPricing";
+import {conferenceProductPrice,CONFERENCE_GOLD_BUNDLE_UNAVAILABLE} from "../paymentPricing";
 import {verifyConferencePurchaseReceipt} from "../../../../../conference-purchase-receipt";
 import {beginConferenceCheckout} from "../../../app/api/conferences/registrations/[id]/checkout/route";
 import {guestRecoveryEnabled} from "../../../../../conference-guest-checkout-recovery-core";
@@ -183,6 +183,9 @@ export const guestRegistrations={
  POST:async(req:Request,{params}:any)=>handle(req,(await params).slug,async e=>{
   if(!isOpen(e,"registration"))throw new GuestError("Registration is not open.",409);
   const b=await(await body(req,25*1024)).json().catch(()=>null);if(!b||typeof b!=="object")throw new GuestError("Invalid registration form.");
+  // New guest intake cannot buy a Gold bundle; existing owned registration
+  // record/checkout handlers still honor a previously held price.
+  if(b.gold_addon===true)throw new GuestError(CONFERENCE_GOLD_BUNDLE_UNAVAILABLE,409);
   const id=attempt(b.attempt_id),name=string(b.name,2,150,"name"),email=normEmail(b.email),phone=string(b.phone,7,30,"phone"),country=string(b.country,2,100,"country"),city=string(b.city,0,100,"city"),institution=string(b.institution,0,250,"institution");
   if(!/^[+0-9 ()-]+$/.test(phone))throw new GuestError("Enter a valid phone number.");
   const catId=String(b.category_id||"");if(!UUID.test(catId))throw new GuestError("Choose a valid registration category.");
@@ -192,9 +195,8 @@ export const guestRegistrations={
   if(catError||!cat||String(cat.currency).toUpperCase()!==currency||cat.opens_at&&new Date(cat.opens_at)>new Date()||cat.closes_at&&new Date(cat.closes_at)<new Date())throw new GuestError("This registration category or currency is not available.");
   const transfer=b.payment_method==="bank_transfer";if(transfer&&currency!=="INR")throw new GuestError("Bank transfer is available for INR only.");
  if(currency==="INR"&&!transfer&&!/^(?:91)?[6-9]\d{9}$/.test(phone.replace(/\D/g,"")))throw new GuestError("Enter a valid 10-digit Indian mobile number (with optional +91) for online INR payment.");
-  const goldAddon=b.gold_addon===true;
-  const product=goldAddon?conferenceGoldPrice(cat,currency):conferenceProductPrice(cat,currency);
-  const amount=goldAddon?product?.amount:(currency==="USD"?product?.amount:Number(cat.amount));
+  const product=conferenceProductPrice(cat,currency);
+  const amount=currency==="USD"?product?.amount:Number(cat.amount);
   if(!Number.isFinite(amount)||amount<0||currency==="USD"&&!product?.productId)throw new GuestError("Online pricing is not configured for this category.",409);
   let subId:null|string=null;
   const paper=String(b.submission_reference||"").trim(),coupon=String(b.coupon_code||"").trim().toUpperCase();
@@ -206,7 +208,7 @@ export const guestRegistrations={
   if(cat.participant_type==="presenter"&&!subId)throw new GuestError("An accepted and verified abstract is required for presenter registration.");
   if(coupon&&!subId)throw new GuestError("For a grant or promotional code, use the official registration form or verify your accepted abstract first.");
   const utr=transfer?string(b.utr_number,6,60,"transfer reference"):null,bank=transfer?string(b.bank_name,2,100,"bank name"):null;
-  const d={name,email,phone,country,city,institution,billingCurrency:billing,provider:transfer?"bank_transfer":currency==="INR"?"federal_omniware":"dodo",priceTier:goldAddon?"gold_bundle":"standard",utr,bank};
+  const d={name,email,phone,country,city,institution,billingCurrency:billing,provider:transfer?"bank_transfer":currency==="INR"?"federal_omniware":"dodo",priceTier:"standard",utr,bank};
   const r=await reserve(e,"registration",id,email,hash(JSON.stringify({...d,catId,subId,coupon,amount})),req);
   const session=sign(key(),`registration:${e.id}:${id}:${email}`),sessionHash=hashSecret(session);
   let record=r.record_id,ref=r.reference;

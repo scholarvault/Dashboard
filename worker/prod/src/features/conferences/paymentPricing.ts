@@ -123,9 +123,8 @@ export function isConferenceCurrency(
 }
 
 /**
- * Gold pricing is an organizer-configured offer, never a browser claim. The
- * registration API checks the account tier before it persists this price and
- * checkout checks it again before selecting the Gold Dodo product.
+ * Historical price resolver: preserve held registrations and webhook reconciliation.
+ * New member discounts must go through conferenceMemberPrice instead.
  */
 export function conferenceGoldPrice(
   category: RegistrationCategory,
@@ -147,3 +146,19 @@ export function conferenceGoldPrice(
   const entry = catalog?.[key];
   return entry ? { ...entry, currency } : null;
 }
+
+/** New registrations offer the existing INR member discount only. USD and MYR
+ * are sold at their standard USD ledger price. Do not change the historical
+ * Gold catalog or the checkout of an already-held registration. */
+export function conferenceMemberPrice(
+  category: RegistrationCategory,
+  currencyInput: unknown,
+  goldMember: boolean,
+): ProductPrice | null {
+  return goldMember && normaliseCurrency(currencyInput || category.currency) === "INR"
+    ? conferenceGoldPrice(category, "INR")
+    : null;
+}
+
+export const CONFERENCE_GOLD_BUNDLE_UNAVAILABLE =
+  "The conference Gold bundle is no longer available. Existing Gold members receive eligible member pricing automatically.";

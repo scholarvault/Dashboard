@@ -4,7 +4,7 @@ import { auth, currentUser } from "../../../../../../shim/clerk";
 import { NextResponse } from "../../../../../../shim/next-server";
 import { getEditionBySlug } from "../../../../../features/conferences/server";
 import {
-  conferenceGoldPrice,
+  conferenceMemberPrice,
   conferenceProductPrice,
 } from "../../../../../features/conferences/paymentPricing";
 import { supabaseAdmin } from "../../../../../../shim/supabase-admin";
@@ -59,7 +59,7 @@ export async function GET(
     String(user?.publicMetadata?.plan_tier || "").toLowerCase() === "gold";
   const safeCategories = (categories || []).map((category) => {
     const currency = category.currency || edition.currency;
-    const gold = conferenceGoldPrice(category, currency);
+    const gold = conferenceMemberPrice(category, currency, goldMember);
     const standardAmount = Number(category.amount || 0);
     const goldAmount = gold?.amount ?? null;
     const standardProduct = conferenceProductPrice(category, currency);
@@ -96,5 +96,5 @@ export async function GET(
     goldMember,
     registrationOpen,
     categories: safeCategories,
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { BillingCurrency } from "./registration-billing-country";
 export type LocalQuote = { currency: "MYR"; baseUsd: number; totalMinor: number; taxMinor: number | null };
-type PriceMap = Record<string, { standard?: LocalQuote; gold?: LocalQuote }>;
+type PriceMap = Record<string, { standard?: LocalQuote }>;
 export function useLocalRegistrationPrice(slug: string, billing: BillingCurrency, enabled = true) {
   const query = useQuery({
     queryKey: ["conference-local-price", slug, billing],
@@ -15,9 +15,9 @@ export function useLocalRegistrationPrice(slug: string, billing: BillingCurrency
       return result.categories ?? {};
     },
   });
-  function quote(id: string | undefined, base: number, gold = false): LocalQuote | undefined {
+  function quote(id: string | undefined, base: number): LocalQuote | undefined {
     if (!enabled || billing !== "MYR" || !id) return;
-    const value = query.data?.[id]?.[gold ? "gold" : "standard"];
+    const value = query.data?.[id]?.standard;
     if (value?.currency === "MYR" && Math.round(value.baseUsd * 100) === Math.round(base * 100) && Number.isSafeInteger(value.totalMinor) && value.totalMinor > 0) return value;
   }
   return { quote, loading: enabled && billing === "MYR" && query.isFetching, hasQuotes: Object.keys(query.data ?? {}).length > 0 };
