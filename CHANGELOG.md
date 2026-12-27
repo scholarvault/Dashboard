@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-27 · Hosting transition
+
+- Remove the temporary QA expiry job. Stage signed Cloudflare billing, signup and delivery receivers with the existing origin retained until configured.
+
+
 ## 2026-12-27
 
 - Label editorial status separately from credential validity. Wrap names and omit empty co-author placeholders.

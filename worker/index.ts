@@ -88,7 +88,7 @@ import {
 } from "./quickpay";
 
 import {myPaperRows, productionPaperEmails} from "./paper-access";
-import { expireCompanyQa } from "./expire-company-qa";
+import { receive, providerSecret } from "./prod/callbacks";
 import { APP_HOST, APP_CLERK_PUBLIC } from "../src/production-host";
 type Env = StageEnv &
   PushEnv &
@@ -103,7 +103,9 @@ type Env = StageEnv &
     GUEST_NATIVE_PUBLIC_ORIGIN?: string;
     CONFERENCE_DOCX_MIME_MIGRATION_ENABLED?: string;
     CONFERENCE_EMAIL_DELIVERY_ENABLED?: string;
-    SV_QA_EXPIRE_NATIVE_20261226?: string;
+    DODO_NATIVE_LIFECYCLE_VERIFIED?: string;
+    CLERK_WEBHOOK_SECRET?: string;
+    RESEND_WEBHOOK_SECRET?: string;
     PRODUCTION_PACKS_VERIFIED?: string;
     PRODUCTION_GOLD_VERIFIED?: string;
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
@@ -3351,14 +3353,35 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     if(asset && ["GET","HEAD"].includes(request.method) && /^\/conference\/[\w-]+\/(?:access|embed|live(?:\/sign-in)?)\/?$/.test(path) && !url.searchParams.has("room") && !url.searchParams.has("provider"))return asset.fetch(request);
     if (url.hostname !== APP_HOST) return asset ? asset.fetch(request) : app.fetch(request, base, ctx);
 
-    if (path === "/api/dodo/webhook" && request.method === "POST") {
-      // Only select a receiver here. Each receiver verifies the original signature
-      // against the unchanged raw bytes before acting on any metadata.
-      const event = await request.clone().json<{data?:{metadata?:{catalog?:string}}}>().catch(() => null);
-      if (event?.data?.metadata?.catalog === "ai-v2") {
-        url.pathname = "/api/billing/dodo/webhook";
+    const provider = path === "/api/dodo/webhook" ? "dodo" : path === "/api/webhooks/clerk" ? "clerk" : path === "/api/webhooks/resend" ? "resend" : null;
+    if(provider && request.method==="POST"){
+      // Preserve the established signed AI pack receiver while testing lifecycle parity.
+      if(provider==="dodo"&&base.DODO_NATIVE_LIFECYCLE_VERIFIED!=="true"){
+        const envelope=await request.clone().json<{data?:{metadata?:{catalog?:string}}}>().catch(()=>null);
+        if(envelope?.data?.metadata?.catalog!=="ai-v2")return fetch(request);
+        url.pathname="/api/billing/dodo/webhook";
+        return app.fetch(new Request(url,request),base,ctx);
+      }
+      const secret=providerSecret(provider,base);
+      // While credentials are being transferred, a missing secret keeps the original
+      // receiver. Never try a second receiver after processing a request.
+      if(!secret)return fetch(request);
+      const raw=await request.clone().text();
+      const headers=new Headers(request.headers);
+      if(provider!=="dodo"){
+        for(const key of ["id","timestamp","signature"])headers.set("webhook-"+key,headers.get("svix-"+key)??"");
+      }
+      if(!await dodoSignatureOk(raw,headers,secret))return Response.json({error:"Invalid signature"},{status:401});
+      let event;
+      try{event=JSON.parse(raw)}catch{return Response.json({error:"Invalid payload"},{status:400})}
+      if(!event||typeof event.type!=="string"||!event.data)return Response.json({error:"Invalid event"},{status:400});
+      if(provider==="dodo"&&event.data.metadata?.catalog==="ai-v2"){
+        url.pathname="/api/billing/dodo/webhook";
         return app.fetch(new Request(url, request), base, ctx);
       }
+      if(!liveKey?.startsWith("sk_live_")||!base.SUPABASE_SERVICE_ROLE_KEY||!(base.SUPABASE_URL||base.NEXT_PUBLIC_SUPABASE_URL))
+        return Response.json({error:"Receiver unavailable"},{status:503});
+      return receive(provider,request,raw,event,{...base,CLERK_SECRET_KEY:liveKey},ctx);
     }
 
     // A same-zone fetch on a Cloudflare Route goes to the proxied Vercel
@@ -3422,15 +3445,6 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     const db = withPush(createClient(url, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), env, (p) => ctx.waitUntil(p));
     if (event.cron === "30 3 * * 1") ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
     if (event.cron === "*/15 * * * *") {
-      // Exact user-authorized QA expiry check; automatic production-only, no payment initiation.
-      if (env.SV_QA_EXPIRE_NATIVE_20261226 === "true" && env.CLERK_PRODUCTION_SECRET_KEY) {
-        ctx.waitUntil((async () => {
-          if (!await productionIdentity(env.CLERK_PRODUCTION_SECRET_KEY!)) return;
-          const result = await expireCompanyQa(db, env);
-          console.log(JSON.stringify({ at: "conference.qa_expiry_20261226", result }));
-        })().catch(() => console.error("Conference QA expiry check unavailable")));
-      }
-
       // One-time authorized bucket-policy repair, only after verifying the production
       // Clerk instance. Remove/disable this flag after the observed update.
       if (env.CONFERENCE_DOCX_MIME_MIGRATION_ENABLED==="true" && env.CLERK_PRODUCTION_SECRET_KEY) {
