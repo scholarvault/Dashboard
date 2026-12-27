@@ -1,3 +1,4 @@
+import { createSavedQuickPayCheckout, savedGatewayConfigured, type SavedQuickPayEnv } from "./quickpay-saved";
 import {registrations,canEnter,roomKey} from "./registration-access";
 import { summarizeRegistrations, confirmedSubmissionIds } from "../src/lib/conference-registration-metrics";
 import {creditQuote, freeHelp, prepareFiles} from "../src/chat/price";
@@ -3233,6 +3234,7 @@ function publicDb(c: Context<{ Bindings: Env; Variables: Vars }>) {
 }
 
 app.get("/quickpay/public/:code", async (c) => {
+  c.header("Cache-Control", "no-store");
   const db = publicDb(c);
   if (!db) return c.json({ error: "The server is missing its Supabase settings." }, 503);
   const out = await publicLinkByCode(db, c.req.param("code"));
@@ -3240,6 +3242,7 @@ app.get("/quickpay/public/:code", async (c) => {
   return c.json(
     {
       ...out,
+      gatewayAvailable: savedGatewayConfigured(c.env as SavedQuickPayEnv, new URL(c.req.url).origin),
       payTo: {
         upi: c.env.QUICKPAY_UPI_ID ?? null,
         bank: c.env.QUICKPAY_BANK_NAME ?? null,
@@ -3250,6 +3253,25 @@ app.get("/quickpay/public/:code", async (c) => {
     },
     200,
   );
+});
+
+app.post("/quickpay/public/:code/checkout", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const origin = new URL(c.req.url).origin;
+  if (c.req.header("Origin") !== origin) return c.json({error:"Open the payment link directly."},403);
+  if (!c.env.GUEST_INTAKE_LIMIT) return c.json({error:"Secure payment is temporarily unavailable."},503);
+  try {
+    if (!(await c.env.GUEST_INTAKE_LIMIT.limit({key:"quickpay-checkout:"+(c.req.header("CF-Connecting-IP") || "unknown")})).success)
+      return c.json({error:"Please wait before trying again."},429);
+  } catch {return c.json({error:"Secure payment is temporarily unavailable."},503);}
+  const db = publicDb(c);
+  if (!db) return c.json({error:"Secure payment is temporarily unavailable."},503);
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body!=="object" || Array.isArray(body)) return c.json({error:"Enter your payment details."},400);
+  try {
+    const out=await createSavedQuickPayCheckout(db,c.env as SavedQuickPayEnv,origin,c.req.param("code"),body);
+    return out.ok ? c.json(out,200) : c.json({error:out.error},out.status);
+  } catch {return c.json({error:"Secure payment is temporarily unavailable."},503);}
 });
 
 app.post("/quickpay/public/:code/claim", async (c) => {
