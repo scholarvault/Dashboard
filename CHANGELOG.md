@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-27 · Payment emails
+
+- QuickPay sends payment links through Resend. Retry the same active link from its details.
+
 ## 2026-12-27 · QuickPay and AI activity
 
 - Validate the ₹10 payment link minimum before saving and on the server. Platform admins can see daily user counts and AI modes. Added consent-based Ask AI completion and signed-in registration events.

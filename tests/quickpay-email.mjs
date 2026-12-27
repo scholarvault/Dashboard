@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
+const read=f=>stripTypeScriptTypes(readFileSync(new URL('../worker/'+f,import.meta.url),'utf8'),{mode:'transform'});
+const mod=read('quickpay-email.ts').replace(/^import .*Resend.*$/m,()=>read('prod/shim/resend.ts'));
+const {emailQuickPay}=await import("data:text/javascript;base64,"+Buffer.from(mod).toString('base64'));
+const link={id:"SVL-TEST",recipient_email:"qa@example.invalid",title:"Test",amount:10,amount_locked:true,status:"active"};
+const db={from(){return this},select(){return this},eq(){return this},maybeSingle(){return {data:link}}};
+let calls=[];
+global.fetch=async(url,options)=>{calls.push({url,...options});return Response.json({id:"mock"})};
+const send=()=>emailQuickPay(db,link.id,'mock');
+for(const status of ['paid','deactivated']){link.status=status;assert.equal((await send()).ok,false)}
+link.status='active';link.expires_at='2000-01-01';assert.equal((await send()).ok,false);
+link.expires_at=null;assert.equal(calls.length,0);
+assert.ok((await send()).ok);assert.ok((await send()).ok);
+assert.equal(calls[0].url,'https://api.resend.com/emails');assert.equal(calls[0].headers['Idempotency-Key'],calls[1].headers['Idempotency-Key']);
+const msg=JSON.parse(calls[0].body);assert.deepEqual(msg.to,[link.recipient_email]);assert.ok(msg.text.includes('https://pay.scholarvault.in/q/SVL-TEST'));
+global.fetch=async()=>Response.json({message:"service error"},{status:500});
+assert.equal((await send()).ok,false);
+console.log('QuickPay email and retry tests passed without network');

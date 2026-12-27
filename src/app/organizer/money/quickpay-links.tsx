@@ -481,7 +481,6 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
   const [days, setDays] = useState<number | null>(7);
   const [status, setStatus] = useState<ActionStatus>("idle");
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<QuickPayLink | null>(null);
 
   const reset = () => {
     setTitle("");
@@ -495,13 +494,14 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
     setDays(7);
     setStatus("idle");
     setError(null);
-    setDraft(null);
+
   };
 
   const create = async (andEmail: boolean) => {
     setError(null);
     if (!title.trim()) return setError("Give the link a title.");
-    if (invalidAmount) return;
+    if (invalidAmount || status==="pending") return;
+    if(andEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email.trim())) return setError("Enter the payer’s email before sending.");
     setStatus("pending");
     try {
       const res = await fetch("/api/organizer/quickpay/links", {
@@ -522,13 +522,10 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
       const body = await readJson(res);
       const link = body.link as QuickPayLink;
       setStatus("success");
-      toast.success("Link created", { description: `${title} · ${money(amount)}` });
-      if (andEmail) {
-        setDraft(link);
-      } else {
-        onCreated(link);
-        setTimeout(reset, 400);
-      }
+      onCreated(link);
+      setTimeout(reset, 400);
+      if (andEmail) void emailLink(link);
+      else toast.success("Link created", {description:link.title});
     } catch (e) {
       setStatus("error");
       setError(e instanceof Error ? e.message : "Could not create the link.");
@@ -679,74 +676,24 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
         </SheetPopup>
       </Sheet>
 
-      <DraftSheet
-        link={draft}
-        onOpenChange={(o) => {
-          if (!o) {
-            if (draft) onCreated(draft);
-            setDraft(null);
-            setTimeout(reset, 300);
-          }
-        }}
-      />
+
     </>
   );
 }
 
-/** A ready email with the link, opened in the organizer's own mail app. */
-function DraftSheet({ link, onOpenChange }: { link: QuickPayLink | null; onOpenChange: (o: boolean) => void }) {
-  if (!link) return null;
-  const to = link.recipientEmail ?? "";
-  const subject = `Payment link: ${link.title}`;
-  const body = [
-    `Hello${link.recipientName ? ` ${link.recipientName}` : ""},`,
-    "",
-    `Here is the payment link for ${link.title}.`,
-    `Amount: ${money(link.amount)}`,
-    link.description ? `${link.description}` : "",
-    "",
-    link.url,
-    "",
-    "Thank you.",
-  ]
-    .filter((line) => line !== "")
-    .join("\n");
-  const mailto = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+async function emailLink(link: QuickPayLink) {
+  const toastId=toast.loading("Sending payment link…");
+  try {
+    await readJson(await fetch("/api/organizer/quickpay/links/"+encodeURIComponent(link.id)+"/email",{method:"POST"}));
+    toast.success("Email accepted for delivery",{id:toastId,description:link.recipientEmail??""});
+  } catch (error) {
+    toast.error("Link saved. Email not confirmed.",{id:toastId,description:error instanceof Error ? error.message : "Retry from this link."});
+  }
+}
 
-  return (
-    <Sheet open={Boolean(link)} onOpenChange={onOpenChange}>
-      <SheetPopup showCloseButton={false} className="max-w-[520px] bg-surface">
-        <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
-          <div>
-            <h2 className="text-[15px] font-semibold tracking-tight text-ink">Email the link</h2>
-            <p className="mt-0.5 text-xs text-ink-3">The link is created. This opens a draft in your mail app, so you can check it before sending.</p>
-          </div>
-          <SheetClose render={<button type="button" aria-label="Close" className="grid size-8 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-sunken" />}>
-            <X className="size-4" />
-          </SheetClose>
-        </div>
-        <div className="flex flex-col gap-3 px-5 py-4">
-          <div className="rounded-lg border border-line bg-paper p-3 text-[12px]">
-            <p className="text-ink-3">To</p>
-            <p className="font-medium text-ink">{to || "No email on this link"}</p>
-            <p className="mt-2 text-ink-3">Subject</p>
-            <p className="font-medium text-ink">{subject}</p>
-            <p className="mt-2 whitespace-pre-line text-ink-2">{body}</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => window.open(mailto, "_blank")} disabled={!to}>
-              <Mail /> Open in mail app
-            </Button>
-            <CopyButton text={body} label="Copy message" size="sm" variant="outline" showLabel />
-          </div>
-          <p className="text-[11px] text-ink-3">No email is sent from here. Your mail app sends it, from your own address.</p>
-        </div>
-        <div className="flex items-center gap-2 border-t border-line bg-paper/70 px-5 py-3">
-          <SheetClose render={<Button size="sm" className="ml-auto" />}>Done</SheetClose>
-        </div>
-      </SheetPopup>
-    </Sheet>
-  );
+function EmailLinkButton({link}:{link:QuickPayLink}){
+  const [sending,setSending]=useState(false);
+  return <Button size="sm" variant="outline" disabled={sending} onClick={async()=>{setSending(true);try{await emailLink(link)}finally{setSending(false)}}}><Mail/>{sending?"Sending…":"Email payment link"}</Button>;
 }
 
 /* ── one link ─────────────────────────────────────────────── */
@@ -860,6 +807,7 @@ function DetailSheet({ link, askFirst = false, onOpenChange, onChanged }: { link
               {link.paidAt && <Field k="Paid" v={shortDate(link.paidAt)} />}
             </dl>
 
+            {link.recipientEmail && link.status==="active" && !isExpired(link) && <EmailLinkButton link={link}/>}
             {link.description && <p className="rounded-lg bg-sunken/60 px-3 py-2 text-xs leading-relaxed text-ink-2">{link.description}</p>}
 
             <div className="flex flex-col gap-2 rounded-xl border border-line p-3">

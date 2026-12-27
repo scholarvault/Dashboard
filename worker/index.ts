@@ -1,6 +1,7 @@
 import {registrations,canEnter,roomKey} from "./registration-access";
 import { summarizeRegistrations, confirmedSubmissionIds } from "../src/lib/conference-registration-metrics";
 import {creditQuote, freeHelp, prepareFiles} from "../src/chat/price";
+import {emailQuickPay} from "./quickpay-email";
 import {overview as aiOverview, reserve as reserveAI} from "./ai-budget";
 /**
  * The API: Hono on the Worker, under /api.
@@ -3105,6 +3106,14 @@ app.patch("/organizer/quickpay/links/:id", async (c) => {
 });
 
 /** Send the link as a WhatsApp message through the same adapter the inbox uses. */
+app.post("/organizer/quickpay/links/:id/email", async c=>{
+  if(!(await isPlatformAdmin(c)) || !(await requireOrganizer(c))) return c.json({error:"Platform admin only."},403);
+  const db=dbOrNull(c);
+  if(!db)return c.json({error:"Payment links unavailable."},503);
+  const out=await emailQuickPay(db,c.req.param("id"),c.env.RESEND_API_KEY);
+  return c.json(out,out.ok?200:400);
+});
+
 app.post("/organizer/quickpay/links/:id/send", async (c) => {
   if (!(await requireOrganizer(c))) return c.json({ error: "Organizers only." }, 403);
   const db = dbOrNull(c);

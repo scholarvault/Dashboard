@@ -69,7 +69,7 @@ export function highlightsFor(space: Space, admin: boolean): Highlight[] {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
-  {id:"2026-12-27-quickpay-minimum",date:"2026-12-27",title:"Payment links and AI activity",tags:["improved"],body:<p>QuickPay shows its ₹10 minimum before you create a link. Under Connectors, platform admins can check today’s AI usage by mode without opening anyone’s conversations.</p>},
+  {id:"2026-12-27-quickpay-minimum",date:"2026-12-27",title:"Payment links and AI activity",tags:["improved"],body:<p>QuickPay shows its ₹10 minimum. Create and email sends directly to the payer. Open an existing active link to retry. Under Connectors, platform admins can check today’s AI usage by mode without opening anyone’s conversations.</p>},
   {id:"2026-12-27-ai-balance",date:"2026-12-27",title:"Your balance after Ask AI",tags:["fixed"],body:<p>After a reply, your sidebar refreshes the monthly credit balance without a page reload.</p>},
   {id:"2026-12-27-event-summary",date:"2026-12-27",title:"A clearer conference overview",tags:["improved"],body:<p>Expand Your conferences for a single event summary. Collected amounts have more room, and pending counts appear only when someone still needs to pay.</p>},
   {id:"2026-12-27-review-history",date:"2026-12-27",title:"Review deadlines and presenter registration",tags:["improved"],body:<p>Reviewers can find past deadlines in Assignments and expired invitations in Invitations. Authors of accepted papers can verify their email and register from their Paper Passport when registration is open.</p>},
