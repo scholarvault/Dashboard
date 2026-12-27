@@ -79,5 +79,5 @@ export function usePapersSync() {
   useEffect(() => {
     setRealCredentialList(demo ? null : (certs.data?.items ?? null));
   }, [demo, certs.data]);
-  return { loading: live && q.isLoading };
+  return { loading: live && q.isLoading, papers: live ? q.data?.papers ?? [] : [] };
 }

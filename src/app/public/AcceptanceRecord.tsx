@@ -10,11 +10,13 @@
  * Parts: RecordProof (ProofBanner, EventFacts, ProceedingsCard, ProofChain, ShareProof), Hairline copy-button.
  */
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, Award, FileDown, Mic2, PenLine } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Award, CalendarDays, FileDown, LockKeyhole, Mic2, PenLine, Ticket } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { EventFacts, ProceedingsCard, ProofBanner, ProofChain, ShareProof } from "./RecordProof";
 import type { PublicPaper } from "./records";
+import { usePublicConference } from "@/app/conference/real-edition";
+import { presenterRegistrationAvailable } from "./presenter-registration";
 
 const day = (d: string | null | undefined) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "");
 const span = (a: string | null, b: string | null) => (!a ? "" : !b || a === b ? day(a) : `${day(a)} – ${day(b)}`);
@@ -28,7 +30,7 @@ const initials = (n: string) =>
     .toUpperCase();
 
 const VERDICT: Record<string, { tone: "valid" | "warn" | "bad"; title: string }> = {
-  accepted: { tone: "valid", title: "This paper was accepted" },
+  accepted: { tone: "valid", title: "Accepted for presentation" },
   minor_revision: { tone: "warn", title: "Changes were asked for this paper" },
   major_revision: { tone: "warn", title: "Changes were asked for this paper" },
   rejected: { tone: "bad", title: "This paper was not accepted" },
@@ -39,6 +41,7 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
   const v = VERDICT[p.decision] ?? { tone: "warn" as const, title: "This paper is under review" };
   const accepted = p.decision === "accepted";
   const presented = p.certificates.some((c) => /present/i.test(c.kind));
+  const authorAccess = `/conference/${encodeURIComponent(e.slug)}/submission/${encodeURIComponent(p.reference)}?author=1`;
   const url = typeof window === "undefined" ? `/p/${p.reference}` : `${location.origin}/p/${p.reference}`;
   const kind = p.type ? p.type.charAt(0).toUpperCase() + p.type.slice(1) : "Paper";
 
@@ -46,10 +49,10 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
     { label: "Submitted", description: day(p.submittedAt) },
     { label: "Screening", description: p.screening === "passed" ? "Checked by the organizers" : "Waiting" },
     { label: accepted ? "Accepted after review" : "Decision", description: accepted ? `For presentation at ${e.short}` : p.decision === "rejected" ? "Not accepted" : p.decision.includes("revision") ? "Revision requested" : "Pending" },
-    ...(accepted ? [{ label: "Presented", description: presented ? `At ${e.short}, ${span(e.startsAt, e.endsAt)}` : e.over ? "No presentation certificate on record" : `Due ${span(e.startsAt, e.endsAt)}` }] : []),
+    ...(accepted ? [{ label: presented ? "Presentation recorded" : "Conference presentation", description: presented ? `At ${e.short}, ${span(e.startsAt, e.endsAt)}` : e.over ? "No presentation certificate on record" : `Scheduled for ${span(e.startsAt, e.endsAt)}` }] : []),
     ...(p.certificates.length ? [{ label: "Certificate issued", description: p.certificates.map((c) => c.recipient).join(", ") }] : []),
   ];
-  const current = !accepted ? (p.screening === "passed" ? 2 : 1) : p.certificates.length ? steps.length : presented ? 4 : 3;
+  const current = !accepted ? (p.screening === "passed" ? 2 : 1) : presented ? steps.length : 3;
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
@@ -64,13 +67,15 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
             accepted ? (
               <>
                 Accepted after review for presentation at <b className="font-semibold text-ink">{e.short}</b>
-                {e.record.descriptor ? `, an ${e.record.descriptor.toLowerCase()},` : ""} held {span(e.startsAt, e.endsAt)}.
+                {e.record.descriptor ? `, an ${e.record.descriptor.toLowerCase()},` : ""} {e.over ? "held" : "scheduled for"} {span(e.startsAt, e.endsAt)}.
               </>
             ) : (
               <>Submitted to {e.short}. {p.decision==="rejected"?"The editorial decision is recorded above.":p.decision.includes("revision")?"Check your author account for revision instructions.":"This page updates as the organizers decide."}</>
             )
           }
         />
+
+        {accepted && !presented && !e.over && <PresenterRegistration paper={p} authorAccess={authorAccess} />}
 
         <article className="relative min-w-0 overflow-hidden rounded-3xl border border-line bg-surface p-5 shadow-card sm:p-6">
           <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-24 size-64 rounded-full bg-brand/10 blur-3xl" />
@@ -143,7 +148,7 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
           </section>
         )}
 
-        <Button variant="outline" render={<a href={`/conference/${encodeURIComponent(e.slug)}/submission/${encodeURIComponent(p.reference)}?author=1`} />}>Guest author access</Button>
+        <Button variant="outline" render={<a href={authorAccess} />}>Manage submission <LockKeyhole className="size-3.5" /></Button>
         <ShareProof stacked url={url} label={`Link to paper ${p.reference}`}>
           {accepted && (
             <Button size="sm" variant="outline" render={<a href={`/api/conferences/${encodeURIComponent(e.slug)}/submissions/${encodeURIComponent(p.reference)}/acceptance-letter`} target="_blank" rel="noreferrer" />}>
@@ -153,5 +158,41 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
         </ShareProof>
       </aside>
     </div>
+  );
+}
+
+/** Action for authors, deliberately separate from the public editorial proof.
+ * Availability is conference-level only. Never expose an author's balance,
+ * registration status or email to a visitor checking an acceptance letter.
+ */
+function PresenterRegistration({ paper, authorAccess }: { paper: PublicPaper; authorAccess: string }) {
+  const { edition } = paper;
+  const conference = usePublicConference(edition.slug);
+  if (!presenterRegistrationAvailable(conference.data, paper, Date.now())) return null;
+  const deadline = conference.data?.registrationCloses;
+  let due = "";
+  if (deadline) {
+    try {
+      due = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: conference.data?.timezone ?? "UTC" }).format(new Date(deadline));
+    } catch { /* Do not invent a closing date when the edition data is invalid. */ }
+  }
+  const registration = `/c/${encodeURIComponent(edition.slug)}/register?paper=${encodeURIComponent(paper.reference)}`;
+  return (
+    <section aria-labelledby="presenter-registration-title" className="rounded-3xl border border-brand/25 bg-surface p-5 shadow-card sm:p-6 print:hidden">
+      <div className="flex items-start gap-3.5">
+        <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-brand-wash text-brand-ink"><Ticket className="size-5" aria-hidden="true" /></span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-brand-ink">For accepted authors</p>
+          <h2 id="presenter-registration-title" className="mt-1 text-lg font-semibold tracking-tight text-ink">Presenter registration</h2>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">Accepted authors may complete presenter registration to confirm their participation in {edition.short}. Editorial acceptance does not constitute registration.</p>
+          {due && <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-ink-2"><CalendarDays className="size-3.5 text-brand-ink" aria-hidden="true" /> Registration closes {due}</p>}
+        </div>
+      </div>
+      <div className="mt-4 flex flex-col gap-2.5 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <Button size="lg" className="min-h-11 w-full sm:w-auto" render={<a href={registration} />}><Ticket className="size-4" aria-hidden="true" /> Register as presenter <ArrowRight className="size-4" aria-hidden="true" /></Button>
+        <a href={authorAccess} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-ink-2 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><LockKeyhole className="size-3.5" aria-hidden="true" /> Already registered? Author access</a>
+      </div>
+      <p className="mt-2 flex items-center gap-1.5 text-[11px] leading-relaxed text-ink-3">Author access is verified using the email associated with this submission.</p>
+    </section>
   );
 }

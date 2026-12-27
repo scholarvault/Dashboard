@@ -102,8 +102,11 @@ export function RegisterFlow() {
   const e = useEdition();
   const v = useViewer();
   const [demo] = useDemo();
-  const { reference } = useParams({ strict: false }) as { reference?: string };
-  const fromPaper = reference ? findPaper(reference, demo) : null;
+  const { reference: pathReference } = useParams({ strict: false }) as { reference?: string };
+  const searchStr = useLocation({ select: l => l.searchStr });
+  const reference = pathReference ?? new URLSearchParams(searchStr).get("paper");
+  const candidate = reference ? findPaper(reference, demo) : null;
+  const fromPaper = candidate?.edition.slug === e.slug ? candidate : null;
   const [previewOutcome] = usePageState<"paid" | "failed">("pay", "paid");
 
   // Accepted papers this person can register against: theirs by email, or the one they came from.
@@ -138,7 +141,6 @@ export function RegisterFlow() {
   const [real, setReal] = useState<OwnedRegistration | null>(null);
   const [conflict, setConflict] = useState<OwnedRegistration | null>(null);
   const account = useAccountScope();
-  const searchStr = useLocation({ select: l => l.searchStr });
   const resumeId = new URLSearchParams(searchStr).get("registration");
   const validResume = !!resumeId && REGISTRATION_UUID.test(resumeId);
   const paperId = paper ? realPaperId(paper) : null;

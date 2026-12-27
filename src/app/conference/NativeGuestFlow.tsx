@@ -26,7 +26,20 @@ export function NativeGuestFlow({kind}:{kind:"submit"|"register"}){
  if(opts.isLoading||conf.isLoading)return <Card title="Opening your form" description="Checking the conference's submission and registration settings."><p role="status" className="text-sm text-ink-3">One moment…</p></Card>;
  if(!opts.data?.enabled||!conf.data)return <OfficialForm kind={kind}/>;
  if(kind==="submit"&&!opts.data.open.abstracts||kind==="register"&&!opts.data.open.registration)return <OfficialForm kind={kind}/>;
- return kind==="submit"?<GuestAbstract slug={slug} config={opts.data} conference={conf.data}/>:<GuestRegistration slug={slug} config={opts.data} conference={conf.data}/>;
+ const reference = kind === "register" ? new URLSearchParams(location.search).get("paper") : null;
+ return kind==="submit"?<GuestAbstract slug={slug} config={opts.data} conference={conf.data}/>:reference?<VerifiedPresenterRegistration slug={slug} reference={reference} config={opts.data} conference={conf.data}/>:<GuestRegistration slug={slug} config={opts.data} conference={conf.data}/>;
+}
+function VerifiedPresenterRegistration({slug,reference,config,conference}:{slug:string;reference:string;config:GuestOptions;conference:Conference}) {
+ const q=useQuery({queryKey:["guest-presenter-access",slug,reference],retry:false,queryFn:()=>call(endpoint(slug,`submissions/${encodeURIComponent(reference)}`),{cache:"no-store"})});
+ if(q.isLoading)return <Card title="Presenter registration" description="Checking your author access."><p role="status" className="text-sm text-ink-3">One moment…</p></Card>;
+ if(q.data?.data?.decision_status==="accepted"&&q.data?.data?.email_verification_status==="verified")return <GuestRegistration slug={slug} config={config} conference={conference}/>;
+ return <Card title="Verify your author access" description="Presenter registration is available only to an authorized author of an accepted submission.">
+  <p className="text-sm leading-relaxed text-ink-2">Open the secure submission link sent to your corresponding email address, then choose Register as presenter. If you no longer have that link, open the author desk to recover access.</p>
+  <div className="mt-4 flex flex-wrap gap-2">
+   <Button render={<a href={`/conference/${encodeURIComponent(slug)}/submission/${encodeURIComponent(reference)}?author=1`}/>}><Mail className="size-4" /> Open author access</Button>
+   <Button variant="outline" render={<a href={`/p/${encodeURIComponent(reference)}`}/>}>Back to paper record</Button>
+  </div>
+ </Card>;
 }
 type Conference=NonNullable<ReturnType<typeof usePublicConference>["data"]>;
 function GuestAbstract({slug,config,conference}:{slug:string;config:GuestOptions;conference:Conference}){

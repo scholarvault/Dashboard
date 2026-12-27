@@ -102,8 +102,25 @@ function PaperPage() {
 /** Signed in: your designed registration on the real edition (RealEdition gives it the real categories). */
 function RegisterForAccount() {
   // The accepted-paper picker reads the account's real papers; opened directly, nothing else has loaded them yet.
-  usePapersSync();
+  const sync = usePapersSync();
   const me = useMe();
+  useFlow();
+  const { slug } = useParams({ strict: false }) as { slug: string };
+  const requestedPaper = new URLSearchParams(useLocation({ select: l => l.searchStr })).get("paper");
+  if (me.live && me.data && requestedPaper) {
+    if (sync.loading) return <div role="status" className="mx-auto max-w-md p-6 text-center text-sm text-ink-2">Checking your submission…</div>;
+    const verifiedPaper = sync.papers.find(p => p.reference === requestedPaper && p.edition.slug === slug && p.decision === "accepted");
+    if (!verifiedPaper) return (
+      <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-line bg-surface p-6">
+        <h1 className="text-xl font-semibold">Verify your author access</h1>
+        <p className="text-sm text-ink-2">This accepted submission is not available in your account. Use the email address associated with the paper to access presenter registration.</p>
+        <Button render={<a href={`/conference/${encodeURIComponent(slug)}/submission/${encodeURIComponent(requestedPaper)}?author=1`} />}>Open author access</Button>
+      </div>
+    );
+    const paper = findPaper(requestedPaper, false);
+    if (!paper || paper.edition.slug !== slug || paper.decision !== "accepted") return <div role="status" className="mx-auto max-w-md p-6 text-center text-sm text-ink-2">Opening your registration…</div>;
+    return <RegisterFlow key={requestedPaper} />;
+  }
   return me.live && me.data ? <RegisterFlow /> : <NativeGuestFlow kind="register" />;
 }
 

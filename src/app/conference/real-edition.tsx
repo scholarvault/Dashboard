@@ -26,6 +26,7 @@ export type PublicConference = {
   city: string | null;
   country: string | null;
   mode: string | null;
+  timezone?: string | null;
   starts: string | null;
   ends: string | null;
   submissionOpens: string | null;

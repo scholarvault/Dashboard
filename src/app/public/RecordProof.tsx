@@ -118,7 +118,7 @@ export function EventFacts({
       </div>
       <h2 className="mt-3 text-lg font-semibold leading-snug tracking-tight text-ink sm:text-xl">{name}</h2>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <Fact icon={<CalendarDays />} label="Held">
+        <Fact icon={<CalendarDays />} label={over === false ? "Scheduled for" : "Held"}>
           {dates}
         </Fact>
         {where && (
