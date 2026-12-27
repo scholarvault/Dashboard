@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-27 · Conference dashboard and billing
+
+- Reflowed individual events and currency totals, removed empty payment counts and restored verified guest tracking. Student checkout in Malaysia requires USD pending fulfillment verification.
+
 ## 2026-12-27 · Review history and conference links
 
 - Keep expired invitations and overdue reviews visible. Show deadlines from the actual due time.

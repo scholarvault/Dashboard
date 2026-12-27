@@ -290,6 +290,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
 
   // Calculate Authoritative Pricing
+  if (dodoBillingCurrency === "MYR" && /(?:student|(?:^|[^a-z])scholar(?:[^a-z]|$))/i.test(matchedCategory.name+" "+matchedCategory.code)) return appendCors(NextResponse.json({error:"Choose USD for student registration. Ringgit checkout is temporarily unavailable for this pass."},{status:409}),origin,edition.allowed_embed_origins || ["*"]);
   const baseAmount = currency === "USD"
     ? (matchedCategory.currency === "USD" && matchedCategory.amount ? Number(matchedCategory.amount) : (USD_PRICING_MAP[matchedCategory.code] || USD_PRICING_MAP[normalizedCategory] || 199))
     : Number(matchedCategory.amount || 4999);

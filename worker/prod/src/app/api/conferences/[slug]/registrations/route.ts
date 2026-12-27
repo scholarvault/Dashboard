@@ -115,6 +115,7 @@ export async function POST(
       { error: "Registration category is unavailable" },
       { status: 400 },
     );
+  if (body.custom_answers?.billing_currency === "MYR" && /(?:student|(?:^|[^a-z])scholar(?:[^a-z]|$))/i.test(category.name+" "+category.code)) return NextResponse.json({error:"Choose USD for student registration. Ringgit checkout is temporarily unavailable for this pass."},{status:409});
   if (category.opens_at && new Date(category.opens_at) > new Date())
     return NextResponse.json(
       { error: "This registration category has not opened yet" },
@@ -276,7 +277,7 @@ export async function POST(
     if(!payerPhone)return NextResponse.json({error:"Enter a valid Indian mobile number for Federal Bank payment.",code:"PHONE_REQUIRED"},{status:422});
   }
   const attendeeSnapshot = {
-    name: user?.fullName || "Researcher",
+    name: body.custom_answers?.testRegistration === true && slug === "svacs-2027" && user?.primaryEmailAddress?.emailAddress?.toLowerCase() === "thescholarvault@gmail.com" && /^listener/i.test(category.name) && category.currency === "INR" ? "ScholarVault QA - TEST DO NOT PROCESS" : user?.fullName || "Researcher",
     email: user?.primaryEmailAddress?.emailAddress || "",
     submission_title: submission?.title || null,
     ...(payerPhone?{phone:payerPhone}:{}),

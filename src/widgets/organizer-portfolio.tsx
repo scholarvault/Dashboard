@@ -129,15 +129,15 @@ export function ConferencesWidget() {
       ) : (
         // One grid for all series, so two series with one conference each sit side by side
         // instead of each leaving half the widget empty. A series with more spans more columns.
-        <div className="grid grid-cols-1 gap-x-2.5 gap-y-4 @xl:grid-cols-2 @4xl:grid-cols-3">
+        <div className={cn("grid grid-cols-1 gap-x-2.5 gap-y-4", groups.length>1 && "@xl:grid-cols-2", groups.length>2 && "@4xl:grid-cols-3")}>
           {groups.map(([series, list]) => (
-            <div key={series} className={cn("min-w-0", list.length > 1 && "@xl:col-span-2", list.length > 2 && "@4xl:col-span-3")}>
+            <div key={series} className={cn("min-w-0", list.length > 1 && "col-span-full")}>
               {groups.length > 1 && (
                 <p className="mb-1.5 truncate text-[11px] font-medium text-ink-3">
                   {series} · {list[0].seriesName}
                 </p>
               )}
-              <div className={cn("grid grid-cols-1 gap-2.5", list.length > 1 && "@xl:grid-cols-2", list.length > 2 && "@4xl:grid-cols-3")}>
+              <div className={cn("grid grid-cols-1 gap-2.5", list.length === 1 && "@container/series", list.length > 1 && "@xl:grid-cols-2", list.length > 2 && "@4xl:grid-cols-3")}>
                 {list.map((c) => (
                   <ConferenceCard key={c.id} c={c} onOpen={() => go("home", c)} />
                 ))}
@@ -155,7 +155,7 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
   const d = daysUntil(c.starts);
   const setup = c.setup?.length ?? 0;
   return (
-    <div className="group/card relative flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-paper p-3.5 transition-[border-color,box-shadow,translate] duration-200 hover:-translate-y-px hover:border-line-strong hover:shadow-card motion-reduce:transition-none">
+    <div className="group/card relative @container/event @[52rem]/series:grid @[52rem]/series:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.15fr)] @[52rem]/series:items-center flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-paper p-3.5 transition-[border-color,box-shadow,translate] duration-200 hover:-translate-y-px hover:border-line-strong hover:shadow-card motion-reduce:transition-none">
       <button type="button" onClick={onOpen} className="absolute inset-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40" aria-label={`Open ${c.short}`} />
       <div className="pointer-events-none flex items-start gap-2.5">
         <ConferenceTile c={c} size="md" />
@@ -169,10 +169,10 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
         <PhaseChip phase={c.phase} />
       </div>
 
-      <div className="pointer-events-none flex items-end justify-between gap-3">
+      <div className="pointer-events-none flex items-end justify-between gap-3 @[52rem]/series:mr-6 @[52rem]/series:items-center">
         {c.phase === "completed" ? (
           <p className="text-[12px] text-ink-2">
-            <span className="num text-[20px] font-semibold tracking-tight text-ink">{c.numbers.accepted}</span> papers · <span className="num">{c.numbers.registered}</span> confirmed
+            <span className="num text-[20px] font-semibold tracking-tight text-ink">{c.numbers.papers}</span> papers · <span className="num">{c.numbers.registered}</span> confirmed
           </p>
         ) : (
           <p className="text-[12px] text-ink-3">
@@ -204,7 +204,7 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
           </Button>
         </div>
       ) : (
-        <dl className="pointer-events-none grid grid-cols-[minmax(min-content,1fr)_minmax(min-content,1fr)_minmax(0,2fr)] gap-2 border-t border-line pt-2.5 text-[11px] text-ink-3">
+        <dl className="pointer-events-none grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-4 border-t border-line pt-2.5 @[52rem]/series:border-l @[52rem]/series:border-t-0 @[52rem]/series:pt-0 @[52rem]/series:pl-5 @[38rem]/event:gap-x-9 @[38rem]/event:justify-end @[38rem]/event:grid-cols-[auto_auto_auto] text-[11px] text-ink-3">
           <div>
             <dd className="num text-[13px] font-semibold text-ink">{c.numbers.papers}</dd>
             <dt>papers</dt>
@@ -212,7 +212,7 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
           <div>
             <dd className="num text-[13px] font-semibold text-ink">{c.numbers.registered}</dd>
             <dt>confirmed</dt>
-            <p className={cn("mt-0.5", c.numbers.awaitingPayment ? "text-warn" : "text-ink-3")}>{c.numbers.awaitingPayment ?? 0} awaiting payment</p>
+            {(c.numbers.awaitingPayment ?? 0)>0 && <p className="mt-0.5 text-warn">{c.numbers.awaitingPayment} pending</p>}
           </div>
           <div>
             <dd className="num flex flex-wrap gap-x-1 text-[13px] font-semibold text-ink [overflow-wrap:anywhere]">{collected(c)}</dd>

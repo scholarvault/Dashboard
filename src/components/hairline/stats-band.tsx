@@ -51,6 +51,7 @@ export function StatsBand({
   className = "",
   ...props
 }: StatsBandProps) {
+  const dense = stats.length > 6;
   const reduced = useReducedMotion();
   const ref = React.useRef<HTMLDListElement>(null);
   const [seen, setSeen] = React.useState(false);
@@ -85,16 +86,16 @@ export function StatsBand({
       {/* Its natural width where the parent sizes to its content, without forcing it on narrow screens. */}
       <div aria-hidden="true" data-natural-width className="grid h-0" style={{ gridTemplateColumns: "minmax(0, 760px)" }} />
       <div className="@container w-full">
-        <dl ref={ref} className={`grid grid-cols-2 @[36rem]:grid-flow-col @[36rem]:grid-cols-none @[36rem]:auto-cols-fr ${className}`} {...props}>
+        <dl ref={ref} className={`grid ${dense ? "grid-cols-2 @[30rem]:grid-cols-3 @[68rem]:grid-flow-col @[68rem]:grid-cols-none @[68rem]:auto-cols-auto" : "grid-cols-2 @[36rem]:grid-flow-col @[36rem]:grid-cols-none @[36rem]:auto-cols-fr"} ${className}`} {...props}>
           {stats.map((stat, i) => {
             const shown = i < (seen && reduced ? stats.length : revealed);
             return (
-              <div key={stat.label} className="relative flex min-w-0 flex-col-reverse justify-end px-4 py-4 @[28rem]:py-5 @[48rem]:px-6">
+              <div key={stat.label} className={`relative flex min-w-0 flex-col-reverse justify-end ${dense ? "px-3 py-3 @[68rem]:px-4" : "px-4 py-4 @[28rem]:py-5 @[48rem]:px-6"}`}>
                 {/* The hairline before every stat but the first, drawn from the middle out (wide screens). */}
                 {i > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute left-0 top-0 hidden h-full w-px origin-center bg-border @[36rem]:block"
+                    className={`absolute left-0 top-0 hidden h-full w-px origin-center bg-border ${dense ? "@[68rem]:block" : "@[36rem]:block"}`}
                     style={{ transform: seen || reduced ? "none" : "scaleY(0)", transition: reduced ? "none" : `transform 700ms ${EASE} ${i * 80}ms` }}
                   />
                 )}
@@ -115,7 +116,7 @@ export function StatsBand({
                     {stat.suffix}
                   </span>
                   <span aria-hidden="true">
-                    <NumberRoll value={shown ? stat.value : 0} format={stat.format} prefix={stat.prefix} suffix={stat.suffix} duration={1200} className={numberClassName} />
+                    <NumberRoll value={shown ? stat.value : 0} format={stat.format} prefix={stat.prefix} suffix={stat.suffix} duration={1200} className={dense ? "text-[23px] @[40rem]:text-[26px] @[75rem]:text-[30px] font-medium leading-tight tracking-tight text-foreground" : numberClassName} />
                   </span>
                 </dd>
               </div>

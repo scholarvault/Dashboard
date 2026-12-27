@@ -172,7 +172,7 @@ export function RegisterFlow() {
     </div>;
   }
 
-  const availableFees = billingCountry ? e.fees.filter(f => demo || Boolean(f.ids?.[currency])) : [];
+  const availableFees = billingCountry ? e.fees.filter(f => demo || (Boolean(f.ids?.[currency]) && !(billingCurrency === "MYR" && /(?:student|(?:^|[^a-z])scholar(?:[^a-z]|$))/i.test(f.label)))) : [];
   const fee = availableFees.find((f) => f.id === cat);
   const standard = fee ? (currency === "INR" ? fee.inr : fee.usd) : 0;
   // Only existing authenticated Gold members receive an eligible INR member price.
@@ -211,6 +211,7 @@ export function RegisterFlow() {
             }
             setBillingCountry(next); setPreferUsd(false); setMethod("omniware"); setPhone(null);
           }} />
+          {billingCurrency === "MYR" && <p className="text-xs text-ink-2">Choose USD for student registration. Ringgit checkout is temporarily unavailable for this pass.</p>}
           {billingCountry && !availableFees.length && <p role="status" className="rounded-lg bg-sunken px-3 py-2 text-xs text-ink-2">No conference passes are available for this payment route. Contact the conference organizer for help.</p>}
           {billingCurrency === "MYR" && <p className="text-xs leading-relaxed text-ink-3" role="status">{localPrice.loading ? "Checking today's ringgit prices…" : localPrice.hasQuotes ? "Ringgit estimates from Dodo. USD is the base fee; confirm the final total at checkout." : "Ringgit estimate unavailable. USD base fees are shown; Dodo confirms the MYR total before you pay."}</p>}
           <div role="radiogroup" aria-label="Category" className="flex flex-col gap-1.5">
@@ -461,7 +462,7 @@ export function RegisterFlow() {
                     category_id: categoryId,
                     participation_mode: e.mode === "In person" ? "physical" : "virtual",
                     submission_id: paper ? realPaperId(paper) : null,
-                    custom_answers: { submitted_from: "dashboard", billing_currency:billingCurrency, billing_country:billingCountry?.value, institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
+                    custom_answers: { submitted_from: "dashboard", ...(new URLSearchParams(window.location.search).get("testRegistration")==="1" ? {testRegistration:true} : {}), billing_currency:billingCurrency, billing_country:billingCountry?.value, institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
                   }),
                 });
                 const j = (await res.json().catch(() => ({}))) as { error?: string; code?: string; registration?: OwnedRegistration };

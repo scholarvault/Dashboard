@@ -69,6 +69,7 @@ export function highlightsFor(space: Space, admin: boolean): Highlight[] {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {id:"2026-12-27-event-summary",date:"2026-12-27",title:"A clearer conference overview",tags:["improved"],body:<p>Expand Your conferences for a single event summary. Collected amounts have more room, and pending counts appear only when someone still needs to pay.</p>},
   {id:"2026-12-27-review-history",date:"2026-12-27",title:"Review deadlines and presenter registration",tags:["improved"],body:<p>Reviewers can find past deadlines in Assignments and expired invitations in Invitations. Authors of accepted papers can verify their email and register from their Paper Passport when registration is open.</p>},
   {id:"2026-12-27-registrations",date:"2026-12-27",title:"Check your seat before paying",tags:["improved"],body:<p>Open My conferences to check your confirmed registration. If your paper has no registration attached, ask the organizer before paying again.</p>},
   {id:"2026-12-27-passport",date:"2026-12-27",title:"Paper Passport and conference archives",tags:["improved"],body:<p>The welcome guide links to your conferences, profile, connections and Home layout. My papers distinguishes a paid seat from a registration linked to the paper. Verify a guest submission, check the Virtual Stage countdown and open published replays and check conference records using your original links. Older public submission links open Paper Passport with the editorial status and full author names. Find step-by-step instructions in the <a className="underline" href="/docs/abstract-submission">abstract submission guide</a> and search the <a className="underline" href="/docs">guide library</a> without signing in.</p>},
@@ -569,6 +570,7 @@ export const ENTRIES: ChangelogEntry[] = [
 
 /** Which workspaces an entry is about. Not listed: the researcher workspace only. */
 const ENTRY_SPACES: Record<string, Space[]> = {
+  "2026-12-27-event-summary":["organize"],
   "2026-12-26-workspace-preferences":["research","review","organize"],
   "2026-12-26-sign-in":["research","review","organize"],
   "2026-12-26-public-links":["research","organize"],

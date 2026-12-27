@@ -218,6 +218,7 @@ export const guestRegistrations={
   const currency=billing==="MYR"?"USD":billing;
   const {data:cat,error:catError}=await db.from("conference_registration_categories").select("*").eq("id",catId).eq("conference_edition_id",e.id).eq("is_active",true).maybeSingle();
   if(catError||!cat||String(cat.currency).toUpperCase()!==currency||cat.opens_at&&new Date(cat.opens_at)>new Date()||cat.closes_at&&new Date(cat.closes_at)<new Date())throw new GuestError("This registration category or currency is not available.");
+  if(billing==="MYR"&&/(?:student|(?:^|[^a-z])scholar(?:[^a-z]|$))/i.test(cat.name+" "+cat.code))throw new GuestError("Choose USD for student registration. Ringgit checkout is temporarily unavailable for this pass.",409);
   const transfer=b.payment_method==="bank_transfer";if(transfer&&currency!=="INR")throw new GuestError("Bank transfer is available for INR only.");
  if(currency==="INR"&&!transfer&&!/^(?:91)?[6-9]\d{9}$/.test(phone.replace(/\D/g,"")))throw new GuestError("Enter a valid 10-digit Indian mobile number (with optional +91) for online INR payment.");
   const product=conferenceProductPrice(cat,currency);
