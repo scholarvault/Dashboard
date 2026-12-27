@@ -1,4 +1,5 @@
 import { handleDedicatedQuickPay, isDedicatedQuickPay } from "./quickpay-dedicated";
+import { isRetiredQuickPayAdmin, retiredQuickPayAdmin } from "./quickpay-admin-retired";
 import { createSavedQuickPayCheckout, savedGatewayConfigured, type SavedQuickPayEnv } from "./quickpay-saved";
 import {registrations,canEnter,roomKey} from "./registration-access";
 import { summarizeRegistrations, confirmedSubmissionIds } from "../src/lib/conference-registration-metrics";
@@ -3397,8 +3398,9 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (isRetiredQuickPayAdmin(url)) return retiredQuickPayAdmin(request);
     if (isDedicatedQuickPay(url)) {
-      // Only saved QuickPay paths are served on pay.scholarvault.in. Standalone
+      // Only saved QuickPay paths and the retired admin notice are served on pay.scholarvault.in. Standalone
       // Direct Pay (/) and its root assets stay on the existing Pages project.
       const supabaseUrl = env.SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL;
       const db = supabaseUrl && env.SUPABASE_SERVICE_ROLE_KEY ?
