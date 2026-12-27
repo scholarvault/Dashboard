@@ -7,9 +7,9 @@ export type LedgerCurrency = "INR" | "USD";
  * The conference fee catalogue is INR/USD. Malaysia alone has an approved adaptive MYR checkout.
  * This is a routing choice, not an FX calculator or automatic regional price list.
  */
-export function billingForCountry(country: unknown): BillingCurrency {
+export function billingForCountry(country: unknown, preferUsd = false): BillingCurrency {
   const code = countryOption(country)?.value;
-  return code === "IN" ? "INR" : code === "MY" ? "MYR" : "USD";
+  return code === "IN" ? "INR" : code === "MY" && !preferUsd ? "MYR" : "USD";
 }
 
 export function ledgerForBilling(billing: BillingCurrency): LedgerCurrency {
@@ -45,6 +45,6 @@ export function initialBillingCountry() {
 
 export function billingMethodText(billing: BillingCurrency) {
   if (billing === "INR") return { title: "Pay in Indian rupees (INR)", detail: "Domestic payment via Federal Bank. Prices are the listed INR conference fees." };
-  if (billing === "MYR") return { title: "International payment · Malaysia", detail: "USD base fees are listed. Dodo shows the final MYR charge and applicable tax before payment." };
-  return { title: "International payment", detail: "Prices and payment are in USD via Dodo. Your card issuer may convert to your local currency." };
+  if (billing === "MYR") return { title: "Pay in Malaysian ringgit (MYR)", detail: "See estimated ringgit prices where available. Dodo confirms the final amount at checkout." };
+  return { title: "International card payment (USD)", detail: "Available to international attendees. Your bank may convert the USD charge to your local currency." };
 }

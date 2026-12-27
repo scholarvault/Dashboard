@@ -450,6 +450,13 @@ app.use("/*", async (c, next) => {
       if (!(await c.env.GUEST_INTAKE_LIMIT.limit({key})).success) return c.json({error:"Too many requests. Please try again shortly."},429);
     } catch {return c.json({error:"Guest intake is temporarily unavailable."},503);}
   }
+  if (c.req.method === "GET" && /^\/api\/conferences\/[^/]+\/local-price$/.test(c.req.path)) {
+    if (!c.env.GUEST_INTAKE_LIMIT) return c.json({error:"Local price preview is unavailable."},503);
+    try {
+      if (!(await c.env.GUEST_INTAKE_LIMIT.limit({key:"local-price:"+(c.req.header("CF-Connecting-IP")??"unknown")})).success) return c.json({error:"Please try again shortly."},429);
+    } catch {return c.json({error:"Local price preview is unavailable."},503);}
+    return next();
+  }
   if (
     c.req.path === "/api/health" ||
     (["GET","OPTIONS"].includes(c.req.method) && /^\/api\/conferences\/[^/]+\/(?:public-people|public-registration-options|trust-badge|guest-checkout)$/.test(c.req.path)) ||

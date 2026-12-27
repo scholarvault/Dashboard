@@ -36,6 +36,7 @@ import { realPaperId } from "@/app/flow/store";
 import { burst } from "@/components/fx/festive";
 import { Field, FlowFrame, Summary } from "./SubmitFlow";
 import { RegistrationBillingCountry } from "./RegistrationBillingCountry";
+import { useLocalRegistrationPrice, formatLocalQuote } from "./use-local-registration-price";
 import { billingForCountry, ledgerForBilling, initialBillingCountry } from "./registration-billing-country";
 import { useViewer } from "./viewer";
 import { useConferenceOrigin, withConferenceOrigin, conferenceSearch } from "./navigation";
@@ -114,7 +115,9 @@ export function RegisterFlow() {
   const accepted = [...new Map([...(fromPaper?.decision === "accepted" ? [fromPaper] : []), ...mine].map((p) => [p.reference, p])).values()];
 
   const [billingCountry,setBillingCountry] = useState<ComboboxOption | null>(initialBillingCountry);
-  const billingCurrency = billingForCountry(billingCountry?.value);
+  const [preferUsd, setPreferUsd] = useState(false);
+  const billingCurrency = billingForCountry(billingCountry?.value, preferUsd);
+  const localPrice = useLocalRegistrationPrice(e.slug, billingCurrency, !demo);
   const currency = ledgerForBilling(billingCurrency);
   const [cat, setCat] = useState("");
   const [paper, setPaper] = useState(fromPaper?.decision === "accepted" ? fromPaper.reference : "");
@@ -203,13 +206,14 @@ export function RegisterFlow() {
               For <span className="font-medium text-ink">{fromPaper.title}</span> ({fromPaper.reference})
             </p>
           )}
-          <RegistrationBillingCountry value={billingCountry} onChange={(next) => {
+          <RegistrationBillingCountry value={billingCountry} preferUsd={preferUsd} onCurrencyChange={setPreferUsd} onChange={(next) => {
             if (ledgerForBilling(billingForCountry(next?.value)) !== currency || !next) {
               setCat(""); setGoldAddon(false); setInvoice(false);
             }
-            setBillingCountry(next); setMethod("omniware"); setPhone(null);
+            setBillingCountry(next); setPreferUsd(false); setMethod("omniware"); setPhone(null);
           }} />
           {billingCountry && !availableFees.length && <p role="status" className="rounded-lg bg-sunken px-3 py-2 text-xs text-ink-2">No conference passes are available for this payment route. Contact the conference organizer for help.</p>}
+          {billingCurrency === "MYR" && <p className="text-xs leading-relaxed text-ink-3" role="status">{localPrice.loading ? "Checking today's ringgit prices…" : localPrice.hasQuotes ? "Ringgit estimates from Dodo. USD is the base fee; confirm the final total at checkout." : "Ringgit estimate unavailable. USD base fees are shown; Dodo confirms the MYR total before you pay."}</p>}
           <div role="radiogroup" aria-label="Category" className="flex flex-col gap-1.5">
             {availableFees.map((f) => (
               <button key={f.id} type="button" role="radio" aria-checked={cat === f.id} onClick={() => setCat(f.id)} className={cn("flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left", cat === f.id ? "border-brand bg-brand-wash/50" : "border-line hover:bg-sunken/60")}>
@@ -219,9 +223,11 @@ export function RegisterFlow() {
                   <span className="block truncate text-[11px] text-ink-3">{f.who}</span>
                 </span>
                 {(() => {
-                  const g = goldMember ? goldOf(f, currency) : null;
+                  const g = goldMember || (goldAddon && f.id === cat) ? goldOf(f, currency) : null;
                   const list = currency === "INR" ? f.inr : f.usd;
                   const fmt = currency === "INR" ? inr : usd;
+                  const quote = localPrice.quote(f.ids?.USD, g?.amount ?? list, !!g);
+                  if (quote) return <span className="flex shrink-0 flex-col items-end text-right leading-tight"><span className="num text-[14px] font-semibold text-ink">≈ {formatLocalQuote(quote)}</span><span className="num text-[11px] text-ink-3">{usd(g?.amount ?? list)} base</span></span>;
                   return g ? (
                     <span className="flex shrink-0 flex-col items-end leading-tight">
                       <span className="num text-[11px] text-ink-3 line-through">{fmt(list)}</span>
@@ -246,7 +252,7 @@ export function RegisterFlow() {
                 <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
                   <Crown className="size-3.5 text-brand" /> Add ScholarVault Gold
                 </span>
-                Register with the Gold bundle for {money(gold.amount)} instead of {money(standard)}. Optional: you can register without it.
+                Register with the Gold bundle for {(() => { const quote = localPrice.quote(fee?.ids?.USD, gold.amount, true); return quote ? `≈ ${formatLocalQuote(quote)} (${usd(gold.amount)} base)` : money(gold.amount); })()} instead of {money(standard)}{billingCurrency === "MYR" ? " USD base" : ""}. Optional: register without it.
               </span>
             </label>
           )}
@@ -372,7 +378,12 @@ export function RegisterFlow() {
               {goldActive && gold && gold.savings > 0 && <Row k={goldMember ? "Gold member price" : "Gold bundle price"} v={`− ${money(gold.savings)}`} muted />}
               {applied && <Row k={applied.label} v={`− ${money(base - amount)}`} muted />}
               <div className="my-0.5 border-t border-line" />
-              <Row k="Total" v={amount > 0 ? money(amount) : "Nothing to pay"} strong />
+              <Row k={billingCurrency === "MYR" && amount > 0 ? "USD base fee due" : "Total"} v={amount > 0 ? money(amount) : "Nothing to pay"} strong />
+              {billingCurrency === "MYR" && amount > 0 && !applied && (() => {
+                const quote = localPrice.quote(fee.ids?.USD, amount, goldActive);
+                return quote ? <><div className="my-0.5 border-t border-line"/><Row k="Estimated MYR total" v={formatLocalQuote(quote)} strong/><p className="text-xs text-ink-3">Dodo calculates the final exchange rate and applicable tax when you pay.</p></> : <p className="text-xs text-ink-3">Your final ringgit total will appear at secure checkout.</p>;
+              })()}
+              {billingCurrency === "MYR" && amount > 0 && applied && <p className="text-xs text-ink-3">Dodo confirms the final ringgit price after your code is applied.</p>}
             </dl>
           )}
           <div className="rounded-xl border border-line bg-surface p-3">

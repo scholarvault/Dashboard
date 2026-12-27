@@ -350,8 +350,8 @@ export async function beginConferenceCheckout(
     {
       session_expires_in_minutes: 30,
       product_cart: [{ product_id: productId, quantity: 1 }],
-      // Dodo performs the adaptive MYR quote; canonical USD product/ledger stay intact.
-      ...(expectedCurrency === "USD" && registration.custom_answers?.billing_currency === "MYR" ? { billing_currency: "MYR" as const } : {}),
+      // Only USD and MYR fulfillment are currently supported. Keep the existing USD ledger.
+      billing_currency: billingCurrency,
       customer: {
         email: customerEmail,
         name:

@@ -50,6 +50,7 @@ import * as credentials_download from "./compat/credentials-download";
 import * as credentials_feedback from "./compat/credentials-feedback";
 import * as conferences_public_people from "./compat/conferences-public-people";
 import * as conferences_public_registration_options from "./compat/conferences-public-registration-options";
+import * as conference_local_price from "./compat/conference-local-price";
 import * as conferences_trust_badge from "./compat/conferences-trust-badge";
 import * as conferences_leads from "./compat/conferences-leads";
 import * as conferences_applications from "./compat/conferences-applications";
@@ -118,6 +119,7 @@ export function mountConferenceWorkflow(app: Hono<any>) {
   mount(app, "/credentials/:number/feedback", credentials_feedback);
   mount(app, "/conferences/:slug/public-people", conferences_public_people);
   mount(app, "/conferences/:slug/public-registration-options", conferences_public_registration_options);
+  mount(app, "/conferences/:slug/local-price", conference_local_price);
   mount(app, "/conferences/:slug/trust-badge", conferences_trust_badge);
   mount(app, "/conferences/:slug/leads", conferences_leads);
   mount(app, "/conferences/:slug/applications", conferences_applications);
