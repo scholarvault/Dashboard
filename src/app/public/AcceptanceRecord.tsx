@@ -44,7 +44,7 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
 
   const steps = [
     { label: "Submitted", description: day(p.submittedAt) },
-    { label: "Passed screening", description: p.screening === "passed" ? "Checked by the organizers" : "Waiting" },
+    { label: "Screening", description: p.screening === "passed" ? "Checked by the organizers" : "Waiting" },
     { label: accepted ? "Accepted after review" : "Decision", description: accepted ? `For presentation at ${e.short}` : p.decision === "rejected" ? "Not accepted" : p.decision.includes("revision") ? "Revision requested" : "Pending" },
     ...(accepted ? [{ label: "Presented", description: presented ? `At ${e.short}, ${span(e.startsAt, e.endsAt)}` : e.over ? "No presentation certificate on record" : `Due ${span(e.startsAt, e.endsAt)}` }] : []),
     ...(p.certificates.length ? [{ label: "Certificate issued", description: p.certificates.map((c) => c.recipient).join(", ") }] : []),
@@ -56,6 +56,7 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
       <div className="flex min-w-0 flex-col gap-5">
         <ProofBanner
           tone={v.tone}
+          eyebrow="Editorial status"
           title={v.title}
           refLabel="Paper"
           reference={p.reference}
@@ -66,7 +67,7 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
                 {e.record.descriptor ? `, an ${e.record.descriptor.toLowerCase()},` : ""} held {span(e.startsAt, e.endsAt)}.
               </>
             ) : (
-              <>Submitted to {e.short}. This page updates as the organizers decide.</>
+              <>Submitted to {e.short}. {p.decision==="rejected"?"The editorial decision is recorded above.":p.decision.includes("revision")?"Check your author account for revision instructions.":"This page updates as the organizers decide."}</>
             )
           }
         />
@@ -89,12 +90,12 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
           )}
           <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-3">Authors</p>
           <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {p.authors.map((a, i) => (
+            {p.authors.filter(a=>a.presenting||a.corresponding||!/^(none|n\/a|nil|no co-?authors?)$/i.test(a.name.trim())).map((a, i) => (
               <li key={`${a.name}-${i}`} className="flex min-w-0 items-center gap-2.5 rounded-2xl border border-line bg-paper/60 px-3 py-2">
                 <span className={cn("grid size-8 shrink-0 place-items-center rounded-full text-[11px] font-semibold", i === 0 ? "bg-ink text-paper" : "bg-sunken text-ink-2")}>{initials(a.name)}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-ink">{a.name}</span>
-                  <span className="block truncate text-[11px] text-ink-3">{[a.institution, a.country].filter(Boolean).join(", ") || "Co-author"}</span>
+                  <span className="block [overflow-wrap:anywhere] text-[13px] font-medium text-ink">{a.name}</span>
+                  <span className="block [overflow-wrap:anywhere] text-[11px] text-ink-3">{[a.institution, a.country].filter(Boolean).join(", ") || "Co-author"}</span>
                 </span>
                 {a.presenting && (
                   <span title="Presenting author" className="inline-flex items-center gap-1 rounded-full bg-brand-wash px-1.5 py-0.5 text-[10px] font-semibold text-brand-ink">

@@ -39,7 +39,7 @@ function Seal({ tone }: { tone: ProofTone }) {
   );
 }
 
-export function ProofBanner({ tone, title, line, reference, refLabel }: { tone: ProofTone; title: string; line: ReactNode; reference: string; refLabel: string }) {
+export function ProofBanner({ tone, title, line, reference, refLabel, eyebrow }: { eyebrow?: string; tone: ProofTone; title: string; line: ReactNode; reference: string; refLabel: string }) {
   // The moment of this check, in the visitor's own time: what "verified" means here is "the registry said so now".
   const [now] = useState(() => new Date());
   const at = now.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
@@ -49,7 +49,7 @@ export function ProofBanner({ tone, title, line, reference, refLabel }: { tone: 
       <div className="flex items-start gap-4">
         <Seal tone={tone} />
         <div className="min-w-0 flex-1">
-          <p className={cn("text-[11px] font-semibold uppercase tracking-[0.14em]", tone === "valid" ? "text-ok" : tone === "warn" ? "text-warn" : "text-bad")}>{tone === "valid" ? "Verified record" : tone === "warn" ? "Record changed" : "Not valid"}</p>
+          <p className={cn("text-[11px] font-semibold uppercase tracking-[0.14em]", tone === "valid" ? "text-ok" : tone === "warn" ? "text-warn" : "text-bad")}>{eyebrow ?? (tone === "valid" ? "Verified record" : tone === "warn" ? "Record changed" : "Not valid")}</p>
           <h1 className="mt-1 text-[22px] font-semibold leading-tight tracking-tight text-ink sm:text-2xl">{title}</h1>
           <p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">{line}</p>
         </div>

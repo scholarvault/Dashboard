@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- Label editorial status separately from credential validity. Wrap names and omit empty co-author placeholders.
+
 - Guide returning researchers to their paid seats, profile, connections and Home layout controls.
 
 - Refresh guest email confirmation, conference embeds, stage countdown and sign-in.
