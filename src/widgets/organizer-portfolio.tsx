@@ -42,6 +42,7 @@ import {
 } from "@/app/organizer/conferences";
 import { ConferenceTile, openNewConference } from "@/app/organizer/ui";
 import { Meter, Seg, SplitBar, Widget } from "./kit";
+import { ConferenceCardMetrics } from "./conference-card-metrics";
 
 const useGo = () => {
   const navigate = useNavigate();
@@ -204,21 +205,12 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
           </Button>
         </div>
       ) : (
-        <dl className="pointer-events-none grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-4 border-t border-line pt-2.5 @[52rem]/series:border-l @[52rem]/series:border-t-0 @[52rem]/series:pt-0 @[52rem]/series:pl-5 @[38rem]/event:gap-x-9 @[38rem]/event:justify-end @[38rem]/event:grid-cols-[auto_auto_auto] text-[11px] text-ink-3">
-          <div>
-            <dd className="num text-[13px] font-semibold text-ink">{c.numbers.papers}</dd>
-            <dt>papers</dt>
-          </div>
-          <div>
-            <dd className="num text-[13px] font-semibold text-ink">{c.numbers.registered}</dd>
-            <dt>confirmed</dt>
-            {(c.numbers.awaitingPayment ?? 0)>0 && <p className="mt-0.5 text-warn">{c.numbers.awaitingPayment} pending</p>}
-          </div>
-          <div>
-            <dd className="num flex flex-wrap gap-x-1 text-[13px] font-semibold text-ink [overflow-wrap:anywhere]">{collected(c)}</dd>
-            <dt>collected</dt>
-          </div>
-        </dl>
+        <ConferenceCardMetrics
+          papers={c.numbers.papers}
+          confirmed={c.numbers.registered}
+          pending={c.numbers.awaitingPayment ?? 0}
+          collected={collected(c)}
+        />
       )}
     </div>
   );
