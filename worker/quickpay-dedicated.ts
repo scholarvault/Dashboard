@@ -25,13 +25,13 @@ fieldset{margin:16px 0 0;padding:0;border:0;min-width:0}label{display:block;font
 `;
 
 function shell(title:string,inside:string,nonce?:string) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>${esc(title)} | ScholarVault Pay</title><link rel="icon" href="${PAY_ORIGIN}/assets/logo.svg" type="image/svg+xml"><style>${CSS}</style></head><body><header><div class="top"><div class="brand"><img src="${PAY_ORIGIN}/assets/logo.svg" width="42" height="42" alt=""><div><strong>ScholarVault</strong><span>Official payment portal</span></div></div><span class="seal">Secure checkout</span></div></header><main>${inside}<p class="safe">ScholarVault will never ask for your card number, UPI PIN or OTP on this page. Enter payment credentials only on the official Federal Bank gateway.</p></main><footer><a href="https://scholarvault.in">ScholarVault</a> · <a href="mailto:hello@scholarvault.in">Payment assistance</a></footer>${nonce?'<script nonce="'+esc(nonce)+'">document.getElementById("bank-form").submit();</script>':""}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin"><title>${esc(title)} | ScholarVault Pay</title><link rel="icon" href="${PAY_ORIGIN}/assets/logo.svg" type="image/svg+xml"><style>${CSS}</style></head><body><header><div class="top"><div class="brand"><img src="${PAY_ORIGIN}/assets/logo.svg" width="42" height="42" alt=""><div><strong>ScholarVault</strong><span>Official payment portal</span></div></div><span class="seal">Secure checkout</span></div></header><main>${inside}<p class="safe">ScholarVault will never ask for your card number, UPI PIN or OTP on this page. Enter payment credentials only on the official Federal Bank gateway.</p></main><footer><a href="https://scholarvault.in">ScholarVault</a> · <a href="mailto:hello@scholarvault.in">Payment assistance</a></footer>${nonce?'<script nonce="'+esc(nonce)+'">document.getElementById("bank-form").submit();</script>':""}</body></html>`;
 }
 
 function response(html:string,status:number,method:string,nonce?:string) {
   return new Response(method==="HEAD"?null:html,{status,headers:{
     "Content-Type":"text/html; charset=utf-8","Cache-Control":"private, no-store, max-age=0","Pragma":"no-cache",
-    "Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow",
+    "Referrer-Policy":"same-origin","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow",
     "Content-Security-Policy":`default-src 'none'; img-src ${PAY_ORIGIN}; style-src 'unsafe-inline'; script-src ${nonce?"'nonce-"+nonce+"'":"'none'"}; form-action 'self' https://pgbiz.omniware.in; frame-ancestors 'none'; base-uri 'none'`
   }});
 }
@@ -44,10 +44,11 @@ export function renderDedicatedQuickPay(link:PublicLink|null,available:boolean,e
   if(!link) return shell("Payment link unavailable",`<section class="card" data-state="${notFound?"missing":"unavailable"}"><p class="label">Payment link</p><h1>${notFound?"This payment link does not exist":"Payment link unavailable"}</h1><p class="muted">${esc(error || "Ask the organizer for a new payment link.")}</p></section>`);
   const expiry=link.expiresAt?Date.parse(link.expiresAt):null;
   const expired=link.expired || (expiry!==null && (!Number.isFinite(expiry)||expiry<=Date.now()));
-  const active=link.status==="active" && !expired;
-  const paid=link.status==="paid";
-  const state=paid?"paid":link.status!=="active"?"cancelled":expired?"expired":"active";
-  const status=paid?"Payment recorded":state==="cancelled"?"Link cancelled":expired?"Link expired":"Awaiting payment";
+  const dbStatus=String(link.status);
+  const active=dbStatus==="active" && !expired;
+  const paid=dbStatus==="paid";
+  const state=paid?"paid":["deactivated","cancelled"].includes(dbStatus)?"cancelled":dbStatus==="expired"||expired?"expired":active?"active":"unavailable";
+  const status=paid?"Payment recorded":state==="cancelled"?"Link cancelled":state==="expired"?"Link expired":active?"Awaiting payment":"Link unavailable";
   const amountOk=Number.isFinite(link.amount) && link.amount>=0;
   const amountDisplay=amountOk?money(link.amount):"Unavailable";
   const canPay=active && available && amountOk && link.amount>=10 && link.amount<=100000 && Boolean(link.orderId);
@@ -55,7 +56,7 @@ export function renderDedicatedQuickPay(link:PublicLink|null,available:boolean,e
   const recipient=link.recipientName?`<div><dt>For</dt><dd>${esc(link.recipientName)}</dd></div>`:"";
   const date=paid?day(link.paidAt):day(link.expiresAt);
   const details=`<section class="card" data-state="${state}"><p class="label">Official payment link</p><h1>${esc(link.title)}</h1>${link.description?`<p class="muted">${esc(link.description)}</p>`:""}<div class="amount"><small>${paid?"Amount recorded":link.amountLocked?"Total payable · Fixed amount":"Suggested amount"}</small><div class="value" data-amount="${amountOk?esc(link.amount):""}">${esc(amountDisplay)}</div><span class="pill ${paid?"paid":active?"":"closed"}">${status}</span></div><dl class="meta"><div><dt>Payment reference</dt><dd>${esc(link.id)}</dd></div>${recipient}${date?`<div><dt>${paid?"Recorded":"Expires"} (IST)</dt><dd>${esc(date)}</dd></div>`:""}${paid&&link.utr?`<div><dt>Bank reference</dt><dd>${esc(link.utr)}</dd></div>`:""}</dl>${error?`<div class="notice error" role="alert">${esc(error)}</div>`:""}</section>`;
-  if(!active) return shell(link.title,details+`<section class="card"><h2>${paid?"This payment is recorded":state==="cancelled"?"This payment link was cancelled":"This payment link has expired"}</h2><p class="muted">${paid?"No additional payment can be made through this link. Keep this page for your records.":"No new payment can be made through this link. Ask the organizer for a replacement."}</p></section>`);
+  if(!active) return shell(link.title,details+`<section class="card"><h2>${paid?"This payment is recorded":state==="cancelled"?"This payment link was cancelled":state==="expired"?"This payment link has expired":"This payment link is unavailable"}</h2><p class="muted">${paid?"No additional payment can be made through this link. Keep this page for your records.":"No new payment can be made through this link. Ask the organizer for a replacement."}</p></section>`);
   if(!showPayment) return shell(link.title,details+`<section class="card"><h2>Online payment unavailable</h2><p class="muted">Ask the organizer to check this link before you pay.</p></section>`);
   const form=`<section class="card"><h2>Payment details</h2><p class="muted">Your payment is processed by Federal Bank Omniware via UPI, card or net banking.</p>${!canPay?`<div class="notice">Online checkout is disabled here. No payment can be initiated.</div>`:""}<form method="post" action="/q/${esc(link.id)}/checkout" autocomplete="on"><fieldset ${canPay?"":"disabled"}>${link.amountLocked?`<input type="hidden" name="amount" value="${esc(link.amount.toFixed(2))}">`:`<label>Amount (INR)<input name="amount" type="number" min="10" max="100000" step="0.01" value="${esc(link.amount.toFixed(2))}" required></label>`}<label>Full name<input name="name" autocomplete="name" maxlength="100" value="${esc(link.recipientName??"")}" required></label><div class="grid"><label>Email address<input name="email" type="email" autocomplete="email" maxlength="100" required></label><label>Indian mobile number<input name="phone" inputmode="tel" autocomplete="tel" maxlength="16" placeholder="10 digits" required></label></div><button class="paybtn" type="submit" ${canPay?"":"disabled"}>${link.amountLocked?"Pay "+esc(amountDisplay)+" securely":"Continue to secure payment"}</button></fieldset></form><div class="bankline">Federal Bank Omniware · Secure hosted payment</div></section>`;
   return shell(link.title,details+form);

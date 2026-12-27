@@ -14,12 +14,14 @@ const get=(origin,path=PATH)=>handleDedicatedQuickPay(new Request(origin+path),d
 let res=await get(PAY,PATH+"?amount=10000&status=success");let html=await res.text();
 assert.equal(res.status,200);assert.match(html,/data-state="active"/);assert.match(html,/data-amount="10"/);assert.match(html,/name="amount" value="10.00"/);assert.match(html,/Pay ₹10 securely/);assert.ok(html.includes(PAY+"/assets/logo.svg"));
 assert.ok(!html.includes("<script>alert(1)</script>"));assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));assert.ok(!html.includes("10000"));
-assert.equal(res.headers.get("Cache-Control"),"private, no-store, max-age=0");assert.match(res.headers.get("Content-Security-Policy"),/frame-ancestors 'none'/);
+assert.equal(res.headers.get("Cache-Control"),"private, no-store, max-age=0");assert.equal(res.headers.get("Referrer-Policy"),"same-origin");assert.ok(html.includes('<meta name="referrer" content="same-origin">'));assert.match(res.headers.get("Content-Security-Policy"),/frame-ancestors 'none'/);
 assert.equal(checkouts,0);
 for(const state of [{status:"deactivated",expired:false},{status:"paid",expired:false},{status:"active",expired:true}]){
  current={...fixture,...state};res=await get(PAY,PATH+"?status=success&amount=10000");html=await res.text();assert.equal(res.status,200);assert.ok(!html.includes('action="'+PATH+'/checkout"'));assert.match(html,/data-amount="10"/);
  assert.ok(html.includes(state.status==="deactivated"?"Link cancelled":state.status==="paid"?"Payment recorded":"Link expired"));
 }
+current={...fixture,status:"expired"};res=await get(PAY);assert.match(await res.text(),/Link expired/);
+current={...fixture,status:"unknown"};res=await get(PAY);html=await res.text();assert.match(html,/Link unavailable/);assert.ok(!html.includes('action="'+PATH+'/checkout"'));
 current=fixture;res=await get(PREVIEW);html=await res.text();assert.equal(res.status,200);assert.match(html,/fieldset disabled/);assert.match(html,/Online checkout is disabled here/);
 res=await get(PAY,"/q/SVL-ZZZZZZ");assert.equal(res.status,404);assert.ok((await res.text()).includes("does not exist"));
 res=await get(PAY,"/q/../../assets/logo.svg");assert.equal(res.status,404);
