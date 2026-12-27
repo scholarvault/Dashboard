@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 const APP = "https://app.scholarvault.in";
+export const PAY_ORIGIN = "https://pay.scholarvault.in";
 export const SAVED_QUICKPAY_MARKER = "quickpay_saved_v1";
 const ACTION = "https://pgbiz.omniware.in/v2/paymentrequest";
 export const SAVED_QUICKPAY_CHANNEL = "Federal Bank Omniware (saved link)";
@@ -11,7 +12,7 @@ const MIN = 1000, MAX = 10000000; // paise; legacy QuickPay checkout limit
 export type SavedQuickPayEnv = { FEDERAL_OMNIWARE_API_KEY?: string; FEDERAL_OMNIWARE_SALT?: string; FEDERAL_OMNIWARE_ENVIRONMENT?: string };
 
 export function savedGatewayConfigured(env: SavedQuickPayEnv, origin: string) {
-  return origin === APP && Boolean(env.FEDERAL_OMNIWARE_API_KEY?.trim() && env.FEDERAL_OMNIWARE_SALT?.trim()) &&
+  return (origin === APP || origin === PAY_ORIGIN) && Boolean(env.FEDERAL_OMNIWARE_API_KEY?.trim() && env.FEDERAL_OMNIWARE_SALT?.trim()) &&
     ["live", "production"].includes((env.FEDERAL_OMNIWARE_ENVIRONMENT || "live").trim().toLowerCase());
 }
 
@@ -97,23 +98,23 @@ export async function createSavedQuickPayCheckout(db: SupabaseClient, env: Saved
     name:policy.payer.payer_name,email:policy.payer.payer_email,phone:policy.payer.payer_phone,
     city:"Chennai",country:"IND",zip_code:"600001",return_url:APP+"/api/payments/federal/return",
     payment_options:"upi,cc,dc,nb",payment_page_display_text:candidate.purpose,
-    expiry_in_minutes:"30",enable_auto_refund:"y",udf1:APP+"/q/"+code,
+    expiry_in_minutes:"30",enable_auto_refund:"y",udf1:origin+"/q/"+code,
     udf2:SAVED_QUICKPAY_MARKER,udf3:policy.payer.payer_email,udf4:policy.payer.payer_name,udf5:candidate.purpose
   };
   fields.hash=await sign(fields,env.FEDERAL_OMNIWARE_SALT!.trim());
   return {ok:true as const, form_action:ACTION, form_fields:fields};
 }
 
-function canonicalCode(value:string|undefined) {
+function canonicalSavedLink(value:string|undefined) {
   try {
     const url=new URL(value||"");
     const code=url.pathname.match(/^\/q\/(SVL-[A-Z0-9]{6})$/)?.[1];
-    return url.origin===APP && !url.search && !url.hash && code ? code : null;
+    return [APP,PAY_ORIGIN].includes(url.origin) && !url.search && !url.hash && !url.username && !url.password && code ? {code,redirect:url.origin+"/q/"+code} : null;
   } catch {return null}
 }
 
 export function savedReturnMatches(link:Row, attempt:Attempt, payload:Record<string,string>) {
-  const code=canonicalCode(payload.udf1);
+  const code=canonicalSavedLink(payload.udf1)?.code;
   const actual=moneyPaise(payload.amount), expected=moneyPaise(attempt.amount);
   return payload.udf2===SAVED_QUICKPAY_MARKER && code===link.id && attempt.link_id===link.id &&
     link.order_id===payload.order_id && attempt.order_id===payload.order_id && attempt.channel===CHANNEL &&
@@ -123,8 +124,9 @@ export function savedReturnMatches(link:Row, attempt:Attempt, payload:Record<str
 
 /** Call only after verifying the Federal Bank signature. Never infer paid from a browser query. */
 export async function reconcileSavedQuickPay(db:SupabaseClient,payload:Record<string,string>) {
-  const code=canonicalCode(payload.udf1);
-  const redirect=code ? APP+"/q/"+code : "https://pay.scholarvault.in/";
+  const target=canonicalSavedLink(payload.udf1);
+  const code=target?.code;
+  const redirect=target?.redirect ?? PAY_ORIGIN+"/";
   const fail={state:"verification" as const,redirect};
   if(!code || !ORDER.test(payload.order_id||"")) return fail;
   const tx=await db.from("quickpay_transactions").select("*").eq("order_id",payload.order_id).maybeSingle();

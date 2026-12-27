@@ -1,3 +1,4 @@
+import { handleDedicatedQuickPay, isDedicatedQuickPay } from "./quickpay-dedicated";
 import { createSavedQuickPayCheckout, savedGatewayConfigured, type SavedQuickPayEnv } from "./quickpay-saved";
 import {registrations,canEnter,roomKey} from "./registration-access";
 import { summarizeRegistrations, confirmedSubmissionIds } from "../src/lib/conference-registration-metrics";
@@ -3396,6 +3397,23 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (isDedicatedQuickPay(url)) {
+      // Only saved QuickPay paths are served on pay.scholarvault.in. Standalone
+      // Direct Pay (/) and its root assets stay on the existing Pages project.
+      const supabaseUrl = env.SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL;
+      const db = supabaseUrl && env.SUPABASE_SERVICE_ROLE_KEY ?
+        createClient(supabaseUrl, env.SUPABASE_SERVICE_ROLE_KEY, {auth:{persistSession:false,autoRefreshToken:false}}) : null;
+      const savedEnv=env as SavedQuickPayEnv;
+      return handleDedicatedQuickPay(request,{
+        find:code=>db?publicLinkByCode(db,code):Promise.resolve({ok:false,error:"Payment link unavailable."}),
+        checkout:(code,body)=>db?createSavedQuickPayCheckout(db,savedEnv,url.origin,code,body):
+          Promise.resolve({ok:false as const,status:503,error:"Secure checkout is unavailable."}),
+        gatewayAvailable:Boolean(db)&&savedGatewayConfigured(savedEnv,url.origin),
+        limit:async()=>Boolean(env.GUEST_INTAKE_LIMIT && (await env.GUEST_INTAKE_LIMIT.limit({
+          key:"quickpay-checkout:"+(request.headers.get("CF-Connecting-IP") || "unknown")
+        })).success)
+      });
+    }
     const { CLERK_PRODUCTION_SECRET_KEY: liveKey, ...base } = env;
     const asset = !path.startsWith("/api/") && base.ASSETS;
     const redirect = publicLink(request);

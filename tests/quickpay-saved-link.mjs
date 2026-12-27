@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {checkoutPolicy, moneyPaise, sameAttempt, createSavedQuickPayCheckout, savedReturnMatches, reconcileSavedQuickPay, legacyLinkedReturnAllowed,savedMatchReady} from "../worker/quickpay-saved.ts";
+import {checkoutPolicy, moneyPaise, sameAttempt, createSavedQuickPayCheckout, savedReturnMatches, reconcileSavedQuickPay, legacyLinkedReturnAllowed,savedMatchReady,PAY_ORIGIN} from "../worker/quickpay-saved.ts";
 
 const BASE="https://app.scholarvault.in", TEST_CODE="SVL-RRQHQU", TEST_ORDER="SV-QP-278305-WFUZ";
 const row={id:TEST_CODE,title:"Fixture",amount:"10.00",amount_locked:true,status:"active",expires_at:"2099-01-01T00:00:00Z",order_id:TEST_ORDER};
@@ -62,3 +62,11 @@ assert.equal(savedMatchReady(fake.tx[0],{...reg,currency:"USD"},fake.links[0]),f
 assert.equal(savedMatchReady(fake.tx[0],reg,{...fake.links[0],status:"active"}),false);
 assert.equal(await legacyLinkedReturnAllowed(new Fake(),legacy),false);
 console.log("Saved QuickPay fixture: amount, invalid/closed/expired, exact pending order, repeated request, callback mismatch/replay and legacy link guard passed.");
+
+const payFake=new Fake();const payOut=await createSavedQuickPayCheckout(payFake,env,PAY_ORIGIN,TEST_CODE,body);
+assert.equal(payOut.ok,true);assert.equal(payOut.form_fields.udf1,PAY_ORIGIN+"/q/"+TEST_CODE);assert.equal(payOut.form_fields.return_url,BASE+"/api/payments/federal/return");
+const payPayload={...payload,udf1:PAY_ORIGIN+"/q/"+TEST_CODE,transaction_id:"PAY-HOST-BANK-1"};
+assert.equal(savedReturnMatches(payFake.links[0],payFake.tx[0],payPayload),true);
+assert.equal(savedReturnMatches(payFake.links[0],payFake.tx[0],{...payPayload,udf1:"https://pay.scholarvault.in.evil.example/q/"+TEST_CODE}),false);
+const payResult=await reconcileSavedQuickPay(payFake,payPayload);assert.equal(payResult.state,"confirmed");assert.equal(payResult.redirect,PAY_ORIGIN+"/q/"+TEST_CODE);
+console.log("Saved pay hostname callback stays on pay.scholarvault.in.");
