@@ -25,6 +25,7 @@ import { Input } from "@/components/hairline/input";
 import { RadioGroup } from "@/components/hairline/radio-group";
 import { StatusButton } from "@/components/hairline/status-button";
 import { toast } from "@/components/hairline/toast-stack";
+import { conferenceRevenueByCurrency, formatConferenceRevenue } from "@/lib/conference-registration-metrics";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { useDemo } from "@/app/demo";
@@ -100,7 +101,7 @@ export function OrganizerLayer() {
         );
       }
       items.push(
-        { id: "a-paid", group: "Answers", icon: <CircleHelp className="size-4" />, label: `${n.registered - n.paid} registered but not paid in ${current.short}`, description: `${n.paid} of ${n.registered} paid · open Registrations`, keywords: ["who hasn't paid", "unpaid registrations", "payments pending", "who has not paid yet"], onSelect: () => go("registrations") },
+        { id: "a-paid", group: "Answers", icon: <CircleHelp className="size-4" />, label: `${n.awaitingPayment ?? 0} awaiting payment in ${current.short}`, description: `${n.registered} confirmed · open Registrations`, keywords: ["who hasn't paid", "unpaid registrations", "payments pending", "who has not paid yet"], onSelect: () => go("registrations") },
       );
     }
     const counts = { active: active.length, drafts: all.filter((c) => c.phase === "draft").length, done: all.filter((c) => c.phase === "completed").length };
@@ -112,8 +113,13 @@ export function OrganizerLayer() {
       .filter((x) => x.in >= 0)
       .sort((a, b) => a.in - b.in)[0];
     if (next) items.push({ id: "a-next", group: "Answers", icon: <CircleHelp className="size-4" />, label: `Next date: ${next.d.label}, ${next.c.short}`, description: `${shortDate(next.d.at)} · ${next.in === 0 ? "today" : next.in === 1 ? "tomorrow" : `in ${next.in} days`}`, keywords: ["next deadline", "when does it close", "what is due", "upcoming dates"], onSelect: () => enter(next.c) });
-    const revenue = active.reduce((s, c) => s + c.numbers.revenue, 0);
-    if (revenue) items.push({ id: "a-rev", group: "Answers", icon: <CircleHelp className="size-4" />, label: `₹${revenue.toLocaleString("en-IN")} collected across active conferences`, description: active.map((c) => `${c.short} ₹${c.numbers.revenue.toLocaleString("en-IN")}`).join(" · "), keywords: ["revenue", "how much money", "collected", "income"], onSelect: () => go("registrations") });
+    const revenue: Record<string, number> = {};
+    for (const c of active) {
+      for (const [currency, value] of Object.entries(conferenceRevenueByCurrency(c.numbers))) {
+        revenue[currency] = Math.round(((revenue[currency] ?? 0) + value) * 100) / 100;
+      }
+    }
+    if (Object.values(revenue).some(v => v > 0)) items.push({ id: "a-rev", group: "Answers", icon: <CircleHelp className="size-4" />, label: `${formatConferenceRevenue(revenue)} collected across active conferences`, description: active.map((c) => `${c.short} ${formatConferenceRevenue(conferenceRevenueByCurrency(c.numbers))}`).join(" · "), keywords: ["revenue", "how much money", "collected", "income"], onSelect: () => go("registrations") });
 
     // Conferences, then this conference's pages, then papers.
     all.forEach((c) => items.push({ id: `c-${c.id}`, group: "Conferences", label: c.short, icon: <ConferenceTile c={c} />, description: `${PHASE_LABEL[c.phase]} · ${countdown(c)}`, keywords: [c.name, c.seriesName], onSelect: () => enter(c) }));

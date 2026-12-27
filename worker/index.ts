@@ -1,4 +1,5 @@
 import {registrations,canEnter,roomKey} from "./registration-access";
+import { summarizeRegistrations, confirmedSubmissionIds } from "../src/lib/conference-registration-metrics";
 import {creditQuote, freeHelp, prepareFiles} from "../src/chat/price";
 import {overview as aiOverview, reserve as reserveAI} from "./ai-budget";
 /**
@@ -1142,7 +1143,7 @@ app.get("/organizer/editions", async (c) => {
   const has = (q: { data: { conference_edition_id: unknown }[] | null }, id: string) => (q.data ?? []).some((x) => x.conference_edition_id === id);
   const [subs, regs, corr, noms, newLeads] = await Promise.all([
     db.from("conference_submissions").select("id,conference_edition_id,screening_status,review_status,decision_status,withdrawn_at,custom_answers").in("conference_edition_id", edIds),
-    db.from("conference_registrations").select("conference_edition_id,registration_status,payment_status,amount_due,currency").in("conference_edition_id", edIds),
+    db.from("conference_registrations").select("id,conference_edition_id,registration_status,payment_status,amount_due,currency").in("conference_edition_id", edIds),
     db.from("conference_credential_correction_requests").select("conference_edition_id,status").in("conference_edition_id", edIds),
     db.from("conference_person_roles").select("conference_edition_id").eq("role_status", "nominated").in("conference_edition_id", edIds),
     db.from("conference_inbound_leads").select("conference_edition_id").eq("status", "new").in("conference_edition_id", edIds),
@@ -1158,8 +1159,7 @@ app.get("/organizer/editions", async (c) => {
   const day = (x: string | null) => (x ? x.slice(0, 10) : "");
   const editions = rows.map((e, i) => {
     const S = (subs.data ?? []).filter((s) => s.conference_edition_id === e.id && !s.withdrawn_at);
-    const R = (regs.data ?? []).filter((r) => r.conference_edition_id === e.id && r.registration_status !== "cancelled");
-    const paid = R.filter((r) => r.payment_status === "paid");
+    const metrics = summarizeRegistrations((regs.data ?? []).filter((r) => r.conference_edition_id === e.id));
     const A = (asg.data ?? []).filter((a) => edOfSub.get(a.submission_id as string) === e.id);
     const toScreen = S.filter((s) => s.screening_status === "pending").length;
     const series = e.series?.acronym || (e.short_name ?? e.name).replace(/\s*\d{4}\s*$/, "");
@@ -1187,11 +1187,12 @@ app.get("/organizer/editions", async (c) => {
         toScreen,
         inReview: S.filter((s) => s.review_status === "assigned" || s.review_status === "in_review").length,
         accepted: S.filter((s) => s.decision_status === "accepted").length,
-        registered: R.length,
-        paid: paid.length,
-        // Each currency on its own (16 Dec 2026): a $109 payment was being added to the rupee total as Rs 109.
-        revenue: Math.round(paid.filter((r) => String(r.currency ?? "INR").toUpperCase() === "INR").reduce((n, r) => n + Number(r.amount_due || 0), 0)),
-        revenueUsd: Math.round(paid.filter((r) => String(r.currency ?? "").toUpperCase() === "USD").reduce((n, r) => n + Number(r.amount_due || 0), 0) * 100) / 100,
+        registered: metrics.confirmed.length,
+        awaitingPayment: metrics.awaiting.length,
+        paid: metrics.paid.length,
+        revenue: metrics.revenueByCurrency.INR ?? 0,
+        revenueUsd: metrics.revenueByCurrency.USD ?? 0,
+        revenueByCurrency: metrics.revenueByCurrency,
       },
       needs: {
         toScreen,
@@ -1203,7 +1204,7 @@ app.get("/organizer/editions", async (c) => {
             const w = (s.custom_answers as { waiver?: { status?: string } } | null)?.waiver;
             return w && !["full_waiver", "concession_50", "dismissed"].includes(String(w.status));
           }).length,
-        failedPayments: R.filter((r) => r.payment_status === "failed").length,
+        failedPayments: metrics.failed.length,
         overdueReviews: A.filter((a) => a.status !== "completed" && a.due_at && Date.parse(a.due_at as string) < now).length,
         corrections: (corr.data ?? []).filter((x) => x.conference_edition_id === e.id && x.status === "pending").length,
       },
@@ -1306,7 +1307,7 @@ app.get("/organizer/edition/:slug", async (c) => {
   }
   const [subs, regs, creds, outbox, roles, invites, leads, sessions, banners] = await Promise.all([
     db.from("conference_submissions").select("id,submission_number,title,submission_type,screening_status,review_status,decision_status,submitted_at,withdrawn_at,custom_answers,track:conference_tracks(name)").eq("conference_edition_id", id).order("submitted_at", { ascending: false }),
-    db.from("conference_registrations").select("registration_number,participant_type,registration_status,payment_status,amount_due,currency,created_at,confirmed_at").eq("conference_edition_id", id).order("created_at", { ascending: false }),
+    db.from("conference_registrations").select("id,submission_id,registration_number,participant_type,registration_status,payment_status,amount_due,currency,created_at,confirmed_at").eq("conference_edition_id", id).order("created_at", { ascending: false }),
     db.from("conference_credentials").select("credential_type,status,issued_at").eq("conference_edition_id", id),
     db.from("conference_email_outbox").select("template_key,status,sent_at,created_at,last_error").eq("conference_edition_id", id).order("created_at", { ascending: false }).limit(500),
     db.from("conference_person_roles").select("role_code,role_status,person:conference_people(display_name,institution)").eq("conference_edition_id", id),
@@ -1321,7 +1322,12 @@ app.get("/organizer/edition/:slug", async (c) => {
   const subIds = S.map((s) => s.id as string);
   const asg = subIds.length ? await db.from("conference_review_assignments").select("reviewer_user_id,status,due_at,completed_at").in("submission_id", subIds) : { data: [], error: null };
   if (asg.error) return c.json({ error: asg.error.message }, 502);
-  const R = (regs.data ?? []).filter((r) => r.registration_status !== "cancelled");
+  const metrics = summarizeRegistrations(regs.data ?? []);
+  const acceptedIds = new Set(S.filter(s => s.decision_status === "accepted").map(s => s.id as string));
+  const recentRegistration = (r: (typeof metrics.active)[number]) => ({
+    number: r.registration_number, type: r.participant_type, payment: r.payment_status,
+    amount: Number(r.amount_due || 0), currency: r.currency, at: r.created_at,
+  });
   const count = <T,>(xs: T[], key: (x: T) => string) => xs.reduce<Record<string, number>>((m, x) => ((m[key(x)] = (m[key(x)] ?? 0) + 1), m), {});
   const SPEAKING = ["keynote_speaker", "invited_speaker", "speaker", "session_chair", "moderator", "committee_member"];
   return c.json({
@@ -1331,22 +1337,25 @@ app.get("/organizer/edition/:slug", async (c) => {
       inReview: S.filter((s) => s.review_status !== "unassigned" || s.decision_status !== "pending").length,
       decided: S.filter((s) => s.decision_status !== "pending").length,
       accepted: S.filter((s) => s.decision_status === "accepted").length,
-      registered: R.length,
+      registered: confirmedSubmissionIds(metrics.confirmed, acceptedIds).size,
     },
     queue: S.filter((s) => s.screening_status === "pending" || (s.screening_status === "passed" && s.decision_status === "pending"))
       .slice(0, 12)
       .map((s) => ({ id: s.id, number: s.submission_number, title: s.title || "Untitled", track: (s.track as unknown as { name?: string } | null)?.name ?? null, step: s.screening_status === "pending" ? "screen" : s.review_status === "unassigned" ? "assign" : "decide", at: s.submitted_at })),
     registrations: {
-      total: R.length,
-      paid: R.filter((r) => r.payment_status === "paid").length,
-      waived: R.filter((r) => r.payment_status === "waived").length,
-      // Not paid yet: anything live that isn't paid, waived or refunded. The registrations board counts the same way.
-      pending: R.filter((r) => !["paid", "waived", "refunded", "cancelled"].includes(String(r.payment_status))).length,
-      collected: Math.round(R.filter((r) => r.payment_status === "paid").reduce((n, r) => n + Number(r.amount_due || 0), 0)),
+      total: metrics.active.length,
+      confirmed: metrics.confirmed.length,
+      paid: metrics.paid.length,
+      waived: metrics.waived.length,
+      pending: metrics.awaiting.length,
+      failed: metrics.failed.length,
+      collected: metrics.revenueByCurrency[ed.data.currency ?? "INR"] ?? 0,
+      collectedByCurrency: metrics.revenueByCurrency,
       currency: ed.data.currency ?? "INR",
-      byType: count(R, (r) => String(r.participant_type)),
-      recent: R.slice(0, 6).map((r) => ({ number: r.registration_number, type: r.participant_type, payment: r.payment_status, amount: Number(r.amount_due || 0), at: r.created_at })),
-      days: count(R, (r) => String(r.created_at).slice(0, 10)),
+      byType: count(metrics.confirmed, (r) => String(r.participant_type)),
+      recent: metrics.active.slice(0, 6).map(recentRegistration),
+      recentPending: metrics.awaiting.slice(0, 6).map(recentRegistration),
+      days: count(metrics.confirmed, (r) => String(r.confirmed_at ?? r.created_at).slice(0, 10)),
     },
     credentials: { issued: (creds.data ?? []).filter((x) => x.status === "issued").length, byType: count((creds.data ?? []).filter((x) => x.status === "issued"), (x) => String(x.credential_type)), revoked: (creds.data ?? []).filter((x) => x.status === "revoked").length },
     outbox: { sent: (outbox.data ?? []).filter((x) => x.status === "sent").length, queued: (outbox.data ?? []).filter((x) => x.status === "queued" || x.status === "pending").length, failed: (outbox.data ?? []).filter((x) => x.status === "failed").length, byTemplate: count(outbox.data ?? [], (x) => String(x.template_key)), last: outbox.data?.[0]?.sent_at ?? null },

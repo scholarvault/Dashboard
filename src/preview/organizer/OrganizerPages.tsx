@@ -298,7 +298,7 @@ function useRealSeries(): SeriesRow[] {
   for (const c of confs) by.set(c.series, [...(by.get(c.series) ?? []), c]);
   return [...by.values()].map((eds) => {
     const sorted = [...eds].sort((a, b) => a.starts.localeCompare(b.starts));
-    const sum = (k: keyof Conference["numbers"]) => eds.reduce((a, c) => a + (c.numbers[k] ?? 0), 0);
+    const sum = (k: "papers" | "accepted" | "registered") => eds.reduce((a, c) => a + (c.numbers[k] ?? 0), 0);
     const latest = sorted[sorted.length - 1];
     return {
       mark: latest.series.slice(0, 6),
@@ -354,7 +354,7 @@ export function SeriesPage() {
             </li>
           </ol>
           <dl className="grid grid-cols-4 gap-2 border-t border-line pt-3">
-            {["Editions", "Abstracts", "Accepted", "Registered"].map((k, i) => (
+            {["Editions", "Abstracts", "Accepted", "Confirmed"].map((k, i) => (
               <div key={k}>
                 <dt className="text-[10px] text-ink-3">{k}</dt>
                 <dd className="num text-[15px] font-semibold text-ink">{s.stats[i]}</dd>

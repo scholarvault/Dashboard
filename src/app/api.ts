@@ -158,7 +158,7 @@ export const useOrganizerEditions = makeReader<{ editions: import("./organizer/c
 export type EditionDetail = {
   funnel: { submitted: number; screened: number; inReview: number; decided: number; accepted: number; registered: number };
   queue: { id: string; number: string | null; title: string; track: string | null; step: "screen" | "assign" | "decide"; at: string | null }[];
-  registrations: { total: number; paid: number; waived: number; pending: number; collected: number; currency: string; byType: Record<string, number>; recent: { number: string | null; type: string; payment: string; amount: number; at: string }[]; days: Record<string, number> };
+  registrations: { total: number; confirmed: number; paid: number; waived: number; pending: number; failed: number; collected: number; collectedByCurrency: Record<string, number>; currency: string; byType: Record<string, number>; recent: { number: string | null; type: string; payment: string; amount: number; currency: string; at: string }[]; recentPending: EditionDetail["registrations"]["recent"]; days: Record<string, number> };
   credentials: { issued: number; byType: Record<string, number>; revoked: number };
   outbox: { sent: number; queued: number; failed: number; byTemplate: Record<string, number>; last: string | null };
   reviewers: { invited: number; accepted: number; pending: number; declined: number; load: number; assigned: number; done: number; overdue: number };

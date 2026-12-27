@@ -37,8 +37,8 @@ export type Conference = {
   phase: Phase;
   /** A colour for the switcher tile, from the chart palette. */
   tone: 1 | 2 | 3 | 4 | 5;
-  /** revenue: rupees collected; revenueUsd: dollars collected, counted apart (never converted). */
-  numbers: { papers: number; toScreen: number; inReview: number; accepted: number; registered: number; paid: number; revenue: number; revenueUsd?: number };
+  /** registered counts confirmed paid or waived seats; awaitingPayment is separate. Revenue is never converted. */
+  numbers: { papers: number; toScreen: number; inReview: number; accepted: number; registered: number; awaitingPayment?: number; paid: number; revenue: number; revenueUsd?: number; revenueByCurrency?: Record<string, number> };
   needs: { toScreen: number; requests: number; failedPayments: number; overdueReviews: number; corrections: number };
   dates: KeyDate[];
   /** Setup checklist steps already done (drafts). */
@@ -50,7 +50,7 @@ export type Conference = {
   editionId?: string;
 };
 
-const NONE = { papers: 0, toScreen: 0, inReview: 0, accepted: 0, registered: 0, paid: 0, revenue: 0 };
+const NONE = { papers: 0, toScreen: 0, inReview: 0, accepted: 0, registered: 0, awaitingPayment: 0, paid: 0, revenue: 0 };
 const NO_NEEDS = { toScreen: 0, requests: 0, failedPayments: 0, overdueReviews: 0, corrections: 0 };
 
 export const SAMPLE_CONFERENCES: Conference[] = [
@@ -66,7 +66,7 @@ export const SAMPLE_CONFERENCES: Conference[] = [
     ends: "2027-02-21",
     phase: "review",
     tone: 1,
-    numbers: { papers: 412, toScreen: 38, inReview: 241, accepted: 121, registered: 87, paid: 81, revenue: 434913 },
+    numbers: { papers: 412, toScreen: 38, inReview: 241, accepted: 121, registered: 81, awaitingPayment: 6, paid: 81, revenue: 434913 },
     needs: { toScreen: 38, requests: 2, failedPayments: 1, overdueReviews: 3, corrections: 1 },
     dates: [
       { id: "abstracts", label: "Abstracts close", at: "2026-12-09" },
@@ -90,7 +90,7 @@ export const SAMPLE_CONFERENCES: Conference[] = [
     ends: "2027-03-13",
     phase: "call",
     tone: 2,
-    numbers: { papers: 64, toScreen: 9, inReview: 0, accepted: 0, registered: 12, paid: 10, revenue: 29880 },
+    numbers: { papers: 64, toScreen: 9, inReview: 0, accepted: 0, registered: 10, awaitingPayment: 2, paid: 10, revenue: 29880 },
     needs: { toScreen: 9, requests: 3, failedPayments: 0, overdueReviews: 0, corrections: 0 },
     dates: [
       { id: "abstracts", label: "Abstracts close", at: "2026-12-09" },
@@ -131,7 +131,7 @@ export const SAMPLE_CONFERENCES: Conference[] = [
     ends: "2026-02-22",
     phase: "completed",
     tone: 1,
-    numbers: { papers: 356, toScreen: 0, inReview: 0, accepted: 118, registered: 142, paid: 139, revenue: 512400 },
+    numbers: { papers: 356, toScreen: 0, inReview: 0, accepted: 118, registered: 139, awaitingPayment: 3, paid: 139, revenue: 512400 },
     needs: { ...NO_NEEDS, corrections: 2 },
     dates: [{ id: "day", label: "Conference day", at: "2026-02-21" }],
     sample: true,
@@ -149,7 +149,7 @@ export const SAMPLE_CONFERENCES: Conference[] = [
     ends: "2026-03-14",
     phase: "completed",
     tone: 2,
-    numbers: { papers: 88, toScreen: 0, inReview: 0, accepted: 41, registered: 63, paid: 63, revenue: 151200 },
+    numbers: { papers: 88, toScreen: 0, inReview: 0, accepted: 41, registered: 63, awaitingPayment: 0, paid: 63, revenue: 151200 },
     needs: NO_NEEDS,
     dates: [{ id: "day", label: "Conference day", at: "2026-03-13" }],
     sample: true,

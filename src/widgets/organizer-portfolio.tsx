@@ -24,6 +24,7 @@ import { NumberRoll } from "@/components/hairline/number-roll";
 import { OnboardingChecklist } from "@/components/hairline/onboarding-checklist";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { conferenceRevenueByCurrency, formatConferenceMoney, formatConferenceRevenue, orderedRevenueEntries } from "@/lib/conference-registration-metrics";
 import {
   countdown,
   dateRange,
@@ -58,7 +59,7 @@ const PHASE_TONE: Record<Conference["phase"], string> = {
   completed: "bg-sunken text-ink-3",
 };
 const BAR = ["", "bg-[var(--chart-1)]", "bg-[var(--chart-2)]", "bg-[var(--chart-3)]", "bg-[var(--chart-4)]", "bg-[var(--chart-5)]"];
-const rupees = (n: number) => (n >= 100000 ? `₹${(n / 100000).toLocaleString("en-IN", { maximumFractionDigits: 2 })} L` : `₹${n.toLocaleString("en-IN")}`);
+const collected = (c: Conference) => formatConferenceRevenue(conferenceRevenueByCurrency(c.numbers));
 
 export function PhaseChip({ phase, className }: { phase: Conference["phase"]; className?: string }) {
   return <span className={cn("inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10.5px] font-medium", PHASE_TONE[phase], className)}>{PHASE_LABEL[phase]}</span>;
@@ -171,7 +172,7 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
       <div className="pointer-events-none flex items-end justify-between gap-3">
         {c.phase === "completed" ? (
           <p className="text-[12px] text-ink-2">
-            <span className="num text-[20px] font-semibold tracking-tight text-ink">{c.numbers.accepted}</span> papers · <span className="num">{c.numbers.registered}</span> attended
+            <span className="num text-[20px] font-semibold tracking-tight text-ink">{c.numbers.accepted}</span> papers · <span className="num">{c.numbers.registered}</span> confirmed
           </p>
         ) : (
           <p className="text-[12px] text-ink-3">
@@ -197,7 +198,7 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
         </div>
       ) : c.phase === "completed" ? (
         <div className="relative z-10 flex items-center gap-2 border-t border-line pt-2.5">
-          <span className="num text-[11px] text-ink-3">{rupees(c.numbers.revenue)}{c.numbers.revenueUsd ? ` + $${c.numbers.revenueUsd.toLocaleString("en-US")}` : ""} collected</span>
+          <span className="num text-[11px] text-ink-3">{collected(c)} collected</span>
           <Button size="xs" variant="outline" className="ml-auto" onClick={() => openNewConference(c)}>
             <Repeat2 /> Run it again
           </Button>
@@ -210,13 +211,11 @@ function ConferenceCard({ c, onOpen }: { c: Conference; onOpen: () => void }) {
           </div>
           <div>
             <dd className="num text-[13px] font-semibold text-ink">{c.numbers.registered}</dd>
-            <dt>registered</dt>
+            <dt>confirmed</dt>
+            <p className={cn("mt-0.5", c.numbers.awaitingPayment ? "text-warn" : "text-ink-3")}>{c.numbers.awaitingPayment ?? 0} awaiting payment</p>
           </div>
           <div>
-            <dd className="num flex flex-wrap gap-x-1 text-[13px] font-semibold text-ink [overflow-wrap:anywhere]">
-              <span>{rupees(c.numbers.revenue)}</span>
-              {!!c.numbers.revenueUsd && <span>+ ${c.numbers.revenueUsd.toLocaleString("en-US")}</span>}
-            </dd>
+            <dd className="num flex flex-wrap gap-x-1 text-[13px] font-semibold text-ink [overflow-wrap:anywhere]">{collected(c)}</dd>
             <dt>collected</dt>
           </div>
         </dl>
@@ -333,10 +332,16 @@ export function TotalsWidget() {
   const everything = useConferences().filter((c) => c.phase !== "draft");
   const [scope, setScope] = useState<Scope>("active");
   const list = scope === "active" ? everything.filter((c) => c.phase !== "completed") : everything;
-  const rows: { id: string; label: string; of: (c: Conference) => number; fmt: (n: number) => string }[] = [
+  const currencies = orderedRevenueEntries(Object.fromEntries(list.flatMap(c => Object.keys(conferenceRevenueByCurrency(c.numbers))).map(code => [code, 0]))).map(([code]) => code);
+  const rows: { id: string; label: string; of: (c: Conference) => number; fmt: (n: number) => string; monetary?: boolean }[] = [
     { id: "papers", label: "Papers", of: (c) => c.numbers.papers, fmt: (n) => n.toLocaleString("en-IN") },
-    { id: "registered", label: "Registered", of: (c) => c.numbers.registered, fmt: (n) => n.toLocaleString("en-IN") },
-    { id: "revenue", label: "Collected", of: (c) => c.numbers.revenue, fmt: rupees },
+    { id: "registered", label: "Confirmed registrations", of: (c) => c.numbers.registered, fmt: (n) => n.toLocaleString("en-IN") },
+    { id: "awaiting", label: "Awaiting payment", of: (c) => c.numbers.awaitingPayment ?? 0, fmt: (n) => n.toLocaleString("en-IN") },
+    ...(currencies.length ? currencies : ["INR"]).map(currency => ({
+      id: `revenue-${currency}`, label: `Collected · ${currency}`,
+      of: (c: Conference) => conferenceRevenueByCurrency(c.numbers)[currency] ?? 0,
+      fmt: (n: number) => formatConferenceMoney(n, currency), monetary: true,
+    })),
   ];
   return (
     <Widget
@@ -355,9 +360,9 @@ export function TotalsWidget() {
             <div key={r.id}>
               <div className="mb-1.5 flex items-baseline justify-between gap-2">
                 <span className="text-[12px] text-ink-3">{r.label}</span>
-                <span className="num text-[18px] font-semibold tracking-tight text-ink">{r.id === "revenue" ? r.fmt(total) : <NumberRoll value={total} locales="en-IN" />}</span>
+                <span className="num text-[18px] font-semibold tracking-tight text-ink">{r.monetary ? r.fmt(Math.round(total * 100) / 100) : <NumberRoll value={total} locales="en-IN" />}</span>
               </div>
-              <SplitBar parts={list.map((c) => ({ value: Math.max(r.of(c), 0.0001), className: BAR[c.tone], label: `${c.short}: ${r.fmt(r.of(c))}` }))} />
+              <SplitBar className="bg-sunken" parts={list.map((c) => ({ value: Math.max(r.of(c), 0), className: BAR[c.tone], label: `${c.short}: ${r.fmt(r.of(c))}` }))} />
             </div>
           );
         })}

@@ -16,6 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCurrentConference, type Conference } from "@/app/organizer/conferences";
 import { Meter, Ring, Row, Seg, Source, SplitBar, Tag, Widget } from "./kit";
 import { cn } from "@/lib/utils";
+import { formatConferenceMoney, formatConferenceRevenue } from "@/lib/conference-registration-metrics";
 import { useOrgQuery } from "@/app/real/organizer";
 
 export type LiveEdition = { c: Conference; q: Live<EditionDetail> };
@@ -52,7 +53,6 @@ function HowItFills({ steps, action, page }: { steps: string[]; action: string; 
   );
 }
 
-const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 const label = (k: string) => k.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
 const shortDay = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "");
 const footer = (what: string) => <Source>{what} · live from ScholarVault</Source>;
@@ -81,7 +81,7 @@ export function LiveFunnel({ c, q }: LiveEdition) {
             { id: "review", label: "Reviewed" },
             { id: "decided", label: "Decided" },
             { id: "accepted", label: "Accepted" },
-            { id: "registered", label: "Registered" },
+            { id: "registered", label: "Paper registered" },
           ]}
           periods={[{ id: "all", label: "All time", values: [f.submitted, f.screened, f.inReview, f.decided, f.accepted, f.registered] }]}
           defaultValue="all"
@@ -141,7 +141,7 @@ export function LiveRegistrations({ q }: LiveEdition) {
     <Widget
       title="Registrations"
       icon={<IndianRupee />}
-      meta={r ? `${r.total} registered` : undefined}
+      meta={r ? `${r.confirmed} confirmed · ${r.pending} awaiting payment` : undefined}
       skeleton="metric"
       state={liveState(q, (d) => d.registrations.total === 0)}
       footer={footer("conference_registrations")}
@@ -151,9 +151,9 @@ export function LiveRegistrations({ q }: LiveEdition) {
         <>
           <div className="flex items-end justify-between gap-3">
             <div>
-              <p className="num text-3xl font-semibold tracking-tight text-ink">{r.paid}</p>
+              <p className="num text-3xl font-semibold tracking-tight text-ink">{r.confirmed}</p>
               <p className="text-xs text-ink-3">
-                paid · {r.waived} waived · {inr(r.collected)} collected
+                confirmed · {formatConferenceRevenue(r.collectedByCurrency)} collected
               </p>
             </div>
             {series.length > 1 && <Sparkline data={series} width={120} height={40} variant="area" color="text-brand" showLastPoint />}
@@ -179,12 +179,12 @@ export function LiveRegistrations({ q }: LiveEdition) {
 
 export function LiveDropoffs({ q }: LiveEdition) {
   const r = q.data?.registrations;
-  const waiting = (r?.recent ?? []).filter((x) => !["paid", "waived", "refunded", "cancelled"].includes(String(x.payment)));
+  const waiting = r?.recentPending ?? [];
   return (
     <Widget
       title="Unpaid registrations"
       icon={<ShoppingCart />}
-      meta="registered, not paid"
+      meta="Awaiting payment, not confirmed"
       state={liveState(q, (d) => d.registrations.pending === 0)}
       footer={footer("conference_registrations")}
       empty={{ icon: <ShoppingCart />, title: "Nobody is waiting to pay", body: "Registrations that started checkout and haven't paid show here, with a reminder button." }}
@@ -193,11 +193,11 @@ export function LiveDropoffs({ q }: LiveEdition) {
         <>
           <div className="flex items-baseline gap-2">
             <span className="num text-3xl font-semibold tracking-tight text-ink">{r.pending}</span>
-            <span className="text-sm text-ink-2">of {r.total} registrations</span>
+            <span className="text-sm text-ink-2">unconfirmed registrations</span>
           </div>
           <ul className="-mx-1 mt-2 flex flex-col">
             {waiting.slice(0, 3).map((x) => (
-              <Row key={x.number ?? x.at} title={x.number ?? "Registration"} sub={`${label(x.type)} · ${inr(x.amount)} · ${shortDay(x.at)}`} className="py-1.5" />
+              <Row key={x.number ?? x.at} title={x.number ?? "Registration"} sub={`${label(x.type)} · ${formatConferenceMoney(x.amount, x.currency)} · ${shortDay(x.at)}`} className="py-1.5" />
             ))}
           </ul>
         </>
@@ -621,7 +621,7 @@ export function LiveGrants({ q }: LiveEdition) {
 /** Payments to approve: registrations whose payment hasn't cleared, to check on the Registrations page. */
 export function LiveWires({ q }: LiveEdition) {
   const go = useGo();
-  const waiting = (q.data?.registrations.recent ?? []).filter((x) => !["paid", "waived", "refunded", "cancelled"].includes(String(x.payment)));
+  const waiting = q.data?.registrations.recentPending ?? [];
   const pending = q.data?.registrations.pending ?? 0;
   return (
     <Widget
@@ -637,7 +637,7 @@ export function LiveWires({ q }: LiveEdition) {
           <li key={r.number ?? i} className="flex flex-col gap-2 rounded-lg border border-line p-2.5">
             <div className="flex items-center gap-2">
               <p className="flex-1 truncate text-[13px] font-medium text-ink">{label(r.type)}</p>
-              <span className="num text-[13px] font-semibold text-ink">{inr(r.amount)}</span>
+              <span className="num text-[13px] font-semibold text-ink">{formatConferenceMoney(r.amount, r.currency)}</span>
             </div>
             <div className="flex items-center gap-2">
               <Tag className="bg-warn-wash text-warn">{label(r.payment)}</Tag>
@@ -661,7 +661,7 @@ export function LiveMessages({ q }: LiveEdition) {
   const unregistered = d ? Math.max(0, d.funnel.accepted - d.funnel.registered) : 0;
   const unpaid = d?.registrations.pending ?? 0;
   const suggested = [
-    unregistered > 0 && { title: "Accepted, not yet registered", sub: `${unregistered} ${unregistered === 1 ? "author" : "authors"}` },
+    unregistered > 0 && { title: "Accepted, no confirmed registration", sub: `${unregistered} ${unregistered === 1 ? "paper" : "papers"}` },
     unpaid > 0 && { title: "Unpaid registrants", sub: `${unpaid} ${unpaid === 1 ? "delegate" : "delegates"} · checkout not finished` },
   ].filter(Boolean) as { title: string; sub: string }[];
   const sent = d ? Object.entries(d.outbox.byTemplate).sort((a, b) => b[1] - a[1]).slice(0, 3) : [];
@@ -691,7 +691,7 @@ export function LiveMessages({ q }: LiveEdition) {
             ))}
           </ul>
         ) : (
-          <p className="py-2 text-xs text-ink-3">Everyone accepted has registered and paid.</p>
+          <p className="py-2 text-xs text-ink-3">Every accepted paper has a confirmed registration.</p>
         )
       ) : (
         <ul className="flex flex-col">

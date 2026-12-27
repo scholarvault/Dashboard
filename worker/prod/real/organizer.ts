@@ -23,6 +23,7 @@
  *   GET /real/organizer/:slug/credentials/:id/pdf   a five-minute link to the issued PDF
  */
 import type { Hono, Context } from "hono";
+import { confirmedSubmissionIds } from "../../../src/lib/conference-registration-metrics";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { runInRequest } from "../shim/context";
 import { getEditionBySlug, userCanManageConference } from "../src/features/conferences/server";
@@ -321,11 +322,13 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
     const a = await access(c, c.req.param("slug"));
     if ("error" in a) return c.json({ error: a.error }, a.status);
     const db = dbOf(c);
-    const [regs, events] = await Promise.all([
-      db.from("conference_registrations").select("submission_id,registration_status").eq("conference_edition_id", a.edition.id).not("submission_id", "is", null),
+    const [regs, accepted, events] = await Promise.all([
+      db.from("conference_registrations").select("id,submission_id,participant_type,registration_status,payment_status").eq("conference_edition_id", a.edition.id).not("submission_id", "is", null),
+      db.from("conference_submissions").select("id").eq("conference_edition_id", a.edition.id).eq("decision_status", "accepted").is("withdrawn_at", null),
       db.from("conference_submission_events").select("submission_id,event_type,created_at,submission:conference_submissions!inner(conference_edition_id)").eq("submission.conference_edition_id", a.edition.id).in("event_type", ["acceptance_letter_downloaded", "guest_submission_received", "guest_email_verified"]).order("created_at", { ascending: true }),
     ]);
     if (regs.error) return c.json({ error: regs.error.message }, 502);
+    if (accepted.error) return c.json({ error: accepted.error.message }, 502);
     if (events.error) return c.json({ error: events.error.message }, 502);
     // The latest email each submission produced, and whether it arrived (Resend's delivery events).
     const mail = await db.from("conference_email_outbox").select("id,template_key,recipient_email,status,idempotency_key,sent_at,created_at").eq("conference_edition_id", a.edition.id).order("created_at", { ascending: false }).limit(2000);
@@ -335,7 +338,7 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
     type AiOut = { agents: { name: string; score: number; feedback: string }[]; score: number; verdict: string; comment: string };
     const out: Record<string, { registered?: boolean; letter?: string; guest?: boolean; verified?: boolean; mail?: { template: string; to: string; delivery: string; at: string }; ai?: AiOut }> = {};
     const of = (id: string) => (out[id] = out[id] ?? {});
-    for (const r of regs.data ?? []) if (r.registration_status !== "cancelled") of(r.submission_id as string).registered = true;
+    for (const id of confirmedSubmissionIds(regs.data ?? [], new Set((accepted.data ?? []).map(s => s.id as string)))) of(id).registered = true;
     for (const e of events.data ?? []) {
       const x = of(e.submission_id as string);
       if (e.event_type === "acceptance_letter_downloaded") x.letter = x.letter ?? (e.created_at as string);

@@ -33,6 +33,7 @@ import { StatsBand } from "@/components/hairline/stats-band";
 import { Steps } from "@/components/hairline/steps";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { conferenceRevenueByCurrency, orderedRevenueEntries } from "@/lib/conference-registration-metrics";
 import { Meter, Ring, Row, SampleNote, Seg, Source, Tag, Widget } from "./kit";
 import { LiveCredentials, LiveDropoffs, LiveFunnel, LiveOutbox, LiveQueue, LiveRegistrations, LiveRequests, LiveReviewerLoad, LiveDuplicates, LiveProgramme, LiveTrust, useLiveEdition } from "./organizer-live";
 import { countdown, dateRange, daysUntil, MODE_LABEL, useConferences, useCurrentConference } from "@/app/organizer/conferences";
@@ -69,12 +70,12 @@ export function EditionOverviewWidget() {
             { value: n.papers, label: "Papers" },
             ...(c?.phase === "completed" ? [] : [{ value: n.toScreen, label: "To screen" }, { value: n.inReview, label: "In review" }]),
             { value: n.accepted, label: "Accepted" },
-            { value: n.registered, label: "Registered" },
-            n.revenue >= 100000
-              ? { value: Math.round(n.revenue / 1000) / 100, label: "Collected", prefix: "₹", suffix: " L", format: { maximumFractionDigits: 2 } }
-              : { value: n.revenue, label: n.revenueUsd ? "Collected in ₹" : "Collected", prefix: "₹", format: { maximumFractionDigits: 0 } },
-            // Dollars are their own figure, never added to rupees (16 Dec 2026).
-            ...(n.revenueUsd ? [{ value: n.revenueUsd, label: "Collected in $", prefix: "$", format: { maximumFractionDigits: 2 } }] : []),
+            { value: n.registered, label: "Confirmed registrations" },
+            { value: n.awaitingPayment ?? 0, label: "Awaiting payment" },
+            ...orderedRevenueEntries(conferenceRevenueByCurrency(n)).map(([currency, value]) => ({
+              value, label: `Collected · ${currency}`, prefix: currency === "INR" ? "₹" : currency === "USD" ? "$" : `${currency} `,
+              format: { maximumFractionDigits: 2 },
+            })),
           ]}
         />
       )}
@@ -105,10 +106,10 @@ export function SubmissionFunnelWidget() {
           { id: "review", label: "In review" },
           { id: "decided", label: "Decided" },
           { id: "accepted", label: "Accepted" },
-          { id: "registered", label: "Registered" },
+          { id: "registered", label: "Paper registered" },
         ]}
         periods={[
-          { id: "all", label: "All time", values: [412, 368, 241, 198, 121, 87] },
+          { id: "all", label: "All time", values: [412, 368, 241, 198, 121, 81] },
           { id: "week", label: "This week", values: [38, 35, 29, 12, 7, 5] },
         ]}
         defaultValue="all"
