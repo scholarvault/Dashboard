@@ -16,12 +16,13 @@ assert.equal(res.status,200);assert.match(html,/data-state="active"/);assert.mat
 assert.ok(!html.includes("<script>alert(1)</script>"));assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));assert.ok(!html.includes("10000"));
 assert.equal(res.headers.get("Cache-Control"),"private, no-store, max-age=0");assert.equal(res.headers.get("Referrer-Policy"),"same-origin");assert.ok(html.includes('<meta name="referrer" content="same-origin">'));assert.match(res.headers.get("Content-Security-Policy"),/frame-ancestors 'none'/);
 assert.equal(checkouts,0);
+assert.match(html,/class="amount foil"/);assert.match(html,/@media\(prefers-reduced-motion:reduce\)/);assert.match(html,/@keyframes qp-foil-sweep/);assert.match(html,/data-amount="10"/);
 assert.match(html,/class="card ticket"/);assert.match(html,/aria-label="Payment progress"/);assert.match(html,/aria-current="step"><span class="stepnum">1/);assert.ok(html.includes("Protect your payment"));
 assert.ok(html.includes('name="email" type="email" autocomplete="email"'));assert.ok(html.includes('name="phone" inputmode="tel"'));assert.ok(html.includes("Federal Bank · Secure payment gateway"));
-const unlocked=renderDedicatedQuickPay({...fixture,amountLocked:false},true);assert.match(unlocked,/name="amount" type="number" min="10" max="100000" step="0.01"/);assert.match(unlocked,/Suggested amount/);assert.match(unlocked,/Continue to secure payment/);
-const paidView=renderDedicatedQuickPay({...fixture,status:"paid",paidAt:"2026-12-27"},true);assert.ok(!paidView.includes('aria-label="Payment progress"'));assert.ok(!paidView.includes('name="email"'));assert.match(paidView,/Payment recorded/);
+const unlocked=renderDedicatedQuickPay({...fixture,amountLocked:false},true);assert.match(unlocked,/name="amount" type="number" min="10" max="100000" step="0.01"/);assert.match(unlocked,/Suggested amount/);assert.ok(!unlocked.includes('class="amount foil"'));assert.match(unlocked,/Continue to secure payment/);
+const paidView=renderDedicatedQuickPay({...fixture,status:"paid",paidAt:"2026-12-27"},true);assert.ok(!paidView.includes('aria-label="Payment progress"'));assert.ok(!paidView.includes('name="email"'));assert.match(paidView,/Payment recorded/);assert.ok(!paidView.includes('class="amount foil"'));
 for(const state of [{status:"deactivated",expired:false},{status:"paid",expired:false},{status:"active",expired:true}]){
- current={...fixture,...state};res=await get(PAY,PATH+"?status=success&amount=10000");html=await res.text();assert.equal(res.status,200);assert.ok(!html.includes('action="'+PATH+'/checkout"'));assert.match(html,/data-amount="10"/);
+ current={...fixture,...state};res=await get(PAY,PATH+"?status=success&amount=10000");html=await res.text();assert.equal(res.status,200);assert.ok(!html.includes('action="'+PATH+'/checkout"'));assert.match(html,/data-amount="10"/);assert.ok(!html.includes('class="amount foil"'));
  assert.ok(html.includes(state.status==="deactivated"?"Link cancelled":state.status==="paid"?"Payment recorded":"Link expired"));
 }
 current={...fixture,status:"expired"};res=await get(PAY);assert.match(await res.text(),/Link expired/);
