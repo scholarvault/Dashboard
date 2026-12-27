@@ -6,12 +6,12 @@ import { useAccount } from "../account-state";
 import { openSearch } from "../organizer/ui";
 import { startTour } from "./onboarding";
 
-export function ReturnGuide({ replay = false, stories }: { replay?: boolean; stories?: () => void }) {
+export function ReturnGuide({ replay = false, stories, customize }: { customize?:()=>void; replay?: boolean; stories?: () => void }) {
   const navigate = useNavigate();
   const me = useMe().data;
   const record = useResearch();
   const account = useAccount();
-  const key = "sv:workspace-guide:v2:" + me?.userId;
+  const key = "sv:workspace-guide:v3:" + me?.userId;
   const [closed, setClosed] = useState("");
   const [discover, setDiscover] = useState(false);
   if (!replay) {
@@ -49,6 +49,16 @@ export function ReturnGuide({ replay = false, stories }: { replay?: boolean; sto
           <Icon className="size-4 shrink-0 text-brand-ink"/>{name}
           {n!=null && n>0 && <span className="ml-auto text-xs text-ink-2">{n}</span>}
         </Link>)}
+      </div>
+      <div className="mt-3 rounded-xl bg-sunken p-3 text-[13px]">
+        <Link to="/$space/$page" params={{space:"research",page:"conferences"}} className="inline-flex min-h-10 items-center gap-2 font-medium">My conferences <ArrowUpRight size={15}/></Link>
+        <p className="text-ink-2">Check paid seats and upcoming events here. Use the email you registered with. If a payment is missing, check your receipt before paying again.</p>
+        <div className="mt-2 flex flex-wrap gap-x-4 font-medium">
+          <Link to="/$space/$page" params={{space:"research",page:"profile"}} className="inline-flex min-h-10 items-center">{me?.hasProfile?"Review profile strength":"Complete profile"}</Link>
+          <Link to="/$space/$page" params={{space:"research",page:"connectors"}} className="inline-flex min-h-10 items-center">Review connections</Link>
+          {customize&&<button className="min-h-10" onClick={()=>{dismiss();customize()}}>Customize Home</button>}
+        </div>
+        <p className="text-xs text-ink-2">Reconnect only the services that ask you to sign in again.</p>
       </div>
       {record.error && <p className="mt-2 text-xs text-warn">We couldn’t load your record summary. Try again before adding anything twice.</p>}
     </>}

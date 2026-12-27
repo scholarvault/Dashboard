@@ -242,7 +242,7 @@ export function BoardPage({
           </Alert>
         )}
         {/* A conference announcement from the team, on the Research Home only (src/app/announce). */}
-        {empty && role === "researcher" && <div className="space-y-3 [&:has(>section)]:mb-4"><HomeAnnouncement /><ReturnGuide /></div>}
+        {empty && role === "researcher" && <div className="space-y-3 [&:has(>section)]:mb-4"><HomeAnnouncement /><ReturnGuide customize={()=>setEditing(true)} /></div>}
         {empty && <WorkspaceConvenience role={role}/>}
         {/* Every widget hidden: never a blank page. Say so, and offer the way back (12 Dec 2026 fix). */}
         {!restored && <div role="status" className="py-5 text-sm text-ink-3">Restoring your layout…</div>}

@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- Guide returning researchers to their paid seats, profile, connections and Home layout controls.
+
 - Refresh guest email confirmation, conference embeds, stage countdown and sign-in.
 - Show confirmed account seats separately from paper-specific registration. Read public SCVS and completion records, internship certificates and published replays on Cloudflare.
 
