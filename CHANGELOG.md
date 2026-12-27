@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-27 · International checkout
+
+- Pass the selected USD currency explicitly to Dodo on public checkout. Never substitute the student product for an unmapped pass.
+
 ## 2026-12-27 · Payment emails
 
 - QuickPay sends payment links through Resend. Retry the same active link from its details.

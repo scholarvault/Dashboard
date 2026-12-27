@@ -668,8 +668,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const productId =
       matchedCategory.payment_config?.dodo_product_id ||
       matchedCategory.payment_config?.dodo_products?.USD?.product_id ||
-      stdUsd[catKey]?.productId ||
-      stdUsd.student_scholar?.productId;
+      stdUsd[catKey]?.productId;
 
     if (!productId) {
       return appendCors(
@@ -692,7 +691,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         product_cart: [{ product_id: productId, quantity: 1 }],
         customer: { email, name },
         return_url: returnUrl,
-        ...(dodoBillingCurrency ? { billing_currency: dodoBillingCurrency } : {}),
+        billing_currency: dodoBillingCurrency ?? "USD",
         metadata: {
           type: "scholarvault_conference",
           order_id: orderId,
