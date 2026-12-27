@@ -21,7 +21,31 @@ export type QuickPayEnv = {
   QUICKPAY_IFSC?: string;
 };
 
-export type LinkStatus = "active" | "paid" | "deactivated";
+export type LinkStatus = "active" | "paid" | "deactivated" | "expired" | "cancelled";
+export type QuickPayInvoicePolicy = { mode: "receipt_only" | "tax_invoice_inclusive"; conferenceSlug?: string };
+export type BankState = "processing" | "cancelled" | "failed" | "verification" | "confirmed";
+function objectValue(v: unknown): Record<string, unknown> { return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}; }
+export function invoicePolicy(v: unknown): QuickPayInvoicePolicy {
+  const p = objectValue(v);
+  const mode = p.mode === "tax_invoice_inclusive" ? "tax_invoice_inclusive" : "receipt_only";
+  const slug = String(p.conferenceSlug ?? "").trim();
+  return { mode, ...(/^[a-z0-9-]{1,80}$/.test(slug) ? { conferenceSlug: slug } : {}) };
+}
+export function effectiveLinkStatus(row: Record<string, unknown>, now = Date.now()): LinkStatus {
+  const status = String(row.status ?? "active") as LinkStatus;
+  if (status === "active" && row.expires_at && (!Number.isFinite(Date.parse(String(row.expires_at))) || Date.parse(String(row.expires_at)) <= now)) return "expired";
+  return status;
+}
+function bankState(row: Record<string, unknown> | undefined): BankState | undefined {
+  if (!row) return;
+  const state = objectValue(row.bank_result).state;
+  if (row.status === "confirmed") return "confirmed";
+  if (state === "cancelled" || state === "failed" || state === "verification" || state === "processing") return state;
+  if (row.status === "failed" || row.status === "cancelled") return row.status;
+  return "processing";
+}
+type DocumentDetail = { kind: string; status: string; receiptNumber: string | null; invoiceId: string | null };
+
 
 export type QuickPayLink = {
   id: string;
@@ -41,6 +65,12 @@ export type QuickPayLink = {
   createdAt: string;
   createdBy: string | null;
   url: string;
+  invoicePolicy: QuickPayInvoicePolicy;
+  bankState?: BankState;
+  checkoutStarted?: boolean;
+  billingDetails?: Record<string, unknown>;
+  documents?: DocumentDetail[];
+  emailDelivery?: string;
 };
 
 export type LedgerEntry = {
@@ -55,6 +85,8 @@ export type LedgerEntry = {
   reference: string | null;
   utr: string | null;
   at: string;
+  bankState?: BankState;
+  matched?: boolean;
 };
 
 const DEFAULT_BASE = "https://pay.scholarvault.in";
@@ -95,7 +127,7 @@ function toLink(row: Record<string, unknown>, base?: string): QuickPayLink {
     recipientName: (row.recipient_name as string | null) || null,
     recipientEmail: (row.recipient_email as string | null) || null,
     recipientPhone: (row.recipient_phone as string | null) || null,
-    status: (row.status as LinkStatus) ?? "active",
+    status: effectiveLinkStatus(row),
     orderId: (row.order_id as string | null) ?? null,
     utr: (row.utr as string | null) ?? null,
     expiresAt: (row.expires_at as string | null) ?? null,
@@ -103,6 +135,8 @@ function toLink(row: Record<string, unknown>, base?: string): QuickPayLink {
     createdAt: String(row.created_at ?? new Date().toISOString()),
     createdBy: (row.created_by as string | null) ?? null,
     url: linkUrl(id, base),
+    invoicePolicy: invoicePolicy(row.invoice_policy),
+    emailDelivery: String(objectValue(row.email_delivery).status ?? objectValue(row.email_delivery).state ?? "") || undefined,
   };
 }
 
@@ -112,10 +146,22 @@ export async function listQuickPayLinks(
 ): Promise<{ ok: boolean; links: QuickPayLink[]; error?: string }> {
   const limit = Math.min(Math.max(Number(opts.limit ?? 100) || 100, 1), 500);
   let q = db.from("quickpay_links").select("*").order("created_at", { ascending: false }).limit(limit);
-  if (opts.status && opts.status !== "all") q = q.eq("status", opts.status);
+  // Expiry is computed from the date, not a historical status write.
   const { data, error } = await q;
   if (error) return { ok: false, links: [], error: error.message };
-  return { ok: true, links: (data ?? []).map((r) => toLink(r as Record<string, unknown>, opts.base)) };
+  const rows=(data??[]) as Record<string,unknown>[];
+  const orders=rows.map(r=>String(r.order_id??"")).filter(Boolean);
+  const attempts = orders.length ? await db.from("quickpay_transactions").select("id,order_id,link_id,status,bank_result,billing_details").in("order_id",orders).eq("channel",SAVED_QUICKPAY_CHANNEL) : null;
+  if(attempts?.error) return {ok:false,links:[],error:"Payment attempt details unavailable."};
+  const ids=(attempts?.data??[]).map(r=>r.id);
+  const docs=ids.length ? await db.from("quickpay_documents").select("transaction_id,invoice_id,kind,receipt_number,delivery_status").in("transaction_id",ids):null;
+  if(docs?.error) return {ok:false,links:[],error:"Document details unavailable."};
+  const links=rows.map(r=>{
+    const link=toLink(r,opts.base), attempt=(attempts?.data??[]).find(a=>a.link_id===link.id&&a.order_id===link.orderId);
+    const documents=(docs?.data??[]).filter(d=>d.transaction_id===attempt?.id).map(d=>({kind:String(d.kind),status:String(d.delivery_status),receiptNumber:d.receipt_number as string|null,invoiceId:d.invoice_id as string|null}));
+    return {...link,bankState:bankState(attempt),checkoutStarted:!!attempt,billingDetails:attempt?objectValue(attempt.billing_details):undefined,documents};
+  });
+  return {ok:true,links:opts.status&&opts.status!=="all"?links.filter(l=>l.status===opts.status):links};
 }
 
 export type CreateLinkInput = {
@@ -128,6 +174,7 @@ export type CreateLinkInput = {
   recipientEmail?: string;
   recipientPhone?: string;
   expiresInDays?: number | null;
+  invoicePolicy?: QuickPayInvoicePolicy;
 };
 
 export async function createQuickPayLink(
@@ -146,7 +193,13 @@ export async function createQuickPayLink(
   const days = input.expiresInDays === null || input.expiresInDays === undefined ? null : Number(input.expiresInDays);
   const expiresAt = days && days > 0 ? new Date(Date.now() + days * 86_400_000).toISOString() : null;
 
+  const policy=invoicePolicy(input.invoicePolicy);
+  if(policy.mode==="tax_invoice_inclusive"){
+    const configured=await taxSettings(db,policy.conferenceSlug);
+    if(!configured.ok) return {ok:false,error:configured.error};
+  }
   const row = {
+    invoice_policy: policy,
     id: newLinkId(),
     title,
     description: String(input.description ?? "").trim() || null,
@@ -222,7 +275,7 @@ export async function quickPayLedger(
   const [tx, pay] = await Promise.all([
     db
       .from("quickpay_transactions")
-      .select("id,order_id,link_id,amount,payer_name,payer_email,purpose,channel,status,utr,gateway_reference,created_at")
+      .select("id,order_id,link_id,amount,payer_name,payer_email,purpose,channel,status,utr,gateway_reference,created_at,bank_result")
       .order("created_at", { ascending: false })
       .limit(limit),
     db
@@ -231,7 +284,7 @@ export async function quickPayLedger(
       .order("created_at", { ascending: false })
       .limit(limit),
   ]);
-  if (tx.error && pay.error) return { ok: false, entries: [], error: tx.error.message };
+  if (tx.error || pay.error) return { ok: false, entries: [], error: tx.error?.message ?? pay.error?.message };
 
   // A conference payment only carries a registration id; the number and the person make the row readable.
   const regIds = Array.from(new Set((pay.data ?? []).map((r) => (r as Record<string, unknown>).registration_id).filter(Boolean) as string[]));
@@ -249,6 +302,8 @@ export async function quickPayLedger(
   }
 
   const entries: LedgerEntry[] = [];
+  const txOrders = new Map((tx.data??[]).filter(r=>r.status==="confirmed").map(r=>[String(r.order_id),Math.round(Number(r.amount)*100)]));
+  const matchedOrders = new Set((pay.data??[]).filter(r=>r.provider==="quickpay" && String(r.currency??"INR").toUpperCase()==="INR" && txOrders.get(String(r.provider_payment_id))===Math.round(Number(r.amount)*100)).map(r=>String(r.provider_payment_id)));
   for (const r of tx.data ?? []) {
     const row = r as Record<string, unknown>;
     entries.push({
@@ -263,10 +318,13 @@ export async function quickPayLedger(
       reference: (row.order_id as string | null) ?? (row.gateway_reference as string | null) ?? null,
       utr: (row.utr as string | null) ?? null,
       at: String(row.created_at ?? ""),
+      bankState: row.channel===SAVED_QUICKPAY_CHANNEL ? bankState(row) : undefined,
+      matched: matchedOrders.has(String(row.order_id)),
     });
   }
   for (const r of pay.data ?? []) {
     const row = r as Record<string, unknown>;
+    if(row.provider==="quickpay" && String(row.currency??"INR").toUpperCase()==="INR" && txOrders.get(String(row.provider_payment_id))===Math.round(Number(row.amount)*100)) continue;
     const meta = (row.metadata ?? {}) as Record<string, unknown>;
     const reg = regs.get(String(row.registration_id ?? ""));
     entries.push({
@@ -299,14 +357,14 @@ export type QuickPaySummary = {
 
 export async function quickPaySummary(db: SupabaseClient): Promise<{ ok: boolean; summary: QuickPaySummary; error?: string }> {
   const [links, tx] = await Promise.all([
-    db.from("quickpay_links").select("status,amount"),
+    db.from("quickpay_links").select("status,amount,expires_at"),
     db.from("quickpay_transactions").select("status,amount"),
   ]);
-  if (links.error) return { ok: false, summary: emptySummary(), error: links.error.message };
+  if (links.error || tx.error) return { ok: false, summary: emptySummary(), error: links.error?.message ?? tx.error?.message };
   const rows = (links.data ?? []) as { status: string; amount: number }[];
   const txs = (tx.data ?? []) as { status: string; amount: number }[];
   const paidLinks = rows.filter((r) => r.status === "paid");
-  const activeLinks = rows.filter((r) => r.status === "active");
+  const activeLinks = rows.filter((r) => effectiveLinkStatus(r) === "active");
   const confirmed = txs.filter((t) => t.status === "confirmed");
   const pending = txs.filter((t) => t.status === "pending");
   return {
@@ -344,6 +402,9 @@ export type PublicLink = {
   utr: string | null;
   orderId: string | null;
   createdAt: string;
+  bankState?: BankState;
+  checkoutStarted?: boolean;
+  invoicePolicy?: QuickPayInvoicePolicy;
 };
 
 /** What a payer may see: no emails, no phone numbers, no organizer ids. */
@@ -355,6 +416,8 @@ export async function publicLinkByCode(db: SupabaseClient, code: string): Promis
   if (!data) return { ok: false, error: "That payment link does not exist." };
   const row = data as Record<string, unknown>;
   const expiresAt = (row.expires_at as string | null) ?? null;
+  const attempt = row.order_id ? await db.from("quickpay_transactions").select("status,bank_result").eq("link_id",id).eq("order_id",row.order_id).eq("channel",SAVED_QUICKPAY_CHANNEL).maybeSingle() : null;
+  if(attempt?.error) return {ok:false,error:"Payment status is temporarily unavailable."};
   return {
     ok: true,
     link: {
@@ -364,7 +427,10 @@ export async function publicLinkByCode(db: SupabaseClient, code: string): Promis
       amount: Number(row.amount ?? 0),
       amountLocked: Boolean(row.amount_locked),
       purpose: (row.purpose_category as string | null) ?? null,
-      status: (row.status as LinkStatus) ?? "deactivated",
+      status: effectiveLinkStatus(row),
+      bankState: bankState(attempt?.data ?? undefined),
+      checkoutStarted: Boolean(attempt?.data),
+      invoicePolicy: {mode:invoicePolicy(row.invoice_policy).mode},
       expired: Boolean(expiresAt) && (!Number.isFinite(Date.parse(expiresAt!)) || Date.parse(expiresAt!) <= Date.now()),
       recipientName: (row.recipient_name as string | null) || null,
       expiresAt,
@@ -589,6 +655,7 @@ export type InvoiceTaxMode = "cgst_sgst" | "igst" | "none";
 export type Invoice = {
   id: string;
   number: string;
+  quickpayTransactionId?: string | null;
   conferenceSlug: string | null;
   documentType: InvoiceDocumentType;
   payerName: string;
@@ -728,6 +795,7 @@ function toInvoice(row: Record<string, unknown>): Invoice {
   return {
     id: String(row.id),
     number: String(row.number ?? ""),
+    quickpayTransactionId: (row.quickpay_transaction_id as string|null) ?? null,
     conferenceSlug: (row.conference_slug as string | null) ?? null,
     documentType: row.document_type === "proforma" ? "proforma" : "tax_invoice",
     payerName: String(row.payer_name ?? ""),
@@ -870,6 +938,7 @@ export async function listInvoices(db: SupabaseClient, limit = 100): Promise<{ o
 }
 
 export type CreateInvoiceInput = {
+  quickpayTransactionId?: string;
   conferenceSlug?: string;
   documentType?: string;
   payerName?: string;
@@ -896,20 +965,69 @@ export type CreateInvoiceInput = {
   jurisdiction?: string;
 };
 
-const CURRENCIES = new Set(["INR", "USD", "EUR", "GBP", "AED", "SGD"]);
+const CURRENCIES = new Set(["INR", "USD", "EUR", "GBP", "AED", "SGD", "MYR"]);
+
+async function taxSettings(db: SupabaseClient, slug?: string): Promise<{ok:true; settings:InvoiceSettings}|{ok:false;error:string;receiptOnly?:true}> {
+  const fetchRow=async(slug:string)=>await db.from(SETTINGS_TABLE).select("*").eq("conference_slug",slug).maybeSingle();
+  let out=await fetchRow(slug||"*");
+  if(!out.error&&!out.data&&slug&&slug!=="*") out=await fetchRow("*");
+  const row=out.data;
+  const rate=Number(row?.default_tax_rate);
+  if(out.error) return {ok:false,error:"Invoice settings unavailable."};
+  if(!row||!String(row.supplier_name??"").trim()||!String(row.supplier_address??"").trim()||!/^[0-9]{2}[A-Z0-9]{13}$/.test(String(row.supplier_gstin??""))||!/^[0-9]{2}$/.test(String(row.supplier_state_code??""))||!String(row.supplier_gstin).startsWith(String(row.supplier_state_code))||!String(row.supplier_state??"").trim()||!/^\d{4,8}$/.test(String(row.default_sac??""))||row.default_tax_rate==null||!Number.isFinite(rate)||rate<=0||rate>50||row.is_export)
+    return {ok:false,receiptOnly:true,error:"Complete the domestic GST supplier, SAC and tax rate in Money invoice settings before issuing a tax invoice."};
+  return {ok:true,settings:toSettings(row)};
+}
+export function inclusiveAmounts(gross: number, rate: number) {
+  const paise=Math.round(gross*100);
+  const base=Math.round(paise*100/(100+rate));
+  return {subtotal:base/100,taxAmount:(paise-base)/100,total:paise/100};
+}
+async function verifiedQuickPayInvoice(db: SupabaseClient, id:string):Promise<{ok:true;input:CreateInvoiceInput;settings:InvoiceSettings;gross:number}|{ok:false;error:string;receiptOnly?:true}> {
+  const tx=await db.from("quickpay_transactions").select("*").eq("id",id).maybeSingle();
+  if(tx.error||!tx.data) return {ok:false,error:"Verified QuickPay transaction not found."};
+  const t=tx.data;
+  const link=await db.from("quickpay_links").select("*").eq("id",t.link_id).maybeSingle();
+  const l=link.data;
+  if(link.error||!l||t.status!=="confirmed"||t.channel!==SAVED_QUICKPAY_CHANNEL||l.status!=="paid"||l.order_id!==t.order_id||!t.gateway_reference||!t.utr||t.utr!==t.gateway_reference||t.utr!==l.utr||!Number.isFinite(Number(t.amount))||Number(t.amount)<10||Math.round(Number(t.amount)*100)!==Math.round(Number(l.amount)*100))
+    return {ok:false,error:"Payment has not been verified against its exact bank order."};
+  const policy=invoicePolicy(l.invoice_policy);
+  const billing=objectValue(t.billing_details);
+  const place=String(billing.placeOfSupplyCode??"").trim(), gstin=String(billing.gstin??"").trim().toUpperCase();
+  if(policy.mode!=="tax_invoice_inclusive"||billing.requestedInvoice!==true)
+    return {ok:false,receiptOnly:true,error:"This payment does not request a tax invoice."};
+  if(!String(billing.billingName??"").trim()||!String(billing.billingAddress??"").trim()||!/^\d{2}$/.test(place)||gstin&&(!/^[0-9]{2}[A-Z0-9]{13}$/.test(gstin)||!gstin.startsWith(place)))
+    return {ok:false,receiptOnly:true,error:"Complete billing name, address and valid place of supply are required."};
+  const configured=await taxSettings(db,policy.conferenceSlug);
+  if(!configured.ok) return configured;
+  const gross=Number(t.amount), amounts=inclusiveAmounts(gross,configured.settings.defaultTaxRate);
+  return {ok:true,settings:configured.settings,gross,input:{
+    conferenceSlug:policy.conferenceSlug,documentType:"tax_invoice",payerName:String(billing.billingName),payerAddress:String(billing.billingAddress),payerGstin:gstin,payerEmail:String(t.payer_email??""),payerPhone:String(t.payer_phone??""),currency:"INR",lineItems:[{label:String(l.title??t.purpose??"QuickPay payment"),qty:1,rate:amounts.subtotal}],taxRate:configured.settings.defaultTaxRate,placeOfSupplyCode:place,status:"paid",dueInDays:0,isExport:false,sacCode:configured.settings.defaultSac,notes:"Payment already received through QuickPay."
+  }};
+}
 
 export async function createInvoice(
   db: SupabaseClient,
   input: CreateInvoiceInput,
   createdBy: string,
-): Promise<{ ok: boolean; invoice?: Invoice; error?: string }> {
+): Promise<{ ok: boolean; invoice?: Invoice; error?: string; receiptOnly?:true }> {
+  const quickpayId=input.quickpayTransactionId;
+  let verified:Awaited<ReturnType<typeof verifiedQuickPayInvoice>>|undefined;
+  if(quickpayId) {
+    const existing=await db.from(INVOICE_TABLE).select("*").eq("quickpay_transaction_id",quickpayId).maybeSingle();
+    if(existing.error) return {ok:false,error:existing.error.message};
+    if(existing.data) return {ok:true,invoice:toInvoice(existing.data)};
+    verified=await verifiedQuickPayInvoice(db,quickpayId);
+    if(!verified.ok) return verified;
+    input=verified.input;
+  }
   const payerName = String(input.payerName ?? "").trim();
   if (!payerName) return { ok: false, error: "Who is the invoice for?" };
 
   const items = (input.lineItems ?? []).filter((l) => String(l.label ?? "").trim() && Number(l.rate) > 0);
   if (!items.length) return { ok: false, error: "Add at least one line with a label and a rate." };
 
-  const settingsOut = await getInvoiceSettings(db, input.conferenceSlug);
+  const settingsOut = verified?.ok ? verified : await getInvoiceSettings(db, input.conferenceSlug);
   if (!settingsOut.ok) return { ok: false, error: settingsOut.error };
   const settings = settingsOut.settings;
 
@@ -917,8 +1035,9 @@ export async function createInvoice(
   const isExport = Boolean(input.isExport ?? settings.isExport);
   const subtotal = items.reduce((n, l) => n + Number(l.qty || 1) * Number(l.rate || 0), 0);
   const taxRate = isExport ? 0 : Math.max(0, Math.min(50, Number(input.taxRate ?? settings.defaultTaxRate)));
-  const taxAmount = Math.round(subtotal * taxRate) / 100;
-  const total = Math.round((subtotal + taxAmount) * 100) / 100;
+  const inclusive = verified?.ok ? inclusiveAmounts(verified.gross,taxRate) : null;
+  const taxAmount = inclusive?.taxAmount ?? Math.round(subtotal * taxRate) / 100;
+  const total = inclusive?.total ?? Math.round((subtotal + taxAmount) * 100) / 100;
 
   const supplierStateCode = String(settings.supplier.stateCode ?? "").trim();
   const placeCode = String(input.placeOfSupplyCode ?? supplierStateCode).trim();
@@ -930,7 +1049,7 @@ export async function createInvoice(
     if (supplierStateCode && placeCode && supplierStateCode === placeCode) {
       taxMode = "cgst_sgst";
       cgstAmount = Math.round(taxAmount * 50) / 100;
-      sgstAmount = Math.round(taxAmount * 50) / 100;
+      sgstAmount = Math.round((taxAmount-cgstAmount)*100)/100;
     } else {
       taxMode = "igst";
       igstAmount = taxAmount;
@@ -957,6 +1076,7 @@ export async function createInvoice(
     .from(INVOICE_TABLE)
     .insert({
       number,
+      ...(quickpayId ? {quickpay_transaction_id:quickpayId} : {}),
       conference_slug: String(input.conferenceSlug ?? "").trim() || null,
       document_type: documentType,
       payer_name: payerName,
@@ -998,7 +1118,14 @@ export async function createInvoice(
     })
     .select()
     .single();
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    if(quickpayId && error.code==="23505") {
+      const existing=await db.from(INVOICE_TABLE).select("*").eq("quickpay_transaction_id",quickpayId).maybeSingle();
+      if(existing.data) return {ok:true,invoice:toInvoice(existing.data)};
+      return {ok:false,error:"Invoice numbering conflict; retry after reconciliation."};
+    }
+    return {ok:false,error:error.message};
+  }
   return { ok: true, invoice: toInvoice(data as Record<string, unknown>) };
 }
 

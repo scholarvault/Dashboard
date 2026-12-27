@@ -30,6 +30,8 @@ type Entry = {
   reference: string | null;
   utr: string | null;
   at: string;
+  bankState?:string;
+  matched?:boolean;
 };
 
 type Unpaid = {
@@ -43,7 +45,7 @@ type Unpaid = {
   createdAt: string;
 };
 
-const money = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+const money = (n: number, currency="INR") => { try{return new Intl.NumberFormat("en-IN",{style:"currency",currency,maximumFractionDigits:2}).format(n);}catch{return `${currency} ${n.toLocaleString("en-IN",{maximumFractionDigits:2})}`;} };
 const when = (iso: string) => {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -57,7 +59,7 @@ const DOT: Record<string, string> = { confirmed: "bg-ok", paid: "bg-ok", pending
 function byDay(list: Entry[]) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const groups = new Map<string, { key: string; label: string; total: number; rows: Entry[] }>();
+  const groups = new Map<string, { key: string; label: string; total: Record<string,number>; rows: Entry[] }>();
   for (const e of list) {
     const d = new Date(e.at);
     const valid = !Number.isNaN(d.getTime());
@@ -65,16 +67,16 @@ function byDay(list: Entry[]) {
     const key = day ? day.toISOString() : "unknown";
     const diff = day ? Math.round((today.getTime() - day.getTime()) / 86_400_000) : -1;
     const label = !day ? "No date" : diff === 0 ? "Today" : diff === 1 ? "Yesterday" : when(e.at);
-    const g = groups.get(key) ?? { key, label, total: 0, rows: [] };
+    const g = groups.get(key) ?? { key, label, total: {} as Record<string,number>, rows: [] };
     g.rows.push(e);
-    if (e.status === "confirmed" || e.status === "paid") g.total += e.amount;
+    if (e.status === "confirmed" || e.status === "paid") g.total[e.currency]=(g.total[e.currency]??0)+e.amount;
     groups.set(key, g);
   }
   return [...groups.values()];
 }
 
 /** Settled against pending as one split bar, so the share waiting on people reads at a glance. */
-function LedgerTotals({ settled, pending, count, loading }: { settled: number; pending: number; count: number; loading: boolean }) {
+function LedgerTotals({ settled, pending, count, loading, other }: { settled: number; pending: number; count: number; loading: boolean; other:Record<string,{settled:number;pending:number}> }) {
   const all = settled + pending;
   const share = all > 0 ? settled / all : 0;
   return (
@@ -94,6 +96,7 @@ function LedgerTotals({ settled, pending, count, loading }: { settled: number; p
           <span className="num font-medium text-ink-2">{count}</span> entries
         </p>
       </div>
+      {Object.entries(other).map(([currency,o])=><p key={currency} className="mt-2 text-xs text-ink-2">{money(o.settled,currency)} settled · {money(o.pending,currency)} pending</p>)}
       <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-sunken" role="img" aria-label={`${Math.round(share * 100)}% settled`}>
         <span className="h-full bg-ok transition-[width] duration-700 ease-out" style={{ width: `${share * 100}%` }} />
         <span className="h-full bg-warn/70 transition-[width] duration-700 ease-out" style={{ width: `${all > 0 ? (1 - share) * 100 : 0}%` }} />
@@ -146,10 +149,14 @@ export function MoneyLedger() {
 
   const totals = useMemo(() => {
     const settled = entries.filter((e) => e.status === "confirmed" || e.status === "paid");
-    const pending = entries.filter((e) => e.status === "pending");
+    const pending = entries.filter((e) => e.status === "pending" && e.bankState!=="cancelled" && e.bankState!=="failed");
+    const other:Record<string,{settled:number;pending:number}>={};
+    for(const e of settled.filter(e=>e.currency!=="INR")) (other[e.currency]??={settled:0,pending:0}).settled+=e.amount;
+    for(const e of pending.filter(e=>e.currency!=="INR")) (other[e.currency]??={settled:0,pending:0}).pending+=e.amount;
     return {
-      settled: settled.reduce((n, e) => n + e.amount, 0),
-      pending: pending.reduce((n, e) => n + e.amount, 0),
+      other,
+      settled: settled.filter(e=>e.currency==="INR").reduce((n, e) => n + e.amount, 0),
+      pending: pending.filter(e=>e.currency==="INR").reduce((n, e) => n + e.amount, 0),
       count: entries.length,
     };
   }, [entries]);
@@ -178,7 +185,7 @@ export function MoneyLedger() {
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <LedgerTotals settled={totals.settled} pending={totals.pending} count={totals.count} loading={loading} />
+      <LedgerTotals settled={totals.settled} pending={totals.pending} count={totals.count} loading={loading} other={totals.other} />
 
       <div className="flex flex-wrap items-center gap-2">
         <Seg
@@ -233,12 +240,12 @@ export function MoneyLedger() {
               <div className="sticky top-14 z-10 mb-1.5 flex items-center justify-between gap-2 bg-paper/85 py-1 backdrop-blur-sm">
                 <span className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-[11px] font-medium text-ink-2 shadow-card">{day.label}</span>
                 <span className="num text-[11px] text-ink-3">
-                  {money(day.total)} · {day.rows.length} {day.rows.length === 1 ? "payment" : "payments"}
+                  {Object.entries(day.total).map(([c,n])=>money(n,c)).join(" + ") || "—"} · {day.rows.length} {day.rows.length === 1 ? "payment" : "payments"}
                 </span>
               </div>
               <ul className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
                 {day.rows.map((e) => {
-                  const canMatch = e.kind === "quickpay" && e.status === "pending";
+                  const canMatch = e.kind === "quickpay" && !e.matched && (e.bankState ? e.bankState==="confirmed" : e.status==="pending");
                   const settled = e.status === "confirmed" || e.status === "paid";
                   return (
                     <li key={`${e.kind}-${e.id}`} className="border-b border-line last:border-0">
@@ -264,11 +271,11 @@ export function MoneyLedger() {
                           <div className="shrink-0 text-right">
                             <p className={cn("num text-[13.5px] font-semibold", settled ? "text-ink" : "text-ink-2")}>
                               {settled ? "+" : ""}
-                              {money(e.amount)}
+                              {money(e.amount,e.currency)}
                             </p>
                             <p className="flex items-center justify-end gap-1 text-[10.5px] capitalize text-ink-3">
                               <span className={cn("size-1.5 rounded-full", DOT[e.status] ?? "bg-ink-3")} />
-                              {e.status}
+                              {e.matched?"Matched":e.bankState==="verification"?"Verifying":e.bankState??e.status}
                             </p>
                           </div>
                           {canMatch && (
@@ -351,7 +358,7 @@ function MatchSheet({ entry, onOpenChange, onMatched }: { entry: Entry | null; o
             <div className="min-w-0">
               <h2 className="text-[15px] font-semibold tracking-tight text-ink">Match this payment</h2>
               <p className="mt-0.5 truncate text-xs text-ink-3">
-                {money(entry.amount)} · {entry.payer ?? "unknown payer"} · {entry.utr ? `UTR ${entry.utr}` : entry.reference ?? "no reference"}
+                {money(entry.amount,entry.currency)} · {entry.payer ?? "unknown payer"} · {entry.utr ? `UTR ${entry.utr}` : entry.reference ?? "no reference"}
               </p>
             </div>
             <SheetClose render={<button type="button" aria-label="Close" className="grid size-8 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-sunken" />}>
@@ -388,7 +395,7 @@ function MatchSheet({ entry, onOpenChange, onMatched }: { entry: Entry | null; o
                         <span className="block truncate text-[12px] font-medium text-ink">{r.name ?? r.number}</span>
                         <span className="block truncate font-mono text-[10px] text-ink-3">{r.number}</span>
                       </span>
-                      <span className="num shrink-0 text-[12px] font-semibold text-ink">{money(r.amountDue)}</span>
+                      <span className="num shrink-0 text-[12px] font-semibold text-ink">{money(r.amountDue,r.currency)}</span>
                     </button>
                   </li>
                 ))}

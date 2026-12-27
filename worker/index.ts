@@ -5,6 +5,8 @@ import {registrations,canEnter,roomKey} from "./registration-access";
 import { summarizeRegistrations, confirmedSubmissionIds } from "../src/lib/conference-registration-metrics";
 import {creditQuote, freeHelp, prepareFiles} from "../src/chat/price";
 import {emailQuickPay} from "./quickpay-email";
+import { getQuickPayDocumentDownload, retryQuickPayDocuments } from "./quickpay-documents";
+import { quickPayDocumentRoute } from "./quickpay-document-route";
 import {overview as aiOverview, reserve as reserveAI} from "./ai-budget";
 /**
  * The API: Hono on the Worker, under /api.
@@ -3405,6 +3407,12 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
       const supabaseUrl = env.SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL;
       const db = supabaseUrl && env.SUPABASE_SERVICE_ROLE_KEY ?
         createClient(supabaseUrl, env.SUPABASE_SERVICE_ROLE_KEY, {auth:{persistSession:false,autoRefreshToken:false}}) : null;
+      const documentMatch=path.match(/^\/q\/(SVL-[A-Z0-9]{6})\/receipt$/);
+      if(documentMatch){
+        if(url.hostname!=="pay.scholarvault.in" || !db)return new Response("Document unavailable.",{status:404,headers:{"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
+        if(!env.GUEST_INTAKE_LIMIT || !(await env.GUEST_INTAKE_LIMIT.limit({key:"quickpay-document:"+(request.headers.get("CF-Connecting-IP")||"unknown")})).success)return new Response("Please try again later.",{status:429,headers:{"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
+        return quickPayDocumentRoute(request,token=>getQuickPayDocumentDownload(db,documentMatch[1],token));
+      }
       const savedEnv=env as SavedQuickPayEnv;
       return handleDedicatedQuickPay(request,{
         find:code=>db?publicLinkByCode(db,code):Promise.resolve({ok:false,error:"Payment link unavailable."}),
@@ -3515,6 +3523,8 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     const db = withPush(createClient(url, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), env, (p) => ctx.waitUntil(p));
     if (event.cron === "30 3 * * 1") ctx.waitUntil(runWatches(db, env).then((r) => console.log(JSON.stringify({ at: "audit.watch", ...r }))));
     if (event.cron === "*/15 * * * *") {
+      // Only the production Worker may retry documents for signature-verified saved orders.
+      ctx.waitUntil((async()=>{const key=env.CLERK_PRODUCTION_SECRET_KEY;if(!key||!await productionIdentity(key)||!env.RESEND_API_KEY)return;await retryQuickPayDocuments(db,{RESEND_API_KEY:env.RESEND_API_KEY});})().catch(()=>console.error("QuickPay document retry unavailable")));
       // One-time authorized bucket-policy repair, only after verifying the production
       // Clerk instance. Remove/disable this flag after the observed update.
       if (env.CONFERENCE_DOCX_MIME_MIGRATION_ENABLED==="true" && env.CLERK_PRODUCTION_SECRET_KEY) {

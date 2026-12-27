@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {checkoutPolicy, moneyPaise, sameAttempt, createSavedQuickPayCheckout, savedReturnMatches, reconcileSavedQuickPay, legacyLinkedReturnAllowed,savedMatchReady,PAY_ORIGIN} from "../worker/quickpay-saved.ts";
+import {checkoutPolicy, billingPolicy, moneyPaise, sameAttempt, createSavedQuickPayCheckout, savedReturnMatches, reconcileSavedQuickPay, legacyLinkedReturnAllowed,savedMatchReady,PAY_ORIGIN} from "../worker/quickpay-saved.ts";
 
 const BASE="https://app.scholarvault.in", TEST_CODE="SVL-RRQHQU", TEST_ORDER="SV-QP-278305-WFUZ";
 const row={id:TEST_CODE,title:"Fixture",amount:"10.00",amount_locked:true,status:"active",expires_at:"2099-01-01T00:00:00Z",order_id:TEST_ORDER};
@@ -36,15 +36,21 @@ assert.equal(out.form_action,"https://pgbiz.omniware.in/v2/paymentrequest");
 assert.equal(out.form_fields.amount,"10.00");assert.equal(out.form_fields.order_id,TEST_ORDER);assert.equal(out.form_fields.udf2,"quickpay_saved_v1");
 assert.equal(out.form_fields.udf1,BASE+"/q/"+TEST_CODE);assert.match(out.form_fields.hash,/^[A-F0-9]{128}$/);
 assert.equal(fake.tx.length,1);
-const again=await createSavedQuickPayCheckout(fake,env,BASE,TEST_CODE,body);assert.equal(again.ok,true);assert.deepEqual(again.form_fields,out.form_fields);assert.equal(fake.tx.length,1);
+const again=await createSavedQuickPayCheckout(fake,env,BASE,TEST_CODE,body);assert.equal(again.ok,false);assert.equal(again.status,409);assert.equal(fake.tx.length,1);
 assert.equal((await createSavedQuickPayCheckout(fake,env,BASE,TEST_CODE,{...body,email:"other@example.test"})).ok,false);
 const payload={udf1:BASE+"/q/"+TEST_CODE,udf2:"quickpay_saved_v1",order_id:TEST_ORDER,amount:"10.00",transaction_id:"FIXTURE-BANK-1",currency:"INR",response_code:"0"};
 assert.equal(savedReturnMatches(fake.links[0],fake.tx[0],payload),true);
 for(const changed of [{amount:"10000"},{amount:"11"},{transaction_id:""},{currency:"USD"},{order_id:"SV-QP-UNKNOWN"},{udf1:BASE+"/q/SVL-AAAAAA"}]) {
   const result=await reconcileSavedQuickPay(fake,{...payload,...changed});assert.equal(result.state,"verification");assert.equal(fake.links[0].status,"active");
 }
-assert.equal((await reconcileSavedQuickPay(fake,{...payload,response_code:"1043"})).state,"pending");
-assert.equal(fake.links[0].status,"active");assert.equal(fake.tx[0].status,"pending");
+assert.equal((await reconcileSavedQuickPay(fake,{...payload,response_code:"1043"})).state,"cancelled");
+assert.equal(fake.links[0].status,"active");assert.equal(fake.tx[0].status,"pending");assert.equal(fake.tx[0].bank_result.state,"cancelled");
+assert.equal((await reconcileSavedQuickPay(fake,{...payload,response_code:"1088",transaction_id:""})).state,"processing");
+assert.equal((await reconcileSavedQuickPay(fake,{...payload,response_code:"DECLINED"})).state,"failed");
+assert.equal((await reconcileSavedQuickPay(fake,{...payload,response_code:"UNKNOWN"})).state,"verification");
+assert.equal((await reconcileSavedQuickPay(fake,{...payload,response_code:"1043",amount:"11"})).state,"verification");
+assert.equal(fake.tx[0].bank_result.state,"verification");
+assert.equal((await createSavedQuickPayCheckout(fake,env,BASE,TEST_CODE,body)).status,409);
 assert.equal((await reconcileSavedQuickPay(fake,payload)).state,"confirmed");
 assert.equal(fake.links[0].status,"paid");assert.equal(fake.tx[0].status,"confirmed");
 assert.equal((await reconcileSavedQuickPay(fake,payload)).state,"already");
@@ -70,3 +76,17 @@ assert.equal(savedReturnMatches(payFake.links[0],payFake.tx[0],payPayload),true)
 assert.equal(savedReturnMatches(payFake.links[0],payFake.tx[0],{...payPayload,udf1:"https://pay.scholarvault.in.evil.example/q/"+TEST_CODE}),false);
 const payResult=await reconcileSavedQuickPay(payFake,payPayload);assert.equal(payResult.state,"confirmed");assert.equal(payResult.redirect,PAY_ORIGIN+"/q/"+TEST_CODE);
 console.log("Saved pay hostname callback stays on pay.scholarvault.in.");
+
+const billing={requestedInvoice:"true",billingName:"Research Institution",billingAddress:"123 Test Road",placeOfSupplyCode:"33",gstin:"33ABCDE1234A1Z9"};
+assert.deepEqual(billingPolicy(billing),{...billing,requestedInvoice:true});
+assert.deepEqual(billingPolicy({}),{requestedInvoice:false});
+for(const changed of [{gstin:"invalid"},{billingName:""},{billingAddress:""},{placeOfSupplyCode:"44"},{requestedInvoice:"false"}]) assert.equal(billingPolicy({...billing,...changed}).ok,false);
+const billingFake=new Fake();
+assert.equal((await createSavedQuickPayCheckout(billingFake,env,PAY_ORIGIN,TEST_CODE,{...body,...billing})).ok,true);
+assert.deepEqual(billingFake.tx[0].billing_details,{...billing,requestedInvoice:true});
+assert.ok(Date.parse(billingFake.tx[0].checkout_expires_at)>Date.now());
+assert.equal((await createSavedQuickPayCheckout(billingFake,env,PAY_ORIGIN,TEST_CODE,{...body,...billing,billingName:"Changed"})).ok,false);
+assert.equal(billingFake.tx[0].billing_details.billingName,"Research Institution");
+assert.equal((await reconcileSavedQuickPay(fake,{...payload,response_code:"1043"})).state,"already");
+assert.equal(fake.tx[0].bank_result.state,"confirmed");
+console.log("Billing snapshot, non-success state, late success and duplicate rejection passed.");

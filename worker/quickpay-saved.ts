@@ -26,13 +26,29 @@ export function moneyPaise(value: unknown): number | null {
 }
 
 type Row = { id: string; title: string; amount: unknown; amount_locked: boolean; status: string; expires_at: string | null; order_id: string | null };
-type Attempt = { order_id: string; link_id: string | null; amount: unknown; payer_name: string; payer_email: string; payer_phone: string; purpose: string; channel: string; status: string; gateway_reference?: string; created_at?: string };
+type BillingDetails = {requestedInvoice:boolean; billingName?:string; billingAddress?:string; gstin?:string; placeOfSupplyCode?:string};
+type Attempt = {billing_details?:BillingDetails; bank_result?:Record<string,unknown>; checkout_expires_at?:string; order_id: string; link_id: string | null; amount: unknown; payer_name: string; payer_email: string; payer_phone: string; purpose: string; channel: string; status: string; gateway_reference?: string; created_at?: string };
 type Payer = { payer_name: string; payer_email: string; payer_phone: string };
 type Rejected = { ok: false; status: 400|404|409|410|503; error: string };
 const rejected = (status: Rejected["status"], error: string): Rejected => ({ok:false,status,error});
 const text = (v:unknown) => typeof v==="string" ? v.trim() : "";
 
-export function checkoutPolicy(link: Row, code: string, body: Record<string, unknown>, now = Date.now()): {ok:true; amount:number; payer:Payer; order:string} | Rejected {
+export const GST_REGIONS: Record<string,string> = {"01":"Jammu and Kashmir","02":"Himachal Pradesh","03":"Punjab","04":"Chandigarh","05":"Uttarakhand","06":"Haryana","07":"Delhi","08":"Rajasthan","09":"Uttar Pradesh","10":"Bihar","11":"Sikkim","12":"Arunachal Pradesh","13":"Nagaland","14":"Manipur","15":"Mizoram","16":"Tripura","17":"Meghalaya","18":"Assam","19":"West Bengal","20":"Jharkhand","21":"Odisha","22":"Chhattisgarh","23":"Madhya Pradesh","24":"Gujarat","26":"Dadra and Nagar Haveli and Daman and Diu","27":"Maharashtra","29":"Karnataka","30":"Goa","31":"Lakshadweep","32":"Kerala","33":"Tamil Nadu","34":"Puducherry","35":"Andaman and Nicobar Islands","36":"Telangana","37":"Andhra Pradesh","38":"Ladakh","97":"Other territory"};
+
+export function billingPolicy(body:Record<string,unknown>): BillingDetails | Rejected {
+  if(["billingName","billingAddress","gstin","placeOfSupplyCode"].some(k=>body[k]!==undefined&&typeof body[k]!=="string")) return rejected(400,"Invalid billing details.");
+  const raw=body.requestedInvoice, billingName=text(body.billingName), billingAddress=text(body.billingAddress), gstin=text(body.gstin).toUpperCase(), placeOfSupplyCode=text(body.placeOfSupplyCode);
+  if(raw!==undefined && raw!==false && raw!==true && raw!=="" && raw!=="on" && raw!=="true" && raw!=="false") return rejected(400,"Invalid billing details.");
+  const requestedInvoice=raw===true || raw==="true" || raw==="on";
+  if(!requestedInvoice && !billingName && !billingAddress && !gstin && !placeOfSupplyCode) return {requestedInvoice:false};
+  if(!requestedInvoice) return rejected(400,"Select the billing-details checkbox to save your billing information.");
+  if(!billingName || billingName.length>150 || !billingAddress || billingAddress.length>500 || !Object.prototype.hasOwnProperty.call(GST_REGIONS,placeOfSupplyCode) ||
+    (gstin && (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin) || !Object.prototype.hasOwnProperty.call(GST_REGIONS,gstin.slice(0,2)))))
+    return rejected(400,"Enter the billing name, address, state or union territory and a valid GSTIN if applicable.");
+  return {requestedInvoice:true,billingName,billingAddress,placeOfSupplyCode,...(gstin?{gstin}:{})};
+}
+
+export function checkoutPolicy(link: Row, code: string, body: Record<string, unknown>, now = Date.now()): {ok:true; amount:number; payer:Payer; billing:BillingDetails; order:string} | Rejected {
   if (!CODE.test(code) || link.id !== code) return rejected(404, "This payment link does not exist.");
   if (link.status !== "active") return rejected(410, link.status==="paid" ? "This payment link is already paid." : "This payment link is no longer active.");
   const expiry = link.expires_at ? Date.parse(link.expires_at) : null;
@@ -46,7 +62,8 @@ export function checkoutPolicy(link: Row, code: string, body: Record<string, unk
   const phone = raw.replace(/^\+91[\s-]*/, "").replace(/[\s-]/g,"");
   if (!name || name.length>100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>100 || !/^[6-9]\d{9}$/.test(phone))
     return rejected(400,"Enter your name, a valid email, and a 10-digit Indian mobile number.");
-  return {ok:true,amount:link.amount_locked ? stored : supplied,order:link.order_id,payer:{payer_name:name,payer_email:email,payer_phone:phone}};
+  const billing=billingPolicy(body); if("ok" in billing) return billing;
+  return {ok:true,billing,amount:link.amount_locked ? stored : supplied,order:link.order_id,payer:{payer_name:name,payer_email:email,payer_phone:phone}};
 }
 
 export function sameAttempt(a:Attempt, b:Attempt, now=Date.now()) {
@@ -74,23 +91,19 @@ export async function createSavedQuickPayCheckout(db: SupabaseClient, env: Saved
   const row=initial.data as Row;
   const now = new Date().toISOString();
   const candidate:Attempt={order_id:policy.order,link_id:code,amount:policy.amount/100,...policy.payer,
-    purpose:String(row.title||"ScholarVault payment").trim().slice(0,200),channel:CHANNEL,status:"pending",created_at:now};
-  let found=await db.from("quickpay_transactions").select("order_id,link_id,amount,payer_name,payer_email,payer_phone,purpose,channel,status,created_at").eq("order_id",policy.order).maybeSingle();
+    purpose:String(row.title||"ScholarVault payment").trim().slice(0,200),channel:CHANNEL,status:"pending",created_at:now,billing_details:policy.billing,checkout_expires_at:new Date(Date.now()+30*60_000).toISOString()};
+  const found=await db.from("quickpay_transactions").select("order_id,link_id,amount,payer_name,payer_email,payer_phone,purpose,channel,status,created_at").eq("order_id",policy.order).maybeSingle();
   if(found.error) return rejected(503,"Payment checkout is temporarily unavailable.");
-  if (!found.data) {
-    const inserted=await db.from("quickpay_transactions").insert(candidate);
-    if(inserted.error && inserted.error.code!=="23505") return rejected(503,"Payment checkout is temporarily unavailable.");
-    // Unique order_id handles simultaneous clicks. Stop rather than issue another order.
-    found=await db.from("quickpay_transactions").select("order_id,link_id,amount,payer_name,payer_email,payer_phone,purpose,channel,status,created_at").eq("order_id",policy.order).maybeSingle();
-  }
-  if(found.error || !found.data || !sameAttempt(found.data as Attempt,candidate)) return rejected(409,"A checkout already exists for this link. Check the payment status or ask the organizer before retrying.");
+  if(found.data) return rejected(409,"A checkout already exists for this link. Check its payment status or ask the organizer before retrying.");
+  const inserted=await db.from("quickpay_transactions").insert(candidate);
+  if(inserted.error) return rejected(inserted.error.code==="23505"?409:503,inserted.error.code==="23505"?"A checkout already exists for this link. Check its payment status before retrying.":"Payment checkout is temporarily unavailable.");
   // Re-check the persisted link before signing a form; never use stale client or cached price.
   const current=await db.from("quickpay_links").select(columns).eq("id",code).maybeSingle();
   if(current.error || !current.data) return rejected(503,"Payment link is temporarily unavailable.");
   const fresh=checkoutPolicy(current.data as Row,code,body);
   if(!fresh.ok) return fresh;
   if(fresh.amount!==policy.amount || fresh.order!==policy.order || current.data.title!==row.title) return rejected(409,"This link changed. Contact the organizer.");
-  const remaining=Math.floor((Date.parse((found.data as Attempt).created_at!)+30*60_000-Date.now())/60_000);
+  const remaining=Math.floor((Date.parse(candidate.checkout_expires_at!)-Date.now())/60_000);
   if(remaining<15) return rejected(409,"This checkout expired. Ask the organizer to verify its status.");
   const fields:Record<string,string>={
     api_key:env.FEDERAL_OMNIWARE_API_KEY!.trim(),order_id:policy.order,mode:"LIVE",
@@ -98,7 +111,7 @@ export async function createSavedQuickPayCheckout(db: SupabaseClient, env: Saved
     name:policy.payer.payer_name,email:policy.payer.payer_email,phone:policy.payer.payer_phone,
     city:"Chennai",country:"IND",zip_code:"600001",return_url:APP+"/api/payments/federal/return",
     payment_options:"upi,cc,dc,nb",payment_page_display_text:candidate.purpose,
-    expiry_in_minutes:"30",enable_auto_refund:"y",udf1:origin+"/q/"+code,
+    expiry_in_minutes:String(Math.min(30,remaining+1)),enable_auto_refund:"y",udf1:origin+"/q/"+code,
     udf2:SAVED_QUICKPAY_MARKER,udf3:policy.payer.payer_email,udf4:policy.payer.payer_name,udf5:candidate.purpose
   };
   fields.hash=await sign(fields,env.FEDERAL_OMNIWARE_SALT!.trim());
@@ -113,13 +126,13 @@ function canonicalSavedLink(value:string|undefined) {
   } catch {return null}
 }
 
-export function savedReturnMatches(link:Row, attempt:Attempt, payload:Record<string,string>) {
+export function savedReturnMatches(link:Row, attempt:Attempt, payload:Record<string,string>,requireTransaction=true) {
   const code=canonicalSavedLink(payload.udf1)?.code;
   const actual=moneyPaise(payload.amount), expected=moneyPaise(attempt.amount);
   return payload.udf2===SAVED_QUICKPAY_MARKER && code===link.id && attempt.link_id===link.id &&
     link.order_id===payload.order_id && attempt.order_id===payload.order_id && attempt.channel===CHANNEL &&
     actual!==null && actual===expected && (link.amount_locked===false || moneyPaise(link.amount)===actual) &&
-    (!payload.currency || payload.currency==="INR") && !!payload.transaction_id?.trim();
+    (!payload.currency || payload.currency==="INR") && (!requireTransaction || !!payload.transaction_id?.trim());
 }
 
 /** Call only after verifying the Federal Bank signature. Never infer paid from a browser query. */
@@ -134,17 +147,26 @@ export async function reconcileSavedQuickPay(db:SupabaseClient,payload:Record<st
   if(tx.error || lr.error || !tx.data || !lr.data) return fail;
   const attempt=tx.data as Attempt, link=lr.data as Row & {utr?:string};
   const successful=["0","SUCCESS"].includes(String(payload.response_code));
-  if(!successful) return {state:"pending" as const,redirect}; // do not allow an unsigned/manual restart
-  if(!savedReturnMatches(link,attempt,payload)) return fail;
+  if(!savedReturnMatches(link,attempt,payload,successful)) return fail;
+  const bankCode=String(payload.response_code||"").trim().toUpperCase();
+  const safeCode=/^[A-Z0-9_-]{1,30}$/.test(bankCode)?bankCode:"UNKNOWN";
+  const at=new Date().toISOString();
+  if(!successful){
+    if(attempt.status==="confirmed") return {state:link.status==="paid"?"already" as const:"verification" as const,redirect};
+    if(attempt.status!=="pending") return fail;
+    const state=bankCode==="1043"||bankCode==="CANCELLED"||bankCode==="CANCELED"?"cancelled":bankCode==="1088"||bankCode==="PENDING"||bankCode==="PROCESSING"?"processing":bankCode==="FAILED"||bankCode==="DECLINED"?"failed":"verification";
+    const updated=await db.from("quickpay_transactions").update({bank_result:{state,code:safeCode,at},updated_at:at}).eq("order_id",attempt.order_id).eq("link_id",code).eq("amount",Number(attempt.amount)).eq("channel",CHANNEL).eq("status","pending").select("order_id").maybeSingle();
+    if(updated.error||!updated.data) return fail;
+    return {state,redirect};
+  }
   if(link.status==="paid" && link.utr===payload.transaction_id && attempt.status==="confirmed" && attempt.gateway_reference===payload.transaction_id)
     return {state:"already" as const,redirect};
   if(attempt.status!=="pending" && !(attempt.status==="confirmed" && attempt.gateway_reference===payload.transaction_id)) return fail;
   // Two safe, retryable writes: a confirmed transaction always has an exact signed bank result.
   // The stable unique order prevents another payment even if the final link update needs retrying.
-  const at=new Date().toISOString();
   let first=false;
   if(attempt.status==="pending"){
-    const update=await db.from("quickpay_transactions").update({status:"confirmed",gateway_reference:payload.transaction_id,utr:payload.transaction_id,updated_at:at,failure_reason:""})
+    const update=await db.from("quickpay_transactions").update({status:"confirmed",gateway_reference:payload.transaction_id,utr:payload.transaction_id,updated_at:at,failure_reason:"",bank_result:{state:"confirmed",code:safeCode,at}})
       .eq("order_id",attempt.order_id).eq("link_id",code).eq("amount",Number(attempt.amount)).eq("channel",CHANNEL).eq("status","pending").select("order_id").maybeSingle();
     if(update.error) return fail;
     if(!update.data) return fail; // another callback may be finishing; no duplicate receipt

@@ -2,6 +2,7 @@ import {createClient} from "@supabase/supabase-js";
 import {runInRequest} from "./shim/context";
 import {processDodo} from "./billing-events";
 import {sendWelcomeEmailOnce} from "./welcome";
+import {recordQuickPayDelivery} from "../quickpay-email";
 
 type Provider="clerk"|"resend"|"dodo";
 type Secrets={DODO_WEBHOOK_KEY?:string; CLERK_WEBHOOK_SECRET?:string;RESEND_WEBHOOK_SECRET?:string};
@@ -30,6 +31,7 @@ export async function receive(provider:Provider,request:Request,raw:string,event
           provider_event_id:request.headers.get("svix-id"),event_type:event.type,
           recipient_email:data.to?.[0]??null,payload:event,occurred_at:event.created_at||new Date().toISOString(),
         },{onConflict:"provider,provider_event_id",ignoreDuplicates:true}).throwOnError();
+        if(data.email_id) await recordQuickPayDelivery(db,data.email_id,event.type,event.created_at||new Date().toISOString());
       }
       return Response.json({received:true});
     });

@@ -44,3 +44,15 @@ assert.equal(checkouts,2);
 const malicious=renderDedicatedQuickPay({...fixture,title:"<script>alert(9)</script>",recipientName:'"><script>alert(10)</script>'},true);
 assert.ok(!malicious.includes("<script>alert"));assert.ok(malicious.includes("&lt;script&gt;alert"));
 console.log("Dedicated Pay fixture passed: host/path isolation, safe render, exact amount, blocked preview/cross-origin, closed states, signed-form handoff, no query overrides, XSS escape, no cache.");
+
+assert.ok(renderDedicatedQuickPay(fixture,true).includes("Billing details / GSTIN (optional)"));
+assert.ok(renderDedicatedQuickPay({...fixture,invoicePolicy:{mode:"tax_invoice_inclusive"}},true).includes("The amount does not change."));
+for(const [bankState,label] of [["cancelled","Checkout cancelled"],["failed","Payment not completed"],["processing","Payment processing"],["verification","Payment status pending"],["confirmed","Payment status pending"]]){
+ current={...fixture,checkoutStarted:true,bankState};const before=checkouts;
+ res=await get(PAY,PATH+"?status=success");html=await res.text();
+ assert.ok(html.includes(label));assert.ok(html.includes("Check status"));assert.ok(!html.includes('name="email"'));
+ res=await post(PAY);assert.equal(res.status,409);assert.equal(checkouts,before);
+}
+current=fixture;const duplicate=new URLSearchParams(payload);duplicate.append("gstin","A");duplicate.append("gstin","B");
+res=await post(PAY,PAY,duplicate);assert.equal(res.status,400);
+console.log("Dedicated billing controls, backend state and duplicate checkout guard passed.");

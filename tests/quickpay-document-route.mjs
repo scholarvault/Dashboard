@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {quickPayDocumentRoute} from "../worker/quickpay-document-route.ts";
+const url="https://pay.scholarvault.in/q/SVL-ABC123/receipt",token="a".repeat(64);
+let calls=0;const download=async t=>{calls++;assert.equal(t,token);return new Response("pdf",{status:200})};
+let res=await quickPayDocumentRoute(new Request(url),download);assert.equal(res.status,200);const html=await res.text();assert.match(html,/location.hash/);assert.match(html,/history.replaceState/);assert.ok(!html.includes(token));assert.equal(calls,0);
+const post=(u=url,origin="https://pay.scholarvault.in",body="token="+token)=>quickPayDocumentRoute(new Request(u,{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body}),download);
+assert.equal((await quickPayDocumentRoute(new Request(url+"?t="+token),download)).status,404);
+assert.equal((await post(url,"https://evil.example")).status,404);
+assert.equal((await post(url,"https://pay.scholarvault.in","token=1")).status,404);
+assert.equal((await post(url,"https://pay.scholarvault.in","token="+token+"&token="+token)).status,404);
+assert.equal((await post(url,"https://pay.scholarvault.in","token="+"a".repeat(500))).status,404);
+assert.equal(calls,0);assert.equal((await post()).status,200);assert.equal(calls,1);
+console.log("Receipt token stays out of request URLs; valid same-origin POST only.");

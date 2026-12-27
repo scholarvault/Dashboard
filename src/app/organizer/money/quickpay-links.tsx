@@ -61,7 +61,7 @@ export type QuickPayLink = {
   recipientName: string | null;
   recipientEmail: string | null;
   recipientPhone: string | null;
-  status: "active" | "paid" | "deactivated";
+  status: "active" | "paid" | "deactivated" | "expired" | "cancelled";
   orderId: string | null;
   utr: string | null;
   expiresAt: string | null;
@@ -69,6 +69,12 @@ export type QuickPayLink = {
   createdAt: string;
   createdBy: string | null;
   url: string;
+  invoicePolicy?: {mode:"receipt_only"|"tax_invoice_inclusive"};
+  bankState?: "processing"|"verification"|"cancelled"|"failed"|"confirmed";
+  checkoutStarted?: boolean;
+  billingDetails?: Record<string,unknown>;
+  documents?: {kind:string;status:string;receiptNumber:string|null;invoiceId:string|null}[];
+  emailDelivery?:string;
 };
 
 type Summary = { links: number; active: number; paid: number; awaiting: number; collected: number; pending: number; currency: string };
@@ -83,18 +89,21 @@ const PURPOSES = [
 
 const QUICK_AMOUNTS = [2500, 5000, 10000, 25000, 50000];
 
-const money = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+const money = (n: number) => `₹${n.toLocaleString("en-IN",{maximumFractionDigits:2})}`;
 const shortDate = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—";
 
 function isExpired(l: QuickPayLink) {
-  return l.status === "active" && Boolean(l.expiresAt) && new Date(l.expiresAt as string).getTime() < Date.now();
+  return l.status === "expired" || (l.status === "active" && Boolean(l.expiresAt) && (!Number.isFinite(Date.parse(l.expiresAt!)) || Date.parse(l.expiresAt!) <= Date.now()));
 }
 
 function statusOf(l: QuickPayLink): { label: string; tone: string } {
   if (l.status === "paid") return { label: "Paid", tone: "bg-brand-wash text-brand-ink" };
-  if (l.status === "deactivated") return { label: "Cancelled", tone: "bg-sunken text-ink-3" };
+  if (l.status === "deactivated" || l.status==="cancelled") return { label: "Cancelled", tone: "bg-sunken text-ink-3" };
   if (isExpired(l)) return { label: "Expired", tone: "bg-warn-wash text-warn" };
+  if(l.bankState==="verification") return {label:"Verifying payment",tone:"bg-warn-wash text-warn"};
+  if(l.bankState==="processing") return {label:"Bank processing",tone:"bg-warn-wash text-warn"};
+  if(l.bankState==="failed"||l.bankState==="cancelled") return {label:"Checkout "+l.bankState,tone:"bg-warn-wash text-warn"};
   return { label: "Active", tone: "bg-ok-wash text-ok" };
 }
 
@@ -474,6 +483,7 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
   const invalidAmount = amount === null || !Number.isFinite(amount) || amount < 10 || amount > 10_000_000;
   const [locked, setLocked] = useState(true);
   const [purpose, setPurpose] = useState("registration");
+  const [invoiceMode,setInvoiceMode]=useState<"receipt_only"|"tax_invoice_inclusive">("receipt_only");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -487,6 +497,7 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
     setAmount(null);
     setLocked(true);
     setPurpose("registration");
+    setInvoiceMode("receipt_only");
     setName("");
     setEmail("");
     setPhone("");
@@ -517,6 +528,7 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
           recipientPhone: phone,
           description,
           expiresInDays: days,
+          invoicePolicy:{mode:invoiceMode},
         }),
       });
       const body = await readJson(res);
@@ -610,6 +622,11 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
                   </div>
                 </div>
 
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[13px] font-medium text-ink">Payment document</span>
+                  <Seg value={invoiceMode} onChange={(v)=>setInvoiceMode(v==="tax_invoice_inclusive"?v:"receipt_only")} options={[{value:"receipt_only",label:"Receipt"},{value:"tax_invoice_inclusive",label:"GST invoice option"}]}/>
+                  <span className="text-[11px] text-ink-3">{invoiceMode==="receipt_only"?"Receipt for a confirmed payment.":"Payer may request a GST invoice. The amount includes GST; complete Money invoice settings are required."}</span>
+                </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Input label="Who pays" placeholder="Priya Iyer" value={name} onValueChange={setName} />
                   <Input label="Phone for WhatsApp" placeholder="+91 98765 43210" value={phone} onValueChange={setPhone} />
@@ -658,7 +675,7 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
                   </div>
                   <p className="mt-2 text-center text-[10px] text-ink-3">Payer: {name || "General contributor"}</p>
                   <div className="mt-2 grid h-9 place-items-center rounded-lg bg-brand text-[12px] font-medium text-white">Pay {money(previewAmount)}</div>
-                  <p className="mt-2 text-center text-[9px] text-ink-3">RBI secured · UPI and cards · Instant receipt</p>
+                  <p className="mt-2 text-center text-[9px] text-ink-3">RBI secured · UPI and cards · Receipt after verification</p>
                 </div>
                 <p className="mt-2 text-[10px] leading-relaxed text-ink-3">This is how the payer sees the link. Nothing is sent until you create it.</p>
               </div>
@@ -706,7 +723,7 @@ function DetailSheet({ link, askFirst = false, onOpenChange, onChanged }: { link
 
   useEffect(() => {
     setUtr(link?.utr ?? "");
-    setAskUtr(Boolean(link && askFirst && link.status === "active"));
+    setAskUtr(Boolean(link && askFirst && link.status === "active" && !link.checkoutStarted && !isExpired(link)));
     setPhone(link?.recipientPhone ?? "");
   }, [link, askFirst]);
 
@@ -805,6 +822,12 @@ function DetailSheet({ link, askFirst = false, onOpenChange, onChanged }: { link
               {link.recipientEmail && <Field k="Email" v={link.recipientEmail} />}
               {link.utr && <Field k="UTR" v={link.utr} mono />}
               {link.paidAt && <Field k="Paid" v={shortDate(link.paidAt)} />}
+              <Field k="Payment document" v={link.invoicePolicy?.mode==="tax_invoice_inclusive"?"GST invoice option":"Receipt"} />
+              {link.emailDelivery && <Field k="Link email" v={link.emailDelivery} />}
+              {link.billingDetails?.requestedInvoice===true && <Field k="Billing request" v={String(link.billingDetails?.billingName||"GST invoice requested")} />}
+              {!!link.billingDetails?.gstin && <Field k="GSTIN" v={String(link.billingDetails.gstin)} mono />}
+              {!!link.billingDetails?.placeOfSupplyCode && <Field k="Place of supply code" v={String(link.billingDetails.placeOfSupplyCode)} />}
+              {link.documents?.map((d,i)=><Field key={i} k={d.kind==="tax_invoice"?"Tax invoice":"Receipt"} v={[d.receiptNumber,d.status].filter(Boolean).join(" · ")} />)}
             </dl>
 
             {link.recipientEmail && link.status==="active" && !isExpired(link) && <EmailLinkButton link={link}/>}
@@ -843,17 +866,17 @@ function DetailSheet({ link, askFirst = false, onOpenChange, onChanged }: { link
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-line bg-paper/70 px-5 py-3">
-          {link.status === "active" && !askUtr && (
+          {link.status === "active" && !link.checkoutStarted && !isExpired(link) && !askUtr && (
             <Button size="sm" variant="outline" onClick={() => setAskUtr(true)}>
               <Check /> Mark paid
             </Button>
           )}
-          {link.status === "paid" && (
+          {link.status === "paid" && !link.checkoutStarted && (
             <Button size="sm" variant="ghost" onClick={() => void patch({ status: "active", utr: "" }, "Reopened").catch(() => {})} disabled={busy === "reopen"}>
               <RotateCcw /> Reopen
             </Button>
           )}
-          {link.status === "active" ? (
+          {link.status === "active" && (!link.checkoutStarted || link.bankState==="processing") ? (
             <HoldToConfirm
               duration={1000}
               icon={<Ban />}
@@ -861,7 +884,7 @@ function DetailSheet({ link, askFirst = false, onOpenChange, onChanged }: { link
               labels={{ idle: "Hold to cancel", holding: "Keep holding", pending: "Cancelling", success: "Cancelled" }}
               onConfirm={() => patch({ status: "deactivated" }, "Link cancelled")}
             />
-          ) : link.status === "deactivated" ? (
+          ) : link.status === "deactivated" && !link.checkoutStarted ? (
             <Button size="sm" variant="ghost" onClick={() => void patch({ status: "active" }, "Link reactivated").catch(() => {})} disabled={busy === "reactivate"}>
               <RotateCcw /> Reactivate
             </Button>

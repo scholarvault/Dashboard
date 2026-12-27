@@ -9,6 +9,7 @@ import { generateQuickPayReceiptPdf } from "../../../../../lib/quickpayReceiptPd
 import { nativeGuestOrigin, nativeSignedFederalReturn, nativeFederalReturnWithStatus } from "../../../../../../../conference-native-checkout";
 import { scope } from "../../../../../../shim/context";
 import { SAVED_QUICKPAY_MARKER, reconcileSavedQuickPay, legacyLinkedReturnAllowed } from "../../../../../../../quickpay-saved";
+import { ensureQuickPayDocument } from "../../../../../../../quickpay-documents";
 
 function escapeHtml(str: string): string {
   return str
@@ -82,18 +83,23 @@ export async function POST(request: NextRequest) {
   const now = new Date().toISOString();
 
   if (!isValidHash) {
-    console.error("[Omniware Return] Hash verification failed for order:", orderId, payload);
+    console.error("[Omniware Return] Hash verification failed");
     const errorRedirect = isQuickPay
       ? `${conferenceHost}/?status=error&message=${encodeURIComponent("Security signature mismatch. Transaction flagged for verification.")}`
       : `${conferenceHost}/register.html?status=error&message=${encodeURIComponent("Security signature mismatch. Transaction flagged for verification.")}`;
     return NextResponse.redirect(errorRedirect, 303);
   }
 
-  let savedRedirect: string | null = null;
   if (isSavedQuickPay) {
+    // Saved links execute only on the production bank return; previews must never reconcile live orders.
+    if (new URL(request.url).hostname !== "app.scholarvault.in") return NextResponse.json({error:"Payment return unavailable"},403);
     const result = await reconcileSavedQuickPay(supabaseAdmin, payload);
-    if (result.state !== "confirmed") return NextResponse.redirect(result.redirect,303);
-    savedRedirect=result.redirect;
+    if(result.state==="confirmed" || result.state==="already") {
+      const {db,env,background}=scope();
+      background.push(ensureQuickPayDocument(db,orderId,{RESEND_API_KEY:typeof env.RESEND_API_KEY==="string"?env.RESEND_API_KEY:undefined}).catch(()=>false));
+    }
+    // The saved-link document engine is the only receipt sender for these orders.
+    return NextResponse.redirect(result.redirect,303);
   } else if (isQuickPay && payload.udf1?.includes("lid=")) {
     // Never let an old direct-pay form claim an unrelated saved link. Failed returns
     // do not overwrite an exact confirmed order or reset the link.
@@ -253,7 +259,6 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (savedRedirect) return NextResponse.redirect(savedRedirect,303);
       const baseRedirect = conferenceHost.replace(/\/+$/, "");
       const sep = baseRedirect.includes("?") ? "&" : "/?";
       return NextResponse.redirect(
