@@ -19,6 +19,7 @@ export interface WhatsAppConfig {
   instance?: string;
   webhookSecret?: string;
   verifyToken?: string;
+  accessToken?: { clientId: string; clientSecret: string };
 }
 
 export interface WhatsAppConnectionStatus {
@@ -336,7 +337,9 @@ async function timedJson(url: string, init: RequestInit, timeoutMs = 6000): Prom
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...init, signal: ac.signal });
+    // Access credentials and API keys must not follow cross-origin redirects.
+    const protectedRequest = new Headers(init.headers).has("CF-Access-Client-Secret");
+    const res = await fetch(url, { ...init, ...(protectedRequest ? {redirect:"manual" as const} : {}), signal: ac.signal });
     const ms = Math.max(1, Date.now() - start);
     const text = await res.text();
     let json: unknown = null;
@@ -377,12 +380,16 @@ class EvolutionWhatsAppAdapter implements WhatsAppAdapter {
   private headers(): Record<string, string> {
     const h: Record<string, string> = { "Content-Type": "application/json" };
     if (this.cfg.apiKey?.trim()) h.apikey = this.cfg.apiKey.trim();
+    if (this.cfg.accessToken) {
+      h["CF-Access-Client-Id"] = this.cfg.accessToken.clientId;
+      h["CF-Access-Client-Secret"] = this.cfg.accessToken.clientSecret;
+    }
     return h;
   }
 
   async checkConnection(pair:boolean | "current"=false): Promise<WhatsAppConnectionStatus> {
     const instance = this.cfg.instance || "scholarvault";
-    const root = await timedJson(`${this.cfg.baseUrl}/`, { method: "GET" }, 3500);
+    const root = await timedJson(`${this.cfg.baseUrl}/`, { method: "GET", ...(this.cfg.accessToken ? {headers:this.headers()} : {}) }, 3500);
     if (!root.ok) {
       return {
         ok: false,

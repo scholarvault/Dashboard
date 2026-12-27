@@ -11,6 +11,7 @@ export interface ConnectorEnv {
   EVOLUTION_API_KEY?: string;
   EVOLUTION_INSTANCE?: string;
   EVOLUTION_WEBHOOK_SECRET?: string;
+  EVOLUTION_ACCESS_TOKEN?: string;
   OPENWA_API_URL?: string;
   OPENWA_API_KEY?: string;
   OPENWA_SESSION?: string;
@@ -96,6 +97,24 @@ export function resolveWhatsAppConfig(env: ConnectorEnv, overrides?: Partial<Wha
       webhookSecret: overrides?.webhookSecret?.trim() || env.META_WA_APP_SECRET || "",
       verifyToken: env.META_WA_VERIFY_TOKEN || "",
     };
+  }
+  // A server-managed protected tunnel must never forward its credentials to a
+  // browser-supplied endpoint, even when an older UI sends localhost defaults.
+  if (env.EVOLUTION_ACCESS_TOKEN?.trim()) {
+    const instance = env.EVOLUTION_INSTANCE?.trim() || "scholarvault";
+    const unavailable: WhatsAppConfig = {provider:"evolution",baseUrl:"https://invalid.invalid",instance};
+    try {
+      const url = new URL(env.EVOLUTION_API_URL?.trim() || "");
+      const token = JSON.parse(env.EVOLUTION_ACCESS_TOKEN) as {clientId?:unknown;clientSecret?:unknown};
+      if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
+          typeof token.clientId !== "string" || !token.clientId.trim() || typeof token.clientSecret !== "string" || !token.clientSecret.trim()) return unavailable;
+      return {
+        provider:"evolution", baseUrl:url.origin,
+        apiKey:env.EVOLUTION_API_KEY?.trim() || "", instance,
+        webhookSecret:env.EVOLUTION_WEBHOOK_SECRET?.trim() || "",
+        accessToken:{clientId:token.clientId.trim(),clientSecret:token.clientSecret.trim()},
+      };
+    } catch { return unavailable; }
   }
   return {
     provider: "evolution",
