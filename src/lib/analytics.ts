@@ -1,6 +1,6 @@
 import { sanitizeReceipt, rememberCheckout, type PurchaseReceipt } from "./purchase-delivery";
 type CompletedEvent="sign_up"|"abstract_submission_completed"|"registration_created";
-type ResearchTool="citation_audit"|"conference_check"|"conference_finder";
+type ResearchTool="ask_ai"|"citation_audit"|"conference_check"|"conference_finder";
 type Api={canMeasure:()=>boolean;page:(path:string)=>boolean;send:(event:string,p?:Record<string,string>)=>boolean;purchase:(receipt:PurchaseReceipt)=>boolean};
 declare global { interface Window { SVAnalytics?:Api } }
 const api=()=>typeof window!=="undefined"?window.SVAnalytics:undefined;

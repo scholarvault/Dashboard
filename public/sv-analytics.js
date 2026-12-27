@@ -5,7 +5,7 @@
   var key="sv:cookies", internal="sv-internal", event="sv:analytics-consent";
   var safeHosts={"app.scholarvault.in":true};
   var names={sign_up:true,abstract_submission_completed:true,registration_created:true,research_tool_completed:true};
-  var tools={citation_audit:true,conference_check:true,conference_finder:true};
+  var tools={ask_ai:true,citation_audit:true,conference_check:true,conference_finder:true};
   var items={gold_monthly:true,gold_yearly:true,ai_credits_starter:true,ai_credits_research:true,ai_credits_thesis:true,conference_registration:true};
   function read(k){try{return localStorage.getItem(k)}catch(e){return null}}
   function eligible(){

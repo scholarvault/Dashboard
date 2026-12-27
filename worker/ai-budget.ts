@@ -12,13 +12,20 @@ export function startIST(now=Date.now()){return new Date(Math.floor((now+offset)
 export async function overview(db:SupabaseClient,env:Limits,who?:string) {
   const from=startIST(), limit=paise(env.AI_DAILY_INR,150), personal=paise(env.AI_USER_DAILY_INR,15);
   let spent=0,mine=0,free=0,requests=0,credits=0;
+  const modes=new Map<string,number>();
+  const users=new Set<string>();
   const models=new Map<string,{model:string,requests:number,spent:number,credits:number}>();
   for(let i=0;;){
-    const {data,error}=await db.from("ai_usage_events").select("user_id,model,paise,credits").gte("created_at",from).order("created_at").order("id").range(i,i+999);
+    const {data,error}=await db.from("ai_usage_events").select("user_id,model,paise,credits,mode").gte("created_at",from).order("created_at").order("id").range(i,i+999);
     if(error||!data)throw Error("Meter unavailable");
     for(const row of data){
       const amount=Number(row.paise);
       if(!Number.isFinite(amount)||amount<0) throw Error("Invalid cost");
+      if(!who){
+        if(row.user_id)users.add(row.user_id);
+        const kind=String(row.mode || "other");
+        modes.set(kind,(modes.get(kind)??0)+1);
+      }
       if(!amount && !row.credits)continue;
       const model=String(row.model??"Other");
       const bucket=models.get(model)??{model,requests:0,spent:0,credits:0};
@@ -30,7 +37,7 @@ export async function overview(db:SupabaseClient,env:Limits,who?:string) {
     if(data.length<1000)break;
     i+=data.length;
   }
-  return {from,spent,mine,free,requests,credits,limit,personal,models:[...models.values()]};
+  return {from,spent,mine,free,requests,credits,limit,personal,models:[...models.values()],users:users.size,modes:[...modes].map(([mode,count])=>({mode,count})).sort((a,b)=>b.count-a.count)};
 }
 
 // Worker-local reservations cover overlapping streams in the same isolate.

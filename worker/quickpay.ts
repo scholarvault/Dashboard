@@ -138,7 +138,7 @@ export async function createQuickPayLink(
   const title = String(input.title ?? "").trim();
   if (!title) return { ok: false, error: "Give the link a title, so the payer knows what it is for." };
   const amount = Number(input.amount);
-  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "Enter an amount above zero." };
+  if (!Number.isFinite(amount) || amount < 10) return { ok: false, error: "Enter at least ₹10 for a payment link." };
   if (amount > 10_000_000) return { ok: false, error: "That amount is above the gateway limit." };
 
   const purpose = PURPOSES.has(String(input.purpose)) ? String(input.purpose) : "other";
@@ -195,7 +195,8 @@ export async function updateQuickPayLink(
   if (input.title !== undefined) patch.title = String(input.title).trim();
   if (input.amount !== undefined) {
     const n = Number(input.amount);
-    if (!Number.isFinite(n) || n <= 0) return { ok: false, error: "Enter an amount above zero." };
+    if (!Number.isFinite(n) || n < 10) return { ok: false, error: "Enter at least ₹10 for a payment link." };
+    if (n > 10_000_000) return { ok: false, error: "That amount is above the gateway limit." };
     patch.amount = Math.round(n * 100) / 100;
   }
   if (!Object.keys(patch).length) return { ok: false, error: "Nothing to change." };

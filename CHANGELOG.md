@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-27 · QuickPay and AI activity
+
+- Validate the ₹10 payment link minimum before saving and on the server. Platform admins can see daily user counts and AI modes. Added consent-based Ask AI completion and signed-in registration events.
+
 ## 2026-12-27 · Ask AI balance
 
 - Refresh the sidebar and usage readers after a chat debit. Close the one-off INR test and retain the existing signed-in bank route following a gateway refusal.

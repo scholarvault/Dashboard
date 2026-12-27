@@ -34,7 +34,7 @@ test("only allowed event schema, no raw URL or sensitive fields and no tag dupli
  assert.equal(f.ga.purchase({...receipt,transaction_id:"email@example.test"}),false);
  assert.equal(f.ga.purchase({...receipt,currency:""}),false);
  assert.equal(f.ga.purchase({...receipt,items:[{item_id:"private-paper",price:100,quantity:1}]}),false);
- assert.equal(f.ga.send("research_tool_completed",{tool_type:"conference_finder",query:"secret@example.test"}),true);
+ assert.equal(f.ga.send("research_tool_completed",{tool_type:"ask_ai",query:"secret@example.test"}),true); assert.equal(f.ga.send("research_tool_completed",{tool_type:"conference_finder",query:"secret@example.test"}),true);
  assert.equal(f.ga.send("research_tool_completed",{tool_type:"secret@example.test"}),false);
  assert.equal(f.ga.send("unknown",{}),false);
  assert.equal(f.scripts.length,1);

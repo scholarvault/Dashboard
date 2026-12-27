@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import {useTokenGetter} from "@/app/api";
 
-type Meter={spent:number;limit:number;personal:number;free:number;credits:number;requests:number;models:{model:string;spent:number;requests:number;credits:number}[]};
+type Meter={users:number;modes:{mode:string;count:number}[];spent:number;limit:number;personal:number;free:number;credits:number;requests:number;models:{model:string;spent:number;requests:number;credits:number}[]};
 const amount=(p:number)=>"₹"+(p/100).toFixed(2);
 export function AiUsage(){
  const token=useTokenGetter();
@@ -33,6 +33,7 @@ export function AiUsage(){
        <p>{stats.requests} metered requests · {stats.credits} credits</p>
        <p>Uncharged usage · {amount(stats.free)}</p>
      </section>
+     {!!stats.modes?.length && <section className="rounded-xl bg-sunken p-3"><h3 className="font-medium">Today in India · {stats.users} active {stats.users===1?"user":"users"}</h3><p className="mb-2 text-xs text-ink-2">Usage events by mode, including zero-credit activity</p>{stats.modes.map(m=><div key={m.mode} className="flex items-center gap-3 py-1"><span className="min-w-20 capitalize">{m.mode.replaceAll("_"," ")}</span><div className="h-1.5 flex-1 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-brand" style={{width:(100*m.count/stats.modes[0].count)+"%"}}/></div><strong className="tabular-nums">{m.count}</strong></div>)}</section>}
      {stats.models.map(m=><div key={m.model} className="flex flex-wrap justify-between gap-2 border-b border-line pb-2"><div>{m.model}<p className="text-xs text-ink-2">{m.requests} requests · {m.credits} credits</p></div><strong>{amount(m.spent)}</strong></div>)}
      <label className="block">Today’s net AI revenue after fees (₹)
        <input type="number" min="0" step="0.01" placeholder="Enter from Dodo" className="mt-2 block w-full rounded-lg border border-line bg-transparent p-2" value={sales} onChange={e=>enter(e.target.value)}/>

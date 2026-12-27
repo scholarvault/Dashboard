@@ -1,3 +1,4 @@
+import { trackResearchCompletion } from "@/lib/analytics";
 import { takeCvSource } from "./handoff";
 import { useCvOwner } from "@/app/cv/cv";
 import {creditQuote,prepareFiles} from "./price";
@@ -486,7 +487,10 @@ function ChatWorkspace({ className, compact = false, about }: { className?: stri
           else if (ev.type === "usage") patch(id, (l) => ({ ...l, paise: ev.paise, model: ev.model }));
           else if (ev.type === "receipt") patch(id,l=>({...l,charged:ev.credits}));
           else if (ev.type === "cost") patch(id, (l) => ({ ...l, cost: ev.credits }));
-          else if (ev.type === "turn") patch(id, (l) => ({ ...l, turnId: ev.id ?? null, empty: typeof ev.empty==="string"?ev.empty:null }));
+          else if (ev.type === "turn") {
+            trackResearchCompletion("ask_ai");
+            patch(id, (l) => ({ ...l, turnId: ev.id ?? null, empty: typeof ev.empty==="string"?ev.empty:null }));
+          }
           else if (ev.type === "cards" && ev.kind) patch(id, (l) => ({ ...l, cards: [...(l.cards ?? []), { kind: ev.kind as LiveCards["kind"], data: ev.data }] }));
           else if (ev.type === "wallet" && ev.wallet) {
             const left = ev.wallet.remaining;

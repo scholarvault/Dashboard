@@ -37,6 +37,7 @@ import { burst } from "@/components/fx/festive";
 import { Field, FlowFrame, Summary } from "./SubmitFlow";
 import { RegistrationBillingCountry } from "./RegistrationBillingCountry";
 import { useLocalRegistrationPrice, formatLocalQuote } from "./use-local-registration-price";
+import { trackCompleted } from "@/lib/analytics";
 import { billingForCountry, ledgerForBilling, initialBillingCountry } from "./registration-billing-country";
 import { useViewer } from "./viewer";
 import { useConferenceOrigin, withConferenceOrigin, conferenceSearch } from "./navigation";
@@ -472,6 +473,7 @@ export function RegisterFlow() {
                 }
                 if (!res.ok || !j.registration) throw new Error(j.error ?? `The server answered ${res.status}`);
                 setReal(j.registration);
+                void trackCompleted("registration_created", j.registration.registration_number);
                 if (j.registration.payment_status === "waived") burst("confetti");
               }
         }

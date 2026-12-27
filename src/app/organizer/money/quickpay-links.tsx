@@ -471,6 +471,7 @@ function Ticket({ link: l, onOpen }: { link: QuickPayLink; onOpen: () => void })
 function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (l: QuickPayLink) => void }) {
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState<number | null>(null);
+  const invalidAmount = amount === null || !Number.isFinite(amount) || amount < 10 || amount > 10_000_000;
   const [locked, setLocked] = useState(true);
   const [purpose, setPurpose] = useState("registration");
   const [name, setName] = useState("");
@@ -500,7 +501,7 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
   const create = async (andEmail: boolean) => {
     setError(null);
     if (!title.trim()) return setError("Give the link a title.");
-    if (!amount || amount <= 0) return setError("Enter an amount above zero.");
+    if (invalidAmount) return;
     setStatus("pending");
     try {
       const res = await fetch("/api/organizer/quickpay/links", {
@@ -561,7 +562,8 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
               <div className="flex min-w-0 flex-col gap-4">
                 <Input label="What is it for" placeholder="ICDS 2027 registration · student" value={title} onValueChange={setTitle} autoFocus />
                 <div className="flex flex-col gap-2">
-                  <CurrencyInput label="Amount" currency="INR" locale="en-IN" value={amount} onValueChange={setAmount} placeholder="2,499" />
+                  <CurrencyInput label="Amount" currency="INR" locale="en-IN" value={amount} onValueChange={v=>{setAmount(v);setError(null);if(status==="error")setStatus("idle")}} placeholder="2,499" />
+                  <p aria-live="polite" className={invalidAmount && amount !== null ? "text-xs text-bad" : "text-xs text-ink-3"}>{amount !== null && amount > 10_000_000 ? "Maximum amount is ₹1,00,00,000." : "Minimum amount is ₹10."}</p>
                   <div className="flex flex-wrap gap-1.5">
                     {QUICK_AMOUNTS.map((v) => (
                       <button
@@ -669,10 +671,10 @@ function CreateSheet({ open, onOpenChange, onCreated }: { open: boolean; onOpenC
           <div className="flex flex-wrap items-center gap-2 border-t border-line bg-paper/70 px-5 py-3">
             <span className="mr-auto text-[11px] text-ink-3">Saved to your account, not this browser.</span>
             <SheetClose render={<Button variant="ghost" size="sm" />}>Cancel</SheetClose>
-            <Button size="sm" variant="outline" onClick={() => void create(true)} disabled={status === "pending"}>
+            <Button size="sm" variant="outline" onClick={() => void create(true)} disabled={invalidAmount || status === "pending"}>
               <Mail /> Create and email
             </Button>
-            <StatusButton status={status} onClick={() => void create(false)} labels={{ idle: "Create link", pending: "Creating", success: "Created", error: "Try again" }} />
+            <StatusButton disabled={invalidAmount} status={status} onClick={() => void create(false)} labels={{ idle: "Create link", pending: "Creating", success: "Created", error: "Try again" }} />
           </div>
         </SheetPopup>
       </Sheet>
