@@ -1,3 +1,4 @@
+import { SAVED_QUICKPAY_CHANNEL, savedMatchReady } from "./quickpay-saved";
 /**
  * QuickPay, the organizer's money desk: payment links, their status, the
  * ledger that collects them next to the conference gateway payments, and the
@@ -200,6 +201,12 @@ export async function updateQuickPayLink(
     patch.amount = Math.round(n * 100) / 100;
   }
   if (!Object.keys(patch).length) return { ok: false, error: "Nothing to change." };
+  // A bank-initiated saved link can only become paid through its verified signed order.
+  // Keep existing manual Direct Pay behavior for links that did not start the new checkout.
+  const bankAttempt=await db.from("quickpay_transactions").select("status").eq("link_id",id).eq("channel",SAVED_QUICKPAY_CHANNEL).limit(1).maybeSingle();
+  if(bankAttempt.error) return {ok:false,error:"Payment status could not be checked."};
+  if(bankAttempt.data && !(input.status==="deactivated" && bankAttempt.data.status==="pending" && Object.keys(patch).every(k=>["status","paid_at"].includes(k))))
+    return {ok:false,error:"This link has a bank checkout. Wait for verified payment status or issue a replacement after reconciliation."};
 
   const { data, error } = await db.from("quickpay_links").update(patch).eq("id", id).select().single();
   if (error) return { ok: false, error: error.message };
@@ -342,7 +349,7 @@ export type PublicLink = {
 /** What a payer may see: no emails, no phone numbers, no organizer ids. */
 export async function publicLinkByCode(db: SupabaseClient, code: string): Promise<{ ok: boolean; link?: PublicLink; error?: string }> {
   const id = String(code ?? "").trim();
-  if (!id) return { ok: false, error: "Missing code." };
+  if (!/^SVL-[A-Z0-9]{6}$/.test(id)) return { ok: false, error: "That payment link does not exist." };
   const { data, error } = await db.from("quickpay_links").select("*").eq("id", id).maybeSingle();
   if (error) return { ok: false, error: error.message };
   if (!data) return { ok: false, error: "That payment link does not exist." };
@@ -357,8 +364,8 @@ export async function publicLinkByCode(db: SupabaseClient, code: string): Promis
       amount: Number(row.amount ?? 0),
       amountLocked: Boolean(row.amount_locked),
       purpose: (row.purpose_category as string | null) ?? null,
-      status: (row.status as LinkStatus) ?? "active",
-      expired: Boolean(expiresAt) && new Date(expiresAt as string).getTime() < Date.now(),
+      status: (row.status as LinkStatus) ?? "deactivated",
+      expired: Boolean(expiresAt) && (!Number.isFinite(Date.parse(expiresAt!)) || Date.parse(expiresAt!) <= Date.now()),
       recipientName: (row.recipient_name as string | null) || null,
       expiresAt,
       paidAt: (row.paid_at as string | null) ?? null,
@@ -381,14 +388,15 @@ export async function claimLink(db: SupabaseClient, code: string, input: ClaimIn
   if (!found.ok || !found.link) return { ok: false, error: found.error ?? "That payment link does not exist." };
   const link = found.link;
   if (link.status === "paid") return { ok: false, error: "This link is already paid." };
-  if (link.status === "deactivated") return { ok: false, error: "This link has been cancelled." };
+  if (link.status !== "active") return { ok: false, error: "This link is no longer active." };
   if (link.expired) return { ok: false, error: "This link has expired. Ask the organizer for a new one." };
 
   const utr = String(input.utr ?? "").trim();
   if (utr.length < 6) return { ok: false, error: "Enter the UTR or reference from your bank, at least 6 characters." };
 
   const amount = link.amountLocked ? link.amount : Number(input.amount ?? link.amount);
-  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "Enter the amount you paid." };
+  if (!Number.isFinite(amount) || amount < 10 || amount > 100000 || Math.abs(Math.round(amount*100)/100-amount)>0.000001) return { ok: false, error: "Enter an amount from ₹10 to ₹1,00,000." };
+  if (link.amountLocked && input.amount!=null && Math.round(Number(input.amount)*100)!==Math.round(amount*100)) return {ok:false,error:"The amount does not match this link."};
 
   const { data, error } = await db
     .from("quickpay_transactions")
@@ -472,13 +480,21 @@ export async function matchTransaction(
 
   const { data: regData, error: regError } = await db
     .from("conference_registrations")
-    .select("id,registration_number,payment_status,amount_due")
+    .select("id,registration_number,payment_status,amount_due,currency,registration_status")
     .eq("id", registrationId)
     .maybeSingle();
   if (regError) return { ok: false, error: regError.message };
   if (!regData) return { ok: false, error: "That registration does not exist." };
   const reg = regData as Record<string, unknown>;
   if (reg.payment_status === "paid") return { ok: false, error: "That registration is already paid." };
+  if(tx.channel===SAVED_QUICKPAY_CHANNEL) {
+    const link=await db.from("quickpay_links").select("id,status,order_id,amount,utr").eq("id",String(tx.link_id??"")).maybeSingle();
+    if(link.error || !savedMatchReady(tx,reg,link.data as Record<string,unknown>|null))
+      return {ok:false,error:"This bank payment is not confirmed for the exact INR registration amount."};
+    if(input.utr && input.utr.trim()!==tx.gateway_reference) return {ok:false,error:"The bank reference cannot be changed."};
+    const matched=await db.from("conference_payments").select("id").eq("provider","quickpay").eq("provider_payment_id",String(tx.order_id)).limit(1);
+    if(matched.error || matched.data?.length) return {ok:false,error:"This bank order is already matched or could not be verified."};
+  }
 
   const utr = String(input.utr ?? tx.utr ?? "").trim() || null;
   const now = new Date().toISOString();
@@ -1049,13 +1065,17 @@ export async function syncQuickPayWithBank(db: SupabaseClient, env: OmniwareEnv,
     if (!prev || r.response_code === 0) byOrder.set(r.order_id!, r);
   }
   const ids = [...byOrder.keys()];
-  const have = await db.from("quickpay_transactions").select("order_id,status").in("order_id", ids);
+  const have = await db.from("quickpay_transactions").select("order_id,status,channel").in("order_id", ids);
   if (have.error) return { ok: false, added: 0, confirmed: 0, failed: 0, checked: ids.length, error: have.error.message };
   const status = new Map((have.data ?? []).map((x) => [String(x.order_id), String(x.status)]));
+  const savedOrders = new Set((have.data??[]).filter(x=>x.channel===SAVED_QUICKPAY_CHANNEL).map(x=>String(x.order_id)));
   let added = 0, confirmed = 0, failed = 0;
   const changes: string[] = [];
   const now = new Date().toISOString();
   for (const [orderId, r] of byOrder) {
+    // The generic bank list does not validate saved-link amount, reference and callback identity.
+    // Only the exact signed saved-link callback may transition these orders.
+    if(savedOrders.has(orderId)) continue;
     const success = r.response_code === 0 || /^success$/i.test(String(r.response_message ?? ""));
     const fail = /^failed$/i.test(String(r.response_message ?? ""));
     const mine = status.get(orderId);

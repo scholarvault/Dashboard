@@ -8,6 +8,7 @@ import { resend } from "../../../../../lib/resend";
 import { generateQuickPayReceiptPdf } from "../../../../../lib/quickpayReceiptPdf";
 import { nativeGuestOrigin, nativeSignedFederalReturn, nativeFederalReturnWithStatus } from "../../../../../../../conference-native-checkout";
 import { scope } from "../../../../../../shim/context";
+import { SAVED_QUICKPAY_MARKER, reconcileSavedQuickPay, legacyLinkedReturnAllowed } from "../../../../../../../quickpay-saved";
 
 function escapeHtml(str: string): string {
   return str
@@ -74,7 +75,8 @@ export async function POST(request: NextRequest) {
   const responseMessage = payload.response_message || (isSuccess ? "Payment Successful" : "Payment Failed");
 
   // Determine channel & validate conference redirect URL against trusted ScholarVault domains
-  const isQuickPay = payload.udf2 === "quickpay" || payload.udf1?.includes("pay.scholarvault.in");
+  const isSavedQuickPay = payload.udf2 === SAVED_QUICKPAY_MARKER;
+  const isQuickPay = isSavedQuickPay || payload.udf2 === "quickpay" || payload.udf1?.includes("pay.scholarvault.in");
   const conferenceHost = getSafeRedirectUrl(payload.udf1, isQuickPay);
   const targetOrigin = getTargetOrigin(conferenceHost);
   const now = new Date().toISOString();
@@ -85,6 +87,17 @@ export async function POST(request: NextRequest) {
       ? `${conferenceHost}/?status=error&message=${encodeURIComponent("Security signature mismatch. Transaction flagged for verification.")}`
       : `${conferenceHost}/register.html?status=error&message=${encodeURIComponent("Security signature mismatch. Transaction flagged for verification.")}`;
     return NextResponse.redirect(errorRedirect, 303);
+  }
+
+  let savedRedirect: string | null = null;
+  if (isSavedQuickPay) {
+    const result = await reconcileSavedQuickPay(supabaseAdmin, payload);
+    if (result.state !== "confirmed") return NextResponse.redirect(result.redirect,303);
+    savedRedirect=result.redirect;
+  } else if (isQuickPay && payload.udf1?.includes("lid=")) {
+    // Never let an old direct-pay form claim an unrelated saved link. Failed returns
+    // do not overwrite an exact confirmed order or reset the link.
+    if (!isSuccess || !await legacyLinkedReturnAllowed(supabaseAdmin,payload)) return NextResponse.redirect("https://pay.scholarvault.in/",303);
   }
 
   // Find payment attempt
@@ -132,8 +145,9 @@ export async function POST(request: NextRequest) {
       const numAmount = parseFloat(payload.amount || "0");
       const paidAmount = numAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 });
 
-      // 1. Record confirmed transaction in Supabase
-      try {
+      // 1. Saved-link callbacks were already reconciled from the exact signed attempt.
+      // Keep the existing direct payment path for standalone payments and earlier legitimate orders.
+      if (!isSavedQuickPay) try {
         await supabaseAdmin.from("quickpay_transactions").upsert({
           order_id: orderId,
           amount: numAmount,
@@ -239,6 +253,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      if (savedRedirect) return NextResponse.redirect(savedRedirect,303);
       const baseRedirect = conferenceHost.replace(/\/+$/, "");
       const sep = baseRedirect.includes("?") ? "&" : "/?";
       return NextResponse.redirect(

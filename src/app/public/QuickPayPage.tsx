@@ -35,7 +35,7 @@ type Link = {
   createdAt: string;
 };
 
-const money = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+const money = (n: number) => new Intl.NumberFormat("en-IN", {style:"currency",currency:"INR", minimumFractionDigits: Number.isInteger(n)?0:2, maximumFractionDigits:2}).format(n);
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "—");
 
 const PURPOSE: Record<string, string> = {
@@ -50,22 +50,25 @@ export function QuickPayPage() {
   const { code } = useParams({ from: "/q/$code" });
   const [link, setLink] = useState<Link | null>(null);
   const [payTo, setPayTo] = useState<PayTo | null>(null);
+  const [gatewayAvailable,setGatewayAvailable]=useState(false);
   const [state, setState] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setState("loading");
     try {
-      const res = await fetch(`/api/quickpay/public/${encodeURIComponent(code)}`);
-      const body = (await res.json().catch(() => ({}))) as { link?: Link; payTo?: PayTo; error?: string };
+      const res = await fetch(`/api/quickpay/public/${encodeURIComponent(code)}`,{cache:"no-store"});
+      const body = (await res.json().catch(() => ({}))) as { link?: Link; payTo?: PayTo; gatewayAvailable?: boolean; error?: string };
       if (res.status === 404) {
         setState("missing");
         setError(body.error ?? "That payment link does not exist.");
         return;
       }
       if (!res.ok) throw new Error(body.error ?? `The server answered ${res.status}.`);
-      setLink(body.link ?? null);
+      if (!body.link || body.link.id!==code || !Number.isFinite(body.link.amount) || body.link.amount<10 || !["active","paid","deactivated"].includes(body.link.status)) throw new Error("This payment link is unavailable.");
+      setLink(body.link);
       setPayTo(body.payTo ?? null);
+      setGatewayAvailable(body.gatewayAvailable===true);
       setState("ready");
     } catch (e) {
       setState("error");
@@ -126,21 +129,21 @@ export function QuickPayPage() {
 
           {link.status === "paid" ? (
             <ReceiptCard link={link} />
-          ) : link.status === "deactivated" || link.expired ? (
+          ) : link.status !== "active" || link.expired ? (
             <div className="rounded-xl border border-line bg-surface p-5">
-              <p className="text-[14px] font-semibold text-ink">{link.status === "deactivated" ? "This link was cancelled" : "This link has expired"}</p>
-              <p className="mt-1 text-xs leading-relaxed text-ink-3">Ask the organizer for a fresh link. Nothing has been charged.</p>
+              <p className="text-[14px] font-semibold text-ink">{link.status !== "active" ? "This link was cancelled" : "This link has expired"}</p>
+              <p className="mt-1 text-xs leading-relaxed text-ink-3">Ask the organizer for a fresh link. This page cannot accept a new payment.</p>
             </div>
           ) : (
             <>
-              <PayCard link={link} payTo={payTo} />
-              <ClaimCard link={link} onClaimed={() => void load()} />
+              <GatewayCard link={link} available={gatewayAvailable} />
+              {!gatewayAvailable && (payTo?.upi || (payTo?.accountNumber && payTo?.ifsc)) ? <><PayCard link={link} payTo={payTo} /><ClaimCard link={link} onClaimed={() => void load()} /></> : null}
             </>
           )}
 
           <p className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-ink-3">
             <ShieldCheck className="mt-0.5 size-3.5 shrink-0" />
-            ScholarVault never asks for a card number, PIN or OTP on this page. Pay only to the account shown above.
+            ScholarVault never asks for a card number, PIN or OTP on this page. Online payment details are entered only on the Federal Bank hosted payment page.
           </p>
         </div>
       )}
@@ -174,6 +177,51 @@ function ReceiptCard({ link }: { link: Link }) {
       </dl>
     </div>
   );
+}
+
+function GatewayCard({link,available}: {link:Link;available:boolean}) {
+  const [name,setName]=useState(link.recipientName??"");
+  const [email,setEmail]=useState("");
+  const [phone,setPhone]=useState("");
+  const [amount,setAmount]=useState(String(link.amount));
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState<string|null>(null);
+  const pay=async()=>{
+    if(busy || !available) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const res=await fetch(`/api/quickpay/public/${encodeURIComponent(link.id)}/checkout`,{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({amount:link.amountLocked?link.amount:amount,name,email,phone})
+      });
+      const result=await res.json().catch(()=>({})) as {ok?:boolean;form_action?:string;form_fields?:Record<string,string>;error?:string};
+      if(!res.ok || result.ok!==true || !result.form_fields || result.form_action!=="https://pgbiz.omniware.in/v2/paymentrequest")
+        throw new Error(result.error || "Secure checkout could not be opened. Please contact the organizer.");
+      const form=document.createElement("form");
+      form.method="POST";form.action=result.form_action;form.style.display="none";
+      for(const [k,v] of Object.entries(result.form_fields)){
+        if(typeof v!=="string") throw new Error("Invalid payment response.");
+        const input=document.createElement("input");input.type="hidden";input.name=k;input.value=v;form.appendChild(input);
+      }
+      document.body.appendChild(form);form.submit();
+    } catch(e){setError(e instanceof Error?e.message:"Could not open checkout.");setBusy(false);}
+  };
+  return <div className="rounded-xl border border-line bg-surface p-5">
+    <p className="flex items-center gap-2 text-[14px] font-semibold text-ink"><ShieldCheck className="size-4 text-ok"/> Federal Bank secure payment</p>
+    <p className="mt-1 text-xs leading-relaxed text-ink-3">Pay by UPI, card or net banking on the hosted payment page. The organizer sees the bank-confirmed status.</p>
+    {!available ? <p className="mt-3 text-xs text-ink-3">Online payment is not available here. Contact the organizer for an approved payment route.</p> :
+      <div className="mt-4 flex flex-col gap-3">
+        {!link.amountLocked && <Input label="Amount (INR)" value={amount} onValueChange={setAmount}/>}
+        <Input label="Your name" value={name} onValueChange={setName}/>
+        <Input label="Email" value={email} onValueChange={setEmail}/>
+        <Input label="Indian mobile number" value={phone} onValueChange={setPhone} placeholder="10 digits"/>
+        {error && <p className="text-xs text-bad" role="alert">{error}</p>}
+        <Button onClick={()=>void pay()} disabled={busy || !name.trim() || !email.trim() || !phone.trim()}>
+          {busy ? <Loader2 className="animate-spin"/> : <ShieldCheck/>} {busy?"Opening Federal Bank…":link.amountLocked?`Pay ${money(link.amount)} securely`:"Continue securely"}
+        </Button>
+      </div>}
+  </div>;
 }
 
 function PayCard({ link, payTo }: { link: Link; payTo: PayTo | null }) {
