@@ -3,7 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 const APP = "https://app.scholarvault.in";
 export const SAVED_QUICKPAY_MARKER = "quickpay_saved_v1";
 const ACTION = "https://pgbiz.omniware.in/v2/paymentrequest";
-const CHANNEL = "Federal Bank Omniware (saved link)";
+export const SAVED_QUICKPAY_CHANNEL = "Federal Bank Omniware (saved link)";
+const CHANNEL = SAVED_QUICKPAY_CHANNEL;
 const CODE = /^SVL-[A-Z0-9]{6}$/;
 const ORDER = /^SV-QP-[A-Z0-9-]{8,24}$/;
 const MIN = 1000, MAX = 10000000; // paise; legacy QuickPay checkout limit
@@ -164,10 +165,20 @@ export async function legacyLinkedReturnAllowed(db:SupabaseClient,payload:Record
     if(url.origin==="https://pay.scholarvault.in" && url.searchParams.getAll("lid").length===1) code=url.searchParams.get("lid");
   } catch { /* invalid */ }
   if(!code || !CODE.test(code) || !payload.order_id || !payload.transaction_id) return false;
-  const tx=await db.from("quickpay_transactions").select("link_id,amount,status").eq("order_id",payload.order_id).maybeSingle();
+  const tx=await db.from("quickpay_transactions").select("link_id,amount,status,channel").eq("order_id",payload.order_id).maybeSingle();
   const link=await db.from("quickpay_links").select("id,status,amount,amount_locked").eq("id",code).maybeSingle();
   const got=moneyPaise(payload.amount);
-  return !tx.error && !link.error && tx.data?.link_id===code && tx.data.status==="pending" && link.data?.status==="active" &&
+  return !tx.error && !link.error && tx.data?.link_id===code && tx.data.status==="pending" && tx.data.channel!==CHANNEL && link.data?.status==="active" &&
     got!==null && got===moneyPaise(tx.data.amount) && (link.data.amount_locked===false || got===moneyPaise(link.data.amount)) &&
     (!payload.currency || payload.currency==="INR");
+}
+
+/** An organizer can attach a verified saved payment to one matching INR registration; never promote a pending attempt. */
+export function savedMatchReady(tx:Record<string,unknown>, reg:Record<string,unknown>, link:Record<string,unknown> | null) {
+  const paid=moneyPaise(tx.amount), due=moneyPaise(reg.amount_due);
+  return tx.channel===CHANNEL && tx.status==="confirmed" && typeof tx.gateway_reference==="string" &&
+    !!tx.gateway_reference.trim() && tx.utr===tx.gateway_reference && link!==null && link.id===tx.link_id && link.status==="paid" &&
+    link.order_id===tx.order_id && link.utr===tx.gateway_reference && moneyPaise(link.amount)===paid &&
+    paid!==null && due===paid && reg.currency==="INR" && !["paid","waived"].includes(String(reg.payment_status)) &&
+    reg.registration_status!=="cancelled";
 }

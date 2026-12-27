@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {checkoutPolicy, moneyPaise, sameAttempt, createSavedQuickPayCheckout, savedReturnMatches, reconcileSavedQuickPay, legacyLinkedReturnAllowed} from "../worker/quickpay-saved.ts";
+import {checkoutPolicy, moneyPaise, sameAttempt, createSavedQuickPayCheckout, savedReturnMatches, reconcileSavedQuickPay, legacyLinkedReturnAllowed,savedMatchReady} from "../worker/quickpay-saved.ts";
 
 const BASE="https://app.scholarvault.in", TEST_CODE="SVL-RRQHQU", TEST_ORDER="SV-QP-278305-WFUZ";
 const row={id:TEST_CODE,title:"Fixture",amount:"10.00",amount_locked:true,status:"active",expires_at:"2099-01-01T00:00:00Z",order_id:TEST_ORDER};
@@ -49,9 +49,16 @@ assert.equal((await reconcileSavedQuickPay(fake,payload)).state,"confirmed");
 assert.equal(fake.links[0].status,"paid");assert.equal(fake.tx[0].status,"confirmed");
 assert.equal((await reconcileSavedQuickPay(fake,payload)).state,"already");
 assert.equal((await createSavedQuickPayCheckout(fake,env,BASE,TEST_CODE,body)).ok,false);
-const legacyFake=new Fake();legacyFake.tx.push({...fake.tx[0],status:"pending"});
+const legacyFake=new Fake();legacyFake.tx.push({...fake.tx[0],status:"pending",channel:"Federal Bank Omniware"});
 const legacy={...payload,udf1:"https://pay.scholarvault.in/?lid="+TEST_CODE};
 assert.equal(await legacyLinkedReturnAllowed(legacyFake,legacy),true);
 assert.equal(await legacyLinkedReturnAllowed(legacyFake,{...legacy,amount:"10000"}),false);
 assert.equal(await legacyLinkedReturnAllowed(legacyFake,{...legacy,udf1:"https://evil.example/?lid="+TEST_CODE}),false);
+const reg={amount_due:"10.00",currency:"INR",payment_status:"awaiting_payment",registration_status:"pending"};
+assert.equal(savedMatchReady(fake.tx[0],reg,fake.links[0]),true);
+assert.equal(savedMatchReady({...fake.tx[0],status:"pending"},reg,fake.links[0]),false);
+assert.equal(savedMatchReady(fake.tx[0],{...reg,amount_due:"1250"},fake.links[0]),false);
+assert.equal(savedMatchReady(fake.tx[0],{...reg,currency:"USD"},fake.links[0]),false);
+assert.equal(savedMatchReady(fake.tx[0],reg,{...fake.links[0],status:"active"}),false);
+assert.equal(await legacyLinkedReturnAllowed(new Fake(),legacy),false);
 console.log("Saved QuickPay fixture: amount, invalid/closed/expired, exact pending order, repeated request, callback mismatch/replay and legacy link guard passed.");
