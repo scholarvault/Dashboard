@@ -3372,6 +3372,13 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     if (asset && ["GET","HEAD"].includes(request.method) && /^\/(?:install|docs(?:\/(?:changelog|scvs|abstract-submission|conference-finder|submissions|research-vault|academic-impact|ai-resume-maker|conferences|venue|map|ask|cite|integrity|polish|studio|papers|certificates|vault|cv|numbers))?)\/?$/.test(path)) return asset.fetch(request);
     if(asset && ["GET","HEAD"].includes(request.method) && /^\/(?:verify\/(?:certificate|conference|conference-trust)\/[\w-]+|conference\/[\w-]+\/replay)\/?$/.test(path)) return asset.fetch(request);
     if(asset && ["GET","HEAD"].includes(request.method) && /^\/conference\/[\w-]+\/(?:access|embed|live(?:\/sign-in)?)\/?$/.test(path) && !url.searchParams.has("room") && !url.searchParams.has("provider"))return asset.fetch(request);
+    if (asset && ["GET","HEAD"].includes(request.method)){
+      const match=path.match(/^\/conference\/([\w-]+)\/submission\/([\w-]{6,80})\/?$/);
+      if(match && !url.searchParams.has("token")){
+        url.pathname="/c/"+match[1]+"/guest/submission/"+match[2];
+        return new Response(null,{status:302,headers:{Location:url.href,"Cache-Control":"private, no-store"}});
+      }
+    }
     if (url.hostname !== APP_HOST) return asset ? asset.fetch(request) : app.fetch(request, base, ctx);
 
     const provider = path === "/api/dodo/webhook" ? "dodo" : path === "/api/webhooks/clerk" ? "clerk" : path === "/api/webhooks/resend" ? "resend" : null;
@@ -3406,7 +3413,6 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     // A same-zone fetch on a Cloudflare Route goes to the proxied Vercel
     // origin. Preserve signatures, cookies and bodies for legacy integrations.
     if (/^\/api\/cron\//.test(path)
-        || (request.headers.get("Referer")?.startsWith(url.origin+"/conference/") && /^\/api\/conferences\/[^/]+\/guest\/submissions\//.test(path))
 
         || /^\/api\/conferences\/[^/]+\/live(?:\/|$)/.test(path)
         || /^\/(?:_next\/|conference\/[^/]+\/(?:access|submission|embed|replay|live)(?:\/|$)|verify\/(?:certificate|conference-trust|conference)\/|docs(?:\/|$)|install\/?$)/.test(path)) {

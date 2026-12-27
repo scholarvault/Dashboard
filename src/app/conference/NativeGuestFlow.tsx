@@ -96,10 +96,30 @@ export function NativeGuestAccess(){
  async function confirm(){setBusy(true);setError("");try{const j=await call(endpoint(slug,"access/confirm"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})});location.replace(`/c/${encodeURIComponent(slug)}/guest/submission/${encodeURIComponent(j.data.reference)}`);}catch(e){setError((e as Error).message);setBusy(false);}}
  return <Card title="Confirm your email" description="Verify your submission and open your private tracking page."><Button disabled={busy||!token} onClick={confirm}>{busy?"Verifying…":"Verify and view submission"}</Button>{error&&<p role="alert" className="mt-3 text-sm text-bad">{error}</p>}</Card>;
 }
+function RequestTracker({slug,reference}:{slug:string;reference:string}){
+ const [state,set]=useState<"ready"|"working"|"sent"|"failed">("ready");
+ async function submit(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();
+  const email=new FormData(event.currentTarget).get("email");
+  set("working");
+  try{
+   await call(endpoint(slug,"submissions/"+encodeURIComponent(reference)),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email})});
+   set("sent");
+  }catch{set("failed")}
+ }
+ if(state==="sent")return <p role="status">If the address matches the corresponding author, a private link will arrive by email. Check your inbox and spam folder.</p>;
+ return <form onSubmit={submit} className="space-y-3">
+  <label className="block text-sm">Corresponding author’s email<input required type="email" name="email" autoComplete="email" maxLength={254} className={field+" mt-2"}/></label>
+  <p className="text-xs text-ink-2">Open your submission and editorial status with a private link valid for 24 hours.</p>
+  {state==="failed"&&<p role="alert">The link could not be requested. Please try again later.</p>}
+  <Button type="submit" disabled={state==="working"}><Mail className="size-4"/>{state==="working"?"Requesting…":"Email a private link"}</Button>
+  <a className="block text-sm underline" href={"/p/"+encodeURIComponent(reference)}>View public paper record</a>
+ </form>
+}
 export function NativeGuestSubmissionRecord(){
  const slug=useSlug(),{reference} =useParams({strict:false}) as {reference:string},q=useQuery({queryKey:["guest-submission-record",slug,reference],queryFn:()=>call(endpoint(slug,`submissions/${encodeURIComponent(reference)}`)),retry:false}),d=q.data?.data;
  useEffect(()=>{if(d?.email_verification_status==="verified")void trackCompleted("abstract_submission_completed",reference);},[d?.email_verification_status,reference]);
- return <Card title="Your abstract submission" description={reference}><div className="space-y-3">{q.isLoading?<p role="status">Opening your submission…</p>:d?<><p className="flex items-center gap-2 text-sm text-ok"><CheckCircle2 className="size-5"/>Email verified</p><p className="font-semibold text-ink">{d.title}</p>{d.abstract&&<details><summary className="cursor-pointer text-sm font-medium">Submitted abstract</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm">{d.abstract}</p></details>}{d.revision_due_at&&d.decision_status==="revision_requested"&&<p>Revision due {new Date(d.revision_due_at).toLocaleDateString()}</p>}<p className="text-sm text-ink-3">Status: {d.decision_status==="pending"?"Awaiting review":d.decision_status}</p>{d.decision_status==="accepted"&&<Button render={<a href={`/c/${encodeURIComponent(slug)}/register?paper=${encodeURIComponent(reference)}`}/>}>Register as presenter</Button>}</>:<p role="alert" className="text-sm text-bad">{q.error?.message||"Access is unavailable."}</p>}</div></Card>;
+ return <Card title="Your abstract submission" description={reference}><div className="space-y-3">{q.isLoading?<p role="status">Opening your submission…</p>:d?<><p className="flex items-center gap-2 text-sm text-ok"><CheckCircle2 className="size-5"/>Email verified</p><p className="font-semibold text-ink">{d.title}</p>{d.abstract&&<details><summary className="cursor-pointer text-sm font-medium">Submitted abstract</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm">{d.abstract}</p></details>}{d.revision_due_at&&d.decision_status==="revision_requested"&&<p>Revision due {new Date(d.revision_due_at).toLocaleDateString()}</p>}<p className="text-sm text-ink-3">Status: {d.decision_status==="pending"?"Awaiting review":d.decision_status}</p>{d.decision_status==="accepted"&&<Button render={<a href={`/c/${encodeURIComponent(slug)}/register?paper=${encodeURIComponent(reference)}`}/>}>Register as presenter</Button>}</>:<RequestTracker slug={slug} reference={reference}/>}</div></Card>;
 }
 export function NativeGuestRegistrationRecord(){
  const slug=useSlug(),{reference}=useParams({strict:false}) as {reference:string},[busy,setBusy]=useState(false),[error,setError]=useState(""),q=useQuery({queryKey:["guest-registration",slug,reference],queryFn:()=>call(endpoint(slug,`registrations/${encodeURIComponent(reference)}`)),retry:false}),d=q.data?.data;

@@ -7,7 +7,7 @@ import {supabaseAdmin as db} from "../../../../shim/supabase-admin";
 import {getEditionBySlug,createReference,checksum} from "../server";
 import {createGuestSecret,hashSecret,guestSessionCookie,getGuestSession} from "../guestAccess";
 import {prepareAbstractFile,AbstractFileError} from "../abstract-file";
-import {dispatchConferenceEmailOutbox} from "../emailDelivery";
+import {dispatchConferenceEmailOutbox,scheduleConferenceEmail} from "../emailDelivery";
 import {conferenceProductPrice,CONFERENCE_GOLD_BUNDLE_UNAVAILABLE} from "../paymentPricing";
 import {verifyConferencePurchaseReceipt} from "../../../../../conference-purchase-receipt";
 import {beginConferenceCheckout} from "../../../app/api/conferences/registrations/[id]/checkout/route";
@@ -117,6 +117,31 @@ export const guestConfirm={
  },true)
 };
 export const guestSubmissionRecord={
+ POST:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{
+  const input=await (await body(req,2048)).json().catch(()=>null);
+  const email=String(input?.email??"").trim().toLowerCase();
+  if(!validReference(reference)||!/^\S+@\S+\.\S+$/.test(email)||email.length>254||input?.action) return fail("Enter the corresponding author's email.");
+  const {data:s,error}=await db.from("conference_submissions")
+   .select("id,title,submission_number,guest_author_id,authors:conference_submission_authors(name,email,is_corresponding)")
+   .eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
+  if(error)return fail("Could not check author access. Try again.",503);
+  const author=s?.authors?.find(a=>a.is_corresponding&&a.email?.trim().toLowerCase()===email);
+  if(author){
+   const recent=await db.from("conference_guest_access_tokens").select("id").eq("submission_id",s.id).eq("purpose","tracker_access").gt("created_at",new Date(Date.now()-120000).toISOString()).limit(1);
+   if(!recent.error&&!recent.data?.length){
+    const token=createGuestSecret();
+    const issued=await db.from("conference_guest_access_tokens").insert({submission_id:s.id,purpose:"tracker_access",token_hash:hashSecret(token),expires_at:new Date(Date.now()+86400000).toISOString()});
+    if(!issued.error){
+     const idempotencyKey="guest_access_token:"+s.id+":"+randomUUID();
+     const url=new URL("/conference/"+encodeURIComponent(slug)+"/access",currentOrigin(req));url.searchParams.set("token",token);
+     const queued=await db.from("conference_email_outbox").insert({conference_edition_id:e.id,event_key:"guest_access_token",template_key:"guest_access_token",recipient_email:email,idempotency_key:idempotencyKey,template_data:{conferenceName:e.name,conferenceTag:e.short_name,submissionNumber:s.submission_number,paperTitle:s.title,recipientName:author.name,actionUrl:url.href}});
+     if(!queued.error)void scheduleConferenceEmail(idempotencyKey);
+     else console.error("Tracker email could not be queued");
+    }else console.error("Tracker token unavailable");
+   }else if(recent.error)console.error("Tracker cooldown unavailable");
+  }
+  return json({ok:true});
+ },true);},
  GET:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{
   if(!validReference(reference))return fail("Submission not found.",404);
   const {data:s}=await db.from("conference_submissions").select("id,submission_number,title,abstract,submission_status,screening_status,review_status,decision_status,email_verification_status,submitted_at,revision_due_at").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
