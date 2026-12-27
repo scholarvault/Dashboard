@@ -342,7 +342,7 @@ export type PublicLink = {
 /** What a payer may see: no emails, no phone numbers, no organizer ids. */
 export async function publicLinkByCode(db: SupabaseClient, code: string): Promise<{ ok: boolean; link?: PublicLink; error?: string }> {
   const id = String(code ?? "").trim();
-  if (!id) return { ok: false, error: "Missing code." };
+  if (!/^SVL-[A-Z0-9]{6}$/.test(id)) return { ok: false, error: "That payment link does not exist." };
   const { data, error } = await db.from("quickpay_links").select("*").eq("id", id).maybeSingle();
   if (error) return { ok: false, error: error.message };
   if (!data) return { ok: false, error: "That payment link does not exist." };
@@ -357,8 +357,8 @@ export async function publicLinkByCode(db: SupabaseClient, code: string): Promis
       amount: Number(row.amount ?? 0),
       amountLocked: Boolean(row.amount_locked),
       purpose: (row.purpose_category as string | null) ?? null,
-      status: (row.status as LinkStatus) ?? "active",
-      expired: Boolean(expiresAt) && new Date(expiresAt as string).getTime() < Date.now(),
+      status: (row.status as LinkStatus) ?? "deactivated",
+      expired: Boolean(expiresAt) && (!Number.isFinite(Date.parse(expiresAt!)) || Date.parse(expiresAt!) <= Date.now()),
       recipientName: (row.recipient_name as string | null) || null,
       expiresAt,
       paidAt: (row.paid_at as string | null) ?? null,
@@ -381,14 +381,15 @@ export async function claimLink(db: SupabaseClient, code: string, input: ClaimIn
   if (!found.ok || !found.link) return { ok: false, error: found.error ?? "That payment link does not exist." };
   const link = found.link;
   if (link.status === "paid") return { ok: false, error: "This link is already paid." };
-  if (link.status === "deactivated") return { ok: false, error: "This link has been cancelled." };
+  if (link.status !== "active") return { ok: false, error: "This link is no longer active." };
   if (link.expired) return { ok: false, error: "This link has expired. Ask the organizer for a new one." };
 
   const utr = String(input.utr ?? "").trim();
   if (utr.length < 6) return { ok: false, error: "Enter the UTR or reference from your bank, at least 6 characters." };
 
   const amount = link.amountLocked ? link.amount : Number(input.amount ?? link.amount);
-  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "Enter the amount you paid." };
+  if (!Number.isFinite(amount) || amount < 10 || amount > 100000 || Math.abs(Math.round(amount*100)/100-amount)>0.000001) return { ok: false, error: "Enter an amount from ₹10 to ₹1,00,000." };
+  if (link.amountLocked && input.amount!=null && Math.round(Number(input.amount)*100)!==Math.round(amount*100)) return {ok:false,error:"The amount does not match this link."};
 
   const { data, error } = await db
     .from("quickpay_transactions")
