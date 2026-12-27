@@ -396,7 +396,12 @@ function ExpiredAccess({ paper, onUnlock }: { paper: Paper; onUnlock: () => void
 function AuthorLayer({ paper: p, listed, signedIn }: { paper: Paper; listed: boolean; signedIn: boolean }) {
   return (
     <>
-      <NextStep paper={p} />
+      {p.paidEditionSeat && <section className="rounded-2xl border border-line bg-surface p-4">
+        <h3 className="font-semibold">Conference registration paid</h3>
+        <p className="mt-1 text-sm text-ink-2">Your seat is confirmed. This paper has no registration linked to it. Check with the organizer before paying again.</p>
+        <a className="mt-2 inline-block text-sm underline" href="/research/conferences">View My conferences</a>
+      </section>}
+      {!(p.paidEditionSeat && p.decision==="accepted") && <NextStep paper={p} />}
       <YourPaper paper={p} />
       {p.registration && <RegistrationCard paper={p} />}
       <KeepOnRecord paper={p} listed={listed} signedIn={signedIn} />

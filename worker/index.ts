@@ -51,7 +51,8 @@ import { creditPacks, goldProduct } from "./credit-packs";
 import { AI_PACK_ATTEMPT_ID, matchAiPackPayment } from "./dodo-ai-pack";
 import { runGuestConferenceRecovery } from "./conference-guest-checkout-recovery";
 import { enableConferenceDocxMime } from "./conference-storage-maintenance";
-import { billingReadiness } from "./payment-readiness";
+import { archive } from "./archives";
+import { publicLink } from "./public-links";
 import { beginCheckoutAttempt, markCheckoutOpened, markCheckoutCreationFailed, recordCheckoutWebhook, runCheckoutRecovery, listCheckoutAttempts, getCheckoutRecoveryPreference, setCheckoutRecoveryPreference, type CheckoutRecoveryEnv } from "./checkout-recovery";
 import { addCredits, getWallet, recordFree, recordTurn, spendCredits } from "./credits";
 import { verifyCheckout, PURCHASE_ORIGINS, SESSION_ID, type Attempt } from "./purchase-analytics";
@@ -244,6 +245,18 @@ app.options("/public/conference/:slug", (c) => {
   c.header("Access-Control-Allow-Methods", "GET, OPTIONS");
   return c.body(null, 204);
 });
+app.get("/public/archives/:kind/:key", async c=>{
+  c.header("Cache-Control","private, no-store");
+  c.header("X-Robots-Tag","noindex");
+  const url=c.env.SUPABASE_URL??c.env.NEXT_PUBLIC_SUPABASE_URL;
+  if(!url||!c.env.SUPABASE_SERVICE_ROLE_KEY)return c.json({error:"Unavailable"},503);
+  try{
+    const db=createClient(url,c.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+    const result=await archive(db,c.req.param("kind"),c.req.param("key"),c.req.query("source"));
+    return result?c.json(result):c.json({error:"Record not found"},404);
+  }catch{return c.json({error:"Unable to load this record"},502)}
+});
+
 app.get("/public/conference/:slug", async (c) => {
   c.header("Access-Control-Allow-Origin", "*");
   const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -3331,13 +3344,11 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     const path = url.pathname;
     const { CLERK_PRODUCTION_SECRET_KEY: liveKey, ...base } = env;
     const asset = !path.startsWith("/api/") && base.ASSETS;
-    // Time-limited release check on the preview alias. Returns readiness booleans only.
-    if (url.hostname === "preview-dashboard.thescholarvault.workers.dev" && path === "/api/health" &&
-        request.method === "GET" && request.headers.has("X-Release-Check") && Date.now()<Date.parse("2026-12-26T13:30:00Z")) {
-      const bytes = new TextEncoder().encode(request.headers.get("X-Release-Check") ?? "");
-      const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
-      if (digest === "03a6efccc55f382cd8c8cd00899fd6605c6865b161faa4fb197273c5c920bdf5") return Response.json(await billingReadiness(base),{headers:{"Cache-Control":"private, no-store"}});
-    }
+    const redirect = publicLink(request);
+    if (redirect) return redirect;
+    if (asset && ["GET","HEAD"].includes(request.method) && /^\/(?:install|docs(?:\/(?:changelog|scvs|abstract-submission|conference-finder|submissions|research-vault|academic-impact|ai-resume-maker|conferences|venue|map|ask|cite|integrity|polish|studio|papers|certificates|vault|cv|numbers))?)\/?$/.test(path)) return asset.fetch(request);
+    if(asset && ["GET","HEAD"].includes(request.method) && /^\/(?:verify\/(?:certificate|conference|conference-trust)\/[\w-]+|conference\/[\w-]+\/replay)\/?$/.test(path)) return asset.fetch(request);
+    if(asset && ["GET","HEAD"].includes(request.method) && /^\/conference\/[\w-]+\/(?:access|embed|live(?:\/sign-in)?)\/?$/.test(path) && !url.searchParams.has("room") && !url.searchParams.has("provider"))return asset.fetch(request);
     if (url.hostname !== APP_HOST) return asset ? asset.fetch(request) : app.fetch(request, base, ctx);
 
     if (path === "/api/dodo/webhook" && request.method === "POST") {

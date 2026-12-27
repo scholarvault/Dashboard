@@ -57,6 +57,10 @@ import { useFlow } from "./flow/store";
 import { BackToTop } from "./BackToTop";
 import { SidebarCredits } from "./SidebarCredits";
 import { PhoneDock } from "./PhoneDock";
+import { ArchiveProof } from "./public/ArchiveProof";
+import { Replays } from "./public/Replays";
+import { ConferenceGateway } from "./public/ConferenceGateway";
+import { PublicGuides } from "./help/PublicGuides";
 import { AccessLink, LegacyRecord } from "./public/AccessLink";
 import { PaperPassport } from "./public/PaperPassport";
 import { PublicCv } from "./cv/PublicCv";
@@ -449,11 +453,20 @@ const nativeGuestRegistration = createRoute({ getParentRoute: () => root, path: 
 const passport = createRoute({ getParentRoute: () => root, path: "/p/$reference", component: PaperPage });
 const passportRegister = createRoute({ getParentRoute: () => root, path: "/p/$reference/register", component: PaperRegister });
 const access = createRoute({ getParentRoute: () => root, path: "/c/$slug/access", component: AccessLink });
-const legacyAccess = createRoute({ getParentRoute: () => root, path: "/conference/$slug/access", component: AccessLink });
+const legacyAccess = createRoute({ getParentRoute: () => root, path: "/conference/$slug/access", component: ConferenceGateway });
+const embedded=createRoute({getParentRoute:()=>root,path:"/conference/$slug/embed",component:ConferenceGateway});
+const stageLanding=createRoute({getParentRoute:()=>root,path:"/conference/$slug/live",component:ConferenceGateway});
+const stageSignIn=createRoute({getParentRoute:()=>root,path:"/conference/$slug/live/sign-in",component:ConferenceGateway});
+const docsHome = createRoute({getParentRoute:()=>root,path:"/docs",component:PublicGuides});
+const docsArticle = createRoute({getParentRoute:()=>root,path:"/docs/$article",component:PublicGuides});
+const installPage = createRoute({getParentRoute:()=>root,path:"/install",component:PublicGuides});
 const legacyRecord = createRoute({ getParentRoute: () => root, path: "/conference/$slug/submission/$reference", component: LegacyRecord });
 const credential = createRoute({ getParentRoute: () => root, path: "/v/$number", component: CredentialCheck });
 const legacyCredential = createRoute({ getParentRoute: () => root, path: "/credentials/$number", component: LegacyCredential });
-const legacyCertificate = createRoute({ getParentRoute: () => root, path: "/verify/certificate/$id", component: LegacyCredential });
+const legacyCertificate = createRoute({ getParentRoute: () => root, path: "/verify/certificate/$id", component: ArchiveProof });
+const completion=createRoute({getParentRoute:()=>root,path:"/verify/conference/$code",component:ArchiveProof});
+const assessment=createRoute({getParentRoute:()=>root,path:"/verify/conference-trust/$slug",component:ArchiveProof});
+const recordings=createRoute({getParentRoute:()=>root,path:"/conference/$slug/replay",component:Replays});
 const sharedCv = createRoute({ getParentRoute: () => root, path: "/cv/$slug", component: PublicCv });
 const showcase = createRoute({ getParentRoute: () => root, path: "/s/$slug", component: lazyRouteComponent(() => import("./public/PublicShowcase"), "PublicShowcase") });
 const team = createRoute({ getParentRoute: () => root, path: "/team", component: lazyRouteComponent(() => import("./team/TeamConsole"), "TeamConsole") });
@@ -482,7 +495,7 @@ const page = createRoute({ getParentRoute: () => space, path: "$page" });
 const item = createRoute({ getParentRoute: () => page, path: "$item" });
 
 export const router = createRouter({
-  routeTree: root.addChildren([index, legacyDashboard, preview, signIn, reviewSignIn, organizeSignIn, join, inviteLink, sso, conf, confSubmit, confRegister, nativeGuestAccess, nativeGuestSubmission, nativeGuestRegistration, confApply, legacyApply, passport, passportRegister, access, legacyAccess, legacyRecord, credential, legacyCredential, legacyCertificate, claim, legacyClaim, quickPay, sharedCv, showcase, team, meet, space.addChildren([page.addChildren([item])])]),
+  routeTree: root.addChildren([embedded,stageLanding,stageSignIn,completion,assessment,recordings,docsHome,docsArticle,installPage,index, legacyDashboard, preview, signIn, reviewSignIn, organizeSignIn, join, inviteLink, sso, conf, confSubmit, confRegister, nativeGuestAccess, nativeGuestSubmission, nativeGuestRegistration, confApply, legacyApply, passport, passportRegister, access, legacyAccess, legacyRecord, credential, legacyCredential, legacyCertificate, claim, legacyClaim, quickPay, sharedCv, showcase, team, meet, space.addChildren([page.addChildren([item])])]),
   defaultPreload: "intent",
   defaultErrorComponent: RouteError,
 });

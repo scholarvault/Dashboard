@@ -190,9 +190,15 @@ export function mountExtras(app: Hono<any>, access?: { isPlatformAdmin: (c: C) =
     c.header("Cache-Control","private, no-store");
     const db = c.get("db") as SupabaseClient;
     const userId = c.get("userId") as string;
-    const subs = await myPaperRows(db,userId,c.env,new URL(c.req.url).origin,"id,submission_number,title,abstract,keywords,submission_type,screening_status,review_status,decision_status,submitted_at,revision_due_at,custom_answers,guest_author_id,edition:conference_editions(slug,name,short_name,starts_at,ends_at,delivery_mode,series:conference_series(acronym)),track:conference_tracks(name),authors:conference_submission_authors(name,email,institution,author_order,is_corresponding,is_presenting),events:conference_submission_events(id,event_type,new_state,reason,created_at,visible_to_author),decisions:conference_decisions(decision,public_comments,decided_at),versions:conference_submission_versions(version_number,version_type,original_filename,file_size,checksum,storage_bucket,storage_path,created_at),registration:conference_registrations(registration_number,payment_status,amount_due,currency,category:conference_registration_categories(name))");
+    const subs = await myPaperRows(db,userId,c.env,new URL(c.req.url).origin,"id,conference_edition_id,submission_number,title,abstract,keywords,submission_type,screening_status,review_status,decision_status,submitted_at,revision_due_at,custom_answers,guest_author_id,edition:conference_editions(slug,name,short_name,starts_at,ends_at,delivery_mode,series:conference_series(acronym)),track:conference_tracks(name),authors:conference_submission_authors(name,email,institution,author_order,is_corresponding,is_presenting),events:conference_submission_events(id,event_type,new_state,reason,created_at,visible_to_author),decisions:conference_decisions(decision,public_comments,decided_at),versions:conference_submission_versions(version_number,version_type,original_filename,file_size,checksum,storage_bucket,storage_path,created_at),registration:conference_registrations(registration_number,payment_status,amount_due,currency,category:conference_registration_categories(name))");
     if (subs.error) return c.json({ error: subs.error.message }, 502);
     const rows = (subs.data ?? []) as any[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const editions=[...new Set(rows.map(row=>String(row.conference_edition_id)))];
+    // An attendee seat is not proof of payment for a specific paper.
+    const seats=editions.length?await db.from("conference_registrations").select("conference_edition_id")
+      .eq("user_id",userId).eq("registration_status","confirmed").eq("payment_status","paid")
+      .in("conference_edition_id",editions):null;
+    const paidEditions=new Set(seats?.data?.map(seat=>seat.conference_edition_id));
     const ids = rows.map((r) => r.id as string);
     const mail = ids.length ? await db.from("conference_email_outbox").select("id,template_key,recipient_email,status,idempotency_key,created_at").or(ids.map((id) => `idempotency_key.like.%${id}%`).join(",")) : { data: [] };
     const outIds = (mail.data ?? []).map((m) => m.id as string);
@@ -246,6 +252,7 @@ export function mountExtras(app: Hono<any>, access?: { isPlatformAdmin: (c: C) =
       const ref = String(r.submission_number);
       idOf[ref] = r.id;
       papers.push({
+        ...(!reg && paidEditions.has(r.conference_edition_id) ? {paidEditionSeat:true}:{}),
         reference: ref,
         edition: { slug: ed.slug, name: ed.short_name ?? ed.name, mark: ed.series?.acronym ?? (ed.short_name ?? "").split(" ")[0], dates: dates(ed.starts_at, ed.ends_at), mode: ed.delivery_mode === "virtual" ? "Virtual" : ed.delivery_mode === "hybrid" ? "Hybrid" : "In person" },
         title: r.title,

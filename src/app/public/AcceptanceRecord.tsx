@@ -45,7 +45,7 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
   const steps = [
     { label: "Submitted", description: day(p.submittedAt) },
     { label: "Passed screening", description: p.screening === "passed" ? "Checked by the organizers" : "Waiting" },
-    { label: accepted ? "Accepted after review" : "Decision", description: accepted ? `For presentation at ${e.short}` : "Pending" },
+    { label: accepted ? "Accepted after review" : "Decision", description: accepted ? `For presentation at ${e.short}` : p.decision === "rejected" ? "Not accepted" : p.decision.includes("revision") ? "Revision requested" : "Pending" },
     ...(accepted ? [{ label: "Presented", description: presented ? `At ${e.short}, ${span(e.startsAt, e.endsAt)}` : e.over ? "No presentation certificate on record" : `Due ${span(e.startsAt, e.endsAt)}` }] : []),
     ...(p.certificates.length ? [{ label: "Certificate issued", description: p.certificates.map((c) => c.recipient).join(", ") }] : []),
   ];
@@ -142,6 +142,7 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
           </section>
         )}
 
+        <Button variant="outline" render={<a href={`/conference/${encodeURIComponent(e.slug)}/submission/${encodeURIComponent(p.reference)}?author=1`} />}>Guest author access</Button>
         <ShareProof stacked url={url} label={`Link to paper ${p.reference}`}>
           {accepted && (
             <Button size="sm" variant="outline" render={<a href={`/api/conferences/${encodeURIComponent(e.slug)}/submissions/${encodeURIComponent(p.reference)}/acceptance-letter`} target="_blank" rel="noreferrer" />}>

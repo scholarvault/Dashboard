@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-27
+
+- Refresh guest email confirmation, conference embeds, stage countdown and sign-in.
+- Show confirmed account seats separately from paper-specific registration. Read public SCVS and completion records, internship certificates and published replays on Cloudflare.
+
+- Open public submission links in Paper Passport while preserving private guest sessions. Resolve the SVRIAS archive alias.
+- Search dashboard guides, browse release history and install the app from public pages.
+
+
 What changed in the ScholarVault Dashboard, newest first. The same notes appear in the app under **What's new**.
 
 ## 26 December 2026 - Conference links

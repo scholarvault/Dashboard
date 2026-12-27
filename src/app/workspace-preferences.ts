@@ -79,7 +79,7 @@ export function safeAuthDestination(raw:unknown):string|null{
   if(spaceIs(a))known=segments.length<=3&&b!=="sign-in";
   else if(a==="c")known=segments.length===2||segments.length===3&&["submit","register","access"].includes(c)||segments.length===4&&c==="apply"&&!!d;
   else if(a==="p")known=segments.length===2||segments.length===3&&c==="register";
-  else if(a==="conference")known=segments.length===3&&c==="access"||segments.length===4&&c==="submission";
+  else if(a==="conference")known=segments.length===3&&(c==="access"||c==="live")||segments.length===4&&c==="submission";
   else if(a==="conferences")known=segments.length===4&&c==="apply";
   else if(a==="claim")known=segments.length===2||segments.length===3&&b==="conference";
   else if(a==="verify")known=segments.length===3&&b==="certificate";

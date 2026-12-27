@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {publicLink} from "../worker/public-links.ts";
+const base="https://app.scholarvault.in";
+const path=base+"/conference/svacs-2027/submission/SV-SVACS-261212-1E08BD";
+const route=(u,opts)=>publicLink(new Request(u,opts));
+assert.equal(route(path).headers.get("location"),base+"/p/SV-SVACS-261212-1E08BD");
+assert.equal(route(path).headers.get("cache-control"),"private, no-store");
+assert.equal(route(path+"?author=1"),undefined);
+assert.equal(route(path+"?token=private"),undefined);
+assert.equal(route(path,{headers:{cookie:"abc=1; sv_guest_session_123=foo"}}),undefined);
+assert.equal(route(path,{method:"POST"}),undefined);
+assert.equal(route(base+"/conference/svrias-2026/replay?x=1").headers.get("location"),base+"/conference/research-integrity-responsible-ai-summit-2026/replay?x=1");
+console.log("7 public record and replay routing checks passed");
