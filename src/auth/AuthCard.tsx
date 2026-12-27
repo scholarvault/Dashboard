@@ -8,8 +8,8 @@
  * The design starts from a different question: what does the person already
  * know? Their email or their ORCID iD. So there is one field, and it reads
  * what is typed:
- *  - a Gmail address offers Google, an ORCID iD offers ORCID, an institution
- *    address is recognised, anything else gets a code;
+ *  - every email address gets a code; Gmail also offers Google as an alternative,
+ *    an ORCID iD offers ORCID and an institution address is recognised;
  *  - the code is typed in the same card, under the address, with a button
  *    that opens the right inbox;
  *  - someone coming back sees "Continue as" first and nothing else to read.
@@ -113,6 +113,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const inFlight = useRef(false);
   const r = useMemo(() => {
     const result = read(value);
     return !fullProviders && (result.kind === "orcid" || result.kind === "orcid-partial")
@@ -120,27 +121,52 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
   }, [value, fullProviders]);
 
   async function oauth(id: string) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(id);
     setError(null);
-    const res = await driver.oauth(id as Provider, after ?? signInDestination(role));
-    // A live sign-in leaves the page for the provider; only errors come back here.
-    if (res.error || !driver.live) setBusy(null);
-    if (res.error) setError(res.error);
-    else if (!driver.live) setView("ready");
-  }
-  async function submit() {
-    if (r.kind === "orcid") return oauth("orcid");
-    if (r.kind === "google") return oauth("google");
-    if (r.kind === "campus" || r.kind === "email") {
-      setBusy("email");
-      setError(null);
-      const res = await driver.sendCode(r.email);
+    try {
+      const res = await driver.oauth(id as Provider, after ?? signInDestination(role));
+      // A live sign-in leaves the page for the provider; only errors come back here.
+      if (res.error || !driver.live) {
+        inFlight.current = false;
+        setBusy(null);
+      }
+      if (res.error) setError(res.error);
+      else if (!driver.live) setView("ready");
+    } catch {
+      inFlight.current = false;
       setBusy(null);
-      if (res.error) return setError(res.error);
-      setIsNew(Boolean(res.isNew));
-      setSent(r.email);
+      setError("Could not start sign-in. Please try again.");
     }
   }
+  async function submit() {
+    if (inFlight.current) return;
+    if (r.kind === "orcid") return oauth("orcid");
+    if (r.kind === "google" || r.kind === "campus" || r.kind === "email") {
+      inFlight.current = true;
+      setBusy("email");
+      setError(null);
+      try {
+        const res = await driver.sendCode(r.email);
+        if (res.error) return setError(res.error);
+        setIsNew(Boolean(res.isNew));
+        setSent(r.email);
+      } catch {
+        setError("Could not send a code. Please try again.");
+      } finally {
+        inFlight.current = false;
+        setBusy(null);
+      }
+    }
+  }
+  function editValue(v: string) {
+    if (inFlight.current) return;
+    setValue(v);
+    setError(null);
+  }
+  const googleInline = r.kind === "google" && !google;
+  const otherProviders = c.order.filter(p => p === "google" ? !google && !googleInline : fullProviders);
   function reset() {
     setView("start");
     setSent(null);
@@ -179,7 +205,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
                         <button type="button" aria-label="Not you" onClick={() => setBack(null)} className={cn("grid size-7 place-items-center rounded-full", dark ? "hover:bg-white/10" : "hover:bg-sunken")}>
                           <X className="size-3.5 opacity-60" />
                         </button>
-                        <Button size="sm" onClick={() => oauth(back.via)} className={cn("rounded-full", dark && "bg-[#f1ede5] text-[#1b1a17] hover:bg-white")}>
+                        <Button size="sm" disabled={!!busy} onClick={() => oauth(back.via)} className={cn("rounded-full", dark && "bg-[#f1ede5] text-[#1b1a17] hover:bg-white")}>
                           {busy === back.via ? <Loader2 className="animate-spin" /> : <ArrowRight />}
                         </Button>
                       </div>
@@ -188,7 +214,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
                 </AnimatePresence>
 
                 {google&&!sent&&<Button variant="outline" className="mt-3 w-full" disabled={!!busy} onClick={()=>oauth("google")}><SourceTile id="google" size="sm" className="size-4 rounded border-0"/>Continue with Google <span className="text-xs opacity-75">Last used</span></Button>}
-                <SmartField fieldLabel={fullProviders ? "Email or ORCID iD" : "Email address"} dark={dark} value={value} onChange={setValue} r={r} sent={sent} onEdit={() => setSent(null)} onSubmit={submit} busy={busy} id={`auth-${role}`} />
+                <SmartField fieldLabel={fullProviders ? "Email or ORCID iD" : "Email address"} dark={dark} value={value} onChange={editValue} r={r} sent={sent} onEdit={() => { setSent(null); setError(null); }} onSubmit={submit} offerGoogle={googleInline} onGoogle={() => oauth("google")} busy={busy} id={`auth-${role}`} />
                 <AnimatePresence>
                   {error && (
                     <motion.p initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} role="alert" className={cn("mt-2 rounded-xl px-3 py-2 text-[12px]", dark ? "bg-[#ff8a7a]/10 text-[#ffb4a8]" : "bg-bad-wash text-bad")}>
@@ -202,17 +228,18 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
                     <motion.div key="code" {...fade}>
                       <CodeStep email={sent} isNew={isNew} dark={dark} onDone={() => setView("ready")} />
                     </motion.div>
-                  ) : fullProviders || !google ? (
+                  ) : otherProviders.length > 0 ? (
                     <motion.div key="others" {...fade} className="mt-5">
                       <p className={cn("mb-2 text-[11px]", muted)}>Or continue with</p>
                       <div className="flex gap-2">
-                        {c.order.filter(p=>p==="google" ? !google : fullProviders).map((p) => (
+                        {otherProviders.map((p) => (
                           <Tooltip key={p}>
                             <TooltipTrigger
                               render={
                                 <button
                                   type="button"
                                   aria-label={`Continue with ${NAME[p]}`}
+                                  disabled={!!busy}
                                   onClick={() => oauth(p)}
                                   className={cn("relative grid h-11 flex-1 place-items-center rounded-xl border transition active:scale-[0.97]", dark ? "border-white/12 bg-white/[0.04] hover:bg-white/10" : "border-line-strong bg-surface hover:bg-paper")}
                                 />
@@ -245,6 +272,7 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
         {(role === "reviewer" || role === "organizer") && view === "start" && !sent && (
           <button
             type="button"
+            disabled={!!busy}
             onClick={() => setView("apply")}
             className={cn("group flex w-full items-center gap-3 border-t px-6 py-3.5 text-left text-[13px] transition", dark ? "border-white/10 hover:bg-white/[0.04]" : "border-line bg-paper/60 hover:bg-paper")}
           >
@@ -264,11 +292,11 @@ export function AuthCard({ role, className, tone = "light", after }: { role: Aut
 }
 
 /** One field for an email address or an ORCID iD. Its button changes with what it reads. */
-function SmartField({ fieldLabel, dark, value, onChange, r, sent, onEdit, onSubmit, busy, id }: { fieldLabel:string; dark: boolean; value: string; onChange: (v: string) => void; r: Read; sent: string | null; onEdit: () => void; onSubmit: () => void; busy: string | null; id: string }) {
+function SmartField({ fieldLabel, dark, value, onChange, r, sent, onEdit, onSubmit, offerGoogle, onGoogle, busy, id }: { fieldLabel:string; dark: boolean; value: string; onChange: (v: string) => void; r: Read; sent: string | null; onEdit: () => void; onSubmit: () => void; offerGoogle: boolean; onGoogle: () => void; busy: string | null; id: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const ready = r.kind === "orcid" || r.kind === "google" || r.kind === "campus" || r.kind === "email";
   const lead: SourceId | null = r.kind === "orcid" || r.kind === "orcid-partial" ? "orcid" : r.kind === "google" ? "google" : null;
-  const label = r.kind === "orcid" ? "Continue with ORCID" : r.kind === "google" ? "Continue with Google" : "Email me a code";
+  const label = r.kind === "orcid" ? "Continue with ORCID" : "Email me a code";
   const muted = dark ? "text-white/70" : "text-ink-3";
 
   if (sent)
@@ -286,7 +314,7 @@ function SmartField({ fieldLabel, dark, value, onChange, r, sent, onEdit, onSubm
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready) onSubmit();
+        if (ready && !busy) onSubmit();
       }}
       className="mt-4"
     >
@@ -309,6 +337,7 @@ function SmartField({ fieldLabel, dark, value, onChange, r, sent, onEdit, onSubm
           ref={ref}
           id={id}
           value={value}
+          readOnly={!!busy}
           onChange={(e) => onChange(e.target.value)}
           autoComplete="username"
           spellCheck={false}
@@ -317,7 +346,7 @@ function SmartField({ fieldLabel, dark, value, onChange, r, sent, onEdit, onSubm
           className={cn("h-full min-w-0 flex-1 bg-transparent text-sm outline-none", dark ? "placeholder:text-white/65" : "placeholder:text-ink-3")}
         />
         {value && (
-          <button type="button" aria-label="Clear" onClick={() => (onChange(""), ref.current?.focus())} className="opacity-40 hover:opacity-80">
+          <button type="button" aria-label="Clear" disabled={!!busy} onClick={() => (onChange(""), ref.current?.focus())} className="opacity-40 hover:opacity-80">
             <X className="size-3.5" />
           </button>
         )}
@@ -334,7 +363,7 @@ function SmartField({ fieldLabel, dark, value, onChange, r, sent, onEdit, onSubm
                 ORCID iD <span className="num font-medium">{r.id}</span> · we only read your name and iD
               </>
             )}
-            {r.kind === "google" && "A Google address. One click, no code to type."}
+            {r.kind === "google" && "We’ll email a six-digit code, or you can sign in with Google."}
             {r.kind === "campus" && (
               <>
                 Institution address · <span className="font-medium">{r.domain}</span>. We'll suggest your affiliation after.
@@ -348,11 +377,17 @@ function SmartField({ fieldLabel, dark, value, onChange, r, sent, onEdit, onSubm
       <Button type="submit" disabled={!ready || !!busy} className={cn("mt-2 h-11 w-full rounded-2xl text-[14px]", dark && "bg-[#f1ede5] text-[#1b1a17] hover:bg-white disabled:bg-white/15 disabled:text-white/50")}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.span key={label + busy} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }} className="inline-flex items-center gap-2">
-            {busy && (r.kind === "orcid" || r.kind === "google") ? <Loader2 className="size-4 animate-spin" /> : lead && ready ? <SourceTile id={lead} size="sm" className="size-4 rounded border-0" /> : <Mail className="size-4" />}
+            {busy === "email" || busy === "orcid" ? <Loader2 className="size-4 animate-spin" /> : r.kind === "orcid" ? <SourceTile id="orcid" size="sm" className="size-4 rounded border-0" /> : <Mail className="size-4" />}
             {label}
           </motion.span>
         </AnimatePresence>
       </Button>
+      {offerGoogle && (
+        <Button type="button" variant="outline" disabled={!!busy} onClick={onGoogle} className="mt-2 h-11 w-full rounded-2xl">
+          {busy === "google" ? <Loader2 className="size-4 animate-spin" /> : <SourceTile id="google" size="sm" className="size-4 rounded border-0" />}
+          Continue with Google
+        </Button>
+      )}
     </form>
   );
 }
