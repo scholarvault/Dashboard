@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-27 · Ask AI balance
+
+- Refresh the sidebar and usage readers after a chat debit. Close the one-off INR test and retain the existing signed-in bank route following a gateway refusal.
+
 ## 2026-12-27 · Conference dashboard and billing
 
 - Reflowed individual events and currency totals, removed empty payment counts and restored verified guest tracking. Student checkout in Malaysia requires USD pending fulfillment verification.

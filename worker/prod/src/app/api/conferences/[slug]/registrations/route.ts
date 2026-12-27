@@ -277,7 +277,7 @@ export async function POST(
     if(!payerPhone)return NextResponse.json({error:"Enter a valid Indian mobile number for Federal Bank payment.",code:"PHONE_REQUIRED"},{status:422});
   }
   const attendeeSnapshot = {
-    name: body.custom_answers?.testRegistration === true && slug === "svacs-2027" && user?.primaryEmailAddress?.emailAddress?.toLowerCase() === "thescholarvault@gmail.com" && /^listener/i.test(category.name) && category.currency === "INR" ? "ScholarVault QA - TEST DO NOT PROCESS" : user?.fullName || "Researcher",
+    name: user?.fullName || "Researcher",
     email: user?.primaryEmailAddress?.emailAddress || "",
     submission_title: submission?.title || null,
     ...(payerPhone?{phone:payerPhone}:{}),

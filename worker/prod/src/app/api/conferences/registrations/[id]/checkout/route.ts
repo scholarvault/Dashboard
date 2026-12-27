@@ -158,8 +158,7 @@ export async function beginConferenceCheckout(
     // Production signed-in INR uses the retained, verified origin once. Never
     // fall back or replay automatically after an ambiguous gateway response.
     if (!options.returnPath && signedOrigin === "https://app.scholarvault.in" && signedPath &&
-      scope().env.FEDERAL_SIGNED_CHECKOUT_LEGACY_ORIGIN === "true" &&
-      !(registration.attendee_snapshot?.name === "ScholarVault QA - TEST DO NOT PROCESS" && user?.primaryEmailAddress?.emailAddress?.toLowerCase() === "thescholarvault@gmail.com")) {
+      scope().env.FEDERAL_SIGNED_CHECKOUT_LEGACY_ORIGIN === "true") {
       const authorization = scope().request.headers.get("Authorization");
       if (!authorization?.startsWith("Bearer "))
         return NextResponse.json({ error: "Please sign in again before payment." }, { status: 401 });

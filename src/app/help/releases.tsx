@@ -69,6 +69,7 @@ export function highlightsFor(space: Space, admin: boolean): Highlight[] {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {id:"2026-12-27-ai-balance",date:"2026-12-27",title:"Your balance after Ask AI",tags:["fixed"],body:<p>After a reply, your sidebar refreshes the monthly credit balance without a page reload.</p>},
   {id:"2026-12-27-event-summary",date:"2026-12-27",title:"A clearer conference overview",tags:["improved"],body:<p>Expand Your conferences for a single event summary. Collected amounts have more room, and pending counts appear only when someone still needs to pay.</p>},
   {id:"2026-12-27-review-history",date:"2026-12-27",title:"Review deadlines and presenter registration",tags:["improved"],body:<p>Reviewers can find past deadlines in Assignments and expired invitations in Invitations. Authors of accepted papers can verify their email and register from their Paper Passport when registration is open.</p>},
   {id:"2026-12-27-registrations",date:"2026-12-27",title:"Check your seat before paying",tags:["improved"],body:<p>Open My conferences to check your confirmed registration. If your paper has no registration attached, ask the organizer before paying again.</p>},

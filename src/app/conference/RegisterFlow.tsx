@@ -462,7 +462,7 @@ export function RegisterFlow() {
                     category_id: categoryId,
                     participation_mode: e.mode === "In person" ? "physical" : "virtual",
                     submission_id: paper ? realPaperId(paper) : null,
-                    custom_answers: { submitted_from: "dashboard", ...(new URLSearchParams(window.location.search).get("testRegistration")==="1" ? {testRegistration:true} : {}), billing_currency:billingCurrency, billing_country:billingCountry?.value, institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
+                    custom_answers: { submitted_from: "dashboard", billing_currency:billingCurrency, billing_country:billingCountry?.value, institution: institution?.label ?? null, phone: phone?.e164 ?? null, ...(invoice ? { gst: { gstin, billing_name: billName, state } } : {}) },
                   }),
                 });
                 const j = (await res.json().catch(() => ({}))) as { error?: string; code?: string; registration?: OwnedRegistration };

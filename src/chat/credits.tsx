@@ -10,6 +10,7 @@ import {GoldChoice} from "./gold-choice";
  * touches this app.
  */
 import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Coins, Sparkles } from "lucide-react";
 import { UsageMeter } from "@/components/hairline/usage-meter";
 import { StatusButton, type ActionStatus } from "@/components/hairline/status-button";
@@ -62,7 +63,13 @@ export function useCredits(live: boolean) {
   }, [refresh,live]);
 
   /** The Worker sends the wallet after every turn, so the meter never guesses. */
-  const setWallet = React.useCallback((wallet: Wallet) => setState((s) => ({ ...s, wallet })), []);
+  const queries = useQueryClient();
+  const setWallet = React.useCallback((wallet: Wallet) => {
+    setState((s) => ({ ...s, wallet }));
+    // Refresh each active account reader with its own authenticated request.
+    void queries.invalidateQueries({queryKey:["credits"]});
+    void queries.invalidateQueries({queryKey:["credit-usage"]});
+  }, [queries]);
 
   return { ...state, refresh, setWallet };
 }
