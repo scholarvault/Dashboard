@@ -119,7 +119,7 @@ export const guestConfirm={
 export const guestSubmissionRecord={
  GET:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{
   if(!validReference(reference))return fail("Submission not found.",404);
-  const {data:s}=await db.from("conference_submissions").select("id,submission_number,title,submission_status,screening_status,review_status,decision_status,email_verification_status,submitted_at").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
+  const {data:s}=await db.from("conference_submissions").select("id,submission_number,title,abstract,submission_status,screening_status,review_status,decision_status,email_verification_status,submitted_at,revision_due_at").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
   if(!s||!await getGuestSession(req,s.id))return fail("Submission not found or access expired.",404);
   return json({ok:true,data:s});
  },true);}

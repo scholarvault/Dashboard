@@ -443,7 +443,7 @@ function later(c: { executionCtx: { waitUntil(p: Promise<unknown>): void } }) {
 app.use("/*", async (c, next) => {
   // Pre-body throttling protects unauthenticated document parsing and provider calls.
   // Transactional per-edition/email throttles apply again inside the guest intake.
-  if (c.req.method === "POST" && /^\/api\/conferences\/[^/]+\/guest\//.test(c.req.path)) {
+  if (c.req.method === "POST" && /^\/api\/conferences\/[^/]+\/(?:guest\/|guest-checkout$|applications$|leads$)/.test(c.req.path)) {
     if (!c.env.GUEST_INTAKE_LIMIT) return c.json({error:"Guest intake is temporarily unavailable."},503);
     try {
       const key="native-guest:"+(c.req.header("CF-Connecting-IP")??"unknown");
@@ -452,6 +452,8 @@ app.use("/*", async (c, next) => {
   }
   if (
     c.req.path === "/api/health" ||
+    (["GET","OPTIONS"].includes(c.req.method) && /^\/api\/conferences\/[^/]+\/(?:public-people|public-registration-options|trust-badge|guest-checkout)$/.test(c.req.path)) ||
+    (["POST","OPTIONS"].includes(c.req.method) && /^\/api\/conferences\/[^/]+\/(?:leads|applications)$/.test(c.req.path)) ||
     c.req.path === "/api/push/key" ||
     c.req.path === "/api/webhooks/evolution" ||
     c.req.path === "/api/webhooks/whatsapp" ||
@@ -492,7 +494,10 @@ app.use("/*", async (c, next) => {
   const clerk = createClerkClient({ secretKey, publishableKey });
   const state = await clerk.authenticateRequest(c.req.raw, { authorizedParties: [new URL(c.req.url).origin] });
   const auth = state.toAuth();
-  if (!state.isAuthenticated || !auth?.userId) return c.json({ error: "Sign in first." }, 401);
+  if (!state.isAuthenticated || !auth?.userId) {
+    if (/^\/api\/conferences\/[^/]+\/guest-checkout$/.test(c.req.path)) return next();
+    return c.json({ error: "Sign in first." }, 401);
+  }
   c.set("userId", auth.userId);
   // New notices are also pushed to the person's devices (worker/push.ts), after the response.
   c.set("db", withPush(createClient(url, c.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), c.env, later(c)));
@@ -3355,13 +3360,6 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
 
     const provider = path === "/api/dodo/webhook" ? "dodo" : path === "/api/webhooks/clerk" ? "clerk" : path === "/api/webhooks/resend" ? "resend" : null;
     if(provider && request.method==="POST"){
-      // Preserve the established signed AI pack receiver while testing lifecycle parity.
-      if(provider==="dodo"&&base.DODO_NATIVE_LIFECYCLE_VERIFIED!=="true"){
-        const envelope=await request.clone().json<{data?:{metadata?:{catalog?:string}}}>().catch(()=>null);
-        if(envelope?.data?.metadata?.catalog!=="ai-v2")return fetch(request);
-        url.pathname="/api/billing/dodo/webhook";
-        return app.fetch(new Request(url,request),base,ctx);
-      }
       const secret=providerSecret(provider,base);
       // While credentials are being transferred, a missing secret keeps the original
       // receiver. Never try a second receiver after processing a request.
@@ -3371,7 +3369,12 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
       if(provider!=="dodo"){
         for(const key of ["id","timestamp","signature"])headers.set("webhook-"+key,headers.get("svix-"+key)??"");
       }
-      if(!await dodoSignatureOk(raw,headers,secret))return Response.json({error:"Invalid signature"},{status:401});
+      if(!await dodoSignatureOk(raw,headers,secret)) {
+        // During rotation only the former receiver can validate the old key.
+        // Never replay an event after starting fulfillment.
+        if(provider==="dodo" && base.DODO_NATIVE_LIFECYCLE_VERIFIED!=="true" && headers.has("webhook-signature"))return fetch(request);
+        return Response.json({error:"Invalid signature"},{status:401});
+      }
       let event;
       try{event=JSON.parse(raw)}catch{return Response.json({error:"Invalid payload"},{status:400})}
       if(!event||typeof event.type!=="string"||!event.data)return Response.json({error:"Invalid event"},{status:400});
@@ -3386,16 +3389,10 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
 
     // A same-zone fetch on a Cloudflare Route goes to the proxied Vercel
     // origin. Preserve signatures, cookies and bodies for legacy integrations.
-    // The standalone conference sites send the old form (track name, no
-    // attempt ID). Keep their original validation, CORS and receipt flow.
-    const origin = request.headers.get("Origin");
-    const oldForm = /^\/api\/conferences\/[^/]+\/guest\/submissions$/.test(path) && origin && origin !== url.origin;
-    const oldPage = request.headers.get("Referer")?.startsWith(url.origin+"/conference/");
-    if (oldForm || (oldPage && path.startsWith("/api/conferences/"))
-        || path === "/conference-embed.js"
-        || /^\/api\/(?:webhooks\/(?:clerk|resend)|cron\/|dodo\/|banners(?:\/|$))/.test(path)
-        || /^\/api\/credentials\/[^/]+\/(?:preview|download|feedback)$/.test(path)
-        || /^\/api\/conferences\/[^/]+\/(?:public-people|public-registration-options|guest-checkout|trust-badge|leads|applications|live|banners|funnel)(?:\/|$)/.test(path)
+    if (/^\/api\/cron\//.test(path)
+        || (request.headers.get("Referer")?.startsWith(url.origin+"/conference/") && /^\/api\/conferences\/[^/]+\/guest\/submissions\//.test(path))
+
+        || /^\/api\/conferences\/[^/]+\/live(?:\/|$)/.test(path)
         || /^\/(?:_next\/|conference\/[^/]+\/(?:access|submission|embed|replay|live)(?:\/|$)|verify\/(?:certificate|conference-trust|conference)\/|docs(?:\/|$)|install\/?$)/.test(path)) {
       return fetch(request);
     }

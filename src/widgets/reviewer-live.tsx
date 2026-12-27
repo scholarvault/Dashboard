@@ -30,6 +30,7 @@ export function AssignmentsLive() {
   const [tab,setTab,clearTab]=useBrowsePreference(scope,"review-view",v=>choice(v,REVIEW_VIEWS,"open"));
   const q = useReviewerOverview();
   const all = (q.data?.items ?? []).filter((a) => a.status !== "cancelled");
+  const late=all.filter(a=>a.review!=="done" && a.status!=="declined" && (a.overdue||a.status==="expired"));
   const list = all.filter((a) => (tab === "done" ? a.review === "done" : a.review !== "done"));
   const confs = [...new Set(all.map((a) => a.conference))];
   return (
@@ -47,6 +48,7 @@ export function AssignmentsLive() {
     >
       <Seg className="mb-1 @md:hidden" value={tab} onChange={setTab} options={[{ value: "open", label: "Open" }, { value: "done", label: "Completed" }]} />
       {tab!=="open"&&<button type="button" className="mb-2 self-end text-xs text-ink-3 underline" onClick={clearTab}>Reset review view</button>}
+      {late.length>0 && <div className="mb-2 rounded-xl bg-warn-wash px-3 py-2 text-xs text-warn">{late.length} {late.length===1?"deadline has":"deadlines have"} passed · {tab==="done"?<button type="button" className="underline" onClick={()=>setTab("open")}>View assignments</button>:"Contact the chair if you need more time."}</div>}
       {list.length === 0 ? (
         <p className="py-4 text-[13px] text-ink-3">{tab === "done" ? "No completed reviews yet." : "Nothing open. Everything assigned is done."}</p>
       ) : (
@@ -61,11 +63,12 @@ export function AssignmentsLive() {
                     <FileText className="size-4" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium text-ink">
+                    <p className="break-words text-[13px] font-medium text-ink">
                       {a.number && <span className="font-mono text-ink-3">{a.number}</span>} {a.title}
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-2">
                       <Tag>{a.track ?? a.conference}</Tag>
+                      {late.includes(a)&&<Tag className="bg-warn-wash text-warn">Deadline expired</Tag>}
                       {a.status === "declined" || a.conflict === "declared" ? (
                         <Tag className="bg-sunken text-ink-2">Conflict declared</Tag>
                       ) : a.status === "assigned" && a.conflict === "none" ? (
@@ -82,8 +85,8 @@ export function AssignmentsLive() {
                     </div>
                     <Meter value={progress} tone="ink" />
                   </div>
-                  <span className={cn("num w-16 shrink-0 text-right text-xs font-medium", a.overdue || (d !== null && d <= 3) ? "text-bad" : "text-ink-2")}>
-                    {a.review === "done" ? shortDate(a.completedAt) : d === null ? "–" : d < 0 ? `${-d}d late` : `${d} days`}
+                  <span className={cn("num w-16 shrink-0 text-right text-xs font-medium", a.review!=="done" && (late.includes(a) || (d !== null && d <= 3)) ? "text-bad" : "text-ink-2")}>
+                    {a.review === "done" ? shortDate(a.completedAt) : a.status==="declined" ? "Declined" : late.includes(a) ? shortDate(a.dueAt) : d === null ? "–" : d===0?"Today":`${d} days`}
                   </span>
                 </Link>
               </li>
@@ -316,6 +319,7 @@ export function InvitationsLive() {
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
   const waiting = (q.data?.invitations ?? []).filter((x) => x.status === "invited");
+  const expired=(q.data?.invitations??[]).filter(x=>x.status==="expired");
   const respond = async (id: string, action: "accept" | "decline") => {
     setBusy(id);
     try {
@@ -332,8 +336,9 @@ export function InvitationsLive() {
     }
   };
   return (
-    <Widget onRetry={q.retry} title="Invitations" icon={<MailOpen />} meta={`${waiting.length} waiting`} state={liveState(q, () => waiting.length === 0)} footer={<Source>ScholarVault · invitations to your email</Source>} empty={{ icon: <MailOpen />, title: "No invitations", body: "Chairs can invite you from any edition. Accepting adds the paper to your list." }}>
+    <Widget onRetry={q.retry} title="Invitations" icon={<MailOpen />} meta={`${waiting.length} waiting`} state={liveState(q, () => waiting.length+expired.length === 0)} footer={<Source>ScholarVault · invitations to your email</Source>} empty={{ icon: <MailOpen />, title: "No invitations", body: "Chairs can invite you from any edition. Accepting adds the paper to your list." }}>
       <ul className="-mx-1 flex flex-col">
+        {expired.map(x=><li className="rounded-xl bg-sunken p-3 text-sm" key={x.id}><strong>{x.conference}</strong><p className="text-xs text-ink-2">Invitation expired {shortDate(x.expiresAt)} · Ask the chair for a new invitation.</p></li>)}
         {waiting.map((x) => (
           <Row
             key={x.id}

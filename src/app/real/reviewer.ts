@@ -72,7 +72,7 @@ export function useReviewerOverview(): Live<ReviewerOverview> & { retry?: () => 
   const account=useAccountScope();
   const live = useReviewerLive();
   const api = useApi();
-  const q = useQuery({ queryKey: ["reviewer-overview",account], enabled: live, queryFn: () => api<ReviewerOverview>("/real/reviewer/overview") });
+  const q = useQuery({ queryKey: ["reviewer-overview",account], enabled: live, refetchInterval:60000, queryFn: () => api<ReviewerOverview>("/real/reviewer/overview") });
   if (!live) return OFF;
   return { live: true, data: q.data, isLoading: q.isLoading, error: q.error, retry: () => void q.refetch() };
 }
@@ -91,12 +91,13 @@ export function useReviewerRefresh() {
 
 /** The open item the single-paper widgets (conflict, review) work on: conflicts first, then the earliest due. */
 export function nextItem(items: ReviewerItem[], want: "conflict" | "review"): ReviewerItem | null {
-  const active = items.filter((i) => i.status !== "declined" && i.status !== "cancelled" && i.review !== "done");
+  const active = items.filter((i) => i.status !== "declined" && i.status !== "expired" && i.status !== "cancelled" && i.review !== "done");
   const pool = want === "conflict" ? active.filter((i) => i.status === "assigned" && i.conflict === "none") : active;
   return [...pool].sort((a, b) => (a.dueAt ? Date.parse(a.dueAt) : Infinity) - (b.dueAt ? Date.parse(b.dueAt) : Infinity))[0] ?? null;
 }
 
-export const daysTo = (iso: string | null) => (iso ? Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000) : null);
+import {reviewDays} from "../review/deadline";
+export const daysTo = (iso: string | null) => (iso ? reviewDays(iso) : null);
 export const shortDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "");
 
 /* ── notes ⇄ text ────────────────────────────────────────── */

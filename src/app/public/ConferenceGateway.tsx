@@ -23,7 +23,7 @@ function Confirm({slug}:{slug:string}){
    const res=await fetch("/api/conferences/"+encodeURIComponent(slug)+"/guest/access/confirm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token}),referrerPolicy:"same-origin"});
    const result=await res.json();
    if(!res.ok||!result.data?.reference){fail("This link could not be confirmed. Open the latest email or contact the organizer.");return}
-   location.replace("/conference/"+encodeURIComponent(slug)+"/submission/"+encodeURIComponent(result.data.reference)+"?author=1");
+   location.replace("/c/"+encodeURIComponent(slug)+"/guest/submission/"+encodeURIComponent(result.data.reference));
   }catch{fail("Couldn’t reach ScholarVault. Please try again.")}finally{set(false)}
  }
  return <Panel icon={<MailCheck/>} title="Verify your email"><p className="text-ink-2">{token?"Confirm this email link to open your private submission. You don’t need an account.":"Open the complete verification link from the email you received after submitting."}</p>

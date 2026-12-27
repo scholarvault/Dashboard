@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-27 · Review history and conference links
+
+- Keep expired invitations and overdue reviews visible. Show deadlines from the actual due time.
+- Open presenter registration from an eligible Paper Passport after author verification.
+- Serve conference embeds, public details, applications, leads, banners and credential actions on Cloudflare.
+
+
 ## 2026-12-27 · Hosting transition
 
 - Remove the temporary QA expiry job. Stage signed Cloudflare billing, signup and delivery receivers with the existing origin retained until configured.

@@ -27,6 +27,7 @@
  * the comments to the authors and the confidential comments production keeps.
  * Author names never reach this page.
  */
+import {reviewDays} from "./deadline";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, Check, ChevronDown, CircleHelp, ClipboardCheck, EyeOff, FileText, Loader2, Lock, MessageSquarePlus, PenLine, Scale, ShieldCheck, ShieldQuestion, Sparkles, ThumbsUp, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
@@ -174,7 +175,7 @@ function LiveDesk({ id, account, onBack }: { id: string; account:string; onBack:
       setOpening(false);
     }
   };
-  const days = a.due_at ? Math.ceil((Date.parse(a.due_at) - Date.now()) / 86_400_000) : null;
+  const days = reviewDays(a.due_at);
   const type = String(a.submission.submission_type ?? "paper").replace(/_/g, " ");
   const paper: Paper = {
     id: a.submission.submission_number,
@@ -299,7 +300,7 @@ function Desk({ paper, onBack, live, storeKey,account=null }: { paper: Paper; on
           {live && fair === "yes" && (live.opened ? <Tag className="bg-ok-wash text-ok">Paper opened</Tag> : <Tag className="bg-warn-wash text-warn">Paper not opened</Tag>)}
         </div>
         {paper.dueDays !== null && !locked && (
-          <span className={cn("num shrink-0 text-xs font-medium", paper.dueDays <= 3 ? "text-bad" : "text-ink-2")}>{paper.dueDays === 0 ? "Due today" : paper.dueDays < 0 ? `${-paper.dueDays} ${paper.dueDays === -1 ? "day" : "days"} late` : `Due in ${paper.dueDays} ${paper.dueDays === 1 ? "day" : "days"}`}</span>
+          <span className={cn("num shrink-0 text-xs font-medium", paper.dueDays <= 3 ? "text-bad" : "text-ink-2")}>{paper.dueDays === 0 ? "Due today" : paper.dueDays < 0 ? "Deadline expired" : `Due in ${paper.dueDays} ${paper.dueDays === 1 ? "day" : "days"}`}</span>
         )}
       </header>
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-surface px-4 py-1.5 text-[11px] text-ink-2 lg:hidden">

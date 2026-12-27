@@ -44,6 +44,18 @@ import * as r21 from "./src/app/api/conferences/[slug]/submissions/[reference]/a
 import { guestOptions, guestSubmissions, guestConfirm, guestSubmissionRecord, guestRegistrations, guestRegistrationRecord } from "./src/features/conferences/native-guest/routes";
 
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
+import * as banners from "./compat/banners";
+import * as credentials_preview from "./compat/credentials-preview";
+import * as credentials_download from "./compat/credentials-download";
+import * as credentials_feedback from "./compat/credentials-feedback";
+import * as conferences_public_people from "./compat/conferences-public-people";
+import * as conferences_public_registration_options from "./compat/conferences-public-registration-options";
+import * as conferences_trust_badge from "./compat/conferences-trust-badge";
+import * as conferences_leads from "./compat/conferences-leads";
+import * as conferences_applications from "./compat/conferences-applications";
+import * as conferences_banners from "./compat/conferences-banners";
+import * as website from "./compat/site-submissions";
+import * as checkout from "./compat/site-checkout";
 const METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"] as const;
 
 /** The Worker env as process.env, with production's names for the settings this app calls differently. */
@@ -100,6 +112,17 @@ function mount(app: Hono<any>, path: string, mod: Record<string, unknown>) {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function mountConferenceWorkflow(app: Hono<any>) {
+  mount(app, "/banners", banners);
+  mount(app, "/credentials/:number/preview", credentials_preview);
+  mount(app, "/credentials/:number/download", credentials_download);
+  mount(app, "/credentials/:number/feedback", credentials_feedback);
+  mount(app, "/conferences/:slug/public-people", conferences_public_people);
+  mount(app, "/conferences/:slug/public-registration-options", conferences_public_registration_options);
+  mount(app, "/conferences/:slug/trust-badge", conferences_trust_badge);
+  mount(app, "/conferences/:slug/leads", conferences_leads);
+  mount(app, "/conferences/:slug/applications", conferences_applications);
+  mount(app, "/conferences/:slug/banners", conferences_banners);
+
   // Certificates: a holder asks for a correction; organizers answer it (ported 12 Dec 2026).
   mount(app, "/credentials/:number/correction-request", cc1);
   mount(app, "/credentials/:number/engagement", cc2);
@@ -130,7 +153,15 @@ export function mountConferenceWorkflow(app: Hono<any>) {
   mount(app, "/conferences/submissions/:id/feedback", r13);
   mount(app, "/conferences/:slug/abstracts", r14);
   mount(app, "/conferences/:slug/guest/options", guestOptions);
-  mount(app, "/conferences/:slug/guest/submissions", guestSubmissions);
+  mount(app, "/conferences/:slug/guest-checkout", checkout);
+  mount(app, "/conferences/:slug/guest/submissions", {
+    ...guestSubmissions, OPTIONS:website.OPTIONS,
+    POST:(req:Request,args:Parameters<typeof website.POST>[1])=>{
+      const origin=req.headers.get("Origin");
+      if(origin && origin!==new URL(req.url).origin) return website.POST(req as Parameters<typeof website.POST>[0],args);
+      return guestSubmissions.POST(req,args);
+    }
+  });
   mount(app, "/conferences/:slug/guest/access/confirm", guestConfirm);
   mount(app, "/conferences/:slug/guest/submissions/:reference", guestSubmissionRecord);
   mount(app, "/conferences/:slug/guest/registrations", guestRegistrations);

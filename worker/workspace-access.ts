@@ -29,7 +29,8 @@ export function deriveWorkspaceAccess(members: Member[], organizations: {role: s
 }
 export async function resolveWorkspaceAccess(db: SupabaseClient, userId: string, admin: boolean, verifiedEmails: string[] = []) {
   const cols = "id,status,expires_at,edition:conference_editions(status,lifecycle_status,ends_at)";
-  const [members, organizations, requests, invitationsByUser, invitationsByEmail] = await Promise.all([
+  const [assignments, members, organizations, requests, invitationsByUser, invitationsByEmail] = await Promise.all([
+    db.from("conference_review_assignments").select("status").eq("reviewer_user_id", userId),
     db.from("conference_members").select("role,edition:conference_editions(status,lifecycle_status,ends_at)").eq("user_id", userId).eq("status", "active"),
     db.from("conference_organization_members").select("role").eq("user_id", userId).eq("status", "active"),
     db.from("portal_access_requests").select("requested_role,status,reviewed_at,reviewed_by").eq("user_id", userId).order("created_at", {ascending: false}),
@@ -37,9 +38,13 @@ export async function resolveWorkspaceAccess(db: SupabaseClient, userId: string,
     // Emails come from Clerk's verified addresses, never client input or an editable profile.
     verifiedEmails.length ? db.from("conference_reviewer_invitations").select(cols).in("email", verifiedEmails).eq("status", "invited") : Promise.resolve({data: [], error: null}),
   ]);
-  for (const lookup of [members, organizations, requests, invitationsByUser, invitationsByEmail]) {
+  for (const lookup of [assignments, members, organizations, requests, invitationsByUser, invitationsByEmail]) {
     if (lookup.error) throw new Error("Workspace permissions could not be verified.");
   }
-  return deriveWorkspaceAccess((members.data ?? []) as unknown as Member[], (organizations.data ?? []) as {role: string}[], (requests.data ?? []) as Application[],
+  const rights=deriveWorkspaceAccess((members.data ?? []) as unknown as Member[], (organizations.data ?? []) as {role: string}[], (requests.data ?? []) as Application[],
     [...(invitationsByUser.data ?? []), ...(invitationsByEmail.data ?? [])] as unknown as Invitation[], admin);
+  // A historical membership alone never grants access. Actual assignments remain
+  // discoverable by their owner. Individual paper endpoints still authorize reads.
+  if (assignments.data?.some(a=>["assigned","in_progress","completed","expired"].includes(a.status))) rights.workspaces.reviewer = true;
+  return rights;
 }

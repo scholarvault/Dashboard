@@ -72,7 +72,8 @@ export function mountReviewerReal(app: Hono<any>) { // eslint-disable-line @type
       .order("assigned_at", { ascending: false });
     if (asg.error) return c.json({ error: asg.error.message }, 502);
     const A = asg.data ?? [];
-    const reviews = A.length ? await db.from("conference_reviews").select("assignment_id,status,recommendation,scores,submitted_at,updated_at").in("assignment_id", A.map((a) => a.id as string)) : { data: [] };
+    const reviews = A.length ? await db.from("conference_reviews").select("assignment_id,status,recommendation,scores,submitted_at,updated_at").in("assignment_id", A.map((a) => a.id as string)) : { data: [], error: null };
+    if(reviews.error)return c.json({error:"Unable to load your review history."},503);
     const byAsg = new Map((reviews.data ?? []).map((r) => [r.assignment_id as string, r]));
 
     // Invitations to them: by account, or by one of their verified emails.
@@ -120,7 +121,7 @@ export function mountReviewerReal(app: Hono<any>) { // eslint-disable-line @type
         dueAt: (a.due_at as string | null) ?? null,
         assignedAt: (a.assigned_at as string | null) ?? null,
         completedAt: done ? ((a.completed_at as string | null) ?? (r?.submitted_at as string | null) ?? null) : null,
-        overdue: !done && a.status !== "declined" && a.status !== "cancelled" && Boolean(a.due_at) && Date.parse(a.due_at as string) < now,
+        overdue: !done && a.status !== "declined" && a.status !== "cancelled" && Boolean(a.due_at) && Date.parse(a.due_at as string) <= now,
       };
     });
 
