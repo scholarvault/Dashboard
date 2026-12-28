@@ -63,10 +63,15 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN == ''
         run: |
           echo "### Built, not published yet. Add the CLOUDFLARE_API_TOKEN secret to publish previews." >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "::error::Cloudflare deployment token is missing."
+            exit 1
+          fi
       - name: Upload a preview version
         id: upload
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
+          set -euo pipefail
           ALIAS=${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'preview' }}
           npx wrangler versions upload --preview-alias "$ALIAS" --message "${GITHUB_SHA::7} ${{ github.ref_name }}" | tee upload.log
           echo "url=https://$ALIAS-dashboard.thescholarvault.workers.dev" >> "$GITHUB_OUTPUT"
@@ -107,3 +112,5 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN == ''
         run: |
           echo "### Built, not deployed yet. Add the CLOUDFLARE_API_TOKEN secret to deploy from GitHub." >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Cloudflare deployment token is missing."
+          exit 1
