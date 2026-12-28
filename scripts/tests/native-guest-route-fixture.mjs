@@ -12,6 +12,9 @@ process.env.NODE_ENV="test"; // Existing mail dispatcher remains dry-run regardl
 const database=new PGlite();
 await database.exec(fs.readFileSync(new URL('../../tests/fixtures/native-guest-schema.sql',import.meta.url),'utf8'));
 await database.exec(fs.readFileSync(new URL('../../supabase/migrations/pending/20261226_native_guest_intake.sql',import.meta.url),'utf8'));
+await database.exec("create table public.conference_review_assignments(submission_id uuid not null, reviewer_user_id text not null)");
+await database.exec("create table public.conference_decisions(submission_id uuid not null, decision text, public_comments text, decided_at timestamptz)");
+await database.exec(fs.readFileSync(new URL('../../supabase/migrations/pending/20261228_guest_revision.sql',import.meta.url),'utf8'));
 const ed=randomUUID(),track=randomUUID(),cat=randomUUID();
 await database.query("insert into conference_editions(id,series_id,organization_id,name,slug,short_name,status,created_by,website_url,allowed_embed_origins) values($1,$2,$3,'Synthetic conference','fixture','FIX','submission_open','fixture_user','https://official.example.invalid',array['https://official.example.invalid'])",[ed,randomUUID(),randomUUID()]);
 await database.query("insert into conference_tracks(id,conference_edition_id,name,code) values($1,$2,'Fixture track','fixture')",[track,ed]);
@@ -36,6 +39,7 @@ class Query {
   if(this.updateData)sql='update '+sqlName(this.table)+' set '+Object.entries(this.updateData).map(([k,v])=>sqlName(k)+'=$'+this.params.push(v)).join(',')+where+' returning *';
   let rows=(await database.query(sql,this.params)).rows;
   if(this.table==='conference_editions')rows=rows.map(r=>({...r,series:{acronym:'FIX'},organization:{name:'Fixture'}}));
+  if(this.table==='conference_submissions')for(const r of rows){r.versions=(await database.query('select version_number,version_type,original_filename,file_size,created_at from conference_submission_versions where submission_id=$1',[r.id])).rows;r.decisions=(await database.query('select * from conference_decisions where submission_id=$1',[r.id])).rows;r.events=(await database.query('select event_type,reason,created_at,visible_to_author from conference_submission_events where submission_id=$1',[r.id])).rows;}
   if(this.table==='conference_registrations')for(const r of rows){r.category=(await database.query('select * from conference_registration_categories where id=$1',[r.category_id])).rows[0];r.edition={slug:'fixture',name:'Synthetic conference'};}
   return {data:this.single?rows[0]??null:rows,error:null};
  }catch(e){return {data:null,error:{code:e.code||'fixture',message:e.message}};}}
@@ -64,13 +68,23 @@ const verified=await send('access/confirm','POST',{token});assert.equal(verified
 const cookie=verified.headers.get('set-cookie').split(';')[0];assert.match(verified.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Lax/);
 assert.equal((await send('access/confirm','POST',{token})).status,410);
 const record=await send('submissions/'+ref,'GET',undefined,cookie);assert.equal(record.status,200);assert.equal((await record.json()).data.email_verification_status,'verified');
+const revisionForm=new FormData();revisionForm.set("expected_version","1");revisionForm.set("paper",new File(["%PDF-1.7\n%%EOF"],"revision.pdf",{type:"application/pdf"}));revisionForm.set("response","Synthetic point by point rebuttal for the fixture.");
+assert.equal((await send('submissions/'+ref+'/revision','POST',revisionForm)).status,404);
+assert.equal((await send('submissions/'+ref+'/revision','POST',revisionForm,cookie,'https://evil.example.invalid')).status,403);
+await database.query("update conference_submissions set decision_status='minor_revision' where submission_number=$1",[ref]);
+await database.query("insert into conference_decisions select id,'minor_revision','Clarify the synthetic methodology.',now() from conference_submissions where submission_number=$1",[ref]);
+const beforeRevision=await(await send('submissions/'+ref,'GET',undefined,cookie)).json();assert.equal(beforeRevision.data.revisionAllowed,true);assert.equal(beforeRevision.data.latestVersion,1);assert.equal(beforeRevision.data.revisionFeedback,"Clarify the synthetic methodology.");
+const sentRevision=await send('submissions/'+ref+'/revision','POST',revisionForm,cookie);assert.equal(sentRevision.status,201,await sentRevision.clone().text());assert.equal((await sentRevision.json()).data.version,2);
+assert.equal(files.size,2);
+const again=await send('submissions/'+ref+'/revision','POST',revisionForm,cookie);assert.equal(again.status,200,await again.clone().text());assert.equal((await again.json()).data.version,2);assert.equal(files.size,2);
+const afterRevision=await (await send('submissions/'+ref,'GET',undefined,cookie)).json();assert.equal(afterRevision.data.latestVersion,2);assert.equal(afterRevision.data.revisionAllowed,false);assert.equal(afterRevision.data.decision_status,"pending");
 const regInput={attempt_id:randomUUID(),name:'Fixture Author',email:'fixture@example.invalid',phone:'9876543210',country:'India',category_id:cat,currency:'INR',payment_method:'bank_transfer',utr_number:'FIXTURE1234',bank_name:'Fixture Bank'};
 const reg=await send('registrations','POST',regInput);const regData=await reg.json();assert.equal(reg.status,201,JSON.stringify(regData));const regRef=regData.data.reference,regCookie=reg.headers.get('set-cookie').split(';')[0];
 assert.equal((await send('registrations/'+regRef)).status,404);
 const owned=await send('registrations/'+regRef,'GET',undefined,regCookie);assert.equal(owned.status,200);assert.equal((await owned.json()).data.transferStatus,'awaiting_verification');
 const dupReg=await send('registrations','POST',regInput);assert.equal((await dupReg.json()).data.reference,regRef);
 const counts=await database.query('select (select count(*) from conference_submissions) as submissions,(select count(*) from conference_registrations) as registrations,(select count(*) from conference_payments) as payments,(select count(*) from conference_email_outbox) as outbox');
-assert.deepEqual(Object.values(counts.rows[0]).map(Number),[1,1,1,2]);
+assert.deepEqual(Object.values(counts.rows[0]).map(Number),[1,1,1,3]);
 await Promise.allSettled(queued);assert.equal(external,0);
-console.log('PASS: actual Hono mounted guest options, cross-origin denial, optional text PDF storage + transactional receipt, duplicate retry, email-token confirmation scope/cookie/replay, guest bank transfer and private registration status; zero network calls.');
+console.log('PASS: actual Hono mounted guest options, cross-origin denial, optional text PDF storage + transactional receipt, duplicate retry, email-token confirmation scope/cookie/replay, guest revision upload/retry, guest bank transfer and private registration status; zero network calls.');
 globalThis.fetch=originalFetch;await database.close();

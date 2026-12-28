@@ -83,6 +83,26 @@ export async function POST(
     Object.assign(customAnswers,contactFields(c));
   }catch(e){return NextResponse.json({error:(e as Error).message},{status:422})}
   const attemptId = String(form.get("attempt_id") || "");
+  // Signed-in identity establishes ownership and corresponding email. The name
+  // and affiliation confirmed for this paper are its immutable author metadata.
+  const rawConfirmedName = form.get("author_name");
+  const confirmedName = rawConfirmedName === null ? null : typeof rawConfirmedName === "string" ? rawConfirmedName.trim() : "";
+  const confirmedInstitution = typeof customAnswers.institution === "string" ? customAnswers.institution.trim() : null;
+  const confirmedCountry = typeof customAnswers.country === "string" ? customAnswers.country.trim() : null;
+  if ((confirmedName !== null && (confirmedName.length < 2 || confirmedName.length > 150 || /[\x00-\x1f\x7f]/.test(confirmedName))) ||
+      (confirmedInstitution !== null && (confirmedInstitution.length > 250 || /[\x00-\x1f\x7f]/.test(confirmedInstitution))) ||
+      (confirmedCountry !== null && (confirmedCountry.length > 100 || /[\x00-\x1f\x7f]/.test(confirmedCountry))))
+    return NextResponse.json({ error: "Enter valid author details" }, {status:400});
+  if (confirmedName !== null) customAnswers.author_name = confirmedName;
+  else delete customAnswers.author_name;
+  const primaryEmail = user.primaryEmailAddress?.emailAddress || "";
+  const authorEmails = [primaryEmail, ...coauthors.map((author:any) => String(author?.email || "").trim())].map(email=>email.toLowerCase());
+  if (new Set(authorEmails).size !== authorEmails.length)
+    return NextResponse.json({error:"Each author must have a distinct email"}, {status:400});
+  const coauthorPresents = customAnswers.presenting_author === "co-author";
+  if (coauthorPresents && !coauthors.some((author:any)=>author?.presenting === true))
+    return NextResponse.json({error:"Choose who will present"}, {status:400});
+
 
   const file = form.get("paper");
   if (typeof form.get("title") !== "string" || title.length < 5 || title.length > 500 || title.replace(/\s+/gu," ").toLowerCase()===abstract.replace(/\s+/gu," ").toLowerCase())
@@ -218,19 +238,18 @@ export async function POST(
       .eq("id", submission.id);
     return NextResponse.json({ error: uploadError.message }, { status: 500 });
   }
-  const primaryEmail = user.primaryEmailAddress?.emailAddress || "";
-  // The author's institution from their profile (port fix, 12 Dec 2026): it was saved as null, so letters printed
-  // a placeholder.
+  // Legacy clients that do not send a confirmed institution retain the profile fallback.
   const { data: authorProfile } = await supabaseAdmin.from("user_profiles").select("institution").eq("clerk_id", userId).maybeSingle();
   const primaryAuthor = {
     submission_id: submission.id,
     user_id: userId,
-    name: user.fullName || primaryEmail,
+    name: confirmedName ?? (user.fullName || primaryEmail),
     email: primaryEmail,
-    institution: authorProfile?.institution || null,
+    institution: confirmedInstitution ?? authorProfile?.institution ?? null,
+    country: confirmedCountry || null,
     author_order: 1,
     is_corresponding: true,
-    is_presenting: true,
+    is_presenting: !coauthorPresents,
   };
   const authorRows = [
     primaryAuthor,
@@ -246,7 +265,7 @@ export async function POST(
         institution: String(author.institution || "").trim() || null,
         author_order: index + 2,
         is_corresponding: false,
-        is_presenting: false,
+        is_presenting: author.presenting === true,
       }))
       .filter((author: any) => author.name && author.email),
   ];
@@ -322,7 +341,7 @@ export async function POST(
           flowType: "abstract",
           eventType: "abstract_submitted",
           userId,
-          fullName: user.fullName,
+          fullName: primaryAuthor.name,
           email: primaryEmail,
           submissionId: submission.id,
         }).then((trackingError) => ({

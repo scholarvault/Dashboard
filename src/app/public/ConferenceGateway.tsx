@@ -4,6 +4,7 @@ import {useQuery} from "@tanstack/react-query";
 import {ArrowRight,MailCheck,Video,ShieldCheck} from "lucide-react";
 import {usePublicConference} from "../conference/real-edition";
 import {useMe} from "../api";
+import {guestAccessToken,clearGuestAccessToken} from "../conference/guest-access-token";
 import {StageEntry} from "../conferences/StageEntry";
 
 const action="inline-flex min-h-11 items-center justify-center gap-3 rounded-xl bg-ink px-5 text-sm font-medium text-paper disabled:opacity-50";
@@ -14,15 +15,15 @@ function Panel({title,icon,children}:{title:string;icon:ReactNode;children:React
  <h1 className="text-balance text-2xl font-semibold">{title}</h1>{children}</article></main>
 }
 function Confirm({slug}:{slug:string}){
- const [token]=useState(()=>new URLSearchParams(location.search).get("token"));
+ const [token]=useState(()=>guestAccessToken());
  const [busy,set]=useState(false),[error,fail]=useState("");
- useEffect(()=>{window.history.replaceState(history.state,"",location.pathname)},[]);
  async function check(){
   set(true);fail("");
   try{
-   const res=await fetch("/api/conferences/"+encodeURIComponent(slug)+"/guest/access/confirm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token}),referrerPolicy:"same-origin"});
+   const res=await fetch("/api/conferences/"+encodeURIComponent(slug)+"/guest/access/confirm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token}),referrerPolicy:"no-referrer"});
    const result=await res.json();
    if(!res.ok||!result.data?.reference){fail("This link could not be confirmed. Open the latest email or contact the organizer.");return}
+   clearGuestAccessToken();
    location.replace("/c/"+encodeURIComponent(slug)+"/guest/submission/"+encodeURIComponent(result.data.reference));
   }catch{fail("Couldn’t reach ScholarVault. Please try again.")}finally{set(false)}
  }

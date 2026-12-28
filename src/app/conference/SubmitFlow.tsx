@@ -209,7 +209,7 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
         if (!v.signedIn && !EMAIL.test(guestEmail)) return "Add your email, then confirm it with the code.";
         if (!v.signedIn && !emailOk) return "Confirm your email with the 6-digit code first.";
         if (v.signedIn && isYou === "ask") return `Tell us if you are ${v.name}.`;
-        if (name.trim().length < 2) return "Add the author's full name.";
+        if (name.trim().length < 2 || name.trim().length > 150) return "Add the author's full name (2–150 characters).";
         if (!countryOption(country?.value)) return "Choose your country from the list.";
         try{normalizeContact(contact.method,contact.raw,contact.code)}catch(e){return (e as Error).message}
         if (!institution) return "Add your institution.";
@@ -365,6 +365,7 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
           const trackId = live.tracks.find((t) => (t.code ?? t.name) === track)?.id;
           if (!trackId) throw new Error("Pick a track.");
           const form = new FormData();
+          form.set("author_name", name.trim());
           form.set("title", title.trim());
           form.set("abstract", abstract.trim());
           form.set("track_id", trackId);

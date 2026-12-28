@@ -420,19 +420,10 @@ async function recordTransition(access: any, submission: any, action: string, pr
   const author = resolveCorrespondingAuthor(submission.authors);
   const now = new Date().toISOString();
 
-  // 1. Resolve author user ID if owner_user_id is not yet linked
-  let authorUserId = submission.owner_user_id;
-  if (!authorUserId && author?.email) {
-    const { data: profile } = await supabaseAdmin
-      .from("user_profiles")
-      .select("clerk_id")
-      .ilike("email", author.email)
-      .maybeSingle();
-    if (profile?.clerk_id) {
-      authorUserId = profile.clerk_id;
-      await supabaseAdmin.from("conference_submissions").update({ owner_user_id: authorUserId, updated_at: now }).eq("id", submission.id);
-    }
-  }
+  // Preserve explicit ownership. A matching profile email alone is not proof
+  // of ownership, especially before guest verification. Verified guest authors
+  // can see their records via the existing verified-email access policy.
+  const authorUserId = submission.owner_user_id;
 
   // 2. Map canonical email template key
   const stateVal = String(Object.values(newState)[0] || "").toLowerCase();

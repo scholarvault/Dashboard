@@ -2,6 +2,21 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // Keep emailed guest tokens only in this document's memory. Do not expose them to
+      // third-party SDKs, analytics, browser history, or React's transient mounts.
+      if (/^\/(?:conference\/[^/]+\/access|c\/[^/]+\/guest\/access)\/?$/.test(location.pathname)) {
+        const referrer = document.createElement("meta");
+        referrer.name = "referrer"; referrer.content = "no-referrer"; document.head.append(referrer);
+        const params = new URLSearchParams(location.search);
+        if (params.has("token")) {
+          const tokens = params.getAll("token");
+          if (tokens.length === 1 && /^[0-9a-f]{64}$/i.test(tokens[0]))
+            window.__svGuestAccess = { path: location.pathname.replace(/\/$/, ""), token: tokens[0] };
+          history.replaceState(history.state, "", location.pathname);
+        }
+      }
+    </script>
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />

@@ -41,7 +41,7 @@ import * as r19 from "./src/app/api/conferences/[slug]/registrations/route";
 import * as r20 from "./src/app/api/conferences/[slug]/submissions/route";
 import * as r21 from "./src/app/api/conferences/[slug]/submissions/[reference]/acceptance-letter/route";
 
-import { guestOptions, guestSubmissions, guestConfirm, guestSubmissionRecord, guestRegistrations, guestRegistrationRecord } from "./src/features/conferences/native-guest/routes";
+import { guestOptions, guestSubmissions, guestConfirm, guestSubmissionRecord, guestRevision, guestRegistrations, guestRegistrationRecord } from "./src/features/conferences/native-guest/routes";
 
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
 import * as banners from "./compat/banners";
@@ -166,6 +166,7 @@ export function mountConferenceWorkflow(app: Hono<any>) {
   });
   mount(app, "/conferences/:slug/guest/access/confirm", guestConfirm);
   mount(app, "/conferences/:slug/guest/submissions/:reference", guestSubmissionRecord);
+  mount(app, "/conferences/:slug/guest/submissions/:reference/revision", guestRevision);
   mount(app, "/conferences/:slug/guest/registrations", guestRegistrations);
   mount(app, "/conferences/:slug/guest/registrations/:reference", guestRegistrationRecord);
   mount(app, "/conferences/:slug/funnel", r15);

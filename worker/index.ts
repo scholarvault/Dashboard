@@ -452,6 +452,10 @@ function later(c: { executionCtx: { waitUntil(p: Promise<unknown>): void } }) {
 
 /** Signed-in routes: a verified Clerk user and a read-only Supabase client. */
 app.use("/*", async (c, next) => {
+  // Letter downloads may be authorized by an exact guest session OR Clerk.
+  // Perform normal Clerk verification when possible; only this GET may fall
+  // through unauthenticated to its route-level access check.
+  const guestAcceptanceLetter=c.req.method==="GET" && /^\/api\/conferences\/[^/]+\/submissions\/[^/]+\/acceptance-letter$/.test(c.req.path);
   // Pre-body throttling protects unauthenticated document parsing and provider calls.
   // Transactional per-edition/email throttles apply again inside the guest intake.
   if (c.req.method === "POST" && /^\/api\/conferences\/[^/]+\/(?:guest\/|guest-checkout$|applications$|leads$)/.test(c.req.path)) {
@@ -485,7 +489,7 @@ app.use("/*", async (c, next) => {
     c.req.path.startsWith("/api/public/credential/") ||
     c.req.path.startsWith("/api/public/paper/") ||
     c.req.path.startsWith("/api/public/invite/") ||
-    /^\/api\/conferences\/[^/]+\/guest\/(?:options|submissions(?:\/[^/]+)?|access\/confirm|registrations(?:\/[^/]+)?)$/.test(c.req.path) ||
+    /^\/api\/conferences\/[^/]+\/guest\/(?:options|submissions(?:\/[^/]+(?:\/revision)?)?|access\/confirm|registrations(?:\/[^/]+)?)$/.test(c.req.path) ||
     c.req.path === "/api/payments/federal/return"
   ) {
     return next();
@@ -508,12 +512,12 @@ app.use("/*", async (c, next) => {
   const url = c.env.SUPABASE_URL ?? c.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!url || !c.env.SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: "The server is missing its Supabase settings." }, 503);
 
-  if (!secretKey || !publishableKey) return c.json({ error: "The server is missing its Clerk settings." }, 503);
+  if (!secretKey || !publishableKey) return guestAcceptanceLetter ? next() : c.json({ error: "The server is missing its Clerk settings." }, 503);
   const clerk = createClerkClient({ secretKey, publishableKey });
   const state = await clerk.authenticateRequest(c.req.raw, { authorizedParties: [new URL(c.req.url).origin] });
   const auth = state.toAuth();
   if (!state.isAuthenticated || !auth?.userId) {
-    if (/^\/api\/conferences\/[^/]+\/guest-checkout$/.test(c.req.path)) return next();
+    if (guestAcceptanceLetter || /^\/api\/conferences\/[^/]+\/guest-checkout$/.test(c.req.path)) return next();
     return c.json({ error: "Sign in first." }, 401);
   }
   c.set("userId", auth.userId);

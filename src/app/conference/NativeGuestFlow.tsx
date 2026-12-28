@@ -1,3 +1,4 @@
+import {guestAccessToken,clearGuestAccessToken} from "./guest-access-token";
 import {ContactChoice,emptyChoice} from "./ContactChoice";
 import {normalizeContact} from "@/lib/abstractContact";
 import {CountryField,InstitutionField} from "@/app/public/fields";
@@ -115,10 +116,9 @@ function GuestRegistration({slug,config,conference}:{slug:string;config:GuestOpt
  </form></Card>;
 }
 export function NativeGuestAccess(){
- const slug=useSlug(),[busy,setBusy]=useState(false),[error,setError]=useState(""),[token]=useState(()=>new URLSearchParams(location.search).get("token")||"");
- useEffect(()=>{history.replaceState(null,"",location.pathname);},[]);
- async function confirm(){setBusy(true);setError("");try{const j=await call(endpoint(slug,"access/confirm"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})});location.replace(`/c/${encodeURIComponent(slug)}/guest/submission/${encodeURIComponent(j.data.reference)}`);}catch(e){setError((e as Error).message);setBusy(false);}}
- return <Card title="Confirm your email" description="Verify your submission and open your private tracking page."><Button disabled={busy||!token} onClick={confirm}>{busy?"Verifying…":"Verify and view submission"}</Button>{error&&<p role="alert" className="mt-3 text-sm text-bad">{error}</p>}</Card>;
+ const slug=useSlug(),[busy,setBusy]=useState(false),[error,setError]=useState(""),[token]=useState(()=>guestAccessToken());
+ async function confirm(){setBusy(true);setError("");try{const j=await call(endpoint(slug,"access/confirm"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token}),referrerPolicy:"no-referrer"});clearGuestAccessToken();location.replace(`/c/${encodeURIComponent(slug)}/guest/submission/${encodeURIComponent(j.data.reference)}`);}catch(e){setError((e as Error).message);setBusy(false);}}
+ return <Card title="Confirm your email" description="Verify your submission and open your private tracking page.">{!token&&<p role="alert" className="mb-3 text-sm text-ink-3">Open the complete verification link from your latest email.</p>}<Button disabled={busy||!token} onClick={confirm}>{busy?"Verifying…":"Verify and view submission"}</Button>{error&&<p role="alert" className="mt-3 text-sm text-bad">{error}</p>}</Card>;
 }
 function RequestTracker({slug,reference}:{slug:string;reference:string}){
  const [state,set]=useState<"ready"|"working"|"sent"|"failed">("ready");
@@ -140,10 +140,52 @@ function RequestTracker({slug,reference}:{slug:string;reference:string}){
   <a className="block text-sm underline" href={"/p/"+encodeURIComponent(reference)}>View public paper record</a>
  </form>
 }
+type GuestVersion={version_number:number;version_type:string;original_filename:string;file_size:number;created_at:string};
+type GuestRecord={id:string;title:string;abstract?:string;decision_status:string;screening_status:string;email_verification_status:string;revision_due_at?:string;revisionAllowed:boolean;latestVersion:number;revisionFeedback?:string;versions:GuestVersion[]};
+function GuestRevisionForm({slug,reference,version,onReceived}:{slug:string;reference:string;version:number;onReceived:(version:number)=>void}){
+ const [busy,setBusy]=useState(false),[error,setError]=useState("");
+ async function submit(ev:FormEvent<HTMLFormElement>){
+  ev.preventDefault();setError("");
+  const form=new FormData(ev.currentTarget),file=form.get("paper");
+  if(!(file instanceof File)||!file.size||file.size>20*1024*1024||!/\.pdf$/i.test(file.name)){setError("Attach a PDF up to 20 MB.");return;}
+  if(String(form.get("response")||"").trim().length<20){setError("Add at least 20 characters explaining your changes.");return;}
+  form.set("expected_version",String(version));setBusy(true);
+  try{
+   const j=await call(endpoint(slug,`submissions/${encodeURIComponent(reference)}/revision`),{method:"POST",body:form});
+   onReceived(j.data.version);
+  }catch(e){setError((e as Error).message);}
+  finally{setBusy(false);}
+ }
+ return <form onSubmit={submit} className="space-y-4 rounded-xl border border-line bg-paper p-4">
+  <h2 className="font-semibold">Send your revision</h2>
+  <p className="text-sm text-ink-3">Upload your revised PDF and response. Your paper reference and earlier versions stay the same.</p>
+  <Field label="Revised PDF" hint="PDF · up to 20 MB"><input name="paper" type="file" accept=".pdf,application/pdf" required className={field}/></Field>
+  <Field label="Point-by-point response" hint="Explain how you addressed the committee's comments."><textarea name="response" minLength={20} maxLength={10000} rows={5} required className={field}/></Field>
+  {error&&<p role="alert" className="text-sm text-bad">{error}</p>}
+  <Button type="submit" disabled={busy||version<1}>{busy?"Sending your revision…":"Upload revised paper"}</Button>
+ </form>;
+}
 export function NativeGuestSubmissionRecord(){
- const slug=useSlug(),{reference} =useParams({strict:false}) as {reference:string},q=useQuery({queryKey:["guest-submission-record",slug,reference],queryFn:()=>call(endpoint(slug,`submissions/${encodeURIComponent(reference)}`)),retry:false}),d=q.data?.data;
+ const slug=useSlug(),{reference}=useParams({strict:false}) as {reference:string};
+ const [received,setReceived]=useState<number|null>(null);
+ const q=useQuery({queryKey:["guest-submission-record",slug,reference],queryFn:()=>call(endpoint(slug,`submissions/${encodeURIComponent(reference)}`),{cache:"no-store"}),retry:false}),d=q.data?.data as GuestRecord|undefined;
  useEffect(()=>{if(d?.email_verification_status==="verified")void trackCompleted("abstract_submission_completed",reference);},[d?.email_verification_status,reference]);
- return <Card title="Your abstract submission" description={reference}><div className="space-y-3">{q.isLoading?<p role="status">Opening your submission…</p>:d?<><p className="flex items-center gap-2 text-sm text-ok"><CheckCircle2 className="size-5"/>Email verified</p><p className="font-semibold text-ink">{d.title}</p>{d.abstract&&<details><summary className="cursor-pointer text-sm font-medium">Submitted abstract</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm">{d.abstract}</p></details>}{d.revision_due_at&&d.decision_status==="revision_requested"&&<p>Revision due {new Date(d.revision_due_at).toLocaleDateString()}</p>}<p className="text-sm text-ink-3">Status: {d.decision_status==="pending"?"Awaiting review":d.decision_status}</p>{d.decision_status==="accepted"&&<Button render={<a href={`/c/${encodeURIComponent(slug)}/register?paper=${encodeURIComponent(reference)}`}/>}>Register as presenter</Button>}</>:<RequestTracker slug={slug} reference={reference}/>}</div></Card>;
+ const asking=d?.screening_status==="revision_required"||d?.decision_status==="minor_revision"||d?.decision_status==="major_revision";
+ const status=asking?"Changes requested":d?.decision_status==="pending"?"Awaiting review":d?.decision_status==="accepted"?"Accepted for presentation":d?.decision_status==="rejected"?"Not accepted":d?.decision_status;
+ return <Card title="Your abstract submission" description={reference}><div className="space-y-3">
+  {q.isLoading?<p role="status">Opening your submission.</p>:d?<><p className="flex items-center gap-2 text-sm text-ok"><CheckCircle2 className="size-5"/>Email verified</p><p className="font-semibold text-ink">{d.title}</p>
+  {d.abstract&&<details><summary className="cursor-pointer text-sm font-medium">Submitted abstract</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm">{d.abstract}</p></details>}
+  <p className="text-sm text-ink-3">Status: {status}</p>
+  {received!==null&&<p role="status" className="rounded-xl bg-ok-wash p-3 text-sm text-ok">Revision v{received} received under {reference}. Your earlier versions are retained.</p>}
+  {asking&&d.revision_due_at&&<p className="text-sm">Revision due {new Date(d.revision_due_at).toLocaleDateString()}</p>}
+  {asking&&d.revisionFeedback&&<blockquote className="whitespace-pre-wrap rounded-xl border-l-2 border-warn bg-warn-wash/40 p-3 text-sm text-ink">{d.revisionFeedback}</blockquote>}
+  {d.revisionAllowed&&received!==d.latestVersion+1&&<GuestRevisionForm key={d.latestVersion} slug={slug} reference={reference} version={d.latestVersion} onReceived={v=>{setReceived(v);void q.refetch();}}/>}
+  {asking&&!d.revisionAllowed&&<p className="text-sm text-ink-3">Online revision is unavailable. If the deadline or access has expired, please contact the organizer.</p>}
+  {!!d.versions?.length&&<details><summary className="cursor-pointer text-sm font-medium">Manuscript versions ({d.versions.length})</summary>
+  <ul className="mt-2 space-y-2">{d.versions.map(v=><li key={v.version_number} className="rounded-lg border border-line p-2 text-sm"><strong>v{v.version_number}</strong> · {v.version_type==="original"?"Original":"Revision"}<span className="block break-words text-xs text-ink-3">{v.original_filename} · {new Date(v.created_at).toLocaleDateString()}</span></li>)}</ul></details>}
+  {d.decision_status==="accepted"&&<div className="flex flex-wrap gap-2"><Button render={<a href={`/c/${encodeURIComponent(slug)}/register?paper=${encodeURIComponent(reference)}`}/>}>Register as presenter</Button><Button variant="outline" render={<a href={`/api/conferences/${encodeURIComponent(slug)}/submissions/${encodeURIComponent(reference)}/acceptance-letter`}/>}>Download acceptance letter</Button></div>}
+  </>:<RequestTracker slug={slug} reference={reference}/>}
+ </div></Card>;
 }
 export function NativeGuestRegistrationRecord(){
  const slug=useSlug(),{reference}=useParams({strict:false}) as {reference:string},[busy,setBusy]=useState(false),[error,setError]=useState(""),q=useQuery({queryKey:["guest-registration",slug,reference],queryFn:()=>call(endpoint(slug,`registrations/${encodeURIComponent(reference)}`)),retry:false}),d=q.data?.data;

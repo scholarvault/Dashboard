@@ -144,9 +144,65 @@ export const guestSubmissionRecord={
  },true);},
  GET:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{
   if(!validReference(reference))return fail("Submission not found.",404);
-  const {data:s}=await db.from("conference_submissions").select("id,submission_number,title,abstract,submission_status,screening_status,review_status,decision_status,email_verification_status,submitted_at,revision_due_at").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
+  const {data:s}=await db.from("conference_submissions").select("id,submission_number,title,abstract,submission_status,screening_status,review_status,decision_status,email_verification_status,submitted_at,revision_due_at,guest_author_id,owner_user_id,versions:conference_submission_versions(version_number,version_type,original_filename,file_size,created_at),decisions:conference_decisions(decision,public_comments,decided_at),events:conference_submission_events(event_type,reason,created_at,visible_to_author)").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
   if(!s||!await getGuestSession(req,s.id))return fail("Submission not found or access expired.",404);
-  return json({ok:true,data:s});
+  const {guest_author_id,owner_user_id,versions,decisions,events,...record}=s;
+  const asking=s.screening_status==="revision_required"||["minor_revision","major_revision"].includes(s.decision_status);
+  const latestDecision=(decisions||[]).filter(d=>d.decision===s.decision_status).sort((a,b)=>String(b.decided_at).localeCompare(String(a.decided_at)))[0];
+  const latestScreening=(events||[]).filter(x=>x.visible_to_author&&x.event_type==="screening.updated").sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)))[0];
+  const ordered=(versions||[]).sort((a,b)=>b.version_number-a.version_number);
+  const revisionAllowed=!!guest_author_id&&!owner_user_id&&s.email_verification_status==="verified"&&s.submission_status==="submitted"&&asking&&["published","submission_open","registration_open","live"].includes(e.status)&&(!s.revision_due_at||new Date(s.revision_due_at)>=new Date());
+  return json({ok:true,data:{...record,versions:ordered,revisionAllowed,latestVersion:ordered[0]?.version_number??0,revisionFeedback:asking?(latestDecision?.public_comments||latestScreening?.reason||null):null}});
+ },true);}
+};
+
+/** A guest may append only to the exact verified, unclaimed paper when a revision was requested. */
+export const guestRevision={
+ POST:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{
+  if(!validReference(reference))return fail("Submission not found.",404);
+  const {data:s,error}=await db.from("conference_submissions").select("id,submission_number,title,abstract,guest_author_id,owner_user_id,email_verification_status").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
+  if(error||!s||!s.guest_author_id||s.owner_user_id||s.email_verification_status!=="verified")return fail("Submission not found or access expired.",404);
+  const session=await getGuestSession(req,s.id);
+  if(!session)return fail("Submission not found or access expired.",404);
+  const form=await(await body(req,22*1024*1024)).formData().catch(()=>{throw new GuestError("Invalid revision form.");});
+  const version=Number(form.get("expected_version"));
+  if(!Number.isSafeInteger(version)||version<1||version>1000)throw new GuestError("Refresh your submission and try again.",409);
+  const response=string(form.get("response"),20,10000,"point-by-point response (20–10,000 characters)");
+  const source=form.get("paper");
+  if(!(source instanceof File)||!/\.pdf$/i.test(source.name)||source.name.length>255)throw new GuestError("Attach the revised PDF (up to 20 MB).");
+  const file=await prepareAbstractFile(source,s.title,s.abstract||"");
+  const revision=randomUUID();
+  const path=`${e.id}/guest/${s.id}/revisions/${revision}-${file.name.replace(/[^A-Za-z0-9._-]/g,"_").slice(-140)||"revision.pdf"}`;
+  const upload=await db.storage.from("conference-submissions").upload(path,file.bytes,{contentType:file.mime,upsert:false});
+  if(upload.error)throw new GuestError("The revised file could not be uploaded. Please retry.",503);
+  const result=await db.rpc("sv_guest_submit_revision",{p_edition:e.id,p_submission:s.id,p_session:session.id,p_expected_version:version,p_revision:revision,p_file:{name:file.name,path,mime:file.mime,size:file.bytes.length,checksum:checksum(file.bytes)},p_response:response});
+  if(result.error){
+   // The transaction may have committed before the response was lost. Don't
+   // remove any object until positively confirmed not referenced.
+   const persisted=await db.from("conference_submission_versions").select("id,version_number,storage_path").eq("id",revision).eq("submission_id",s.id).maybeSingle();
+   if(persisted.error)throw new GuestError("Check your submission before retrying; the result could not be confirmed.",503);
+   if(persisted.data){await scheduleConferenceEmail("revision_received:"+revision).catch(()=>undefined);return json({ok:true,data:{version:persisted.data.version_number}},201);}
+   await db.storage.from("conference-submissions").remove([path]);
+   throw new GuestError("Could not save the revision. Please retry.",503);
+  }
+  const saved=result.data;
+  if(saved?.status!=="created"&&saved?.status!=="existing"){
+   await db.storage.from("conference-submissions").remove([path]);
+   if(saved?.status==="forbidden")return fail("Submission not found or access expired.",404);
+   return fail(saved?.status==="stale"?"A newer version already exists. Refresh the submission.":"This paper is not currently accepting a revision.",409);
+  }
+  if(saved.path!==path)await db.storage.from("conference-submissions").remove([path]);
+  await scheduleConferenceEmail("revision_received:"+saved.id).catch(()=>undefined);
+  if(saved.status==="created"){
+   // Best effort on top of the durable version, public event and outbox row.
+   try{
+    const members=await db.from("conference_members").select("user_id").eq("conference_edition_id",e.id).eq("status","active").in("role",["chair","organizer"]);
+    for(const uid of new Set((members.data||[]).map(m=>m.user_id).filter(Boolean))){
+     await db.from("conference_notifications").insert({user_id:uid,conference_edition_id:e.id,notification_type:"organizer_revision_received",title:"Revision received",body:`${reference}: version ${saved.version}`,action_url:"/organize/abstracts",audience:"user",severity:"info",dedupe_key:`revision_received:${saved.id}:${uid}`,created_by:"dashboard"});
+    }
+   }catch{/* revision stays saved; organizer queue is authoritative */}
+  }
+  return json({ok:true,data:{version:saved.version}},saved.status==="created"?201:200);
  },true);}
 };
 
