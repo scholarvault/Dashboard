@@ -1,6 +1,6 @@
 /** Only verified accounts get persistent draft keys. Anonymous forms use this tab, not shared localStorage.
  * Never adopt old unowned keys: their author cannot safely be established. */
-export type AbstractDraft={title:string;abstract:string;keywords:string[];track:string;type:string};
+export type AbstractDraft={title:string;abstract:string;keywords:string[];track:string;type:string;method?:"paste"|"upload"};
 const ROOT="sv:abstract-draft:v2:";
 const accountPrefix=(user:string)=>ROOT+"account:"+encodeURIComponent(user)+":";
 const SLUG=/^[a-z0-9][a-z0-9-]{0,127}$/i;

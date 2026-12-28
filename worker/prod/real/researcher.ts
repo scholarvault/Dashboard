@@ -25,6 +25,7 @@ import { profileOrcid } from "../../orcid";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { notifyOrganizers } from "../extras";
 import {myPaperRows,myPaper} from "../../paper-access";
+import {listLinkedVaultDocuments,findLinkedVaultVersion,vaultAttachmentDisposition} from "../../vault-submissions";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type C = Context<any>;
@@ -290,13 +291,15 @@ export function mountResearcherReal(app: Hono<any>) {
   });
 
   app.get("/real/researcher/vault", async (c: C) => {
+    c.header("Cache-Control","private, no-store");
     const d = db(c);
     const me = uid(c);
-    const [docs, folders, items, profile] = await Promise.all([
+    const [docs, folders, items, profile, sent] = await Promise.all([
       d.from("vault_documents").select("id,folder_id,name,document_type,category,size_bytes,checksum_sha256,is_favorite,metadata,created_at,updated_at").eq("user_id", me).order("updated_at", { ascending: false }),
       d.from("vault_folders").select("id,name,parent_folder_id,updated_at").eq("user_id", me),
       d.from("research_vault_items").select("id,item_type,title,canonical_url,canonical_domain,created_at,updated_at").eq("user_id", me).order("updated_at", { ascending: false }),
       d.from("user_profiles").select("plan_tier").eq("clerk_id", me).maybeSingle(),
+      listLinkedVaultDocuments(d,me,c.env,new URL(c.req.url).origin),
     ]);
     const failed = [docs, folders, items].find((r) => r.error);
     if (failed?.error) return c.json({ error: failed.error.message }, 502);
@@ -307,14 +310,26 @@ export function mountResearcherReal(app: Hono<any>) {
     for (const r of reports.data ?? []) if (!latest.has(r.url_domain as string)) latest.set(r.url_domain as string, { id: r.report_id as string, verdict: verdictOf(r.result as string | null, r.trust_score as number | null), score: (r.trust_score as number | null) ?? 0, at: r.checked_at as string });
     return c.json({
       limitBytes: profile.data?.plan_tier === "gold" || profile.data?.plan_tier === "institution" ? 500 * 1024 * 1024 : 200 * 1024 * 1024,
-      documents: (docs.data ?? []).map((x) => ({ id: x.id as string, name: x.name as string, type: (x.document_type as string | null) ?? null, category: (x.category as string | null) ?? null, size: Number(x.size_bytes ?? 0), sha: (x.checksum_sha256 as string | null) ?? null, folder: (folders.data ?? []).find((f) => f.id === x.folder_id)?.name ?? null, createdAt: x.created_at as string, updatedAt: x.updated_at as string })),
+      usedBytes: (docs.data ?? []).reduce((n,x)=>n+Number(x.size_bytes??0),0),
+      sentUnavailable: !!sent.error,
+      documents: [...(docs.data ?? []).map((x) => ({ id: x.id as string, name: x.name as string, type: (x.document_type as string | null) ?? null, category: (x.category as string | null) ?? null, size: Number(x.size_bytes ?? 0), sha: (x.checksum_sha256 as string | null) ?? null, folder: (folders.data ?? []).find((f) => f.id === x.folder_id)?.name ?? null, createdAt: x.created_at as string, updatedAt: x.updated_at as string })), ...sent.data],
       items: (items.data ?? []).map((x) => ({ id: x.id as string, type: x.item_type as string, title: (x.title as string | null) ?? (x.canonical_domain as string | null) ?? "Saved item", url: (x.canonical_url as string | null) ?? null, domain: (x.canonical_domain as string | null) ?? null, at: x.updated_at as string, report: x.canonical_domain ? latest.get(x.canonical_domain as string) ?? null : null })),
     });
   });
 
   /** One of your own Vault files, streamed from the private bucket. */
   app.get("/real/researcher/vault/:id/file", async (c: C) => {
+    c.header("Cache-Control","private, no-store");
     const d = db(c);
+    const id=c.req.param("id");
+    if(id.startsWith("sent-")){
+      const linked=await findLinkedVaultVersion(d,uid(c),c.env,new URL(c.req.url).origin,id);
+      if(linked.error)return c.json({error:"Could not load your file."},502);
+      if(!linked.data)return c.json({error:"Not found"},404);
+      const f=await d.storage.from("conference-submissions").download(linked.data.storagePath);
+      if(f.error||!f.data||f.data.size!==linked.data.doc.size)return c.json({error:"The file could not be read."},502);
+      return new Response(await f.data.arrayBuffer(),{headers:{"Content-Type":linked.data.mime,"Content-Disposition":vaultAttachmentDisposition(linked.data.doc.name),"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
+    }
     const r = await d.from("vault_documents").select("name,storage_path,mime_type").eq("id", c.req.param("id")).eq("user_id", uid(c)).maybeSingle();
     if (r.error) return c.json({ error: r.error.message }, 502);
     if (!r.data?.storage_path) return c.json({ error: "Not found" }, 404);

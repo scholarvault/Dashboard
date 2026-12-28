@@ -20,11 +20,17 @@ async function run(handler,body){
 const form=new FormData();
 for(const [k,v] of Object.entries({title:"Local sample",author_email:"qa@example.invalid",author_name:"Test",abstract:"Short"}))form.append(k,v);
 assert.equal((await run(submit,form)).status,422);
-form.set("abstract","A synthetic example for a local test");
+form.set("abstract","A synthetic abstract example for a local test with enough characters");
 edition.submission_opens_at="2099-01-01T00:00:00Z";
 assert.equal((await run(submit,form)).status,409);
 assert.equal(writes.length,0);
 delete edition.submission_opens_at;
+form.set("title","x".repeat(501));
+assert.equal((await run(submit,form)).status,422);
+form.set("title",String(form.get("abstract")));
+assert.equal((await run(submit,form)).status,422);
+assert.equal(writes.length,0);
+form.set("title","Local sample");
 const response=await run(submit,form);
 assert.ok(response.ok,await response.text());
 assert.ok(writes.some(w=>w.table==="conference_submissions"));

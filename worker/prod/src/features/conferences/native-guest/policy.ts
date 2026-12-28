@@ -39,7 +39,11 @@ export function abstractWords(e:Record<string,unknown>){
  return Number.isInteger(min)&&Number.isInteger(max)&&min>0&&max>=min&&max<=2000?{min,max}:null;
 }
 export function validateAbstract(form:FormData,e:Record<string,unknown>){
- const title=string(form.get("title"),5,500,"title"),abstract=string(form.get("abstract"),50,10000,"abstract"),name=string(form.get("author_name"),2,150,"author name"),email=normEmail(form.get("author_email")),track=String(form.get("track_id")??"");
+ const rawTitle=form.get("title"),rawAbstract=form.get("abstract");
+ if(typeof rawTitle!=="string"||typeof rawAbstract!=="string")throw new GuestError("Enter a title and abstract as text.");
+ const title=string(rawTitle,5,500,"title"),abstract=string(rawAbstract,50,10000,"abstract"),name=string(form.get("author_name"),2,150,"author name"),email=normEmail(form.get("author_email")),track=String(form.get("track_id")??"");
+ const normalized=(v:string)=>v.trim().replace(/\s+/gu," ").toLowerCase();
+ if(normalized(title)===normalized(abstract))throw new GuestError("The paper title and abstract must be different.");
  if(!UUID.test(track))throw new GuestError("Select a conference track.");
  const words=abstract.split(/\s+/u).length,limits=abstractWords(e);
  if(limits&&(words<limits.min||words>limits.max))throw new GuestError(`This conference requires ${limits.min}–${limits.max} words.`);

@@ -6,7 +6,7 @@
  * worker/prod/real/researcher.ts with it off.
  */
 import { useQuery } from "@tanstack/react-query";
-import { REAL_DATA, useTokenGetter, type Live } from "@/app/api";
+import { REAL_DATA, useAccountScope, useTokenGetter, type Live } from "@/app/api";
 import { CLERK_ON, LOCAL_NO_SIGN_IN } from "@/app/clerk";
 import { useDemo } from "@/app/demo";
 import type { Report } from "@/app/research/venues";
@@ -131,10 +131,12 @@ export const useComingUp = () => useRealRead<{ areas: string[]; disciplines: str
 
 export type RealVault = {
   limitBytes: number;
-  documents: { id: string; name: string; type: string | null; category: string | null; size: number; sha: string | null; folder: string | null; createdAt: string; updatedAt: string }[];
+  usedBytes?: number;
+  sentUnavailable?: boolean;
+  documents: { id: string; name: string; type: string | null; category: string | null; size: number; sha: string | null; folder: string | null; createdAt: string; updatedAt: string; sent?: { reference: string; edition: string; version: number } }[];
   items: { id: string; type: string; title: string; url: string | null; domain: string | null; at: string; report: { id: string; verdict: Verdict; score: number; at: string } | null }[];
 };
-export const useRealVault = () => useRealRead<RealVault>(["vault"], "/real/researcher/vault");
+export function useRealVault(){ const account=useAccountScope(); return useRealRead<RealVault>(["vault",account],CLERK_ON&&account==="signed-out"?null:"/real/researcher/vault"); }
 
 export async function uploadToVault(file: File, token: string | null) {
   const f = new FormData();

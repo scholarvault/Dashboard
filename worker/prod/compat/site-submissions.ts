@@ -208,7 +208,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const isPdf = hasFile && (file.type === "application/pdf" || fileNameLower.endsWith(".pdf"));
   const isDocx = hasFile && (file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" || fileNameLower.endsWith(".docx"));
   const fileMime = isPdf ? "application/pdf" : isDocx ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "";
-  if (!title || !abstract || !name || !/^\S+@\S+\.\S+$/.test(email)) return respondWithCors(NextResponse.json({ ok: false, error: { code: "validation", message: "Complete the required fields and paste your abstract." } }, { status: 422 }), origin, edition);
+  if (typeof form.get("title")!=="string" || typeof form.get("abstract")!=="string" || title.length<5 || title.length>500 || abstract.length<50 || abstract.length>10000 || title.replace(/\s+/gu," ").toLowerCase()===abstract.replace(/\s+/gu," ").toLowerCase() || !name || !/^\S+@\S+\.\S+$/.test(email)) return respondWithCors(NextResponse.json({ ok: false, error: { code: "validation", message: "Enter a distinct paper title (5-500 characters), valid abstract and author details." } }, { status: 422 }), origin, edition);
   const settings = (edition.settings ?? {}) as Record<string, any>;
   const minWords = Number(settings.abstract_words?.min ?? settings.abstract_min_words ?? 0);
   const maxWords = Number(settings.abstract_words?.max ?? settings.abstract_max_words ?? 0);

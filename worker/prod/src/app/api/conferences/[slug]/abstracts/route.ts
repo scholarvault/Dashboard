@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "../../../../../../shim/next-server";
 import { auth, currentUser } from "../../../../../../shim/clerk";
 import { supabaseAdmin } from "../../../../../../shim/supabase-admin";
-import { randomUUID } from "node:crypto";
+
 import {
   checksum,
   createReference,
@@ -77,14 +77,14 @@ export async function POST(
   const coauthors = parseArray(String(form.get("coauthors") || "[]"));
   const customAnswers = parseObject(String(form.get("custom_answers") || "{}"));
   const attemptId = String(form.get("attempt_id") || "");
-  const vaultDocumentId = String(form.get("vault_document_id") || "").trim();
+
   const file = form.get("paper");
-  if (title.length < 5 || title.length > 500)
+  if (typeof form.get("title") !== "string" || title.length < 5 || title.length > 500 || title.replace(/\s+/gu," ").toLowerCase()===abstract.replace(/\s+/gu," ").toLowerCase())
     return NextResponse.json(
-      { error: "Enter a valid abstract title" },
+      { error: "Enter a distinct paper title (5-500 characters)" },
       { status: 400 },
     );
-  if (abstract.length < 50 || abstract.length > 10000)
+  if (typeof form.get("abstract") !== "string" || abstract.length < 50 || abstract.length > 10000)
     return NextResponse.json(
       { error: "Abstract must contain 50 to 10,000 characters" },
       { status: 400 },
@@ -341,38 +341,7 @@ export async function POST(
     );
   }
   if (primaryEmail) scheduleConferenceEmail(`abstract_received:${submission.id}`);
-  if (!vaultDocumentId) {
-    try {
-      const vaultStoragePath = `${userId}/${randomUUID()}.${extension}`;
-      const sanitizedTitle = title.replace(/[\\/\x00-\x1f\x7f]/g, " ").trim().slice(0, 120);
-      const vaultDocName = sanitizedTitle
-        ? `${sanitizedTitle} - Abstract.${extension}`.slice(0, 180)
-        : (originalName || `Abstract.${extension}`);
-
-      const { error: vaultUploadError } = await supabaseAdmin.storage
-        .from("research-vault")
-        .upload(vaultStoragePath, buffer, {
-          contentType: mime,
-          upsert: false,
-        });
-
-      if (!vaultUploadError) {
-        await supabaseAdmin.from("vault_documents").insert({
-          user_id: userId,
-          name: vaultDocName,
-          document_type: extension,
-          category: "Abstract Draft",
-          author_text: user.fullName || "You",
-          storage_path: vaultStoragePath,
-          mime_type: mime,
-          size_bytes: buffer.length,
-          checksum_sha256: checksum(buffer),
-        });
-      }
-    } catch (vaultErr) {
-      console.warn("Auto-archiving abstract to Research Vault failed:", vaultErr);
-    }
-  }
+  // The immutable submitted version is now exposed by the authenticated Vault list and file routes. No duplicate storage copy.
   try {
     await qualifyReferralForResearcher(
       userId,

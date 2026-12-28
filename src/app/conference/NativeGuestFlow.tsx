@@ -5,12 +5,12 @@ import { billingForCountry, ledgerForBilling, initialBillingCountry } from "./re
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, CheckCircle2, FileUp, Mail, ShieldCheck, Ticket } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Mail, ShieldCheck, Ticket } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePublicConference, OfficialForm } from "./real-edition";
 import { canMeasurePurchase, emitVerifiedPurchase, rememberAnalyticsCheckout, trackCompleted } from "@/lib/analytics";
 import { verifyAndDeliver } from "@/lib/purchase-delivery";
-import { validateAbstractAttachment } from "./abstract-attachment";
+import { AbstractContentInput, useAbstractContent, abstractContentProblem } from "./AbstractContentInput";
 
 type GuestOptions={enabled:boolean;open:{abstracts:boolean;registration:boolean};abstractWords:{min:number;max:number}|null;website:string|null};
 const field="w-full min-w-0 rounded-xl border border-line bg-paper px-3 py-2.5 text-base text-ink outline-none focus:border-brand sm:text-sm";
@@ -44,26 +44,42 @@ function VerifiedPresenterRegistration({slug,reference,config,conference}:{slug:
 }
 type Conference=NonNullable<ReturnType<typeof usePublicConference>["data"]>;
 function GuestAbstract({slug,config,conference}:{slug:string;config:GuestOptions;conference:Conference}){
- const [attemptId]=useState(()=>crypto.randomUUID()),[text,setText]=useState(""),[file,setFile]=useState<File|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[reference,setReference]=useState("");
- const words=text.trim()?text.trim().split(/\s+/u).length:0;
+ const [attemptId]=useState(()=>crypto.randomUUID()),[text,setText]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[reference,setReference]=useState("");
  const limits=config.abstractWords;
- const invalidWords=!!limits&&(words<limits.min||words>limits.max);
- async function submit(ev:FormEvent<HTMLFormElement>){ev.preventDefault();setError("");if(invalidWords&&limits){setError(`This conference requires ${limits.min}–${limits.max} words. Your abstract has ${words}.`);return;}const problem=validateAbstractAttachment(file);if(problem){setError(problem);return;}setBusy(true);try{const form=new FormData(ev.currentTarget);form.set("attempt_id",attemptId);form.delete("paper");if(file)form.set("paper",file);const j=await call(endpoint(slug,"submissions"),{method:"POST",body:form});setReference(j.data.reference);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ const content=useAbstractContent(text,setText);
+ async function submit(ev:FormEvent<HTMLFormElement>){
+  ev.preventDefault();setError("");
+  const form=new FormData(ev.currentTarget);
+  const title=String(form.get("title")??"").trim();
+  if(title.length<5||title.length>500){setError("Enter a separate paper title of 5 to 500 characters.");return;}
+  const problem=abstractContentProblem(content,text,limits);
+  if(problem){setError(problem);return;}
+  const normalized=(v:string)=>v.trim().replace(/\s+/gu," ").toLowerCase();
+  if(normalized(title)===normalized(text)){setError("The paper title and abstract must be different.");return;}
+  form.set("title",title);
+  form.set("abstract",text.trim());
+  form.set("attempt_id",attemptId);
+  form.delete("paper");
+  if(content.mode==="upload"&&content.file)form.set("paper",content.file);
+  setBusy(true);
+  try{const j=await call(endpoint(slug,"submissions"),{method:"POST",body:form});setReference(j.data.reference);}
+  catch(e){setError((e as Error).message);}
+  finally{setBusy(false);}
+ }
  if(reference)return <Card title="Check your email" description="Your abstract was received. Confirm your email address using the link to complete your submission."><div className="rounded-xl border border-line bg-paper p-4"><Mail className="mb-2 size-6 text-brand"/><p className="text-xs text-ink-3">Submission reference</p><p className="text-lg font-semibold text-ink">{reference}</p><p className="mt-2 text-sm text-ink-3">If the message has not arrived, check your spam folder. The verification link expires after 24 hours.</p></div></Card>;
  return <Card title="Submit your abstract" description={`${conference.name} · No ScholarVault account is required. Your email will be verified after submitting.`}>
  <form className="flex flex-col gap-4" onSubmit={submit}>
  <div className="grid gap-3 sm:grid-cols-2"><Field label="Full name"><input name="author_name" required maxLength={150} className={field} autoComplete="name"/></Field><Field label="Email"><input name="author_email" type="email" required maxLength={254} className={field} autoComplete="email"/></Field><Field label="Institution"><input name="institution" maxLength={250} className={field}/></Field><Field label="Country"><input name="country" maxLength={100} className={field} autoComplete="country-name"/></Field></div>
  <Field label="Conference track"><select name="track_id" required defaultValue="" className={field}><option value="" disabled>Select a track</option>{conference.tracks.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
  <Field label="Abstract title"><input name="title" minLength={5} maxLength={500} required className={field}/></Field>
- <Field label="Abstract" hint={limits?`${words} / ${limits.min}–${limits.max} words`:`${words} words`}><textarea aria-invalid={words>0&&invalidWords} name="abstract" value={text} onChange={e=>setText(e.target.value)} minLength={50} maxLength={10000} required rows={8} className={field}/></Field>
+ <AbstractContentInput state={content} text={text} setText={setText} limits={limits} allowVault={false}/>
  <Field label="Keywords" hint="3–8 keywords, separated by commas."><input name="keywords" required maxLength={500} className={field}/></Field>
  <Field label="Co-authors (optional)"><textarea name="coauthors" rows={2} maxLength={3000} className={field}/></Field>
- <label className="flex flex-col gap-2 rounded-xl border border-dashed border-line-strong bg-paper p-4 text-sm text-ink"><span className="flex items-center gap-2 font-medium"><FileUp className="size-5 text-brand"/>Attach an abstract (optional)</span><span className="text-xs text-ink-3">PDF or DOCX, up to 20 MB. Without an attachment, your written abstract is converted to a PDF when supported.</span><input name="paper" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="text-xs" onChange={e=>{setFile(e.target.files?.[0]??null);setError("");}}/></label>
- {file&&<Button type="button" size="sm" variant="ghost" className="self-start" onClick={()=>{setFile(null);const i=document.querySelector<HTMLInputElement>('input[name="paper"]');if(i)i.value="";}}>Remove attachment</Button>}
+
  <label className="flex items-start gap-2 text-sm text-ink-2"><input type="checkbox" name="student_grant" value="yes" className="mt-1"/>Apply for a student grant, if eligible.</label>
  <label className="flex items-start gap-2 text-sm text-ink-2"><input type="checkbox" name="ethics_confirmed" value="true" required className="mt-1"/>All authors agreed to submit this original work and it follows the conference's ethics policy.</label>
  {error&&<p role="alert" className="rounded-xl bg-bad-wash p-3 text-sm text-bad">{error}</p>}
- <Button type="submit" disabled={busy}>{busy?"Submitting…":"Submit abstract"}</Button>
+ <Button type="submit" disabled={busy||content.busy}>{busy?"Submitting…":"Submit abstract"}</Button>
  <OfficialLink website={config.website} kind="submit"/>
  </form></Card>;
 }

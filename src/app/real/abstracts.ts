@@ -105,7 +105,7 @@ export function toScreenItem(s: ProdSub, x: Extras[string] | undefined): ScreenI
   return {
     subId: s.id,
     reference: s.submission_number,
-    title: s.title || "Untitled",
+    title: s.title || "Untitled", abstract: s.abstract || undefined,
     author: a?.name ?? "Author",
     email: a?.email ?? "",
     institution: a?.institution ?? "Not given",

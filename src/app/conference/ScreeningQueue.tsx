@@ -36,7 +36,7 @@ type Item = {
   /** conference_submissions.id, on real records. */
   subId?: string;
   reference: string;
-  title: string;
+  title: string; abstract?: string;
   author: string;
   email: string;
   institution: string;
@@ -290,7 +290,7 @@ function Row({ item, onDecide, onFile, live }: { item: Item; onDecide: (item: It
           <RelativeTime date={item.received} />
         </span>
       </div>
-      <h3 className="mt-2 text-[15px] font-semibold leading-snug tracking-tight text-ink">{item.title}</h3>
+      <h3 className="mt-2 line-clamp-3 break-words text-[15px] font-semibold leading-snug tracking-tight text-ink">{item.title.length>500||(item.abstract&&item.title.trim().replace(/\s+/gu," ").toLowerCase()===item.abstract.trim().replace(/\s+/gu," ").toLowerCase())?"Title needs correction":item.title}</h3>{item.abstract&&<details className="mt-2 rounded-lg bg-sunken/50 p-2 text-xs"><summary className="cursor-pointer font-medium text-ink-2">View abstract</summary><p className="mt-2 whitespace-pre-wrap break-words text-ink-2">{item.abstract}</p></details>}
       <p className="mt-0.5 text-xs text-ink-2">
         {item.author} · {item.institution} · {item.track}
       </p>

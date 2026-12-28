@@ -1,4 +1,4 @@
-import { validateAbstractAttachment } from "./abstract-attachment";
+import { AbstractContentInput, abstractContentProblem, useAbstractContent } from "./AbstractContentInput";
 /**
  * Submit an abstract to a hosted conference, signed in or not.
  *
@@ -17,7 +17,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, CalendarX2, Check, Plus, RotateCcw, Star, UserRoundCheck } from "lucide-react";
 import type { ComboboxOption } from "@/components/hairline/combobox";
-import { DropZoneMembrane } from "@/components/hairline/drop-zone-membrane";
 import { StepsForm, type FormStep } from "@/components/hairline/steps-form";
 import { TagInput, type TagInputTag } from "@/components/hairline/tag-input";
 import { Button } from "@/components/ui/button";
@@ -117,18 +116,20 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
   const [mentor, setMentor] = useState({ name: "", email: "" });
   const [ai, setAi] = useState<"none" | "disclosed">("none");
   const [aiNote, setAiNote] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+  const content = useAbstractContent(abstract, setAbstract,saved.method==="upload"?"upload":"paste");
+  const file = content.file;
   const [original, setOriginal] = useState(false);
   const [ref, setRef] = useState("");
 
   useEffect(() => {
     if (ref) return;
-    const draft: AbstractDraft = { title, abstract, keywords: keywords.map((k) => k.value), track, type };
+    const draft: AbstractDraft = { title, abstract, keywords: keywords.map((k) => k.value), track, type,method:content.mode };
     saveAbstractDraft(scope,e.slug,draft);
-  }, [title, abstract, keywords, track, type, e.slug, ref, scope.user, scope.sample]);
+  }, [title, abstract, keywords, track, type, content.mode, e.slug, ref, scope.user, scope.sample]);
 
   const clearDraft = () => {
     clearAbstractDraft(scope,e.slug);
+    content.reset();
     setTitle("");
     setAbstract("");
     setKeywords([]);
@@ -246,19 +247,7 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
           <Field label="Title">
             <Input value={title} onChange={(x) => setTitle(x.target.value)} placeholder="A clear, specific title" maxLength={500} />
           </Field>
-          <Field
-            label="Abstract"
-            aside={
-              <span className={cn("num text-[11px]", n === 0 ? "text-ink-3" : n < min || n > max ? "text-warn" : "text-ok")}>
-                {n} / {min} to {max} words
-              </span>
-            }
-          >
-            <Textarea rows={7} value={abstract} onChange={(x) => setAbstract(x.target.value)} placeholder="What you did, how, what you found, and why it matters." />
-            <div className="mt-1 h-1 overflow-hidden rounded-full bg-line">
-              <div className={cn("h-full rounded-full transition-all", n > max ? "bg-warn" : n >= min ? "bg-ok" : "bg-ink-3")} style={{ width: `${Math.min(100, (n / max) * 100)}%` }} />
-            </div>
-          </Field>
+          <AbstractContentInput state={content} text={abstract} setText={setAbstract} limits={{min,max}} allowVault={Boolean(scope.user&&!scope.sample)}/>
           <TagInput
             label="Keywords"
             value={keywords}
@@ -275,7 +264,10 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
       ),
       validate: () => {
         if (!track) return "Pick a track.";
-        if (title.trim().length < 5) return "Give the paper a fuller title.";
+        if (title.trim().length < 5 || title.trim().length > 500) return "Enter a paper title of 5 to 500 characters.";
+        if (title.trim().replace(/\s+/gu," ") === abstract.trim().replace(/\s+/gu," ")) return "The paper title must be different from the abstract.";
+        const problem=abstractContentProblem(content,abstract,{min,max});
+        if(problem)return problem;
         if (n < min) return `The abstract needs at least ${min} words. It has ${n}.`;
         if (n > max) return `The abstract is ${n - max} words over the limit.`;
         if (keywords.length < e.keywordsMin) return `Add at least ${e.keywordsMin} keywords.`;
@@ -325,17 +317,9 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
       id: "file",
       label: "Send",
       title: "Review and send",
-      description: "Add an optional file, answer two questions, and send your abstract.",
+      description: "Review your submission, answer two questions, and send your abstract.",
       content: (
         <div className="flex flex-col gap-3">
-          <DropZoneMembrane
-            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            maxSize={20 * 1024 * 1024}
-            multiple={false}
-            title="Attach your abstract (optional)"
-            hint="PDF or DOCX, up to 20 MB. If you skip this, your written abstract will be saved as a document."
-            onFilesChange={(f) => setFile(f[0] ?? null)}
-          />
           <Field label="Are you a student or early-career researcher?" hint="Students can be considered for a full or half fee waiver.">
             <Choice value={early} options={["no", "yes"]} onChange={(x) => setEarly(x as "no" | "yes")} labels={{ no: "No", yes: "Yes" }} />
           </Field>
@@ -357,7 +341,7 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
         </div>
       ),
       validate: () => {
-        const attachmentError = validateAbstractAttachment(file);
+        const attachmentError = abstractContentProblem(content,abstract,{min,max});
         if (attachmentError) return attachmentError;
         if (early === "yes" && (mentor.name.trim().length < 2 || !EMAIL.test(mentor.email))) return "Add your mentor's name and email.";
         if (ai === "disclosed" && aiNote.trim().length < 10) return "Say briefly how AI was used.";
@@ -392,7 +376,10 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
             "custom_answers",
             JSON.stringify({ ethics_confirmed: original, ai_use: ai, ai_note: ai === "disclosed" ? aiNote.trim() : null, early_career: early === "yes" ? { mentor_name: mentor.name.trim(), mentor_email: mentor.email.trim() } : null, presenting_author: youPresent ? "submitter" : "co-author", institution: institution?.label ?? null, department: department || null, country: countryOption(country?.value)?.label ?? null, phone: phone?.e164 ?? null, submitted_from: "dashboard" }),
           );
-          if (file) form.set("paper", file);
+          if (content.mode==="upload" && file) {
+            form.set("paper",file);
+
+          }
           const t = await token();
           const res = await fetch(`/api/conferences/${encodeURIComponent(e.slug)}/abstracts`, { method: "POST", body: form, headers: t ? { Authorization: `Bearer ${t}` } : {} });
           const j = (await res.json().catch(() => ({}))) as { error?: string; submission?: { submission_number: string } };
