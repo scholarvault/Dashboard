@@ -69,7 +69,21 @@ export function useFestivalPreview(): string | null {
  * festival's dates; the fresh answer replaces it a moment later.
  */
 const LAST_KEY = "sv:festival-last";
-const today = () => new Date().toISOString().slice(0, 10);
+export const today = () => new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+function subscribeDay(update:()=>void){
+ let timer:number;
+ function schedule(){
+  clearTimeout(timer);
+  const next=new Date();
+  next.setHours(24,0,0,0);
+  timer=window.setTimeout(schedule,Math.max(100,next.getTime()-Date.now()+50));
+  update();
+ }
+ schedule();
+ document.addEventListener("visibilitychange",schedule);
+ return ()=>{clearTimeout(timer);document.removeEventListener("visibilitychange",schedule)};
+}
+export function useLocalDay(){return useSyncExternalStore(subscribeDay,today,today)}
 function readLast(region: string, preview: string | null): Festival | null | undefined {
   try {
     const v = JSON.parse(localStorage.getItem(LAST_KEY) ?? "null") as { key: string; festival: Festival | null; on: string } | null;
@@ -93,12 +107,14 @@ export function useFestival(): Festival | null | undefined {
   const profile = useProfile();
   const region = regionOf(profile.country);
   const preview = useFestivalPreview();
+  const day=useLocalDay();
   const q = useQuery({
-    queryKey: ["festival", region, preview],
+    queryKey: ["festival", region, preview, day],
     staleTime: 30 * 60_000,
     queryFn: async () => {
       const u = new URL("/api/public/festival", location.origin);
       u.searchParams.set("region", region);
+      u.searchParams.set("offset",String(-new Date().getTimezoneOffset()));
       if (preview) u.searchParams.set("preview", preview);
       const res = await fetch(u);
       if (!res.ok) return null;

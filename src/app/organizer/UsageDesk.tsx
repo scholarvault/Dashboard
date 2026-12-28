@@ -39,7 +39,12 @@ function Dashboard(){
  return <main className="mx-auto grid w-full max-w-6xl gap-4 p-3 text-sm text-ink md:p-6">
    <header className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs text-ink-3">Platform admin · India time</p><h1 className="text-2xl font-semibold tracking-tight">Usage</h1></div>
    <div className="flex flex-wrap items-center gap-1 rounded-xl bg-sunken p-1">{periods.map(([id,name])=><button key={id} aria-pressed={id===period} onClick={()=>change(id)} className="rounded-lg px-2 py-2 text-xs aria-pressed:bg-surface aria-pressed:shadow-sm">{name}</button>)}<button aria-label="Refresh report" onClick={()=>refresh(v=>v+1)} className="p-2"><RefreshCw size={15}/></button></div></header>
-   {error?<p role="alert">Usage unavailable. Refresh to retry.</p>:!data?<p role="status">Loading usage…</p>:<>
+   {error?<p role="alert">Usage unavailable. Refresh to retry.</p>:!data?<div role="status" className="grid gap-4 motion-safe:animate-pulse">
+     <span className="sr-only">Loading usage…</span>
+     <section className={panel}><div className="grid grid-cols-2 gap-2 md:grid-cols-4">{[1,2,3,4].map(n=><div key={n} className="h-20 rounded-xl bg-sunken"/>)}</div>
+     <div className="mt-6 h-4 w-40 rounded bg-sunken"/><div className="mt-4 h-40 rounded-xl bg-sunken"/></section>
+     <div className="grid gap-4 md:grid-cols-2">{[1,2].map(n=><section key={n} className={panel}>{[72,90,60,85].map(w=><div key={w} style={{width:w+"%"}} className="my-4 h-5 rounded bg-sunken"/>)}</section>)}</div>
+   </div>:<>
    <section className={panel}>
    <div className="grid grid-cols-2 gap-2 md:grid-cols-4">{metrics.map(([id,name,Icon])=><button key={id} onClick={()=>pick(id)} aria-pressed={metric===id} className="rounded-xl border border-transparent p-3 text-left hover:bg-sunken aria-pressed:border-line aria-pressed:bg-sunken"><span className="flex items-center gap-2 text-xs text-ink-2"><Icon size={15}/>{name}</span><strong className="mt-1 block text-xl tabular-nums">{id==="paise"?money(data.total[id]):data.total[id]}</strong></button>)}
    <div className="p-3"><span className="flex items-center gap-2 text-xs text-ink-2"><Users size={15}/>Active accounts</span><strong className="mt-1 block text-xl">{data.users.length}</strong></div></div>

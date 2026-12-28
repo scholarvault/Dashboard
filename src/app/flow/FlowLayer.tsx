@@ -4,7 +4,10 @@
  * stack, which fans out on hover like bencho's), with the "chime" cue if
  * sounds are on. Authors see the author side, organizers the organizer side.
  */
-import { onArrival } from "@/app/install/permissions";
+import { useFestival,useFestivalPreview,useLocalDay } from "@/components/fx/festival-calendar";
+import { useFestiveSwitch } from "@/components/fx/festive";
+import { useState } from "react";
+import { onArrival,showSystem } from "@/app/install/permissions";
 import { useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { NotificationInbox, type InboxItem } from "@/components/hairline/notification-inbox";
@@ -48,6 +51,20 @@ export function FlowBell({ side, className, reviewer = false }: { side: Side; cl
 /** The bell on real data: conference_notifications for this account, marked read on the server. */
 function RealBell({ kind, className }: { kind: BellKind; className?: string }) {
   const feed = useNotificationFeed();
+  const day=useLocalDay(), festival=useFestival(), preview=useFestivalPreview(), festive=useFestiveSwitch();
+  const [read,setGreetingRead]=useState(false);
+  const greeting=festive && !preview && festival?.key==="newyear-2027" && day>="2027-01-01" && day<="2027-01-03";
+  const id="sv:newyear:2027", title="Happy New Year 2027", body="Wishing you a year of discovery and collaboration from ScholarVault.";
+  useEffect(()=>{
+    if(!greeting)return;
+    try{
+      setGreetingRead(localStorage.getItem(id+":read")==="1");
+      if(localStorage.getItem(id))return;
+      localStorage.setItem(id,"1");
+      if(document.hidden)void showSystem(title,body,"/research").catch(()=>undefined);
+      else toast.success(title,{description:body});
+    }catch{/* The bell still works in private mode. */}
+  },[greeting]);
   const post = usePost();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -95,13 +112,19 @@ function RealBell({ kind, className }: { kind: BellKind; className?: string }) {
     onArrival(unread.length, fresh ? { title: fresh.title, body: fresh.body ?? undefined, url: dashboardHref(fresh.action_url) ?? undefined } : undefined);
   }, [feed.items, feed.isLoading, kind]);
   const markRead = async (ids: string[]) => {
+    if(ids.includes(id)){
+      setGreetingRead(true);
+      try{localStorage.setItem(id+":read","1")}catch{/* session only */}
+      ids=ids.filter(x=>x!==id);
+      if(!ids.length)return;
+    }
     await post("/me/notifications/read", { ids }).catch(() => undefined);
     await qc.invalidateQueries({ queryKey: ["me-notifications"] });
   };
   return (
     <NotificationInbox
       className={className}
-      value={items}
+      value={greeting?[{id,title,body,at:new Date(2027,0,1).toISOString(),read},...items]:items}
       onRead={(ids, read) => (read ? void markRead(ids) : undefined)}
       onArchive={(ids) => void markRead(ids)}
       onOpen={(item) => item.href && navigate({ to: item.href })}

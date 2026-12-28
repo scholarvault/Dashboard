@@ -107,7 +107,7 @@ export async function askDevice(kind: "microphone" | "camera"): Promise<PermStat
   }
 }
 
-async function showSystem(title: string, body: string, url: string) {
+export async function showSystem(title: string, body: string, url: string) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => undefined);
   if (reg) await reg.showNotification(title, { body, icon: "/icons/icon-192.png", badge: "/icons/favicon-48.png", data: { url } }).catch(() => {});

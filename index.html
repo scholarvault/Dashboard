@@ -64,12 +64,12 @@
       try {
         var last = JSON.parse(localStorage.getItem("sv:festival-last") || "null");
         var f = last && last.festival;
-        var today = new Date().toISOString().slice(0, 10);
+        var today = new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
         var icons = { snow: "christmas", confetti: "confetti", kolam: "kolam", diyas: "diyas", tricolour: "tricolour", crescent: "crescent", lanterns: "lanterns", halloween: "halloween", autumn: "autumn", spring: "spring", stars: "stars", fireworks: "fireworks", "jalur-gemilang": "jalur-gemilang", "merah-putih": "merah-putih", calm: "calm", lotus: "lotus", colours: "colours", pookalam: "pookalam", flowers: "flowers", harvest: "harvest", bonfire: "bonfire", rakhi: "rakhi" };
         var now = new Date(), dec = now.getMonth() === 11 && now.getDate() >= 10 && now.getDate() <= 30;
-        var newYear = (now.getMonth() === 11 && now.getDate() === 31) || (now.getMonth() === 0 && now.getDate() <= 6);
+        var newYear = (now.getMonth() === 11 && now.getDate() === 31) || (now.getMonth() === 0 && now.getDate() <= 3);
         if ((!last || last.on !== today) && (!f || today > f.ends_on || today < f.starts_on) && (dec || newYear)) {
-          f = {theme:dec ? "snow" : "confetti", greeting:dec ? "Merry Christmas" : "Happy New Year", sound:dec ? "bells" : "sparkle", starts_on:today, ends_on:today};
+          f = {theme:dec ? "snow" : "confetti", greeting:dec ? "Merry Christmas" : "Happy New Year", sound:dec ? "bells" : "none", starts_on:today, ends_on:today};
         }
         if (f && localStorage.getItem("sv:festive") !== "off" && f.starts_on <= today && today <= f.ends_on) {
           var variant = Object.prototype.hasOwnProperty.call(icons, f.theme) && icons[f.theme];
@@ -81,7 +81,7 @@
             document.querySelector('link[rel="manifest"]').href = base + ".webmanifest";
           }
           if (f.theme === "snow") document.querySelector(".sv-boot").dataset.winter = "true";
-          if ((f.sound || f.theme === "snow") && f.sound !== "none") document.querySelector(".sv-boot").dataset.opening = f.theme === "snow" ? "christmas" : f.sound;
+          if (f.theme !== "confetti" && (f.sound || f.theme === "snow") && f.sound !== "none") document.querySelector(".sv-boot").dataset.opening = f.theme === "snow" ? "christmas" : f.sound;
           else document.querySelector(".sv-boot").dataset.opening = "";
           if (f.greeting) {
             var t = document.getElementById("sv-boot-text");

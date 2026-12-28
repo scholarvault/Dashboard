@@ -356,7 +356,7 @@ export function FestiveLoading() {
   const variant = fest ? ICON_THEME[fest.theme] : guess === "newyear" ? "confetti" : undefined;
   const tint = fest ? (LINE[fest.theme]?.[0] ?? FALL[fest.theme]?.colors[0] ?? "#d8a23a") : "#d8a23a";
   return (
-    <div data-opening={fest ? ((fest.sound || snow) && fest.sound !== "none" ? (snow ? "christmas" : fest.sound) : "") : snow ? "christmas" : guess === "newyear" ? "sparkle" : ""} className="flex flex-col items-center gap-4 text-center">
+    <div data-opening={variant === "confetti" ? "" : fest ? ((fest.sound || snow) && fest.sound !== "none" ? (snow ? "christmas" : fest.sound) : "") : snow ? "christmas" : ""} className="flex flex-col items-center gap-4 text-center">
       {snow ? (
         <MoonLoader />
       ) : (

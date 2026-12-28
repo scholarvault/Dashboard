@@ -14,12 +14,12 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 
 export type Season = "christmas" | "newyear" | null;
 
-/** 10–30 Dec: Christmas. 31 Dec–6 Jan: New Year. Otherwise nothing. */
+/** 10–30 Dec: Christmas. 31 Dec–3 Jan: New Year. Otherwise nothing. */
 export function seasonOn(d = new Date()): Season {
   const m = d.getMonth() + 1;
   const day = d.getDate();
   if (m === 12 && day >= 10 && day <= 30) return "christmas";
-  if ((m === 12 && day === 31) || (m === 1 && day <= 6)) return "newyear";
+  if ((m === 12 && day === 31) || (m === 1 && day <= 3)) return "newyear";
   return null;
 }
 

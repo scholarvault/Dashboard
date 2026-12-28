@@ -202,7 +202,9 @@ const festivalCache = new Map<string, { at: number; body: unknown }>();
 app.get("/public/festival", async (c) => {
   const region = (c.req.query("region") ?? "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2) || "ALL";
   const preview = (c.req.query("preview") ?? "").replace(/[^a-z0-9-]/g, "").slice(0, 60);
-  const today = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10); // India time decides the day
+  const offset=Number(c.req.query("offset")??330);
+  const minutes=Number.isInteger(offset)&&offset>=-720&&offset<=840?offset:330;
+  const today = new Date(Date.now()+minutes*60000).toISOString().slice(0,10);
   const cacheKey = `${region}:${preview}:${today}`;
   const hit = festivalCache.get(cacheKey);
   if (hit && Date.now() - hit.at < 5 * 60_000) return c.json(hit.body);

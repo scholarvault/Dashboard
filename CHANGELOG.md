@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-28 · Seasonal display and Usage
+
+- New Year uses local dates, silent loading and a device-local greeting on January 1–3. Usage now previews the layout as data loads.
+
+
 ## 2026-12-28 · Abstract submission
 
 - Paste an abstract or extract it from PDF or DOCX. Submitted documents appear in the research workspace.
