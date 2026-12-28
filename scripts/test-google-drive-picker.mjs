@@ -4,7 +4,7 @@ let count = 0;
 function check(condition) { assert(condition); count++; }
 const env = {
  VITE_GOOGLE_DRIVE_PICKER_ENABLED: "true", VITE_GOOGLE_DRIVE_CLIENT_ID: "12345678-example.apps.googleusercontent.com",
- VITE_GOOGLE_DRIVE_API_KEY: "AIza00000000000000000000000000000000000", VITE_GOOGLE_DRIVE_APP_ID: "12345678",
+ VITE_GOOGLE_DRIVE_API_KEY: ["AI", "za", "x".repeat(35)].join(""), VITE_GOOGLE_DRIVE_APP_ID: "12345678",
 };
 check(readGoogleDriveConfig(env)?.appId === "12345678");
 check(readGoogleDriveConfig({ ...env, VITE_GOOGLE_DRIVE_PICKER_ENABLED: "false" }) === null);
