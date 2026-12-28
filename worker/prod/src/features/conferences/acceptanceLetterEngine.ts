@@ -11,13 +11,15 @@
  * - Mode B (In-Person / Hybrid 2-Page Dossier):
  *   - Page 1: Sovereign Letter of Acceptance & Consular Visa Invitation with full official embassy clauses,
  *     chair signatures, and seal.
- *   - Page 2: Technical Annexure with Presenter Technical Readiness (Zoom / 16:9 AV checks), ScholarVault
+ *   - Page 2: Technical Annexure with Presenter Technical Readiness (session platform / 16:9 AV checks), ScholarVault
  *     Proceedings formatting, milestone compliance table, and COPE governance.
  * - Format selection: "auto" (routes by event format & author presentation modality),
  *   "single_page_compact", and "two_page_dossier".
  */
 
 import { jsPDF } from "jspdf";
+import { LETTER_DEFAULT_BODY, LETTER_DEFAULT_DIRECTIVES, LETTER_STAGE_CHECK, LETTER_VISA_REGIMES, letterVerificationUrl } from "../../../../../src/lib/acceptance-letter-layout";
+import { renderDesignedAcceptanceLetter } from "./acceptanceLetterLayout";
 
 export type AcceptanceLetterFormat = "auto" | "single_page_compact" | "two_page_dossier";
 // Routes import these types next to values; the bundler needs a value with each name (port fix, 12 Dec 2026).
@@ -62,6 +64,13 @@ export type AcceptanceLetterSettings = {
   annexure_proceedings_format?: string;
   annexure_virtual_platform?: string;
   annexure_cope_statement?: string;
+  // Optional persisted Studio controls (legacy settings remain readable).
+  studio_passport?: boolean;
+  studio_regimes?: string[];
+  studio_clause_ids?: string[];
+  studio_specs?: { id: string; label: string; value: string; on: boolean }[];
+  studio_contact?: string;
+  studio_address?: string;
 };
 
 export type PreloadedAcceptanceLetterAssets = {
@@ -211,24 +220,13 @@ export async function preloadAcceptanceLetterAssets(
   };
 }
 
-/* ── accent (16 Dec 2026) ─────────────────────────────────────────────────────────────────────────────────────────────
- * The organizer's accent colour replaces the letter's gold family. Set once per document (generation is synchronous,
- * so one letter never sees another's colour); with none saved every call returns the original colour, unchanged. */
 type Rgb = [number, number, number];
-let ACCENT: Rgb | null = null;
 function hexRgb(hex: unknown): Rgb | null {
   const m = typeof hex === "string" ? hex.trim().match(/^#?([0-9a-f]{6})$/i) : null;
   if (!m) return null;
   const n = parseInt(m[1], 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
-const mixRgb = (c: Rgb, to: number, t: number): Rgb => [0, 1, 2].map((i) => Math.round(c[i] + (to - c[i]) * t)) as Rgb;
-/** The accent, or the original colour when none is set. */
-const acc = (r: number, g: number, b: number): Rgb => ACCENT ?? [r, g, b];
-/** A darker accent for small text on light boxes. */
-const accDark = (r: number, g: number, b: number, t = 0.35): Rgb => (ACCENT ? mixRgb(ACCENT, 0, t) : [r, g, b]);
-/** A pale accent tint for box fills. */
-const accTint = (r: number, g: number, b: number, t = 0.93): Rgb => (ACCENT ? mixRgb(ACCENT, 255, t) : [r, g, b]);
 
 export const DEFAULT_LETTER_SETTINGS: AcceptanceLetterSettings = {
   // Port fix (16 Dec 2026): no built-in conference. Names, affiliations, signatures and the seal come only from what
@@ -251,10 +249,8 @@ export const DEFAULT_LETTER_SETTINGS: AcceptanceLetterSettings = {
   session_duration: "Oral presentation; your slot is in the published programme",
   archival_text: "Conference proceedings, as published by the organizers",
   typography_scale: "prominent",
-  body_template:
-    "Dear {{author_name}},\n\nOn behalf of the Programme Committee of {{conference_name}}, we are pleased to inform you that your paper titled:\n\n\"{{paper_title}}\"\n\nhas been accepted after {{review_process}} for presentation in the {{track}} track at {{conference_name}}, {{event_kind_article}} {{event_kind}} held on {{conference_date}}.\n\nWe invite you and your co-authors to present your work. Details of your session will reach you before the conference day.",
-  custom_notes:
-    "Please complete your registration and send any final revisions before the announced deadline, so your presentation slot and your place in the proceedings are confirmed.",
+  body_template: LETTER_DEFAULT_BODY,
+  custom_notes: LETTER_DEFAULT_DIRECTIVES,
   consular_authority_text:
     "This letter confirms acceptance for presentation and may be shown to consular authorities. It is not a guarantee of a visa, which is decided by the issuing authority.",
   non_remuneration_text:
@@ -264,7 +260,7 @@ export const DEFAULT_LETTER_SETTINGS: AcceptanceLetterSettings = {
   annexure_oral_duration: "As set in the published programme.",
   annexure_aspect_ratio: "16:9 widescreen slides (PowerPoint or PDF).",
   annexure_proceedings_format: "The organizers' proceedings template.",
-  annexure_virtual_platform: "Your session link and an audio and video check are sent before the conference day.",
+  annexure_virtual_platform: LETTER_STAGE_CHECK,
   annexure_cope_statement: "Adherence to the COPE Code of Conduct, with any AI assistance declared.",
 };
 
@@ -288,6 +284,13 @@ export type AcceptanceLetterData = {
   authorName: string;
   authorInstitution: string;
   authorCountry: string;
+  displayAuthors: string[];
+  registered: boolean;
+  contact: string;
+  passport: boolean;
+  regimes: string[];
+  clauseIds: string[];
+  specs: { id: string; label: string; value: string; on: boolean }[];
   coauthorsText: string;
   paperTitle: string;
   trackName: string;
@@ -373,7 +376,7 @@ export function buildAcceptanceLetterData(
     ...(preloadedAssets?.conferenceLogo ? { conference_logo: preloadedAssets.conferenceLogo } : {}),
   };
 
-  const authors = Array.isArray(submission?.authors) ? submission.authors : [];
+  const authors = Array.isArray(submission?.authors) ? [...submission.authors].sort((a,b)=>(Number(a.author_order)||999)-(Number(b.author_order)||999)) : [];
   const primaryAuthor =
     authors.find((a: any) => a.is_corresponding) ||
     authors[0] ||
@@ -450,7 +453,8 @@ export function buildAcceptanceLetterData(
 
   const referenceId = submission?.submission_number || "";
   const issueDate = new Date(submission?.acceptance_letter_issue_at || Date.now());
-  const dateOfIssue = (Number.isFinite(issueDate.getTime()) ? issueDate : new Date()).toLocaleDateString("en-US", {
+  const dateOfIssue = (Number.isFinite(issueDate.getTime()) ? issueDate : new Date()).toLocaleDateString("en-GB", {
+    timeZone: "UTC",
     month: "long",
     day: "numeric",
     year: "numeric",
@@ -476,13 +480,14 @@ export function buildAcceptanceLetterData(
   const ownPlace = [edition?.venue_name, edition?.city && !/^online$/i.test(edition.city) ? edition.city : "", edition?.country]
     .filter(Boolean)
     .join(", ");
-  const place = deliveryMode === "virtual" ? "" : String((venueIsKind ? "" : venueLine) || ownPlace || "").trim();
+  const place = deliveryMode === "virtual" ? "" : String(settings.studio_address || (venueIsKind ? "" : venueLine) || ownPlace || "").trim();
   const venueDetails = deliveryMode === "virtual" ? eventKind : [place, deliveryMode === "hybrid" ? "and online" : ""].filter(Boolean).join(" ") || eventKind;
   const reviewProcess = String((settings as any).review_process || "peer review").trim();
 
   // Determine presentation modality
+  const registration = Array.isArray(submission?.registration) ? submission.registration.find((r:any)=>["paid","waived"].includes(r.payment_status)) || submission.registration[0] : submission?.registration;
   const rawModality =
-    submission?.registration?.participation_mode ||
+    registration?.participation_mode ||
     submission?.presentation_modality ||
     submission?.custom_answers?.presentation_modality ||
     submission?.custom_answers?.participation_mode ||
@@ -507,8 +512,8 @@ export function buildAcceptanceLetterData(
   const isVirtual = presentationModality === "virtual" || deliveryMode === "virtual";
 
   // Placeholder replacements
-  const rawBody = settings.body_template || DEFAULT_LETTER_SETTINGS.body_template || "";
-  const replacedBody = rawBody
+  const rawBody = settings.body_template ?? DEFAULT_LETTER_SETTINGS.body_template ?? "";
+  const applyFields = (body:string) => body
     .replaceAll("{{author_name}}", authorName)
     .replaceAll("{{paper_title}}", paperTitle)
     .replaceAll("{{track}}", trackName)
@@ -519,23 +524,40 @@ export function buildAcceptanceLetterData(
     .replaceAll("{{venue}}", venueDetails)
     .replaceAll("{{event_kind_article}}", /^[aeiou]/i.test(eventKind) ? "an" : "a")
     .replaceAll("{{event_kind}}", eventKind)
-    .replaceAll("{{review_process}}", reviewProcess);
+    .replaceAll("{{review_process}}", reviewProcess)
+    .replaceAll("{{session}}", settings.session_duration || DEFAULT_LETTER_SETTINGS.session_duration || "");
 
-  const bodyParagraphs = replacedBody.split("\n\n").map((p) => p.trim()).filter(Boolean);
+  const bodyParagraphs = applyFields(rawBody).split(/\n[ \t]*\n/).map((p) => p.trim()).filter(Boolean);
 
   const canonicalOrigin = getCanonicalVerificationOrigin(origin);
   const conferenceSlug = edition?.slug || "";
-  const verificationUrl = `${canonicalOrigin}/conference/${conferenceSlug}/submission/${encodeURIComponent(referenceId)}`;
+  const verificationUrl = letterVerificationUrl(referenceId,canonicalOrigin);
 
-  const cleanRef = referenceId.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
   const sessionDuration = settings.session_duration || DEFAULT_LETTER_SETTINGS.session_duration!;
   const archivalText = settings.archival_text || DEFAULT_LETTER_SETTINGS.archival_text!;
   const typographyScale: TypographyScale = (settings.typography_scale || DEFAULT_LETTER_SETTINGS.typography_scale || "prominent") as TypographyScale;
-  const doiString = `10.5555/${conferenceSlug}.${cleanRef}`;
+  const doiString = ""; // Do not invent a DOI for an accepted abstract.
   // Wording fix (12 Dec 2026): sessions run on ScholarVault Virtual Stage; the room link arrives before the day.
   const digitalRoomAssignment = String((settings as any).virtual_room || "Online. Your session link is sent before the conference day.");
   const presentationWindow = `${conferenceDates} — ${sessionDuration}`;
 
+  const displayAuthors = authors.filter(a=>a?.name).map((a:any)=> [a.name + (a.is_presenting ? " (presenting)" : ""), [a.institution,a.country].filter(Boolean).join(", ")].filter(Boolean).join("\n"));
+  if (!displayAuthors.length) displayAuthors.push([authorName,[authorInstitution,authorCountry].filter(Boolean).join(", ")].filter(Boolean).join("\n"));
+  if (coauthorList.length === 0 && coauthorsText) displayAuthors.push(coauthorsText);
+  // Legacy stored Zoom instructions are not the online first-page text. For the dossier,
+  // the app's default directs authors to their actual session link; explicitly named
+  // other platforms on a non-Stage conference remain organizer settings.
+  const ownPlatform = settings.annexure_virtual_platform || LETTER_STAGE_CHECK;
+  const platformText = (edition?.stage_provider === "realtimekit" || edition?.stage_provider === "scholarvault") && /\bzoom\b/i.test(ownPlatform) ? LETTER_STAGE_CHECK : ownPlatform;
+  const defaultSpecs = [
+    { id:"duration", label:"Talk length", value:settings.annexure_oral_duration || sessionDuration, on:true },
+    { id:"slides", label:"Slides", value:settings.annexure_aspect_ratio || DEFAULT_LETTER_SETTINGS.annexure_aspect_ratio, on:true },
+    { id:"av", label:"Online check", value:platformText, on:true },
+    { id:"format", label:"Proceedings format", value:settings.annexure_proceedings_format || DEFAULT_LETTER_SETTINGS.annexure_proceedings_format, on:true },
+    { id:"ethics", label:"Ethics", value:settings.annexure_cope_statement || DEFAULT_LETTER_SETTINGS.annexure_cope_statement, on:true },
+  ];
+  const specs = Array.isArray(settings.studio_specs) ? settings.studio_specs.map(spec=>({...spec,value:spec.id==="av"&&(edition?.stage_provider==="realtimekit"||edition?.stage_provider==="scholarvault")&&/\bzoom\b/i.test(spec.value)?LETTER_STAGE_CHECK:spec.value})) : defaultSpecs;
+  const registered = Boolean(registration && (["paid","waived"].includes(registration.payment_status) && registration.registration_status === "confirmed"));
   return {
     conferenceLogo:
       settings.conference_logo ||
@@ -547,7 +569,7 @@ export function buildAcceptanceLetterData(
     conferenceShortName,
     conferenceSlug,
     conferenceDates,
-    accentRgb: hexRgb(settings.accent_color),
+    accentRgb: hexRgb(settings.accent_color) ?? hexRgb("#B48C32"),
     venueDetails,
     eventKind,
     place,
@@ -557,11 +579,17 @@ export function buildAcceptanceLetterData(
     authorName,
     authorInstitution,
     authorCountry,
+    displayAuthors, registered,
+    contact: settings.studio_contact ?? "",
+    passport: settings.studio_passport !== false,
+    regimes: Array.isArray(settings.studio_regimes) ? settings.studio_regimes : LETTER_VISA_REGIMES.map(r=>r.id),
+    clauseIds: Array.isArray(settings.studio_clause_ids) ? settings.studio_clause_ids : ["employment","finance","return"],
+    specs,
     coauthorsText,
     paperTitle,
     trackName,
     bodyParagraphs,
-    notesText: settings.custom_notes || DEFAULT_LETTER_SETTINGS.custom_notes || "",
+    notesText: applyFields(settings.custom_notes ?? DEFAULT_LETTER_SETTINGS.custom_notes ?? ""),
     verificationUrl,
     generalChairName: settings.general_chair_name || "",
     generalChairTitle: settings.general_chair_title || DEFAULT_LETTER_SETTINGS.general_chair_title!,
@@ -1021,683 +1049,7 @@ function drawQRCode(doc: jsPDF, x: number, y: number, size: number, payload: str
   }
 }
 
-/**
- * Draws an official circular academic seal stamp.
- */
-function drawOfficialSeal(
-  doc: jsPDF,
-  cx: number,
-  cy: number,
-  radius: number,
-  title: string,
-  subtext: string,
-  sealImage?: string,
-  sealStyle: "classic_gold" | "academic_crest" | "modern_verified" = "classic_gold"
-) {
-  // Port fix (16 Dec 2026): only a seal the organizer uploaded is printed; no stand-in seal is drawn.
-  if (!sealImage || !sealImage.startsWith("data:image/")) return;
-  void sealStyle;
-  {
-    try {
-      const format = sealImage.includes("image/jpeg") || sealImage.includes("image/jpg") ? "JPEG" : "PNG";
-      doc.addImage(sealImage, format, cx - radius, cy - radius, radius * 2, radius * 2, undefined, "FAST");
-      if (title) {
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(5);
-        doc.setTextColor(15, 23, 42);
-        doc.text(title.toUpperCase(), cx, cy + radius + 3, { align: "center" });
-      }
-      return;
-    } catch (sealErr) {
-      console.warn("[AcceptanceLetterEngine] Failed to add the uploaded seal image:", sealErr);
-    }
-  }
-}
-
-/**
- * Draws an elegant signature stroke or renders custom signature image for academic leadership.
- */
-function drawChairSignature(
-  doc: jsPDF,
-  x: number,
-  y: number,
-  name: string,
-  customSignature?: string,
-  style: "classic" | "calligraphy" | "executive" = "classic"
-) {
-  // No named signatory, no drawn signature: never a squiggle above an empty line (port fix, 12 Dec 2026).
-  if (!name) return;
-  if (customSignature && customSignature.startsWith("data:image/")) {
-    try {
-      const format = customSignature.includes("image/jpeg") || customSignature.includes("image/jpg") ? "JPEG" : "PNG";
-      doc.addImage(customSignature, format, x, y - 8, 42, 12, undefined, "FAST");
-      return;
-    } catch (sigErr) {
-      console.warn(`[AcceptanceLetterEngine] Failed to add signature for ${name}:`, sigErr);
-    }
-  }
-  // Port fix (16 Dec 2026): no invented signature stroke; without the organizer's own signature, a line to sign on.
-  void style;
-  doc.setDrawColor(148, 163, 184);
-  doc.setLineWidth(0.3);
-  doc.line(x - 2, y + 2.5, x + 46, y + 2.5);
-}
-
-/**
- * Renders the top ribbon and official letterhead across both Mode A and Mode B pages.
- */
-function drawPageHeader(
-  doc: jsPDF,
-  data: AcceptanceLetterData,
-  options: {
-    pageNumber: number;
-    totalPages: number;
-    isAnnexure?: boolean;
-  }
-): number {
-  const PAGE_WIDTH = 210;
-  const MARGIN_LEFT = 18;
-  const MARGIN_RIGHT = 192;
-  const refBoxX = 138;
-  const refBoxWidth = 54;
-  const titleStartX = MARGIN_LEFT + 15;
-  const maxHeaderWidth = refBoxX - titleStartX - 2;
-
-  // Top elegant header ribbon
-  doc.setFillColor(15, 23, 42); // Navy
-  doc.rect(0, 0, PAGE_WIDTH, 6.5, "F");
-
-  doc.setFillColor(...acc(218, 165, 32)); // Gold
-  doc.rect(0, 6.5, PAGE_WIDTH, 1.8, "F");
-
-  let currentY = 15;
-
-  // Emblem / Logo
-  let logoRendered = false;
-  if (data.conferenceLogo && (data.conferenceLogo.startsWith("data:image/") || data.conferenceLogo.startsWith("http"))) {
-    try {
-      const format = data.conferenceLogo.includes("image/jpeg") || data.conferenceLogo.includes("image/jpg") ? "JPEG" : "PNG";
-      doc.addImage(data.conferenceLogo, format, MARGIN_LEFT, currentY - 1, 12.5, 12.5, undefined, "FAST");
-      logoRendered = true;
-    } catch (logoErr) {
-      console.warn("[AcceptanceLetterEngine] Failed to add conference logo, falling back to default mark:", logoErr);
-      logoRendered = false;
-    }
-  }
-
-  if (!logoRendered) {
-    doc.setFillColor(15, 23, 42);
-    doc.roundedRect(MARGIN_LEFT, currentY, 10.5, 12, 1.5, 1.5, "F");
-    doc.setFillColor(...acc(218, 165, 32));
-    doc.roundedRect(MARGIN_LEFT + 1.2, currentY + 1.2, 8.1, 9.6, 1, 1, "F");
-    doc.setTextColor(15, 23, 42);
-    doc.setFont("times", "bold");
-    doc.setFontSize(8.5);
-    doc.text("SV", MARGIN_LEFT + 5.25, currentY + 7.5, { align: "center" });
-  }
-
-  // Tagline
-  doc.setTextColor(...acc(180, 140, 50));
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.2);
-  const tagline = options.isAnnexure
-    ? "SCHOLARVAULT CONFERENCES · TECHNICAL ANNEXURE & COMPLIANCE DOSSIER"
-    : "SCHOLARVAULT CONFERENCES · OFFICIAL SCIENTIFIC PROCEEDINGS";
-  doc.text(tagline, titleStartX, currentY + 2);
-
-  // Conference Header Title with dynamic wrap
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("times", "bold");
-  const titleFontSize = data.conferenceName.length > 55 ? 10.5 : 11.5;
-  doc.setFontSize(titleFontSize);
-  const confTitleLines = doc.splitTextToSize(data.conferenceName, maxHeaderWidth);
-  const titleLineHeight = titleFontSize * 0.36;
-  doc.text(confTitleLines, titleStartX, currentY + 6.5);
-
-  const afterTitleY = currentY + 6.5 + (confTitleLines.length - 1) * titleLineHeight + 4.5;
-
-  // Subtitle
-  doc.setTextColor(100, 116, 139);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7);
-  const subtitleRaw = [data.conferenceDates, data.eventKind, data.place].filter(Boolean).join("  |  ");
-  const subtitleLines = doc.splitTextToSize(subtitleRaw, maxHeaderWidth);
-  doc.text(subtitleLines, titleStartX, afterTitleY);
-
-  const textBottomY = afterTitleY + (subtitleLines.length - 1) * 3 + 2;
-
-  // Right side: Reference Box
-  const refBoxHeight = 14;
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(refBoxX, currentY - 1, refBoxWidth, refBoxHeight, 1.5, 1.5, "F");
-  doc.setDrawColor(226, 232, 240);
-  doc.setLineWidth(0.25);
-  doc.roundedRect(refBoxX, currentY - 1, refBoxWidth, refBoxHeight, 1.5, 1.5, "S");
-
-  doc.setTextColor(...acc(180, 140, 50));
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6);
-  doc.text(options.isAnnexure ? "ANNEXURE REF" : "REFERENCE ID", refBoxX + 3, currentY + 3);
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("courier", "bold");
-  doc.setFontSize(8.5);
-  doc.text(data.referenceId, refBoxX + 3, currentY + 7);
-
-  doc.setTextColor(100, 116, 139);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-  const pageLabel = options.totalPages > 1 ? `PAGE ${options.pageNumber} OF ${options.totalPages} · ` : "";
-  doc.text(`${pageLabel}ISSUED: ${data.dateOfIssue}`, refBoxX + 3, currentY + 11);
-
-  // Horizontal divider rule
-  const headerContentBottom = Math.max(textBottomY, currentY - 1 + refBoxHeight, currentY + 13.5);
-  currentY = headerContentBottom + 3.5;
-
-  doc.setDrawColor(...acc(218, 165, 32));
-  doc.setLineWidth(0.4);
-  doc.line(MARGIN_LEFT, currentY, MARGIN_RIGHT, currentY);
-
-  return currentY;
-}
-
-/**
- * Draws the Accepted Manuscript Title Box with DYNAMIC HEIGHT BUDGETING.
- * Guarantees zero text truncation regardless of title length.
- */
-function drawAcceptedTitleBox(
-  doc: jsPDF,
-  paperTitle: string,
-  startY: number,
-  contentWidth: number,
-  marginLeft: number,
-  scale: TypographyScale = "prominent"
-): number {
-  const isProminent = scale === "prominent";
-  const isCompact = scale === "compact";
-  const titleFontSize = isProminent ? 10.5 : isCompact ? 8.5 : 9.5;
-  const titleLineHeight = isProminent ? 4.8 : isCompact ? 3.8 : 4.2;
-  const titleLabelSize = isProminent ? 7.0 : isCompact ? 6.0 : 6.5;
-
-  const titleBoxPaddingTop = isProminent ? 4.0 : 3.5;
-  const titleBoxPaddingBottom = isProminent ? 3.5 : 3.0;
-  const titleLabelHeight = isProminent ? 4.5 : 4.0;
-
-  doc.setFont("times", "bold");
-  doc.setFontSize(titleFontSize);
-  const titleLines = doc.splitTextToSize(`"${paperTitle}"`, contentWidth - 12);
-  const titleBoxHeight = Math.max(14, titleBoxPaddingTop + titleLabelHeight + titleLines.length * titleLineHeight + titleBoxPaddingBottom);
-
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(marginLeft, startY, contentWidth, titleBoxHeight, 2, 2, "F");
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(marginLeft, startY, contentWidth, titleBoxHeight, 2, 2, "S");
-
-  // Title accent bar
-  doc.setFillColor(15, 23, 42);
-  doc.roundedRect(marginLeft, startY, 2.5, titleBoxHeight, 1, 1, "F");
-
-  doc.setTextColor(100, 116, 139);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(titleLabelSize);
-  doc.text("ACCEPTED MANUSCRIPT TITLE:", marginLeft + 6, startY + titleBoxPaddingTop + 2.5);
-
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("times", "bold");
-  doc.setFontSize(titleFontSize);
-  doc.text(titleLines, marginLeft + 6, startY + titleBoxPaddingTop + titleLabelHeight + 3.2);
-
-  return startY + titleBoxHeight + (isProminent ? 7.5 : 7.0);
-}
-
-/**
- * Draws the Addressee block.
- */
-function drawAddresseeBlock(
-  doc: jsPDF,
-  data: AcceptanceLetterData,
-  startY: number,
-  contentWidth: number,
-  marginLeft: number,
-  scale: TypographyScale = "prominent"
-): number {
-  const isProminent = scale === "prominent";
-  const isCompact = scale === "compact";
-  const labelSize = isProminent ? 7.2 : isCompact ? 6.0 : 6.5;
-  const authorSize = isProminent ? 11.5 : isCompact ? 9.0 : 9.5;
-  const affilSize = isProminent ? 9.0 : isCompact ? 7.5 : 8.0;
-
-  let currentY = startY;
-  doc.setTextColor(...acc(180, 140, 50));
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(labelSize);
-  doc.text("TO THE CORRESPONDING AUTHOR AND CO-AUTHORS", marginLeft, currentY);
-
-  currentY += isProminent ? 6.2 : 5.8;
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(authorSize);
-  doc.text(data.authorName, marginLeft, currentY);
-
-  currentY += isProminent ? 4.8 : 4.0;
-  doc.setTextColor(71, 85, 105);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(affilSize);
-  const affilLine = [data.authorInstitution, data.authorCountry].filter(Boolean).join(", ");
-  const affilWrapped = affilLine ? doc.splitTextToSize(affilLine, contentWidth) : [""];
-  if (affilLine) doc.text(affilWrapped, marginLeft, currentY);
-  currentY += (affilWrapped.length - 1) * (isProminent ? 3.8 : 3.2);
-
-  if (data.coauthorsText) {
-    currentY += isProminent ? 4.5 : 3.8;
-    doc.setFontSize(isProminent ? 8.0 : 7.2);
-    doc.setTextColor(100, 116, 139);
-    const coauthorsWrapped = doc.splitTextToSize(`Co-Author(s): ${data.coauthorsText}`, contentWidth);
-    doc.text(coauthorsWrapped, marginLeft, currentY);
-    currentY += (coauthorsWrapped.length - 1) * (isProminent ? 3.5 : 3.2);
-  }
-
-  return currentY + (isProminent ? 5.4 : 4.8);
-}
-
-/**
- * Draws the Signatures and Official Seal section cleanly at Y = 226mm.
- */
-function drawSignatureBlock(doc: jsPDF, data: AcceptanceLetterData, sigSectionY = 226): void {
-  const MARGIN_LEFT = 18;
-  const CONTENT_WIDTH = 174;
-  const colLeftX = MARGIN_LEFT + 2;
-  const colRightX = 136;
-  const sealCenterX = MARGIN_LEFT + CONTENT_WIDTH / 2;
-
-  // Left Column: General Chair
-  drawChairSignature(
-    doc,
-    colLeftX,
-    sigSectionY + 6,
-    data.generalChairName,
-    data.generalChairSignature,
-    data.generalChairSignatureStyle
-  );
-  if (!data.generalChairName && !data.tpcChairName) {
-    doc.setTextColor(15, 23, 42);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.text(`Issued by the Organizing Committee, ${data.conferenceName}`, colLeftX, sigSectionY + 12, { maxWidth: 80 });
-  }
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  if (data.generalChairName) doc.text(data.generalChairName, colLeftX, sigSectionY + 12);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7);
-  doc.setTextColor(...acc(180, 140, 50));
-  if (data.generalChairName) doc.text(data.generalChairTitle, colLeftX, sigSectionY + 15.5);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-  doc.setTextColor(100, 116, 139);
-  if (data.generalChairName && data.generalChairAffiliation) doc.text(data.generalChairAffiliation, colLeftX, sigSectionY + 19);
-
-  // Center: Official Conference Seal Stamp
-  drawOfficialSeal(
-    doc,
-    sealCenterX,
-    sigSectionY + 10,
-    14.5,
-    data.sealTitle,
-    data.sealSubtext,
-    data.sealImage,
-    data.sealStyle
-  );
-
-  // Right Column: TPC Chair
-  drawChairSignature(
-    doc,
-    colRightX,
-    sigSectionY + 6,
-    data.tpcChairName,
-    data.tpcChairSignature,
-    data.tpcChairSignatureStyle
-  );
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  if (data.tpcChairName) doc.text(data.tpcChairName, colRightX, sigSectionY + 12);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7);
-  doc.setTextColor(...acc(180, 140, 50));
-  if (data.tpcChairName) doc.text(data.tpcChairTitle, colRightX, sigSectionY + 15.5);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-  doc.setTextColor(100, 116, 139);
-  if (data.tpcChairName && data.tpcChairAffiliation) doc.text(data.tpcChairAffiliation, colRightX, sigSectionY + 19);
-}
-
-/**
- * Draws the Security QR Code and Sovereign Registry Footer.
- */
-function drawSecurityFooter(doc: jsPDF, data: AcceptanceLetterData, pageNumber = 1, totalPages = 1): void {
-  const PAGE_WIDTH = 210;
-  const MARGIN_LEFT = 18;
-  const MARGIN_RIGHT = 192;
-  const footerY = 258;
-
-  doc.setDrawColor(226, 232, 240);
-  doc.setLineWidth(0.25);
-  doc.line(MARGIN_LEFT, footerY, MARGIN_RIGHT, footerY);
-
-  const qrSize = 19;
-  drawQRCode(doc, MARGIN_LEFT, footerY + 3, qrSize, data.verificationUrl);
-
-  const textStartX = MARGIN_LEFT + qrSize + 4;
-  const maxUrlWidth = MARGIN_RIGHT - textStartX;
-
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.text("CHECK THIS LETTER", textStartX, footerY + 6.5);
-
-  doc.setTextColor(71, 85, 105);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-  doc.text(
-    "Scan the QR code or open the link to see this acceptance on the ScholarVault record.",
-    textStartX,
-    footerY + 10.5
-  );
-
-  doc.setTextColor(...acc(180, 140, 50));
-  doc.setFont("courier", "bold");
-  doc.setFontSize(6.5);
-  const urlLines = doc.splitTextToSize(data.verificationUrl, maxUrlWidth);
-  doc.text(urlLines, textStartX, footerY + 14.5);
-
-  const afterUrlY = footerY + 14.5 + (urlLines.length - 1) * 2.8 + 4;
-
-  doc.setTextColor(148, 163, 184);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(5.5);
-  doc.text(
-    "The record online is the authority: a copy that differs from it is not valid.",
-    textStartX,
-    afterUrlY
-  );
-
-  // Bottom navy footer strip
-  doc.setFillColor(15, 23, 42);
-  doc.rect(0, 292, PAGE_WIDTH, 5, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.5);
-  const pageText = totalPages > 1 ? `  |  PAGE ${pageNumber} OF ${totalPages}` : "";
-  doc.text(
-    `SCHOLARVAULT ACADEMIC RECORD  |  CONFERENCE EDITION: ${data.conferenceShortName}  |  REF: ${data.referenceId}${pageText}`,
-    PAGE_WIDTH / 2,
-    295.5,
-    { align: "center" }
-  );
-}
-
-/**
- * Renders Page 2: Technical Annexure with Presenter Technical Readiness,
- * ScholarVault Proceedings formatting (neutral ScholarVault format), Milestone compliance table,
- * and COPE publication ethics governance.
- */
-function renderTechnicalAnnexurePage(doc: jsPDF, data: AcceptanceLetterData): void {
-  doc.addPage();
-
-  const PAGE_WIDTH = 210;
-  const MARGIN_LEFT = 18;
-  const MARGIN_RIGHT = 192;
-  const CONTENT_WIDTH = MARGIN_RIGHT - MARGIN_LEFT; // 174mm
-
-  let currentY = drawPageHeader(doc, data, {
-    pageNumber: 2,
-    totalPages: 2,
-    isAnnexure: true,
-  });
-
-  // Annexure Subject Banner
-  currentY += 4;
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, 10.5, 2, 2, "F");
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.35);
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, 10.5, 2, 2, "S");
-
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.text("TECHNICAL ANNEXURE: PRESENTER READINESS & PROCEEDINGS COMPLIANCE", MARGIN_LEFT + CONTENT_WIDTH / 2, currentY + 4.5, {
-    align: "center",
-  });
-
-  doc.setTextColor(...accDark(120, 95, 30));
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.5);
-  doc.text(
-    `MANUSCRIPT REF: ${data.referenceId}  |  THEMATIC TRACK: ${data.trackName.toUpperCase()}`,
-    MARGIN_LEFT + CONTENT_WIDTH / 2,
-    currentY + 8.2,
-    { align: "center" }
-  );
-
-  currentY += 13.5;
-
-  // SECTION 1: Presenter Technical Readiness & Presentation Standards
-  const sec1Height = 33;
-  doc.setFillColor(...accTint(254, 252, 243, 0.95));
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, sec1Height, 1.5, 1.5, "F");
-  doc.setDrawColor(...acc(218, 165, 32));
-  doc.setLineWidth(0.3);
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, sec1Height, 1.5, 1.5, "S");
-  doc.setFillColor(15, 23, 42);
-  doc.roundedRect(MARGIN_LEFT, currentY, 2, sec1Height, 1, 1, "F");
-
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.text("1. PRESENTER TECHNICAL READINESS & PRESENTATION STANDARDS", MARGIN_LEFT + 5, currentY + 4.5);
-
-  doc.setTextColor(71, 85, 105);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-
-  const col1X = MARGIN_LEFT + 5;
-  const col2X = MARGIN_LEFT + CONTENT_WIDTH / 2 + 3;
-
-  doc.setFont("helvetica", "bold");
-  doc.text("• Slide Deck Layout (16:9 Mandatory):", col1X, currentY + 9);
-  doc.setFont("helvetica", "normal");
-  doc.text("Presentation slides must be formatted in 16:9 widescreen layout (PowerPoint / PDF). Legacy 4:3 is deprecated.", col1X, currentY + 12.5, { maxWidth: CONTENT_WIDTH / 2 - 8 });
-
-  doc.setFont("helvetica", "bold");
-  doc.text("• Oral Presentation Window:", col1X, currentY + 19.5);
-  doc.setFont("helvetica", "normal");
-  doc.text(`${data.annexureOralDuration} Presenters must adhere strictly to the allotted time.`, col1X, currentY + 23, { maxWidth: CONTENT_WIDTH / 2 - 8 });
-
-  doc.setFont("helvetica", "bold");
-  doc.text("• Online session & AV setup:", col2X, currentY + 9);
-  doc.setFont("helvetica", "normal");
-  doc.text(`${data.annexureVirtualPlatform} Ensure dedicated headset and high-definition video camera.`, col2X, currentY + 12.5, { maxWidth: CONTENT_WIDTH / 2 - 8 });
-
-  doc.setFont("helvetica", "bold");
-  doc.text("• Pre-Flight Check-In:", col2X, currentY + 19.5);
-  doc.setFont("helvetica", "normal");
-  doc.text("Join your assigned hall or online room 15 minutes before the session for a screen-sharing test.", col2X, currentY + 23, { maxWidth: CONTENT_WIDTH / 2 - 8 });
-
-  currentY += sec1Height + 3.5;
-
-  // SECTION 2: ScholarVault Standard Proceedings & Final Publication-Ready Manuscript
-  const sec2Height = 31;
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, sec2Height, 1.5, 1.5, "F");
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, sec2Height, 1.5, 1.5, "S");
-  doc.setFillColor(15, 23, 42);
-  doc.roundedRect(MARGIN_LEFT, currentY, 2, sec2Height, 1, 1, "F");
-
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.text("2. SCHOLARVAULT PROCEEDINGS & PUBLICATION-READY MANUSCRIPT GUIDELINES", MARGIN_LEFT + 5, currentY + 4.5);
-
-  doc.setTextColor(71, 85, 105);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-
-  doc.setFont("helvetica", "bold");
-  doc.text("• Formatting Standard:", col1X, currentY + 9);
-  doc.setFont("helvetica", "normal");
-  doc.text("Format to the organizers' proceedings template: two-column layout, vector figures (300+ DPI), standard font sizes.", col1X, currentY + 12.5, { maxWidth: CONTENT_WIDTH / 2 - 8 });
-
-  doc.setFont("helvetica", "bold");
-  doc.text("• Proceedings & Archival Registry:", col1X, currentY + 19.5);
-  doc.setFont("helvetica", "normal");
-  doc.text(data.archivalText, col1X, currentY + 23, { maxWidth: CONTENT_WIDTH / 2 - 8 });
-
-  doc.setFont("helvetica", "bold");
-  doc.text("• Author Affiliations & ORCID:", col2X, currentY + 9);
-  doc.setFont("helvetica", "normal");
-  doc.text("Verify primary author affiliation, corresponding author email, and ORCID iDs prior to camera-ready upload.", col2X, currentY + 12.5, { maxWidth: CONTENT_WIDTH / 2 - 8 });
-
-  doc.setFont("helvetica", "bold");
-  doc.text("• Final Upload Deadline:", col2X, currentY + 19.5);
-  doc.setFont("helvetica", "normal");
-  doc.text("Camera-ready manuscripts must be submitted before the announced deadline to secure inclusion in proceedings.", col2X, currentY + 23, { maxWidth: CONTENT_WIDTH / 2 - 8 });
-
-  currentY += sec2Height + 3.5;
-
-  // SECTION 3: Milestone & Critical Deadlines Compliance Table
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.text("3. CRITICAL MILESTONES & COMPLIANCE TIMELINE", MARGIN_LEFT, currentY + 3.5);
-
-  currentY += 5;
-
-  const tableCol1W = 58;
-  const tableCol2W = 48;
-  const tableCol3W = 68;
-  const tableRowH = 7.5;
-
-  // Table Header
-  doc.setFillColor(15, 23, 42); // Navy
-  doc.rect(MARGIN_LEFT, currentY, CONTENT_WIDTH, 5.5, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.2);
-  doc.text("MILESTONE / REQUIREMENT", MARGIN_LEFT + 3, currentY + 3.8);
-  doc.text("TIMELINE / DEADLINE", MARGIN_LEFT + tableCol1W + 3, currentY + 3.8);
-  doc.text("MANDATORY COMPLIANCE ACTION", MARGIN_LEFT + tableCol1W + tableCol2W + 3, currentY + 3.8);
-
-  currentY += 5.5;
-
-  const milestones = [
-    {
-      m: "Publication-Ready Manuscript",
-      t: "Due 14 Days Post-Acceptance",
-      a: "Upload final camera-ready PDF formatted in ScholarVault Standard.",
-    },
-    {
-      m: "Presenter Registration Verification",
-      t: "Official Registration Close",
-      a: "At least one author must register to secure oral presentation slot.",
-    },
-    {
-      m: "Presentation Slide Deck (16:9)",
-      t: "48 Hours Prior to Summit",
-      a: "Submit 16:9 slides and test audio and video on the session platform.",
-    },
-    {
-      m: "Summit Delivery & DOI Archival",
-      t: data.conferenceDates,
-      a: "Oral presentation in your track; proceedings follow as the organizers publish them.",
-    },
-  ];
-
-  milestones.forEach((item, idx) => {
-    const isAlt = idx % 2 === 1;
-    doc.setFillColor(isAlt ? 248 : 255, isAlt ? 250 : 255, isAlt ? 252 : 255);
-    doc.rect(MARGIN_LEFT, currentY, CONTENT_WIDTH, tableRowH, "F");
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.2);
-    doc.rect(MARGIN_LEFT, currentY, CONTENT_WIDTH, tableRowH, "S");
-
-    doc.setTextColor(15, 23, 42);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.2);
-    doc.text(item.m, MARGIN_LEFT + 3, currentY + 4.8);
-
-    doc.setTextColor(...acc(180, 140, 50));
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.8);
-    doc.text(item.t, MARGIN_LEFT + tableCol1W + 3, currentY + 4.8);
-
-    doc.setTextColor(71, 85, 105);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(5.8);
-    doc.text(item.a, MARGIN_LEFT + tableCol1W + tableCol2W + 3, currentY + 4.8);
-
-    currentY += tableRowH;
-  });
-
-  currentY += 4.5;
-
-  // SECTION 4: COPE Publication Ethics & Research Integrity Governance
-  const sec4Height = 24;
-  doc.setFillColor(...accTint(254, 252, 243, 0.95));
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, sec4Height, 1.5, 1.5, "F");
-  doc.setDrawColor(...acc(218, 165, 32));
-  doc.setLineWidth(0.3);
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, sec4Height, 1.5, 1.5, "S");
-  doc.setFillColor(...acc(180, 140, 50));
-  doc.roundedRect(MARGIN_LEFT, currentY, 2, sec4Height, 1, 1, "F");
-
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.2);
-  doc.text("4. PUBLICATION ETHICS & RESEARCH INTEGRITY GOVERNANCE (COPE)", MARGIN_LEFT + 5, currentY + 4.5);
-
-  doc.setTextColor(71, 85, 105);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.2);
-  const copeText =
-    "All accepted papers are governed by the Committee on Publication Ethics (COPE) Code of Conduct. Submissions are subject to automated cross-check screening for textual similarity (<15% threshold excluding bibliography). The use of generative AI in drafting must be explicitly disclosed in the methodology section; AI systems do not meet authorship criteria. Any detected data fabrication or dual-submission will result in immediate disqualification and academic reporting.";
-  const copeLines = doc.splitTextToSize(copeText, CONTENT_WIDTH - 10);
-  doc.text(copeLines, MARGIN_LEFT + 5, currentY + 8.5);
-
-  currentY += sec4Height + 3.5;
-
-  if (data.notesText) {
-    const p2NotesLines = doc.splitTextToSize(`PRESENTER DIRECTIVE: ${data.notesText}`, CONTENT_WIDTH - 10);
-    const p2NotesHeight = Math.min(22, 5 + p2NotesLines.length * 3.0 + 2);
-    doc.setFillColor(...accTint(255, 251, 235, 0.93));
-    doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, p2NotesHeight, 1.5, 1.5, "F");
-    doc.setDrawColor(...acc(245, 158, 11));
-    doc.setLineWidth(0.3);
-    doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, p2NotesHeight, 1.5, 1.5, "S");
-
-    doc.setTextColor(...accDark(180, 83, 9, 0.3));
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.2);
-    doc.text("CONFERENCE DIRECTIVE & PRESENTER INSTRUCTIONS:", MARGIN_LEFT + 5, currentY + 4.0);
-
-    doc.setTextColor(...accDark(120, 53, 15, 0.55));
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.2);
-    doc.text(p2NotesLines, MARGIN_LEFT + 5, currentY + 7.5);
-  }
-
-  // Security Verification Footer on Page 2
-  drawSecurityFooter(doc, data, 2, 2);
-}
-
-/**
- * Synchronous PDF generation using jsPDF.
- * Uses preloaded image data URIs if provided, or defaults to vector fallbacks.
- */
+/** Worker-safe A4 counterpart to Letter Studio's LetterPages. */
 export function generateAcceptanceLetterPdfSync(
   submission: any,
   edition: any,
@@ -1707,277 +1059,8 @@ export function generateAcceptanceLetterPdfSync(
   preloadedAssets?: PreloadedAcceptanceLetterAssets
 ): jsPDF {
   const data = buildAcceptanceLetterData(submission, edition, customConfig, origin, preloadedAssets);
-  // This letter's accent (or the original gold); generation below is synchronous, so it cannot leak into another letter.
-  ACCENT = data.accentRgb;
-  const activeFormat = resolveLetterFormat(formatOverride, data.defaultFormat, data.isVirtual);
-  const isTwoPage = activeFormat === "two_page_dossier";
-  const totalPages = isTwoPage ? 2 : 1;
-
-  // A4 dimensions: 210mm x 297mm
-  const doc = new jsPDF({
-    unit: "mm",
-    format: "a4",
-    orientation: "portrait",
-    compress: true,
-  });
-
-  const PAGE_WIDTH = 210;
-  const MARGIN_LEFT = 18;
-  const MARGIN_RIGHT = 192;
-  const CONTENT_WIDTH = MARGIN_RIGHT - MARGIN_LEFT; // 174mm
-
-  // 1. PAGE 1 HEADER & LETTERHEAD
-  let currentY = drawPageHeader(doc, data, {
-    pageNumber: 1,
-    totalPages,
-    isAnnexure: false,
-  });
-
-  // 2. DOCUMENT SUBJECT BANNER
-  const scale = data.typographyScale || "prominent";
-  const isProminent = scale === "prominent";
-  const isCompact = scale === "compact";
-
-  const bannerTitleSize = isProminent ? 10.5 : isCompact ? 9.0 : 9.5;
-  const bannerTrackSize = isProminent ? 7.8 : isCompact ? 6.5 : 7.0;
-  const bannerBoxHeight = isProminent ? 12 : 11;
-
-  currentY += 4.5;
-  doc.setFillColor(...accTint(254, 252, 243, 0.95));
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, bannerBoxHeight, 2, 2, "F");
-  doc.setDrawColor(...acc(218, 165, 32));
-  doc.setLineWidth(0.35);
-  doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, bannerBoxHeight, 2, 2, "S");
-
-  doc.setTextColor(15, 23, 42);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(bannerTitleSize);
-
-  const bannerTitle = data.isVirtual
-    ? "OFFICIAL LETTER OF ACCEPTANCE & PRESENTATION CREDENTIAL"
-    : "OFFICIAL LETTER OF ACCEPTANCE & CONSULAR VISA INVITATION";
-
-  doc.text(bannerTitle, MARGIN_LEFT + CONTENT_WIDTH / 2, currentY + (isProminent ? 5.2 : 4.8), {
-    align: "center",
-  });
-
-  doc.setTextColor(...accDark(120, 95, 30));
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(bannerTrackSize);
-  doc.text(
-    `THEMATIC TRACK: ${data.trackName.toUpperCase()}`,
-    MARGIN_LEFT + CONTENT_WIDTH / 2,
-    currentY + (isProminent ? 9.5 : 8.8),
-    { align: "center" }
-  );
-
-  // 3. ADDRESSEE BLOCK
-  currentY += bannerBoxHeight + 4.5;
-  currentY = drawAddresseeBlock(doc, data, currentY, CONTENT_WIDTH, MARGIN_LEFT, scale);
-
-  // 4. ACCEPTED PAPER TITLE BOX (Dynamic budgeting, NO slice truncation)
-  currentY = drawAcceptedTitleBox(doc, data.paperTitle, currentY, CONTENT_WIDTH, MARGIN_LEFT, scale);
-
-  // 5. BODY OR MODALITY-SPECIFIC CONTENT
-  if (data.isVirtual) {
-    // MODE A (VIRTUAL 1-PAGE): Clean, sovereign credential with digital room assignment, Crossref DOI, zero visa clutter.
-    const vIntroSize = isProminent ? 10.2 : isCompact ? 8.5 : 9.0;
-    const vIntroLineHeight = isProminent ? 4.8 : isCompact ? 3.8 : 4.0;
-    doc.setTextColor(30, 41, 59);
-    doc.setFont("times", "normal");
-    doc.setFontSize(vIntroSize);
-    const vIntro = `On behalf of the Technical Programme Committee and Editorial Board of ${data.conferenceName}, we are pleased to confirm that your submitted research manuscript titled above has been formally evaluated through ${data.reviewProcess} and ACCEPTED for virtual oral presentation in the ${data.trackName} track at ${data.conferenceName}, convening virtually on ${data.conferenceDates}.`;
-    const wrappedIntro = doc.splitTextToSize(vIntro, CONTENT_WIDTH);
-    doc.text(wrappedIntro, MARGIN_LEFT, currentY);
-    currentY += wrappedIntro.length * vIntroLineHeight + (isProminent ? 4.5 : 3.5);
-
-    // Digital Session Credential Box. Measured (port fix, 16 Dec 2026): each value is wrapped to its column first and
-    // the next label sits under the wrapped lines, so a two-line room ("...conference day.") never runs into "When:";
-    // the box grows to fit the taller column.
-    const vHeaderSize = isProminent ? 7.8 : isCompact ? 6.8 : 7.2;
-    const vLabelSize = isProminent ? 7.2 : isCompact ? 6.2 : 6.5;
-    const vValueSize = isProminent ? 7.8 : isCompact ? 6.5 : 7.0;
-    const vColW = CONTENT_WIDTH / 2 - 8;
-    const vLine = vValueSize * 0.3528 * 1.2; // mm per wrapped line
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(vValueSize);
-    const wrap = (t: string) => doc.splitTextToSize(String(t ?? ""), vColW) as string[];
-    const where = wrap(data.digitalRoomAssignment);
-    const when = wrap(data.presentationWindow);
-    const proc = wrap(data.archivalText);
-    const before = wrap(data.annexureVirtualPlatform);
-    // label 4 mm, its value under it, then a 2 mm gap before the next label
-    const colHeight = (a: string[], b: string[]) => 10.5 + 4 + a.length * vLine + 2 + 4 + b.length * vLine;
-    const vBoxHeight = Math.max(isProminent ? 36 : isCompact ? 30 : 32, Math.max(colHeight(where, when), colHeight(proc, before)) + 3);
-    doc.setFillColor(...accTint(240, 249, 255, 0.94));
-    doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, vBoxHeight, 1.5, 1.5, "F");
-    doc.setDrawColor(...accTint(186, 230, 253, 0.65));
-    doc.setLineWidth(0.3);
-    doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, vBoxHeight, 1.5, 1.5, "S");
-    doc.setFillColor(...acc(2, 132, 199));
-    doc.roundedRect(MARGIN_LEFT, currentY, 2.5, vBoxHeight, 1, 1, "F");
-
-    doc.setTextColor(...acc(2, 132, 199));
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(vHeaderSize);
-    doc.text("YOUR VIRTUAL PRESENTATION", MARGIN_LEFT + 5, currentY + 5.0);
-
-    const vCol1X = MARGIN_LEFT + 5;
-    const vCol2X = MARGIN_LEFT + CONTENT_WIDTH / 2 + 3;
-    doc.setTextColor(15, 23, 42);
-    const pair = (x: string, label1: string, v1: string[], label2: string, v2: string[]) => {
-      let y = currentY + 10.5;
-      for (const [label, lines] of [[label1, v1], [label2, v2]] as const) {
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(vLabelSize);
-        doc.text(label, Number(x), y);
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(vValueSize);
-        doc.text(lines, Number(x), y + 4);
-        y += 4 + lines.length * vLine + 2;
-      }
-    };
-    pair(String(vCol1X), "• Where:", where, "• When:", when);
-    // The edition's own platform setting, not a fixed Zoom line (port fix, 12 Dec 2026).
-    pair(String(vCol2X), "• Proceedings:", proc, "• Before the session:", before);
-
-    currentY += vBoxHeight + (isProminent ? 4.5 : 3.5);
-
-    // Directives Box (Dynamic Height, NO slice truncation)
-    if (data.notesText) {
-      const notesWrapped = doc.splitTextToSize(data.notesText, CONTENT_WIDTH - 8);
-      const notesLineHeight = isProminent ? 3.8 : 3.2;
-      const notesBoxHeight = Math.max(12, 5 + notesWrapped.length * notesLineHeight + 2);
-      doc.setFillColor(...accTint(255, 251, 235, 0.93));
-      doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, notesBoxHeight, 1.5, 1.5, "F");
-      doc.setDrawColor(...acc(245, 158, 11));
-      doc.setLineWidth(0.3);
-      doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, notesBoxHeight, 1.5, 1.5, "S");
-
-      doc.setTextColor(...accDark(180, 83, 9, 0.3));
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(isProminent ? 7.0 : 6.2);
-      doc.text("BEFORE YOU PRESENT", MARGIN_LEFT + 4, currentY + 4.0);
-
-      doc.setTextColor(...accDark(120, 53, 15, 0.55));
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(isProminent ? 7.8 : 6.8);
-      doc.text(notesWrapped, MARGIN_LEFT + 4, currentY + 8.2);
-
-      currentY += notesBoxHeight + (isProminent ? 4.5 : 3.5);
-    }
-  } else {
-    // MODE B PAGE 1 (IN-PERSON / HYBRID): Sovereign Acceptance & Consular Visa Invitation with full official clauses.
-    doc.setTextColor(30, 41, 59);
-    doc.setFont("times", "normal");
-    doc.setFontSize(8.5);
-    const pIntro = `On behalf of the Technical Programme Committee and General Chair of ${data.conferenceName}, we are pleased to confirm that the research manuscript titled above has been formally ACCEPTED following ${data.reviewProcess} for oral presentation in ${data.trackName} at ${data.conferenceName}, convening on ${data.conferenceDates} at ${data.venueDetails}.`;
-    const wrappedIntro = doc.splitTextToSize(pIntro, CONTENT_WIDTH);
-    doc.text(wrappedIntro, MARGIN_LEFT, currentY);
-    currentY += wrappedIntro.length * 3.8 + 3.0;
-
-    // OFFICIAL CONSULAR & IMMIGRATION DECLARATIONS BOX
-    const authorAffil = [data.authorInstitution, data.authorCountry].filter(Boolean).join(", ");
-    const authorCitation = authorAffil ? `${data.authorName} (${authorAffil})` : data.authorName;
-    const coauthorsMention = data.coauthorsText ? ` and listed co-authors` : "";
-    const clause1 = `1. ORAL PRESENTATION SCOPE & VENUE: The Organizing Committee formally invites ${authorCitation}${coauthorsMention} to attend ${data.conferenceName} in person to deliver an oral research presentation for accepted manuscript "${data.paperTitle}" in the ${data.trackName} track during official conference dates (${data.conferenceDates}) at the designated physical venue (${data.venueDetails}).`;
-    const clause2 = `2. NON-EMPLOYMENT & NON-REMUNERATION DECLARATION: ${data.nonRemunerationText}`;
-    const clause3 = `3. FINANCIAL RESPONSIBILITY & NON-LIABILITY: ${data.financialClauseText}`;
-    const statutoryRef = `STATUTORY CONTEXT: ${data.consularAuthorityText}`;
-
-    const clauseWidth = CONTENT_WIDTH - 8;
-    const c1Lines = doc.splitTextToSize(clause1, clauseWidth);
-    const c2Lines = doc.splitTextToSize(clause2, clauseWidth);
-    const c3Lines = doc.splitTextToSize(clause3, clauseWidth);
-    const statLines = doc.splitTextToSize(statutoryRef, clauseWidth);
-
-    const lineSpacing = 3.0;
-    const totalLines = c1Lines.length + c2Lines.length + c3Lines.length + statLines.length;
-    const consularBoxHeight = Math.max(52, 10 + totalLines * lineSpacing + 6);
-
-    doc.setFillColor(...accTint(254, 252, 243, 0.95));
-    doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, consularBoxHeight, 1.5, 1.5, "F");
-    doc.setDrawColor(...acc(218, 165, 32));
-    doc.setLineWidth(0.4);
-    doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, consularBoxHeight, 1.5, 1.5, "S");
-
-    // Navy accent bar
-    doc.setFillColor(15, 23, 42);
-    doc.roundedRect(MARGIN_LEFT, currentY, 2, consularBoxHeight, 1, 1, "F");
-
-    let boxY = currentY + 4.5;
-    doc.setTextColor(15, 23, 42);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.2);
-    doc.text("OFFICIAL CONSULAR & IMMIGRATION VISA DECLARATION", MARGIN_LEFT + 4, boxY);
-
-    boxY += 3.5;
-    doc.setTextColor(...acc(180, 140, 50));
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.6);
-    doc.text("US 9 FAM 402.2-5(B) · UK VISITOR (ACADEMIC) · SCHENGEN CODE (EC) 810/2009 · INDIA MHA", MARGIN_LEFT + 4, boxY);
-
-    boxY += 3.2;
-    doc.setTextColor(51, 65, 85);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.2);
-
-    doc.text(c1Lines, MARGIN_LEFT + 4, boxY);
-    boxY += c1Lines.length * lineSpacing + 1.5;
-
-    doc.text(c2Lines, MARGIN_LEFT + 4, boxY);
-    boxY += c2Lines.length * lineSpacing + 1.5;
-
-    doc.text(c3Lines, MARGIN_LEFT + 4, boxY);
-    boxY += c3Lines.length * lineSpacing + 1.5;
-
-    doc.setTextColor(100, 116, 139);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.4);
-    doc.text(statLines, MARGIN_LEFT + 4, boxY);
-
-    currentY += consularBoxHeight + 3.0;
-
-    // Mode B Directives Box (Preserves custom notes on Page 1 if budget permits, NO truncation)
-    if (data.notesText && currentY + 14 <= 224) {
-      const maxNotesHeight = 224 - currentY;
-      const notesWrapped = doc.splitTextToSize(data.notesText, CONTENT_WIDTH - 8);
-      const notesBoxHeight = Math.min(maxNotesHeight, Math.max(10, 5 + notesWrapped.length * 3.1 + 2));
-      doc.setFillColor(...accTint(255, 251, 235, 0.93));
-      doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, notesBoxHeight, 1.5, 1.5, "F");
-      doc.setDrawColor(...acc(245, 158, 11));
-      doc.setLineWidth(0.3);
-      doc.roundedRect(MARGIN_LEFT, currentY, CONTENT_WIDTH, notesBoxHeight, 1.5, 1.5, "S");
-
-      doc.setTextColor(...accDark(180, 83, 9, 0.3));
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(6.2);
-      doc.text("BEFORE YOU PRESENT", MARGIN_LEFT + 4, currentY + 3.8);
-
-      doc.setTextColor(...accDark(120, 53, 15, 0.55));
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.5);
-      doc.text(notesWrapped, MARGIN_LEFT + 4, currentY + 7.5);
-
-      currentY += notesBoxHeight + 3.0;
-    }
-  }
-
-  // 6. SIGNATURES & OFFICIAL SEAL BLOCK (Cleanly budgeted, dynamic to never overlap)
-  // Signatures follow the text instead of leaving a gap on short letters; long letters keep the old floor
-  // (design fix, 12 Dec 2026).
-  const sigSectionY = currentY + 14 <= 226 ? Math.max(currentY + 14, 182) : Math.max(226, currentY + 2);
-  drawSignatureBlock(doc, data, sigSectionY);
-
-  // 7. SECURITY & VERIFIABLE QR CODE FOOTER (Page 1)
-  drawSecurityFooter(doc, data, 1, totalPages);
-
-  // 8. PAGE 2: TECHNICAL ANNEXURE (If two-page dossier)
-  if (isTwoPage) {
-    renderTechnicalAnnexurePage(doc, data);
-  }
-
-  return doc;
+  const format = resolveLetterFormat(formatOverride, data.defaultFormat, data.isVirtual);
+  return renderDesignedAcceptanceLetter(data, format === "two_page_dossier" ? 2 : 1, drawQRCode);
 }
 
 /**

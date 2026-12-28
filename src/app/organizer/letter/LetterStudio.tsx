@@ -87,7 +87,7 @@ export function LetterStudio() {
   }, [suggested, logo.done, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   // The preview reads a real accepted paper when there is one.
   const R = useRealAbstracts();
-  const first = R.subs.find((x) => x.decision_status === "accepted") ?? R.subs[0];
+  const first = R.subs.find((x) => x.decision_status === "accepted");
   const base = sampleFor(c, as);
   const who = real
     ? first
@@ -98,7 +98,7 @@ export function LetterStudio() {
     const w = window.open("", "_blank");
     try {
       const t = await token();
-      const res = await fetch(`/api/conferences/organizer/${slug}/acceptance-letter/sample`, { method: "POST", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify({ settings: toProd(l) }) });
+      const res = await fetch(`/api/conferences/organizer/${slug}/acceptance-letter/sample`, { method: "POST", headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify({ settings: toProd(l), format: pagesFor(l, as) === 2 ? "two_page_dossier" : "single_page_compact", ...(first ? { reference: first.submission_number } : {}) }) });
       if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `The server answered ${res.status}`);
       const url = URL.createObjectURL(await res.blob());
       if (w) w.location.href = url;

@@ -14,17 +14,18 @@ import { createPortal } from "react-dom";
 import { Maximize2, X } from "lucide-react";
 import { encodeQr } from "@/components/hairline/live-qr-encode";
 import { cn } from "@/lib/utils";
+import { LETTER_PAGE, LETTER_FONT, LETTER_DELIVERY, LETTER_JOINING_ONLINE, LETTER_FOOTER, LETTER_ACCEPTANCE_NOT_REGISTRATION, letterVerificationUrl } from "@/lib/acceptance-letter-layout";
 import type { Conference } from "../conferences";
 import { dateRange } from "../conferences";
 import { accentHex, fill, pagesFor, REGIMES, type Chair, type Delivery, type Letter, type SealPreset } from "./model";
 
-const W = 794;
-const H = 1123;
-const FONT: Record<Letter["scale"], number> = { large: 15.5, standard: 13.5, compact: 11.5 };
+const W = LETTER_PAGE.width;
+const H = LETTER_PAGE.height;
+const FONT = LETTER_FONT;
 const SEAL: Record<SealPreset, string> = { gold: "#a8792a", ink: "#2a2620", maroon: "#7a2e2e" };
-const DELIVERY: Record<Delivery, string> = { virtual: "Online presentation", "in-person": "In-person presentation", hybrid: "Hybrid: in person or online" };
+const DELIVERY = LETTER_DELIVERY;
 
-export type Sample = { author: string; authors: string[]; title: string; track: string; number: string; delivery: Delivery; issued: string };
+export type Sample = { author: string; authors: string[]; title: string; track: string; number: string; delivery: Delivery; issued: string; registered?: boolean };
 
 export function sampleFor(c: Conference | null, delivery: Delivery): Sample {
   return {
@@ -48,7 +49,7 @@ export function A4({ children, label }: { children: ReactNode; label: string }) 
   const ref = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [k, setK] = useState(0.5);
-  const [h, setH] = useState(H);
+  const [h, setH] = useState<number>(H);
   const [full, setFull] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -154,7 +155,7 @@ export function LetterPages({ l, c, s }: { l: Letter; c: Conference | null; s: S
         <PageOne l={l} c={c} s={s} vars={vars} pages={pages} />
       </A4>
       {pages === 2 && (
-        <A4 label="Page 2 of 2: visa invitation and technical annexure">
+        <A4 label={s.delivery === "virtual" ? "Page 2 of 2: technical annexure" : "Page 2 of 2: visa invitation and technical annexure"}>
           <PageTwo l={l} c={c} s={s} />
         </A4>
       )}
@@ -226,8 +227,9 @@ function PageOne({ l, c, s, vars, pages }: { l: Letter; c: Conference | null; s:
               {fill(l.directives, vars)}
             </div>
           )}
+          {!s.registered && <p className="mt-4 text-[0.88em] text-[#4a453d]">{LETTER_ACCEPTANCE_NOT_REGISTRATION}</p>}
           <p className="mt-4 text-[0.88em] text-[#4a453d]">
-            {s.delivery === "virtual" ? "Joining online: your session link and a technical check slot are emailed 24 hours before your talk." : `Venue: ${l.address}`}
+            {s.delivery === "virtual" ? LETTER_JOINING_ONLINE : "Venue: " + (l.address || l.venue || "Details supplied by the organizers")}
           </p>
         </div>
         <aside className="self-start rounded-xl border border-[#e8e2d6] bg-[#fbf9f4] p-4">
@@ -259,19 +261,20 @@ function PageOne({ l, c, s, vars, pages }: { l: Letter; c: Conference | null; s:
 }
 
 function PageTwo({ l, c, s }: { l: Letter; c: Conference | null; s: Sample }) {
-  const clauses = l.clauses.filter((x) => x.on);
-  const regimes = REGIMES.filter((r) => l.regimes.includes(r.id));
+  const virtual = s.delivery === "virtual";
+  const clauses = virtual ? [] : l.clauses.filter((x) => x.on);
+  const regimes = virtual ? [] : REGIMES.filter((r) => l.regimes.includes(r.id));
   const specs = l.specs.filter((x) => x.on);
   return (
     <Page l={l}>
       <Head l={l} c={c} s={s} page={2} pages={2} />
       <div className="mx-14 mt-6 border-t border-[#e8e2d6] pt-6">
-        <h1 className="text-[1.6em] font-semibold leading-none tracking-[-0.02em]">Invitation for visa purposes</h1>
-        <p className="mt-4 leading-[1.6]">
-          To the visa officer: we confirm that the person named below is invited to present an accepted paper at {c?.name ?? "the conference"}, {c ? dateRange(c) : ""}, at {l.address}. The dates of stay cover the conference and one day either side.
-        </p>
+        <h1 className="text-[1.6em] font-semibold leading-none tracking-[-0.02em]">{virtual ? "Technical annexure" : "Invitation for visa purposes"}</h1>
+        {!virtual && <p className="mt-4 leading-[1.6]">
+          To the visa officer: we confirm that the person named below is invited to present an accepted paper at {c?.name ?? "the conference"}, {c ? dateRange(c) : ""}, at {l.address || l.venue || "the venue announced by the organizers"}. The dates of stay cover the conference and one day either side.
+        </p>}
       </div>
-      {l.passport && (
+      {!virtual && l.passport && (
         <div className="mx-14 mt-5 grid grid-cols-4 overflow-hidden rounded-lg border border-[#e8e2d6] text-[0.78em]">
           {[
             ["Name as in passport", s.author.toUpperCase()],
@@ -347,17 +350,17 @@ function Signatures({ chairs }: { chairs: Chair[] }) {
 }
 
 function Foot({ l, s }: { l: Letter; c?: Conference | null; s: Sample }) {
-  const url = `scholarvault.in/v/${s.number}`;
+  const url = letterVerificationUrl(s.number);
   return (
     <footer className="mx-14 mb-9 mt-6 flex items-end gap-5 border-t border-[#e8e2d6] pt-5">
       {/* Only the organizer's uploaded seal is printed (16 Dec 2026). */}
       {l.seal.on && l.seal.image && <img src={l.seal.image} alt="" className="size-[92px] object-contain" />}
       <p className="flex-1 text-[0.68em] leading-relaxed text-[#6b655c]">
-        Issued electronically by the organising committee through ScholarVault. Valid without a handwritten signature when the code verifies. Questions: {l.contact}
+        {LETTER_FOOTER}{l.contact ? " Questions: " + l.contact : ""}
       </p>
       {l.qr && (
         <div className="flex flex-col items-center gap-1">
-          <QrSvg value={`https://${url}`} size={84} />
+          <QrSvg value={url} size={84} />
           <p className="font-mono text-[0.6em] text-[#6b655c]">Scan to verify</p>
         </div>
       )}

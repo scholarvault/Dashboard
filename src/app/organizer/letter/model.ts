@@ -4,6 +4,7 @@
  * kept as data URLs here only; nothing is uploaded anywhere.
  */
 import { useSyncExternalStore } from "react";
+import { LETTER_DEFAULT_BODY, LETTER_DEFAULT_DIRECTIVES, LETTER_VISA_REGIMES, LETTER_STAGE_CHECK } from "@/lib/acceptance-letter-layout";
 
 export type Format = "auto" | "single" | "dossier";
 export type Scale = "large" | "standard" | "compact";
@@ -48,12 +49,7 @@ export type Letter = {
 
 export const FIELDS = ["author_name", "paper_title", "track", "conference_name", "conference_date", "submission_number", "venue", "session"] as const;
 
-export const REGIMES = [
-  { id: "us", label: "US 9 FAM 402.2-5(B)" },
-  { id: "uk", label: "UK Visitor: academic and conference" },
-  { id: "schengen", label: "Schengen Visa Code (EC) 810/2009" },
-  { id: "india", label: "India MHA conference visa" },
-];
+export const REGIMES = LETTER_VISA_REGIMES;
 
 export const DEFAULT: Letter = {
   format: "auto",
@@ -63,17 +59,9 @@ export const DEFAULT: Letter = {
   address: "Sample Convention Centre, 12 Example Road, New Delhi 110001, India",
   session: "20-minute oral slot (15 min talk + 5 min questions)",
   proceedings: "Conference proceedings, as published by the organizers",
-  body: `Dear {{author_name}},
-
-On behalf of the Programme Committee of {{conference_name}}, we are pleased to tell you that your paper
-
-"{{paper_title}}"
-
-has been accepted after {{review_process}} for presentation in the {{track}} track at {{conference_name}}, {{event_kind_article}} {{event_kind}} held on {{conference_date}}.
-
-We invite you and your co-authors to present your work. Details of your session will reach you before the conference day.`,
-  // No "camera-ready" or manuscript (17 Dec 2026): ScholarVault's conferences publish abstracts, and a full-paper ask confused authors.
-  directives: "Please complete your registration and prepare your slides in 16:9 format (PPTX) before the deadline.",
+  body: LETTER_DEFAULT_BODY,
+  // Abstract-only default: no unnecessary camera-ready manuscript or full-paper upload.
+  directives: LETTER_DEFAULT_DIRECTIVES,
   regimes: ["us", "uk", "schengen", "india"],
   clauses: [
     { id: "employment", title: "No employment or payment", on: true, text: "The participant will receive no salary, honorarium, allowance or payment of any kind from sources in the host country. The sole purpose of the visit is to attend the conference and present peer-reviewed research." },
@@ -84,7 +72,7 @@ We invite you and your co-authors to present your work. Details of your session 
   specs: [
     { id: "duration", label: "Talk length", value: "15 minutes, then 5 minutes of questions", on: true },
     { id: "slides", label: "Slides", value: "16:9 widescreen, PowerPoint or PDF", on: true },
-    { id: "av", label: "Online check", value: "Your session link and an audio and video check are sent before the conference day", on: true },
+    { id: "av", label: "Online check", value: LETTER_STAGE_CHECK, on: true },
     { id: "format", label: "Proceedings format", value: "The organizers' proceedings template", on: true },
     { id: "ethics", label: "Ethics", value: "COPE code of conduct; AI assistance declared", on: true },
   ],

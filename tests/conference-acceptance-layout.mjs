@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+registerHooks({resolve(spec,ctx,next){try{return next(spec,ctx)}catch(e){if(spec.startsWith(".")&&!/\.[tj]sx?$/.test(spec))return next(spec+".ts",ctx);throw e;}}});
+const { generateAcceptanceLetterPdfSync, buildAcceptanceLetterData } = await import("../worker/prod/src/features/conferences/acceptanceLetterEngine.ts");
+const settings={default_format:"single_page_compact",typography_scale:"compact",accent_color:"#4A7A00",session_duration:"Scheduled 20-Min Oral Track (15m talk + 5m Q&A)",custom_notes:"Please complete your registration and prepare your slides in 16:9 format (PPTX) before the deadline.",general_chair_name:"Shyam Sundar R",general_chair_title:"General Chair",general_chair_affiliation:"ScholarVault Conferences",tpc_chair_name:"Example Programme Chair",tpc_chair_affiliation:"Example University",non_remuneration_text:"The participant will receive no compensation.",financial_clause_text:"The participant is responsible for all costs.",consular_authority_text:"The participant must return after the event. Visa decisions are the authority's responsibility.",annexure_virtual_platform:"Zoom pre-check",conference_logo:""};
+const online={id:"ed",slug:"svacs-2027",name:"International Conference on Applied AI & Cyber Security 2027",short_name:"SVACS 2027",starts_at:"2027-02-06",ends_at:"2027-02-06",delivery_mode:"virtual",stage_provider:"realtimekit",series:{acronym:"SVACS"},settings:{acceptance_letter:settings}};
+const paper={id:"synthetic",submission_number:"SV-SVACS-261228-394172",decision_status:"accepted",title:"Comparing source labels in research assistants",created_at:"2026-12-28T10:00:00Z",updated_at:"2026-12-28T10:30:00Z",authors:[{name:"ScholarVault QA",email:"qa@example.invalid",is_corresponding:true,is_presenting:true,author_order:1,institution:"ScholarVault",country:"India"}],track:{name:"Research Integrity & AI-Generated Content"}};
+const folder=process.env.QA_RENDER_DIR;
+if(folder)mkdirSync(folder,{recursive:true});
+function render(name,p,e,o,expected){const doc=generateAcceptanceLetterPdfSync(p,e,null,"https://app.scholarvault.in",o); assert.equal(doc.getNumberOfPages(),expected,name); if(folder)writeFileSync(join(folder,name+".pdf"),Buffer.from(doc.output("arraybuffer"))); return doc;}
+render("online",paper,online,undefined,1);
+render("long-title",{...paper,title:Array(8).fill("Comparing transparent and reliable source labels in research assistants").join(" ").slice(0,500)},online,undefined,1);
+for(const [name,mode] of [["in-person","in_person"],["hybrid","hybrid"]]){
+ const e={...online,delivery_mode:mode,city:"Chennai",country:"India",settings:{acceptance_letter:{...settings,default_format:"auto",venue_details:"Example Conference Centre, Chennai, India"}}};
+ render(name,paper,e,undefined,2);render(name+"-compact",paper,e,"single_page_compact",1);
+ const d=buildAcceptanceLetterData(paper,e);
+ assert.equal(d.passport,true); assert.equal(d.specs.find(s=>s.id==="av").value.includes("Zoom"),false);
+ assert.equal(d.nonRemunerationText,settings.non_remuneration_text);
+}
+render("online-dossier",paper,online,"two_page_dossier",2);
+console.log("PASS: online, 500-char title, in-person and hybrid dossier/compact and online dossier");
+
