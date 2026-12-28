@@ -265,6 +265,7 @@ export const DEFAULT_LETTER_SETTINGS: AcceptanceLetterSettings = {
 };
 
 export type AcceptanceLetterData = {
+  coauthorOnly?: boolean;
   conferenceLogo?: string;
   conferenceName: string;
   conferenceShortName: string;
@@ -384,6 +385,7 @@ export function buildAcceptanceLetterData(
     submission?.custom_answers?.public_form_contact ||
     {};
 
+  const coauthorOnly = Boolean(submission?.acceptance_letter_recipient_id && !primaryAuthor?.is_presenting);
   const authorName =
     primaryAuthor?.name ||
     submission?.custom_answers?.author_name ||
@@ -513,7 +515,11 @@ export function buildAcceptanceLetterData(
   const isVirtual = presentationModality === "virtual" || deliveryMode === "virtual";
 
   // Placeholder replacements
-  const rawBody = settings.body_template ?? DEFAULT_LETTER_SETTINGS.body_template ?? "";
+  // An individually addressed co-author letter confirms the accepted paper,
+  // never an additional invitation to present or a presentation slot.
+  const rawBody = coauthorOnly
+    ? "Dear {{author_name}},\n\nWe are pleased to confirm that the research paper entitled {{paper_title}} ({{submission_number}}) has been accepted for presentation at {{conference_name}} on {{conference_date}}. This letter acknowledges your contribution as a co-author of the accepted paper.\n\nThe designated presenting author is identified in the authors list. This letter does not confirm your own presentation slot, registration, attendance, or a visa invitation."
+    : settings.body_template ?? DEFAULT_LETTER_SETTINGS.body_template ?? "";
   const applyFields = (body:string) => body
     .replaceAll("{{author_name}}", authorName)
     .replaceAll("{{paper_title}}", paperTitle)
@@ -580,7 +586,7 @@ export function buildAcceptanceLetterData(
     authorName,
     authorInstitution,
     authorCountry,
-    displayAuthors, registered,
+    displayAuthors, registered: coauthorOnly ? false : registered, coauthorOnly,
     contact: settings.studio_contact ?? "",
     passport: settings.studio_passport !== false,
     regimes: Array.isArray(settings.studio_regimes) ? settings.studio_regimes : LETTER_VISA_REGIMES.map(r=>r.id),
@@ -590,7 +596,7 @@ export function buildAcceptanceLetterData(
     paperTitle,
     trackName,
     bodyParagraphs,
-    notesText: applyFields(settings.custom_notes ?? DEFAULT_LETTER_SETTINGS.custom_notes ?? ""),
+    notesText: coauthorOnly ? "" : applyFields(settings.custom_notes ?? DEFAULT_LETTER_SETTINGS.custom_notes ?? ""),
     verificationUrl,
     generalChairName: settings.general_chair_name || "",
     generalChairTitle: settings.general_chair_title || DEFAULT_LETTER_SETTINGS.general_chair_title!,
@@ -1060,7 +1066,7 @@ export function generateAcceptanceLetterPdfSync(
   preloadedAssets?: PreloadedAcceptanceLetterAssets
 ): jsPDF {
   const data = buildAcceptanceLetterData(submission, edition, customConfig, origin, preloadedAssets);
-  const format = resolveLetterFormat(formatOverride, data.defaultFormat, data.isVirtual);
+  const format = data.coauthorOnly ? "single_page_compact" : resolveLetterFormat(formatOverride, data.defaultFormat, data.isVirtual);
   return renderDesignedAcceptanceLetter(data, format === "two_page_dossier" ? 2 : 1, drawQRCode);
 }
 

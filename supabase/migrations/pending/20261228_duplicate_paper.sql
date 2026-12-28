@@ -1,7 +1,7 @@
 -- Only service-role organizer API may link two independently verified guest submissions.
 -- Preserve the duplicate's files, reference, author and decisions; no account reassignment.
 create or replace function public.sv_link_duplicate_paper(p_edition uuid,p_canonical uuid,p_duplicate uuid,p_actor text,p_unlink boolean,p_use_duplicate_title boolean,p_confirmed_emails text[])
-returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+returns jsonb language plpgsql security invoker set search_path=public,pg_temp as $$
 declare c conference_submissions%rowtype; d conference_submissions%rowtype;
  ca conference_submission_authors%rowtype; da conference_submission_authors%rowtype;
  cg conference_guest_authors%rowtype; dg conference_guest_authors%rowtype;
@@ -69,7 +69,7 @@ create trigger protect_duplicate_registration before insert or update of submiss
 -- Lock the same canonical row as unlink and persist an issuance event before
 -- delivering a linked paper letter. A concurrent reversal cannot orphan a PDF.
 create or replace function public.sv_record_duplicate_letter_issue(p_edition uuid,p_canonical uuid,p_duplicate uuid,p_author uuid,p_actor_user text,p_actor_guest uuid)
-returns boolean language plpgsql security definer set search_path=public,pg_temp as $$
+returns boolean language plpgsql security invoker set search_path=public,pg_temp as $$
 declare c conference_submissions%rowtype; d conference_submissions%rowtype;
 begin
  perform 1 from conference_submissions where id in(p_canonical,p_duplicate) and conference_edition_id=p_edition order by id for update;

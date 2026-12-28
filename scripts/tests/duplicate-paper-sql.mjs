@@ -44,4 +44,3 @@ assert.equal((await one("select has_function_privilege('service_role','sv_link_d
 assert.equal((await one("select count(*)::int n from conference_email_outbox")).n,0);
 console.log("PASS duplicate paper link/idempotency, verified authors, review/payment protections, single presenter, reversal, no email and service-only RPC.");
 await db.close();
-

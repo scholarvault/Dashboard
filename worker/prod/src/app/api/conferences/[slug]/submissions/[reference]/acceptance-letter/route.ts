@@ -60,6 +60,7 @@ export async function GET(
   }else if(requestedAuthor){
     if(!submission.custom_answers?.duplicate_group)return NextResponse.json({error:"Individual letters are available for verified linked papers only."},{status:409});
     if(!organizer)return NextResponse.json({error:"Organizer permission required."},{status:403});
+    guest=null;
     addressedAuthor=(submission.authors||[]).find(a=>a.id===requestedAuthor);
     if(!addressedAuthor)return NextResponse.json({error:"Author not found."},{status:404});
   }
@@ -91,8 +92,12 @@ export async function GET(
   }
 
   const origin = request.nextUrl.origin || "https://scholarvault.in";
-  const format = request.nextUrl.searchParams.get("format") as AcceptanceLetterFormat | null;
+  const format = addressedAuthor&&!addressedAuthor.is_presenting?"single_page_compact":request.nextUrl.searchParams.get("format") as AcceptanceLetterFormat | null;
   const group=submission.custom_answers?.duplicate_group;
+  if(group && guest && !duplicate){
+    const identity=await supabaseAdmin.from("conference_guest_authors").select("email_verified_at,claimed_user_id").eq("id",originalGuestId).maybeSingle();
+    if(identity.error||!identity.data?.email_verified_at||(identity.data.claimed_user_id&&identity.data.claimed_user_id!==userId)||(submission.owner_user_id&&submission.owner_user_id!==userId))return NextResponse.json({error:"Use your verified author account."},{status:404});
+  }
   if(group){
     const selected=addressedAuthor||(submission.authors||[]).find(a=>a.is_corresponding);
     const {data:issued,error:issueError}=await supabaseAdmin.rpc("sv_record_duplicate_letter_issue",{p_edition:edition.id,p_canonical:submission.id,p_duplicate:group.duplicate_id,p_author:selected?.id,p_actor_user:guest?null:userId,p_actor_guest:guest?originalGuestId:null});
@@ -106,6 +111,7 @@ export async function GET(
     edition.delivery_mode === "virtual";
 
   const defaultFilename =
+    addressedAuthor&&!addressedAuthor.is_presenting ? `Coauthor_Acceptance_${submission.submission_number}.pdf` :
     format === "two_page_dossier"
       ? `Presentation_Dossier_${submission.submission_number}.pdf`
       : format === "single_page_compact" && isVirtual

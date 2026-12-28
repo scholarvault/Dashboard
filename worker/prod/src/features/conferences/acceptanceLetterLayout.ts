@@ -104,12 +104,12 @@ function bodyOne(doc:jsPDF,d:AcceptanceLetterData,base:number,y:number,paint:boo
     ly+=h+mm(16);
   }
   if(!d.registered)ly=text(doc,LETTER_ACCEPTANCE_NOT_REGISTRATION,x,ly,main,Math.max(7,base*.88),"normal",C.bodyMuted,1.5,paint)+mm(8);
-  ly=text(doc,d.isVirtual?LETTER_JOINING_ONLINE:"Venue: "+(d.place||d.venueDetails||"Details supplied by the organizers"),x,ly,main,Math.max(7,base*.88),"normal",C.bodyMuted,1.45,paint);
+  ly=text(doc,d.coauthorOnly?"Optional attendance is subject to the conference registration process.":d.isVirtual?LETTER_JOINING_ONLINE:"Venue: "+(d.place||d.venueDetails||"Details supplied by the organizers"),x,ly,main,Math.max(7,base*.88),"normal",C.bodyMuted,1.45,paint);
 
   const inner=sidebar-pad*2;
   const items:[string,string][]=[
     ["Submission",d.referenceId],["Track",d.trackName],
-    ["Presentation",LETTER_DELIVERY[delivery(d)]],["Slot",d.sessionDuration],["Proceedings",d.archivalText],["Authors",d.displayAuthors.join("\n")],
+    ["Paper presentation",LETTER_DELIVERY[delivery(d)]],["Slot",d.coauthorOnly?"For the designated presenter":d.sessionDuration],["Proceedings",d.archivalText],["Authors",d.displayAuthors.join("\n")],
   ];
   const heading=measure(doc,"PAPER",inner,Math.max(6.5,base*.72),"bold",1.2);
   const title=measure(doc,d.paperTitle,inner,Math.max(7,base*.9),"bold",1.32);

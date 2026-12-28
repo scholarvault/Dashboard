@@ -34,3 +34,14 @@ for(const mode of ["in_person","hybrid"]){
 }
 
 console.log("PASS: online, 500-char title, in-person and hybrid dossier/compact and online dossier");
+const coauthor={...paper,acceptance_letter_recipient_id:"coauthor",authors:[{...paper.authors[0],id:"presenter"},{id:"coauthor",name:"Meera Example",email:"meera@example.invalid",institution:"Example University",country:"India",is_presenting:false,is_corresponding:false,author_order:2}]};
+const roleData=buildAcceptanceLetterData(coauthor,online);
+assert.equal(roleData.authorName,"Meera Example");
+assert.equal(roleData.coauthorOnly,true);
+assert.equal(roleData.referenceId,paper.submission_number);
+assert.equal(roleData.displayAuthors.length,2);
+assert.ok(roleData.bodyParagraphs.join(" ").includes("co-author"));
+assert.ok(roleData.bodyParagraphs.join(" ").includes("does not confirm your own presentation slot"));
+assert.equal(roleData.notesText,"");
+render("individual-coauthor",coauthor,{...online,delivery_mode:"in_person"},"two_page_dossier",1);
+console.log("PASS individually addressed co-author acceptance: same canonical reference, both authors, one page, no visa dossier or own presenter claim.");
