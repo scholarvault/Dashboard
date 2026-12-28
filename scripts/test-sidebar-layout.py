@@ -31,6 +31,14 @@ def free_port():
 def assert_hit(locator):
     assert locator.evaluate(CHECK_HIT), f"Hit intercepted: {locator.inner_text()}"
 
+def scroll_row(locator):
+    # The engine's automatic scroll helper holds an element handle while React
+    # updates the scroll-edge state. Resolve the locator on the current layout
+    # and use the native nearest scroll surface, then verify actual hit testing.
+    expect(locator).to_be_visible()
+    locator.evaluate("el => el.scrollIntoView({block:'center',inline:'nearest'})")
+    assert_hit(locator)
+
 def check_mobile(browser, url, width, height, simulate_ios=False):
     context = browser.new_context(
         viewport={"width": width, "height": height}, has_touch=True,
@@ -73,14 +81,14 @@ def check_mobile(browser, url, width, height, simulate_ios=False):
     rows = scroller.locator(ROW).all()
     assert len(rows) >= 20, len(rows)
     for row in rows:
-        row.scroll_into_view_if_needed()
+        scroll_row(row)
         assert row.bounding_box()["height"] >= 44, row.inner_text()
         assert_hit(row)
     assert abs(account.bounding_box()["y"] - before) <= 1
 
     # Arrow navigation exercises the same row bounds and crosses the footer boundary.
-    registrations = dialog.get_by_role("button", name="Registrations and payments")
-    certificates = dialog.get_by_role("button", name="Certificates")
+    registrations = dialog.locator('[data-row-id="registrations"]')
+    certificates = dialog.locator('[data-row-id="credentials"]')
     registrations.focus()
     page.keyboard.press("ArrowDown")
     expect(certificates).to_be_focused()
@@ -98,7 +106,7 @@ def check_mobile(browser, url, width, height, simulate_ios=False):
     assert_hit(dialog.get_by_role("button", name="Conference settings"))
 
     # Touch activation must select the certificate, never Help/Settings.
-    certificates.scroll_into_view_if_needed()
+    scroll_row(certificates)
     assert_hit(certificates)
     certificates.tap()
     expect(page.locator("[data-current-page]")).to_have_text("credentials")
@@ -121,7 +129,7 @@ def check_mobile(browser, url, width, height, simulate_ios=False):
     expect(nav.locator('[data-row-id="credentials"]').locator("xpath=ancestor::div[@inert][1]")).to_have_count(1)
     group.tap()
     expect(group).to_have_attribute("aria-expanded", "true")
-    certificates.scroll_into_view_if_needed()
+    scroll_row(certificates)
     assert_hit(certificates)
     context.close()
     print(f"PASS {browser.browser_type.name} {width}x{height}" + (" installed inset" if simulate_ios else ""))
@@ -137,7 +145,7 @@ def check_desktop(browser, url, width, height):
     footer = page.get_by_role("button", name="Help and feedback")
     before = footer.bounding_box()["y"]
     certificates = nav.get_by_role("button", name="Certificates")
-    certificates.scroll_into_view_if_needed()
+    scroll_row(certificates)
     assert_hit(certificates)
     assert abs(footer.bounding_box()["y"] - before) <= 1
     assert certificates.bounding_box()["height"] == 32
