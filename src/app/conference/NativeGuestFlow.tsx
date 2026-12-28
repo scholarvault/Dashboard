@@ -141,7 +141,7 @@ function RequestTracker({slug,reference}:{slug:string;reference:string}){
  </form>
 }
 type GuestVersion={version_number:number;version_type:string;original_filename:string;file_size:number;created_at:string};
-type GuestRecord={id:string;title:string;abstract?:string;decision_status:string;screening_status:string;email_verification_status:string;revision_due_at?:string;revisionAllowed:boolean;latestVersion:number;revisionFeedback?:string;versions:GuestVersion[]};
+type GuestRecord={linkedReference?:string;id:string;title:string;abstract?:string;decision_status:string;screening_status:string;email_verification_status:string;revision_due_at?:string;revisionAllowed:boolean;latestVersion:number;revisionFeedback?:string;versions:GuestVersion[]};
 function GuestRevisionForm({slug,reference,version,onReceived}:{slug:string;reference:string;version:number;onReceived:(version:number)=>void}){
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  async function submit(ev:FormEvent<HTMLFormElement>){
@@ -175,7 +175,8 @@ export function NativeGuestSubmissionRecord(){
  return <Card title="Your abstract submission" description={reference}><div className="space-y-3">
   {q.isLoading?<p role="status">Opening your submission.</p>:d?<><p className="flex items-center gap-2 text-sm text-ok"><CheckCircle2 className="size-5"/>Email verified</p><p className="font-semibold text-ink">{d.title}</p>
   {d.abstract&&<details><summary className="cursor-pointer text-sm font-medium">Submitted abstract</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm">{d.abstract}</p></details>}
-  <p className="text-sm text-ink-3">Status: {status}</p>
+  <p className="text-sm text-ink-3">Status: {d.linkedReference?"Linked as co-author":status}</p>
+  {d.linkedReference&&<div className="rounded-xl border border-line bg-paper p-3 text-sm space-y-2"><p>Your submission is retained and linked to accepted paper {d.linkedReference}. You are listed as co-author; a separate presenter registration is not required. If you wish to attend, select the co-author pass on the registration page.</p><Button variant="outline" render={<a href={`/c/${encodeURIComponent(slug)}/register`}/>}>Optional co-author registration</Button><Button variant="outline" render={<a href={`/api/conferences/${encodeURIComponent(slug)}/submissions/${encodeURIComponent(reference)}/acceptance-letter`}/>}>Download your acceptance letter</Button></div>}
   {received!==null&&<p role="status" className="rounded-xl bg-ok-wash p-3 text-sm text-ok">Revision v{received} received under {reference}. Your earlier versions are retained.</p>}
   {asking&&d.revision_due_at&&<p className="text-sm">Revision due {new Date(d.revision_due_at).toLocaleDateString()}</p>}
   {asking&&d.revisionFeedback&&<blockquote className="whitespace-pre-wrap rounded-xl border-l-2 border-warn bg-warn-wash/40 p-3 text-sm text-ink">{d.revisionFeedback}</blockquote>}

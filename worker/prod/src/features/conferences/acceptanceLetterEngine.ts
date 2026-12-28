@@ -378,6 +378,7 @@ export function buildAcceptanceLetterData(
 
   const authors = Array.isArray(submission?.authors) ? [...submission.authors].sort((a,b)=>(Number(a.author_order)||999)-(Number(b.author_order)||999)) : [];
   const primaryAuthor =
+    authors.find((a: any) => a.id === submission?.acceptance_letter_recipient_id) ||
     authors.find((a: any) => a.is_corresponding) ||
     authors[0] ||
     submission?.custom_answers?.public_form_contact ||

@@ -60,9 +60,20 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const access = await requireOrganizer(slug);
   if (access.response || !access.userId || !access.edition) return access.response;
   const body = await request.json();
+  if (body.action === "link_duplicate" || body.action === "unlink_duplicate") {
+    if (body.action === "link_duplicate" && body.confirmed !== true) return NextResponse.json({error:"Confirm the authors and presentation roles."},{status:400});
+    const ids=[String(body.canonical_id||""),String(body.duplicate_id||"")];
+    if(ids.some(id=>! /^[0-9a-f-]{36}$/i.test(id))) return NextResponse.json({error:"Choose two papers."},{status:400});
+    const emails=Array.isArray(body.confirmed_emails)?body.confirmed_emails.map(e=>String(e).trim().toLowerCase()):[];
+    const {data,error}=await supabaseAdmin.rpc("sv_link_duplicate_paper",{p_edition:access.edition.id,p_canonical:ids[0],p_duplicate:ids[1],p_actor:access.userId,p_unlink:body.action==="unlink_duplicate",p_use_duplicate_title:body.use_duplicate_title===true,p_confirmed_emails:emails});
+    if(error)return NextResponse.json({error:"Duplicate linking is unavailable. No changes were confirmed."},{status:503});
+    if(!["linked","existing","unlinked"].includes(data?.status))return NextResponse.json({error:({identity_unverified:"Both corresponding authors must independently verify their email.",registration_exists:"A registration already exists. Resolve it separately before linking.",different_paper:"The abstracts or tracks do not match exactly.",letter_or_decision_exists:"A later acceptance letter or decision exists; the link cannot be reversed automatically.",review_exists:"The duplicate has review history and cannot be linked automatically.",protected:"This paper has an established state and cannot be linked automatically."})[data?.status]||"This pair is not eligible for automatic linking."},{status:409});
+    return NextResponse.json(data);
+  }
   const submissionId = String(body.submission_id || "");
   const { data: submission } = await supabaseAdmin.from("conference_submissions").select("*, authors:conference_submission_authors(id,name,email,is_corresponding,author_order)").eq("id", submissionId).eq("conference_edition_id", access.edition.id).maybeSingle();
   if (!submission) return NextResponse.json({ error: "Submission not found" }, { status: 404 });
+  if (submission.custom_answers?.duplicate_link) return NextResponse.json({error:"This paper is linked as a duplicate; use the canonical record or unlink it."},{status:409});
   const now = new Date().toISOString();
 
   if (body.action === "screening") {

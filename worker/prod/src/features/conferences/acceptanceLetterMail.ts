@@ -8,7 +8,7 @@ export const acceptanceLetterSubmissionColumns = "*, track:conference_tracks(id,
 
 type Edition = { id: string; slug?: string; name?: string; short_name?: string | null; starts_at?: string | null; series?: { acronym?: string | null } | null; settings?: { acceptance_letter?: unknown } | null };
 type Author = { email?: string | null; author_order?: number | null; is_corresponding?: boolean | null };
-type Submission = { id: string; conference_edition_id: string; submission_number: string; decision_status: string; withdrawn_at?: string | null; updated_at?: string | null; submitted_at?: string | null; authors?: Author[]; presentation_modality?: string; registration?: { participation_mode?: string } };
+type Submission = { acceptance_letter_recipient_id?: string; id: string; conference_edition_id: string; submission_number: string; decision_status: string; withdrawn_at?: string | null; updated_at?: string | null; submitted_at?: string | null; authors?: Author[]; presentation_modality?: string; registration?: { participation_mode?: string } };
 type MailRow = { conference_edition_id?: string | null; template_key: string; recipient_email: string; template_data?: Record<string, unknown> | null };
 type Attachment = { filename: string; content: string };
 const norm = (s: unknown) => String(s || "").trim().toLowerCase();
@@ -42,7 +42,7 @@ export async function officialAcceptancePdf(db: SupabaseClient, submission: Subm
   if (!Number.isFinite(date.getTime()) || !date.getTime()) throw new Error("Acceptance issuance date unavailable");
   const doc = await generateAcceptanceLetterPdf({ ...submission, acceptance_letter_issue_at: date.toISOString() }, edition, edition.settings?.acceptance_letter as never, origin, format || undefined);
   doc.setCreationDate(date);
-  doc.setFileId(createHash("sha256").update(`${edition.id}:${submission.id}:${date.toISOString()}:${format || "default"}`).digest("hex").slice(0,32));
+  doc.setFileId(createHash("sha256").update(`${edition.id}:${submission.id}:${date.toISOString()}:${format || "default"}${submission.acceptance_letter_recipient_id?":"+submission.acceptance_letter_recipient_id:""}`).digest("hex").slice(0,32));
   const pdf = Buffer.from(doc.output("arraybuffer"));
   if (!pdf.length || pdf.subarray(0, 5).toString() !== "%PDF-") throw new Error("Acceptance letter PDF could not be generated");
   return pdf;

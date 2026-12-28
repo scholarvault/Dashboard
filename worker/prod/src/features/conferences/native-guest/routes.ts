@@ -144,9 +144,11 @@ export const guestSubmissionRecord={
  },true);},
  GET:async(req:Request,{params}:any)=>{const {slug,reference}=await params;return handle(req,slug,async e=>{
   if(!validReference(reference))return fail("Submission not found.",404);
-  const {data:s}=await db.from("conference_submissions").select("id,submission_number,title,abstract,submission_status,screening_status,review_status,decision_status,email_verification_status,submitted_at,revision_due_at,guest_author_id,owner_user_id,versions:conference_submission_versions(version_number,version_type,original_filename,file_size,created_at),decisions:conference_decisions(decision,public_comments,decided_at),events:conference_submission_events(event_type,reason,created_at,visible_to_author)").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
+  const {data:s}=await db.from("conference_submissions").select("id,submission_number,title,abstract,submission_status,screening_status,review_status,decision_status,email_verification_status,submitted_at,revision_due_at,guest_author_id,owner_user_id,custom_answers,versions:conference_submission_versions(version_number,version_type,original_filename,file_size,created_at),decisions:conference_decisions(decision,public_comments,decided_at),events:conference_submission_events(event_type,reason,created_at,visible_to_author)").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
   if(!s||!await getGuestSession(req,s.id))return fail("Submission not found or access expired.",404);
-  const {guest_author_id,owner_user_id,versions,decisions,events,...record}=s;
+  const {guest_author_id,owner_user_id,custom_answers,versions,decisions,events,...record}=s;
+  const duplicate=custom_answers?.duplicate_link;
+  if(duplicate)return json({ok:true,data:{...record,linkedReference:duplicate.canonical_reference,revisionAllowed:false,latestVersion:0,versions:[]}});
   const asking=s.screening_status==="revision_required"||["minor_revision","major_revision"].includes(s.decision_status);
   const latestDecision=(decisions||[]).filter(d=>d.decision===s.decision_status).sort((a,b)=>String(b.decided_at).localeCompare(String(a.decided_at)))[0];
   const latestScreening=(events||[]).filter(x=>x.visible_to_author&&x.event_type==="screening.updated").sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)))[0];

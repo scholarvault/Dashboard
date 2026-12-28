@@ -23,6 +23,7 @@
  * from the submission's events and registrations.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {DuplicatePaperDesk} from "./DuplicatePaperDesk";
 import {AuthorPapers} from "./AuthorPapers";
 import { guestRevisionAiBlocked, toPaper, toScreenItem, deskOf as realDesk, waiverOf as realWaiver, useRealAbstracts, type ProdSub } from "@/app/real/abstracts";
 import { useOpenAuthed, useOrgApi, useRealMode, useRefreshOrg } from "@/app/real/organizer";
@@ -238,6 +239,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
   return (
     <div className="flex flex-col gap-4">
       {real&&slug&&<AuthorPapers key={slug} slug={slug} subs={R.subs}/>}
+      {real&&slug&&<DuplicatePaperDesk key={slug} slug={slug} subs={R.allSubs}/>}
       {/* The pipeline: four stages, one row. Scrolls sideways on a phone. */}
       <div className="flex items-end gap-2">
         <nav aria-label="Abstract stages" className="-mx-3 flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 [scrollbar-width:none]">

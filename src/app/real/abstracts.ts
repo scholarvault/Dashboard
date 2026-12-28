@@ -146,6 +146,7 @@ export type RealAbstracts = {
   loading: boolean;
   error: Error | null;
   subs: ProdSub[];
+  allSubs: ProdSub[];
   extras: Extras;
   pool: (ComboboxOption & { load: number; tracks: string[]; conflict?: string; availability?: Availability })[];
   refetch: () => void;
@@ -178,6 +179,7 @@ export function useRealAbstracts(): RealAbstracts {
     loading: subs.isLoading,
     error: (subs.error as Error | null) ?? null,
     subs: list,
+    allSubs: subs.data?.submissions ?? [],
     extras: extra,
     pool,
     refetch: () => void (subs.refetch(), extras.refetch()),
