@@ -1,3 +1,4 @@
+import {designOf,type MailDesign} from "../../../src/lib/conferenceMail";
 /**
  * Real-data routes for the organizer area (designed UI on real data, 12 Dec 2026). Owned by the organizer rework.
  * Mounted from worker/index.ts. Read docs/13-real-data-rework-brief.md first.
@@ -405,7 +406,7 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
       tracks?: string[];
       fees?: { id: string; label: string; amount: number | null; currency: string }[];
       /** The brand colour, "#RRGGBB" or "" to clear (kept in settings.brand_color). */
-      brand?: string;
+      brand?: string; mail?:MailDesign; submissionOpen?:string; registrationOpen?:string;
     };
     const b = (await c.req.json().catch(() => ({}))) as Body;
     const audit = (action: string, data: unknown) => db.from("conference_audit_log").insert({ organization_id: (a.edition as Record<string, unknown>).organization_id, conference_edition_id: id, actor_user_id: c.get("userId"), action, entity_type: "edition", entity_id: id, new_data: data });
@@ -428,6 +429,17 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
       submission_closes_at: day(at("abstracts"), "23:59:00"),
       registration_closes_at: day(at("registration"), "23:59:00"),
     };
+    for(const [value,open,close] of [[b.submissionOpen,"submission_opens_at","submission_closes_at"],[b.registrationOpen,"registration_opens_at","registration_closes_at"]] as const){
+      if(value===undefined&&edPatch[close]===undefined)continue;
+      if(value!==undefined){
+        if(typeof value!=="string"||(value!==""&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)||!Number.isFinite(Date.parse(value+"+05:30")))))return c.json({error:"Invalid opening time."},400);
+        edPatch[open]=value?value+"+05:30":null;
+      }
+      const existing=a.edition as Record<string,unknown>;
+      const starts=value===undefined?existing[open]:edPatch[open];
+      const ends=edPatch[close]??existing[close];
+      if(starts&&ends&&Date.parse(String(starts))>=Date.parse(String(ends)))return c.json({error:"Opening time must precede the closing deadline."},400);
+    }
     // The brand colour lives in settings (16 Dec 2026); the rest of settings is left exactly as it is.
     if (typeof b.brand === "string" && (b.brand === "" || /^#[0-9a-f]{6}$/i.test(b.brand))) {
       const cur = ((a.edition as Record<string, unknown>).settings ?? {}) as Record<string, unknown>;
@@ -437,6 +449,12 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
         else delete next.brand_color;
         edPatch.settings = next;
       }
+    }
+    if(b.mail!==undefined){
+      const design=designOf({email_design:b.mail});
+      if(!b.mail||design.logo!==b.mail.logo||design.accent!==b.mail.accent||typeof b.mail.signature!=="string"||b.mail.signature.length>110)return c.json({error:"Check the email logo, colour and closing line."},400);
+      const current=edPatch.settings ?? (a.edition as Record<string,unknown>).settings ?? {};
+      edPatch.settings={...(current as Record<string,unknown>),email_design:design};
     }
     for (const k of Object.keys(edPatch)) if (edPatch[k] === undefined) delete edPatch[k];
     if (Object.keys(edPatch).length) {

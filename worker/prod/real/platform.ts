@@ -711,7 +711,7 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
     const msg =
       row.template_key === BROADCAST
         ? { subject: String(d.subject ?? ""), html: broadcastHtml(String(d.subject ?? ""), String(d.text ?? ""), ed), text: String(d.text ?? "") }
-        : renderConferenceEmail({ id: String(ins.data.id), template_key: row.template_key, recipient_email: row.recipient_email, template_data: row.template_data, attempts: 1 });
+        : renderConferenceEmail({ id: String(ins.data.id), template_key: row.template_key, recipient_email: row.recipient_email, template_data: row.template_data, attempts: 1 }, (await db.from("conference_editions").select("settings").eq("id",row.conference_edition_id).maybeSingle()).data?.settings);
     const out = await deliver(c, db, [{ outboxId: String(ins.data.id), to: row.recipient_email, ...msg }]);
     return c.json({ id: ins.data.id, ...out }, out.sent ? 200 : 502);
   });

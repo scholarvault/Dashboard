@@ -1,3 +1,4 @@
+import { ChartNoAxesColumn } from "lucide-react";
 /**
  * The proposed navigation, per workspace. Built from the read-only audit of
  * app.scholarvault.in: every live page has a home here (see `from`), and
@@ -142,7 +143,7 @@ export function navFor(role: Role, { liveDay = false, conference, admin = true }
           // Not tied to one conference: messages reach people across all of them, a stage can serve any, accounts are connected once.
           { id: "messages", label: "Messages", icon: Send },
           // The platform admin's desk (QuickPay, invoices, ledger). Other organizers never see it; the Worker refuses them too.
-          ...(admin ? [{ id: "money", label: "Money", icon: Wallet }, { id: "stories", label: "Research Stories", icon: Newspaper }] : []),
+          ...(admin ? [{ id: "money", label: "Money", icon: Wallet }, { id: "usage", label: "Usage", icon: ChartNoAxesColumn }, { id: "stories", label: "Research Stories", icon: Newspaper }] : []),
           { id: "stage", label: liveDay ? "Virtual Stage · live" : "Virtual Stage", icon: liveDay ? Radio : Mic, dot: liveDay },
           { id: "connectors", label: "Connectors", icon: Plug },
         ],

@@ -88,7 +88,7 @@ export function HelpPage() {
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
       <div className="flex min-w-0 flex-col gap-4">
-        {params.space==="research" && <><GuideLibrary/><details className="rounded-2xl border border-line bg-surface shadow-card"><summary className="cursor-pointer p-4 text-sm font-medium">Where are my records?</summary><ReturnGuide replay/></details></>}
+        {params.space==="research" && <><div className="flex flex-wrap gap-4 text-sm font-medium underline"><a href="/docs">Search ScholarVault Docs</a><a href="/docs/ask-ai">Ask AI examples</a><a href="/docs/changelog">Release history</a></div><GuideLibrary/><details className="rounded-2xl border border-line bg-surface shadow-card"><summary className="cursor-pointer p-4 text-sm font-medium">Where are my records?</summary><ReturnGuide replay/></details></>}
         {/* Ask */}
         <section className="rounded-2xl border border-line bg-surface p-4 shadow-card">
           <h2 className="text-[15px] font-semibold text-ink">Ask the ScholarVault team</h2>

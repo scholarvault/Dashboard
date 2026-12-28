@@ -115,7 +115,7 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
 
   let query = supabaseAdmin
     .from("conference_email_outbox")
-    .select("id,template_key,recipient_email,template_data,status,attempts,next_attempt_at")
+    .select("id,conference_edition_id,template_key,recipient_email,template_data,status,attempts,next_attempt_at")
     .in("status", ["pending", "failed"])
     .lt("attempts", MAX_ATTEMPTS)
     .or(`next_attempt_at.is.null,next_attempt_at.lte.${now}`)
@@ -163,7 +163,8 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
     }
 
     try {
-      const message = renderConferenceEmail(row as ConferenceEmailRow);
+      const edition=row.conference_edition_id?await supabaseAdmin.from("conference_editions").select("settings").eq("id",row.conference_edition_id).maybeSingle():null;
+      const message = renderConferenceEmail(row as ConferenceEmailRow,edition?.data?.settings);
       const response = await new Resend(String(env.RESEND_API_KEY)).emails.send({
         from: typeof env.CONFERENCE_EMAIL_FROM === "string" && env.CONFERENCE_EMAIL_FROM ? env.CONFERENCE_EMAIL_FROM : "ScholarVault <notifications@scholarvault.in>",
         replyTo: typeof env.CONFERENCE_EMAIL_REPLY_TO === "string" && env.CONFERENCE_EMAIL_REPLY_TO ? env.CONFERENCE_EMAIL_REPLY_TO : "support@scholarvault.in",

@@ -192,7 +192,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!origin || !(/^https:\/\/([a-z0-9-]+\.)*scholarvault\.in$/i.test(origin) || getAllowedOriginsForEdition(edition).includes(origin))) return NextResponse.json({error:"Website not authorized"},{status:403});
   if(Number(request.headers.get("content-length"))>22*1024*1024) return NextResponse.json({error:"Submission too large"},{status:413});
   if (!guestIntakeEnabled(edition)) return respondWithCors(NextResponse.json({ ok: false, error: { code: "disabled", message: "Guest submission is not enabled for this conference" } }, { status: 403 }), origin, edition);
-  if (!["published", "submission_open", "live"].includes(edition.status) || (edition.submission_closes_at && new Date(edition.submission_closes_at) < new Date())) return respondWithCors(NextResponse.json({ ok: false, error: { code: "closed", message: "Abstract submission is not open" } }, { status: 409 }), origin, edition);
+  if (!["published", "submission_open", "live"].includes(edition.status) || (edition.submission_opens_at && new Date(edition.submission_opens_at) > new Date()) || (edition.submission_closes_at && new Date(edition.submission_closes_at) < new Date())) return respondWithCors(NextResponse.json({ ok: false, error: { code: "closed", message: "Abstract submission is not open" } }, { status: 409 }), origin, edition);
 
   const form = await request.formData();
   const title = String(form.get("title") || "").trim();

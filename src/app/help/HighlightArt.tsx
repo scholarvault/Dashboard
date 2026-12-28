@@ -49,7 +49,7 @@ export function HighlightArt({ art, className }: { art: Highlight["art"]; classN
   }
   if (art === "guide" || art === "checks" || art === "individuals" || art === "desk") {
     const [Icon, title, line, status] = ({
-      guide: [PlayCircle, "Citation audit", "Checking references", "00:08 / 00:15"],
+      guide: [PlayCircle, "ScholarVault Docs", "Ask AI examples", "Research guides"],
       checks: [ShieldCheck, "Saved check", "Indexing claim", "Needs review"],
       individuals: [Mail, "Individuals", "Selected recipients", "2 people"],
       desk: [FileText, "Assigned paper", "Conflict declaration", "Complete"],

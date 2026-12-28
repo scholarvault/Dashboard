@@ -81,6 +81,7 @@ const RequestsBoard = page(() => import("./organizer/requests/RequestsBoard"), "
 const LetterStudio = page(() => import("./organizer/letter/LetterStudio"), "LetterStudio");
 const OrganizerConnectors = page(() => import("./organizer/OrganizerSections"), "OrganizerConnectors");
 const MoneyStudio = page(() => import("./organizer/money/MoneyStudio"), "MoneyStudio");
+const UsageDesk = page(() => import("./organizer/UsageDesk"), "UsageDesk");
 const StoriesDesk = page(() => import("./organizer/stories/StoriesDesk"), "StoriesDesk");
 const BillingPage = page(() => import("./billing/BillingPage"), "BillingPage");
 const ReferPage = page(() => import("./refer/ReferPage"), "ReferPage");
@@ -136,6 +137,7 @@ const PAGES: Record<Role, Record<string, Page>> = {
     inbox: { kind: "page", C: () => <OrganizerInbox /> },
     messages: { kind: "page", C: MessagesStudio },
     money: { kind: "page", C: MoneyStudio },
+    usage: { kind: "page", C: UsageDesk },
     stories: { kind: "page", C: StoriesDesk },
     stage: { kind: "page", C: StageGate },
     connectors: { kind: "page", C: OrganizerConnectors },

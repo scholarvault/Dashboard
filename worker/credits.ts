@@ -163,7 +163,7 @@ export async function recordFree(db: SupabaseClient, userId: string, u: TurnUsag
 
 /** Write the turn, then raise the organizer alert if a threshold was crossed. */
 export async function recordTurn(db: SupabaseClient, userId: string, u: TurnUsage, credits:number): Promise<void> {
-  await db.from("ai_usage_events").insert({
+  const {error}=await db.from("ai_usage_events").insert({
     user_id: userId,
     mode: u.mode,
     model: u.model,
@@ -174,6 +174,7 @@ export async function recordTurn(db: SupabaseClient, userId: string, u: TurnUsag
     paise: u.paise,
     credits,
   });
+  if(error){console.error("AI usage insert failed",error.code,credits); return;}
   await maybeAlert(db, userId);
 }
 

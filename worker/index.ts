@@ -1,3 +1,4 @@
+import { report, firecrawlBalance } from "./usage-report";
 import { handleDedicatedQuickPay, isDedicatedQuickPay } from "./quickpay-dedicated";
 import { isRetiredQuickPayAdmin, retiredQuickPayAdmin } from "./quickpay-admin-retired";
 import { createSavedQuickPayCheckout, savedGatewayConfigured, type SavedQuickPayEnv } from "./quickpay-saved";
@@ -1862,6 +1863,16 @@ app.post("/tools/citations", async (c) => {
 
 /* ── the AI route ─────────────────────────────────────────────────────── */
 
+app.get("/admin/usage-report",async c=>{
+  c.header("Cache-Control","private, no-store");
+  if(!(await isPlatformAdmin(c)))return c.json({error:"Administrator only"},403);
+  const db=c.get("db");
+  if(!db)return c.json({error:"Meter unavailable"},503);
+  try {
+    const [usage,firecrawl]=await Promise.all([report(db,c.req.query("period")||"today"),firecrawlBalance(c.env.FIRECRAWL_API_KEY)]);
+    return c.json({...usage,firecrawl});
+  }catch{return c.json({error:"Report unavailable"},503)}
+});
 app.get("/admin/ai-usage",async c=>{
   if(!(await isPlatformAdmin(c)))return c.json({error:"Administrator only"},403);
   c.header("Cache-Control","private, no-store");
@@ -2061,6 +2072,7 @@ app.post("/chat", async (c) => {
         }
         const finished = !failed && usage && (answer.trim().length>0 || cardKinds.length>0);
         const charged = db && userId && finished && await spendCredits(db,userId,cost) ? cost : 0;
+        if(db && userId && usage) await recordTurn(db,userId,{mode,...usage},charged);
         send("receipt",{type:"receipt",credits:charged});
         if (db && userId && finished) {
           // Saved before "done", so a thumbs up tapped the moment the answer ends finds its turn.
@@ -2070,7 +2082,6 @@ app.post("/chat", async (c) => {
           send("turn", { type: "turn", id: saved ? id : null, empty: missing });
         }
         if (db && userId && usage) {
-          await recordTurn(db, userId, { mode, ...usage }, charged);
           const after = await getWallet(db, userId);
           // The browser reads `type` from the data, not the SSE event name.
           send("wallet", { type: "wallet", wallet: after });
@@ -3430,7 +3441,7 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     const asset = !path.startsWith("/api/") && base.ASSETS;
     const redirect = publicLink(request);
     if (redirect) return redirect;
-    if (asset && ["GET","HEAD"].includes(request.method) && /^\/(?:install|docs(?:\/(?:changelog|scvs|abstract-submission|conference-finder|submissions|research-vault|academic-impact|ai-resume-maker|conferences|venue|map|ask|cite|integrity|polish|studio|papers|certificates|vault|cv|numbers))?)\/?$/.test(path)) return asset.fetch(request);
+    if (asset && ["GET","HEAD"].includes(request.method) && /^\/(?:install|docs(?:\/(?:changelog|scvs|abstract-submission|conference-finder|submissions|research-vault|academic-impact|ai-resume-maker|conferences|venue|map|ask|cite|integrity|polish|studio|papers|certificates|vault|cv|numbers|ask-ai|usage|gold-plan|scholarvault-credits|getting-started|registrations|organizer|reviewer|profile|billing|referral-program|examples|reference))?)\/?$/.test(path)) return asset.fetch(request);
     if(asset && ["GET","HEAD"].includes(request.method) && /^\/(?:verify\/(?:certificate|conference|conference-trust)\/[\w-]+|conference\/[\w-]+\/replay)\/?$/.test(path)) return asset.fetch(request);
     if(asset && ["GET","HEAD"].includes(request.method) && /^\/conference\/[\w-]+\/(?:access|embed|live(?:\/sign-in)?)\/?$/.test(path) && !url.searchParams.has("room") && !url.searchParams.has("provider"))return asset.fetch(request);
     if (asset && ["GET","HEAD"].includes(request.method)){

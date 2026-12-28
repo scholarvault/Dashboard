@@ -1,3 +1,6 @@
+import {Mail} from "lucide-react";
+import {EmailDesign} from "./EmailDesign";
+import {designOf,type MailDesign} from "@/lib/conferenceMail";
 /**
  * Conference settings, redesigned (Dec 2026). Not the old long page with an
  * outline rail: a control panel.
@@ -46,9 +49,13 @@ type RealSettings = {
   fees: { id: string; name: string; amount: number; currency: string; is_active: boolean }[];
   team: { id: string; role: string; name: string | null; email: string | null }[];
 };
-type Ops = { real: boolean; data?: RealSettings; save: (d: Draft) => Promise<void>; act: (a: "close" | "offline" | "archive") => Promise<void> };
+type Ops = { real: boolean; data?: RealSettings; save: (d: Draft, previous: Draft) => Promise<void>; act: (a: "close" | "offline" | "archive") => Promise<void> };
 
 /** The edition as a settings draft, from its own records. */
+function istInput(value:unknown){
+ const ms=Date.parse(String(value));
+ return Number.isFinite(ms)?new Date(ms+19800000).toISOString().slice(0,16):"";
+}
 function fromReal(c: Conference, r: RealSettings): Draft {
   return {
     name: c.name,
@@ -61,6 +68,8 @@ function fromReal(c: Conference, r: RealSettings): Draft {
     tracks: r.tracks.filter((t) => t.is_active).map((t) => ({ id: t.id, value: t.name })),
     fees: r.fees.filter((f) => f.is_active).map((f) => ({ id: f.id, label: f.name, currency: f.currency === "USD" ? "USD" : "INR", amount: f.amount })),
     early: { on: false, off: 20 },
+    submissionOpen:istInput(r.edition.submission_opens_at), registrationOpen:istInput(r.edition.registration_opens_at),
+    mail: designOf(r.edition.settings),
     brand: brandOf(r.edition.settings),
   };
 }
@@ -79,7 +88,8 @@ type Draft = {
   fees: Fee[];
   early: { on: boolean; off: number };
   /** The conference's brand colour, "#RRGGBB" or "" (16 Dec 2026): suggested for letter and certificate accents. */
-  brand: string;
+  submissionOpen:string; registrationOpen:string;
+  brand: string; mail:MailDesign;
 };
 
 /** The saved brand colour from edition settings, or "". */
@@ -111,7 +121,7 @@ function fromConference(c: Conference): Draft {
     tracks: TRACKS.map((t) => ({ id: t, value: t })),
     fees: FEES,
     early: { on: true, off: 20 },
-    brand: "",
+    submissionOpen:"", registrationOpen:"", brand: "", mail:designOf(null),
   };
 }
 
@@ -129,10 +139,11 @@ function dateIssues(d: Draft): Record<string, string> {
 
 const money = (f: Fee, n: number | null) => (n == null ? "—" : new Intl.NumberFormat("en-IN", { style: "currency", currency: f.currency, maximumFractionDigits: 0 }).format(n));
 
-type GroupId = "basics" | "dates" | "tracks" | "fees" | "team" | "check" | "danger";
+type GroupId = "mail" | "basics" | "dates" | "tracks" | "fees" | "team" | "check" | "danger";
 type Group = { id: GroupId; label: string; icon: ReactNode; line: string; summary: (d: Draft) => string; warn?: (d: Draft) => boolean };
 
 const GROUPS: Group[] = [
+  {id:"mail",label:"Email design",icon:<Mail/>,line:"Logo, colour and closing line for conference notifications.",summary:d=>d.mail.logo?"Custom logo":"ScholarVault"},
   { id: "basics", label: "Basics", icon: <Settings2 />, line: "Name, format, place and the days it runs.", summary: (d) => `${MODE_LABEL[d.mode]}${d.city ? ` · ${d.city}` : ""}` },
   { id: "dates", label: "Key dates", icon: <CalendarDays />, line: "Deadlines authors and delegates plan around.", summary: (d) => `${d.dates.length} dates`, warn: (d) => Object.keys(dateIssues(d)).length > 0 },
   { id: "tracks", label: "Tracks", icon: <Tags />, line: "What authors pick when they submit.", summary: (d) => `${d.tracks.length} tracks`, warn: (d) => d.tracks.length === 0 },
@@ -154,8 +165,13 @@ export function ConferenceSettings() {
   const ops: Ops = {
     real: real && Boolean(q.slug),
     data: q.data,
-    save: async (d) => {
-      await api(`/real/organizer/${q.slug}/settings`, { method: "PATCH", body: JSON.stringify({ name: d.name, short: d.short, mode: d.mode, city: d.city, starts: d.starts, ends: d.ends, dates: d.dates.map((k) => ({ id: k.id, at: k.at })), tracks: d.tracks.map((t) => t.value), fees: d.fees, brand: d.brand }) });
+    save: async (d, previous) => {
+      const changed=(k:keyof Draft)=>JSON.stringify(d[k])!==JSON.stringify(previous[k]);
+      await api(`/real/organizer/${q.slug}/settings`, { method: "PATCH", body: JSON.stringify({
+        ...Object.fromEntries((["name","short","mode","city","starts","ends","brand","fees","mail","submissionOpen","registrationOpen"] as const).filter(changed).map(k=>[k,d[k]])),
+        dates:d.dates.filter(k=>previous.dates.find(v=>v.id===k.id)?.at!==k.at).map(({id,at})=>({id,at})),
+        tracks:changed("tracks")?d.tracks.map(t=>t.value):undefined
+      }) });
       refresh("org-settings");
     },
     act: async (action) => {
@@ -222,6 +238,7 @@ function Panel({ c, ops }: { c: Conference; ops: Ops }) {
                   <p className="text-xs text-ink-3">{g.line}</p>
                 </div>
               </div>
+              {group === "mail" && <EmailDesign value={draft.mail} tag={draft.short} change={mail=>set({mail})}/>}
               {group === "basics" && <Basics d={draft} set={set} />}
               {group === "dates" && <Dates d={draft} set={set} />}
               {group === "tracks" && <Tracks d={draft} set={set} />}
@@ -241,7 +258,7 @@ function Panel({ c, ops }: { c: Conference; ops: Ops }) {
         onSave={async () => {
           if (ops.real) {
             try {
-              await ops.save(draft);
+              await ops.save(draft,saved);
             } catch (e) {
               toast.error("Not saved", { description: e instanceof Error ? e.message : undefined });
               throw e;
@@ -345,6 +362,12 @@ function Dates({ d, set }: { d: Draft; set: (p: Partial<Draft>) => void }) {
   };
   return (
     <>
+      <Card className="grid gap-3 sm:grid-cols-2">
+        {(["submissionOpen","registrationOpen"] as const).map(key=><label key={key} className="grid min-w-0 gap-2 text-sm">{key==="submissionOpen"?"Abstract submissions open":"Registration opens"} · IST
+          <input type="datetime-local" className="min-w-0 w-full rounded-lg border border-line bg-sunken p-2 text-base" value={d[key]} onChange={e=>set({[key]:e.target.value})}/>
+        </label>)}
+        <p className="text-xs text-ink-3 sm:col-span-2">Leave blank for no opening restriction. Closing dates are managed below.</p>
+      </Card>
       <Rail dates={sorted} issues={issues} />
       <Card className="p-0">
         <ul className="divide-y divide-line">

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-28 · Conference communication
+
+- Added edition email branding, example previews and IST opening controls. Settings now submit changed fields only. Public abstract intake honors the opening time.
+
+## 2026-12-28 · Organizer usage
+
+- Moved platform reporting from Connectors to Usage. Added time filters, account and tool totals, wallet checks and Firecrawl balance.
+
 ## 2026-12-28 · Documentation
 
 - Restored the long-form reference library, historical releases and Ask AI examples. Updated the Direct Pay homepage styling while retaining the Pages checkout.

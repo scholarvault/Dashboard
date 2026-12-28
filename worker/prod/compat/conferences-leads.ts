@@ -33,11 +33,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     template_key: "inbound_lead_received",
     template_data: {
       conferenceName: edition.name,
-      shortName: edition.short_name || "SVRIAS 2026",
-      conferenceTag: edition.short_name || "SVRIAS 2026",
+      shortName: edition.short_name || edition.name,
+      conferenceTag: edition.short_name || edition.name,
       recipientName: name || "Researcher",
       leadSource: source,
-      actionUrl: `/conferences/${edition.slug}`,
+      actionUrl: `/conference/${edition.slug}`,
+      conferenceSlug: edition.slug,
     },
   }, { onConflict: "idempotency_key" });
   // The download is available even if the mail provider is unavailable or a
