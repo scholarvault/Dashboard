@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-28 · Documentation
+
+- Restored the long-form reference library, historical releases and Ask AI examples. Updated the Direct Pay homepage styling while retaining the Pages checkout.
+
 ## 2026-12-27 · International checkout
 
 - Pass the selected USD currency explicitly to Dodo on public checkout. Never substitute the student product for an unmapped pass.

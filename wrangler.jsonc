@@ -11,6 +11,7 @@
   "routes": [
     { "pattern": "preview.app.scholarvault.in", "custom_domain": true },
     { "pattern": "app.scholarvault.in/*", "zone_id": "ec6359a12bfd8e4e0179496b873c9737" },
+    { "pattern": "pay.scholarvault.in/", "zone_id": "ec6359a12bfd8e4e0179496b873c9737" },
     { "pattern": "pay.scholarvault.in/q/*", "zone_id": "ec6359a12bfd8e4e0179496b873c9737" },
     { "pattern": "pay.scholarvault.in/admin*", "zone_id": "ec6359a12bfd8e4e0179496b873c9737" }
   ],
@@ -19,7 +20,7 @@
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/q/*", "/admin*", "/login", "/login/", "/_next/*", "/conference-embed.js", "/conference/*", "/conferences/*", "/verify/*", "/docs", "/docs/*", "/install", "/install/"]
+    "run_worker_first": ["/", "/api/*", "/q/*", "/admin*", "/login", "/login/", "/_next/*", "/conference-embed.js", "/conference/*", "/conferences/*", "/verify/*", "/docs", "/docs/*", "/install", "/install/"]
   },
   "observability": { "enabled": true },
   // Account-scoped protection for optional verified-receipt polling; never used by checkout/fulfillment.

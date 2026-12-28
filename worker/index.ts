@@ -4,6 +4,7 @@ import { createSavedQuickPayCheckout, savedGatewayConfigured, type SavedQuickPay
 import {registrations,canEnter,roomKey} from "./registration-access";
 import { summarizeRegistrations, confirmedSubmissionIds } from "../src/lib/conference-registration-metrics";
 import {creditQuote, freeHelp, prepareFiles} from "../src/chat/price";
+import {directPay} from "./direct-pay";
 import {emailQuickPay} from "./quickpay-email";
 import { getQuickPayDocumentDownload, retryQuickPayDocuments } from "./quickpay-documents";
 import { quickPayDocumentRoute } from "./quickpay-document-route";
@@ -3400,6 +3401,7 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (url.hostname==="pay.scholarvault.in" && path==="/") return directPay(request);
     if (isRetiredQuickPayAdmin(url)) return retiredQuickPayAdmin(request);
     if (isDedicatedQuickPay(url)) {
       // Only saved QuickPay paths and the retired admin notice are served on pay.scholarvault.in. Standalone

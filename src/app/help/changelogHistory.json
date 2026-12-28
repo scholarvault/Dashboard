@@ -1,0 +1,1261 @@
+[
+  {
+    "id": "2026-11-10",
+    "date": "November 10, 2026",
+    "title": "Diwali Update: Present Your Deck on the Virtual Stage, and Share Your Screen from a Phone",
+    "era": "November 2026 — Researcher Workspace & Organizer Tools",
+    "status": "Released",
+    "summary": "Speakers can now put a PDF deck on the Virtual Stage and drive it slide by slide, on either stage engine. The Share button reaches phones. Plus a mirror switch for your own camera and a set of mobile layout fixes for organizers.",
+    "groups": [
+      {
+        "title": "For Speakers: Present your deck on stage",
+        "items": [
+          {
+            "text": "Upload a PDF deck from the stage and press Present. Everyone in the room sees the same slide, and a person who joins late lands on the current one.",
+            "href": "/docs/organizer"
+          },
+          {
+            "text": "Prev, Next and Stop sit on the stage while your deck is live, so you can advance a slide mid-sentence.",
+            "href": "/docs/organizer"
+          },
+          {
+            "text": "The same deck works on both stage engines, so a speaker who uploaded on one can present on the other.",
+            "href": "/docs/organizer"
+          },
+          {
+            "text": "PowerPoint files are not accepted directly. Export the deck as a PDF first; the upload tells you if you pick the wrong file."
+          }
+        ]
+      },
+      {
+        "title": "For Everyone: Share your screen from a phone",
+        "items": [
+          {
+            "text": "The Share button now appears on a phone as well as a desktop. On iPhone and Android it shares the whole screen, so notifications and the status bar are visible to the room.",
+            "href": "/docs/organizer"
+          },
+          {
+            "text": "A phone shares at a lighter quality than a desktop, which keeps a mobile share smooth on a weak connection."
+          },
+          {
+            "text": "iPhone screen sharing carries no system audio. Use your microphone for sound."
+          }
+        ]
+      },
+      {
+        "title": "For Organizers: Stage polish",
+        "items": [
+          {
+            "text": "New \"Mirror my video\" switch in the stage A/V settings. It is display-only, stays set for that device, and never changes what the room sees.",
+            "href": "/docs/organizer"
+          },
+          {
+            "text": "The launch confirmation no longer sits under the phone's bottom bar, and its text wraps instead of running off the screen."
+          },
+          {
+            "text": "The stage hub header no longer overlaps on a narrow screen."
+          }
+        ]
+      },
+      {
+        "title": "Fixes and polish",
+        "items": [
+          {
+            "text": "Stage controls fit a small phone without sideways scrolling."
+          },
+          {
+            "text": "Long stage messages wrap instead of being cut off."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-11-07",
+    "date": "November 7, 2026",
+    "title": "Your Submission, In Full: Read the Complete Abstract and Download Your Manuscript",
+    "era": "November 2026 — Researcher Workspace & Organizer Tools",
+    "status": "Released",
+    "summary": "Authors can now open their own submission from the dashboard, read the full abstract, and download the manuscript PDF. Guest authors can return to a submission with the email link, without creating an account. Plus mobile and loading fixes.",
+    "groups": [
+      {
+        "title": "For Authors: Your submission, in full",
+        "items": [
+          {
+            "text": "Open any submission from your dashboard and read the complete abstract without leaving the page.",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "Download your manuscript PDF directly from the submission — no need to hunt for the public submission link.",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "Access is limited to you: the owner, the matching verified email, or a guest session. There is no public download URL."
+          }
+        ]
+      },
+      {
+        "title": "For Guest Authors: Return with the email link",
+        "items": [
+          {
+            "text": "Submitted without an account? Open the link in your confirmation email to view your submission again — no sign-up required.",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "If you later sign in with the same email, the submission is linked to your account automatically."
+          }
+        ]
+      },
+      {
+        "title": "For Organizers: Virtual Stage (Beta)",
+        "items": [
+          {
+            "text": "Organizers can run a live session with a waiting room, hand raise, chat, recording and post-session feedback. Marked Beta — expect changes before it is recommended for a live event.",
+            "href": "/docs/organizer"
+          }
+        ]
+      },
+      {
+        "title": "Fixes and polish",
+        "items": [
+          {
+            "text": "The dashboard Customize sheet no longer scrolls sideways on a phone."
+          },
+          {
+            "text": "The track-submission dialog no longer clips its buttons on a small screen."
+          },
+          {
+            "text": "Dashboard and workspace pages load faster."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-10-22",
+    "date": "October 22, 2026",
+    "title": "Academic Intelligence Milestone: Automated Travel Grants & Waivers, UPI Gateway Checkout, UGC-CAS PBAS Automation, and 100% Free AI Resume Maker",
+    "era": "October 2026 — Academic Intelligence & Unified Governance",
+    "summary": "Comprehensive platform update establishing dedicated capabilities across three primary user personas: College & University Faculty (PBAS / UGC-CAS Table 2 Scoring & Dossier Seals), Researchers & Scholars (AI Resume Maker & 1-Click Citation Import), and General Conference Delegates (Automated Travel Grants, Concession Vouchers, and Instant Zero-Rupee Checkout).",
+    "groups": [
+      {
+        "title": "For Faculty & Academic Leaders: PBAS & UGC-CAS Table 2 Engine",
+        "items": [
+          {
+            "text": "Statutory UGC Regulations 2018 (Table 2) scoring: Automated discipline-based calculations with 8 base points for Faculty of Sciences, Engineering, Medicine, and Agriculture vs 10 base points for Faculty of Humanities, Social Sciences, Law, and Languages.",
+            "href": "/docs/academic-impact"
+          },
+          {
+            "text": "Automated Clarivate Analytics Impact Factor augmentations (+10 for IF < 1.0, +15 for 1.0-2.0, +20 for 2.0-5.0, +25 for 5.0-10.0, and +30 for > 10.0) applied instantly upon journal entry."
+          },
+          {
+            "text": "Statutory 70/30 joint-authorship split enforcement: Single Author (100%), Two Authors (70% each), >2 Authors (First and Corresponding share 70% equally; remaining co-authors share 30%), and Supervisor & Research Scholar (70% each)."
+          },
+          {
+            "text": "Category 2 conference presentation scoring with mandatory statutory 10% ceiling enforcement per target stage benchmark (2.0 pts for Stage 1-2, 5.0 pts for Stage 2-3, 7.5 pts for Stage 3-4 Associate Professor, and 11.0 pts for Stage 4-5 Professor)."
+          },
+          {
+            "text": "1-Click vector PDF dossier generation complete with Candidate Declaration, HoD verification block, and official University IQAC scrutiny and attestation seals."
+          }
+        ]
+      },
+      {
+        "title": "For Researchers & Ph.D. Scholars: AI Resume Studio & 1-Click Scholar Import",
+        "items": [
+          {
+            "text": "AI Resume & Academic CV Maker (100% Free): Build, customize, and export audit-ready, ATS-compliant CVs with 5 gold-standard templates (Modern SaaS, Executive Leadership, Academic & Scholar, Minimalist Clean ATS, and Modern Professional Grid).",
+            "href": "/docs/ai-resume-maker"
+          },
+          {
+            "text": "Dynamic multi-page pagination: Intelligently calculates text bounding boxes to flow career history across 1, 2, 3, or more A4 pages with zero cut-off text or awkward section breaks."
+          },
+          {
+            "text": "1-Click Scholar Import Suite: Rapidly import entire publication libraries from ORCID (16-digit iD sync), Google Scholar (BibTeX export), ResearchGate (RIS/BibTeX), and persistent DOIs / arXiv IDs with automated duplicate prevention.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Universal Submission & Manuscript Tracker: Dual-destination routing allowing papers to be stored in the private Research Vault or actively tracked across external journal and conference review stages."
+          },
+          {
+            "text": "Tone Studio & Manuscript Intelligence: Automated structural analysis, scholarly tone calibration, and publication readiness checks for drafts and abstracts."
+          }
+        ]
+      },
+      {
+        "title": "For Conference Delegates & Organizers: Grants, Concessions & Registration",
+        "items": [
+          {
+            "text": "Automated Travel Grant & Concession Evaluation: Instant merit-based review for student, faculty, and early-career delegates with automatic dispatch of formal grant notification emails.",
+            "href": "/docs/registrations"
+          },
+          {
+            "text": "Dynamic Concession Voucher Codes: Real-time validation of verified grant codes and registration concessions directly against the conference database."
+          },
+          {
+            "text": "Dynamic Rs. 0 Direct Registration Bypass: Confirmed 100% waiver recipients complete instant registration without going through payment gateways, immediately receiving confirmed delegate credentials."
+          },
+          {
+            "text": "Integrated Online Payment: Secure checkout supporting UPI, Net Banking, and Card payments for registered delegates."
+          },
+          {
+            "text": "SCVS Conference Fraud & Predatory Mill Firewall: Automated multi-factor audit checking against hijacked journals, predatory organizers, and unauthorized fee aggregators.",
+            "href": "/docs/scvs"
+          }
+        ]
+      },
+      {
+        "title": "Interactive AI Ecosystem Prompts & Documentation",
+        "items": [
+          {
+            "text": "Introduced the 1-Click 'Ask AI About ScholarVault' verified ecosystem dossier card in documentation and changelog, allowing users to copy comprehensive briefing prompts into external AI assistants.",
+            "href": "/docs/changelog"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-10-20",
+    "date": "October 20, 2026",
+    "title": "AI Resume & Academic CV Maker: 100% Free Career Dossier Studio, 5 Gold-Standard Templates, and Vector PDF Export",
+    "era": "October 2026 — AI Resume & Career Dossier Studio",
+    "summary": "Official launch of the AI Resume Maker in the Researcher Workspace. Completely 100% free for all scholars and professionals to build, customize, and export audit-ready, ATS-compliant CVs with multi-page pagination and one-click vector PDF export.",
+    "groups": [
+      {
+        "title": "AI-Powered Resume Studio (100% Free)",
+        "items": [
+          {
+            "text": "Completely free for all scholars and professionals with zero paywalls or subscription gates.",
+            "href": "/docs/ai-resume-maker"
+          },
+          {
+            "text": "Instant smart intake: Upload any existing PDF resume or paste text to automatically parse work history, key impact metrics, technical capabilities, publications, and education."
+          },
+          {
+            "text": "Role-targeted intake tracks: Tailor your content for Academic Faculty, Tech & Startup Founders, Clinical Researchers, or Executive Leadership."
+          }
+        ]
+      },
+      {
+        "title": "5 Gold-Standard Precision Templates",
+        "items": [
+          {
+            "text": "5 curated executive designs: Modern SaaS & Founder, Executive Leadership, Academic & Scholar, Minimalist Clean ATS, and Modern Professional Grid.",
+            "href": "/docs/ai-resume-maker"
+          },
+          {
+            "text": "Dynamic multi-page pagination: Intelligently flows career history across 1, 2, 3, or more A4 pages with clean page breaks, margins, and running headers/footers."
+          },
+          {
+            "text": "Unified typography & styling: Instant live preview of 10 curated fonts, line heights, custom margins, and professional accent palettes."
+          }
+        ]
+      },
+      {
+        "title": "Export, Sharing & Research Vault Integration",
+        "items": [
+          {
+            "text": "One-click Vector PDF export: Generates crisp, print-ready A4 PDFs matching exact browser geometry with zero text clipping.",
+            "href": "/docs/ai-resume-maker"
+          },
+          {
+            "text": "Cloud CV sharing: Publish private, password-protected, or public web links (/cv/...) to share your verified CV with recruiters, selection committees, and peers."
+          },
+          {
+            "text": "Seamless Research Vault sync: Save and catalog your resumes directly in your private Research Vault alongside your publications and PBAS dossiers."
+          }
+        ]
+      },
+      {
+        "title": "ScholarVault In-App Documentation",
+        "items": [
+          {
+            "text": "Published comprehensive documentation detailing what the tool is, step-by-step user walkthroughs, practical examples, and core terminology.",
+            "href": "/docs/ai-resume-maker"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-10-06",
+    "date": "October 6, 2026",
+    "title": "Automated UGC CAS Table 2 & Career Dossier Engine, Mobile-Responsive Portfolio UI, and Vector PDF Attestation",
+    "era": "October 2026 - Researcher Workspace & Academic Credentials",
+    "summary": "Comprehensive rollout of the statutory UGC Regulations 2018 (Table 2) CAS & PBAS promotion engine in the Researcher Portal, featuring dynamic score calculation, mobile-responsive portfolio editor, Clarivate IF augmentations, joint authorship splits, and 1-click audit-ready vector PDF dossiers.",
+    "groups": [
+      {
+        "title": "UGC CAS Table 2 Engine & Researcher Workspace",
+        "items": [
+          {
+            "text": "Shipped statutory calculation engine modeling UGC Regulations 2018 (Table 2) with distinct stream base points: 8 points for Sciences, Engineering, Medicine, and Agriculture vs 10 points for Humanities, Social Sciences, Law, and Languages.",
+            "href": "/docs/academic-impact"
+          },
+          {
+            "text": "Automated Clarivate Analytics Impact Factor augmentations (+10 for IF < 1.0, +15 for 1.0-2.0, +20 for 2.0-5.0, +25 for 5.0-10.0, and +30 for > 10.0)."
+          },
+          {
+            "text": "Implemented the statutory 70/30 joint-authorship formula: Single Author (100%), Two Authors (70% each), >2 Authors (First and Corresponding share 70% equally; remaining co-authors share 30%), and Supervisor & Scholar (70% each)."
+          },
+          {
+            "text": "Automated Category 2 conference scoring (International abroad 7 pts, International India 5 pts, National 3 pts, State 2 pts) with mandatory statutory 10% ceiling enforcement per target stage benchmark (2.0 pts for Stage 1, 5.0 pts for Stage 2, 7.5 pts for Stage 3, and 11.0 pts for Stage 4)."
+          },
+          {
+            "text": "Connected live Researcher Workspace records: accepted conference papers and verified ScholarVault credentials automatically pre-fill the candidate dossier."
+          }
+        ]
+      },
+      {
+        "title": "Mobile & Responsive UI System",
+        "items": [
+          {
+            "text": "Redesigned the portfolio editor with responsive .svp-cas-add-form and .svp-cas-add-conf-form components, ensuring clean 2-column wrapping on tablets and 1-column vertical stacking on mobile screens under 640px.",
+            "href": "/docs/academic-impact"
+          },
+          {
+            "text": "Enforced WCAG 2.1 AA 44px minimum touch targets across all mobile modal buttons and publication submission controls."
+          },
+          {
+            "text": "Enabled live dynamic UGC Table 2 scoring directly on the Academic Impact card in the Researcher Dashboard."
+          }
+        ]
+      },
+      {
+        "title": "Vector PDF & Institutional Attestation",
+        "items": [
+          {
+            "text": "Implemented vector PDF generation using jsPDF and autoTable, producing A4 audit-grade dossiers with executive summary, categorized score tables, and candidate declaration.",
+            "href": "/docs/academic-impact"
+          },
+          {
+            "text": "Embedded the statutory tripartite institutional attestation block: Candidate Signature, Head of Department (HoD) / Center Chair verification, and University IQAC / CAS Scrutiny Seal."
+          },
+          {
+            "text": "Built isolated iframe printing with exact print color adjustment to eliminate modal clipping and blank page issues."
+          },
+          {
+            "text": "Audited and verified 100% Zero Emoji compliance across all PDF text, metadata, and print stylesheets."
+          }
+        ]
+      },
+      {
+        "title": "ScholarVault In-App Documentation",
+        "items": [
+          {
+            "text": "Published dedicated documentation detailing what the engine is, primary use cases (Annual PBAS, CAS Promotions, NAAC Criterion 3, and PhD Guide Allocations), and a step-by-step researcher walkthrough.",
+            "href": "/docs/academic-impact"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-10-05",
+    "date": "October 5, 2026",
+    "title": "One-Click Scholar Import Suite & UGC-CAS (PBAS) Promotion Engine Documentation",
+    "era": "October 2026 — Researcher Workspace & Organizer Tools",
+    "summary": "Comprehensive in-app guides for the 5-lane One-Click Scholar Import suite (ORCID, Google Scholar, ResearchGate, DOI/arXiv, and BibTeX/RIS) and the automated statutory UGC-CAS Table 2 promotion appraisal engine.",
+    "groups": [
+      {
+        "title": "One-Click Scholar Import suite",
+        "items": [
+          {
+            "text": "Added complete documentation for importing publications in 1-click via ORCID Sync, Google Scholar BibTeX export, ResearchGate RIS, DOI / arXiv resolvers, and drag-and-drop reference files.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Documented dual-destination routing: send imported papers to Research Vault for library organization and PBAS scoring, or route them to the Universal Submission Tracker for milestone management."
+          },
+          {
+            "text": "Added step-by-step practical example showing how to export from Google Scholar and ORCID into ScholarVault with automatic duplicate detection.",
+            "href": "/docs/examples"
+          }
+        ]
+      },
+      {
+        "title": "PBAS / UGC-CAS Career Advancement engine",
+        "items": [
+          {
+            "text": "Published comprehensive statutory guide explaining PBAS under UGC Regulations 2018 (Table 2), who needs it (Assistant Professors, Associate Professors, Professors, HoDs, and IQAC coordinators), and why automated calculation prevents scrutiny committee rejections.",
+            "href": "/docs/academic-impact"
+          },
+          {
+            "text": "Detailed the UGC Table 2 scoring rules: 8 pts (Sciences/Engineering/Medicine) vs 10 pts (Humanities/Social Sciences), Clarivate / Thomson Reuters Impact Factor augmentations (+10 to +30 pts), and the statutory 70/30 joint-authorship split formula."
+          },
+          {
+            "text": "Documented statutory Category 2 conference scoring, the mandatory 10% stage cap, promotion benchmarks (20, 50, 75, 110 pts), and live audit qualification verdicts."
+          },
+          {
+            "text": "Documented the generation of audit-ready vector PDF dossiers complete with candidate declaration, HoD verification block, and official University IQAC / CAS Scrutiny Committee stamps and attestation seals.",
+            "href": "/docs/academic-impact"
+          }
+        ]
+      },
+      {
+        "title": "Reference & definitions",
+        "items": [
+          {
+            "text": "Added statutory definitions for PBAS, UGC Table 2, CAS promotion stages, the 70/30 joint authorship distribution formula, and Scholar Import lanes to the reference manual.",
+            "href": "/docs/reference"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-10-04",
+    "date": "October 4, 2026",
+    "title": "DOI & arXiv Quick Import, University Suggestions, and Conflict Checks",
+    "era": "October 2026 — Researcher Workspace & Organizer Tools",
+    "summary": "1-click paper import using DOIs and arXiv links, university suggestions across submissions and profiles, and automatic reviewer affiliation conflict notices.",
+    "groups": [
+      {
+        "title": "Paper import & submission tracking",
+        "items": [
+          {
+            "text": "Paste any paper DOI (e.g. 10.1016/...) or arXiv link to fetch publication details—including title, authors, year, venue, and open-access PDF links—directly into your Research Vault or Universal Submission Tracker.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Preview paper details before saving, with duplicate detection to keep your vault clean."
+          }
+        ]
+      },
+      {
+        "title": "University suggestions & reviewer checks",
+        "items": [
+          {
+            "text": "Start typing your university in abstract submissions, co-author lists, or your profile to see verified global university suggestions. You can also type any unlisted college freely without restriction.",
+            "href": "/docs/reference"
+          },
+          {
+            "text": "Conference organizers now see an affiliation badge when assigning reviewers, helping identify potential institutional conflicts of interest before assigning papers."
+          }
+        ]
+      },
+      {
+        "title": "Documentation",
+        "items": [
+          {
+            "text": "Updated the Research Vault documentation and reference guide with simple instructions for DOI and arXiv imports and university affiliation suggestions.",
+            "href": "/docs/research-vault"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-10-02",
+    "date": "October 2, 2026",
+    "title": "Researcher Referrals and ScholarVault Credits",
+    "era": "October 2026 — Researcher Workspace & Organizer Tools",
+    "summary": "Personal researcher invitations, 250 SVC for each qualifying participant, and a mobile printer reveal with clearer referral guidance.",
+    "groups": [
+      {
+        "title": "Researcher referral program",
+        "items": [
+          {
+            "text": "Share a personal referral code or invitation link from the profile menu or dashboard gift icon. Track successful referrals, those waiting to qualify and credits earned.",
+            "href": "/docs/referral-program"
+          },
+          {
+            "text": "Both researchers receive 250 SVC after the referred account verifies its primary email and successfully submits a conference abstract. Rewards are issued once per referred account; self-referrals are rejected."
+          },
+          {
+            "text": "The mobile invitation prints from an illustrated machine, types the referral code and tears free along a perforated edge. Skip and Replay controls support quick sharing and repeat viewing."
+          }
+        ]
+      },
+      {
+        "title": "Documentation",
+        "items": [
+          {
+            "text": "Added the referral guide, qualification example and status definitions, along with Academic Impact guidance and clearer explanations of credit metering and documentation feedback.",
+            "href": "/docs/referral-program"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-10-01",
+    "date": "October 1, 2026",
+    "title": "Dashboard, Submission & Acceptance Letter Refinements",
+    "era": "October 2026 — Researcher Workspace & Organizer Tools",
+    "summary": "Responsive dashboard and submission fixes, clearer conference controls and empty states, and a more compact mobile acceptance-letter view.",
+    "groups": [
+      {
+        "title": "Researcher dashboard and submission experience",
+        "items": [
+          {
+            "text": "Improved conference tabs and empty states, dark-mode submission cards, mobile filters, and submission status timelines to prevent clipped or crowded content.",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "Documented how to respond to an abstract revision request through the existing submission record, keeping private Research Vault drafts separate from submitted work.",
+            "href": "/docs/submissions"
+          }
+        ]
+      },
+      {
+        "title": "Organizer acceptance letters and documentation",
+        "items": [
+          {
+            "text": "Refined acceptance-letter generation and made the live letter view compact on mobile, with zoom available for reading details.",
+            "href": "/docs/organizer"
+          },
+          {
+            "text": "Updated product guides and added a private documentation feedback form for reporting unclear or missing information."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-09-29",
+    "date": "September 29, 2026",
+    "title": "ORCID and Researcher Workspace Updates",
+    "era": "September 2026 — Academic Intelligence Suite & Researcher Workspace",
+    "status": "Released",
+    "summary": "ORCID sign-in and publication import, connected Conference Finder, submission tracking and Research Vault workflows, plus a more focused dashboard and mobile refinements.",
+    "groups": [
+      {
+        "title": "ORCID sign-in and publication import",
+        "items": [
+          {
+            "text": "ORCID is available as a sign-in option. Signing in and importing publications are separate actions.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Researchers can fetch works marked public on an ORCID record, review the matched publication details, and choose records to add to their Research Vault or submission tracker.",
+            "href": "/docs/research-vault"
+          }
+        ]
+      },
+      {
+        "title": "A more focused researcher dashboard",
+        "items": [
+          {
+            "text": "New researcher dashboards start in Compact mode to reduce empty panels. Users can switch between Compact and Comfortable in Customize Dashboard.",
+            "href": "/docs/getting-started"
+          }
+        ]
+      },
+      {
+        "title": "Conference discovery and submission tracking",
+        "items": [
+          {
+            "text": "Conference Finder and SCVS evidence review help researchers assess conference information before deciding where to submit.",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "The Universal Submission Tracker keeps a researcher's submissions and editorial statuses together, including records selected during publication import.",
+            "href": "/docs/submissions"
+          }
+        ]
+      },
+      {
+        "title": "A connected Research Vault",
+        "items": [
+          {
+            "text": "Researchers can organize imported publications and uploaded documents in the Vault, and keep private abstract drafts separate from conference submissions.",
+            "href": "/docs/research-vault"
+          }
+        ]
+      },
+      {
+        "title": "Mobile and text reliability refinements",
+        "items": [
+          {
+            "text": "Removed decorative arrow characters from Research Vault action labels and centered the Profile modal loading message.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Added a build and CI text-encoding scan to catch common mojibake patterns before they reach a release."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-09-28",
+    "date": "September 28, 2026",
+    "title": "Researcher Workspace & Draft Academic Impact Estimates",
+    "era": "September 2026 — Academic Intelligence Suite & V2 Production Cutover",
+    "status": "Project history",
+    "summary": "Researcher publication tools, submission tracking, and scholarly metadata integrations, including a draft PBAS estimate workflow.",
+    "groups": [
+      {
+        "title": "UGC Regulations 2018 (Table 2) PBAS Draft Estimate",
+        "items": [
+          {
+            "text": "Preliminary Academic Performance Indicator (API) calculations to help researchers prepare a working estimate for CAS or recruitment review; this is not an official determination.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Publication records can be entered for Category 1 calculations, with author-role and journal-impact details available for the draft estimate.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Conference presentation records can be entered for Category 2 draft calculations, with the configured stage cap applied to the estimate.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "PDF and printable HTML exports are working drafts that require institutional review and supporting evidence; they are not official assessments or certifications.",
+            "href": "/docs/research-vault"
+          }
+        ]
+      },
+      {
+        "title": "Universal Academic Submission Tracker",
+        "items": [
+          {
+            "text": "Unified multi-venue tracking for submissions across major publishers (Elsevier, IEEE, Springer Nature, ACM, Wiley) and preprint servers (arXiv, Zenodo, bioRxiv).",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "Editorial task separation distinguishing actionable items (Revisions Requested, Proof Review) from pending items (Under Review, Awaiting Decision).",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "Open Access identification with direct legal repository resolution.",
+            "href": "/docs/submissions"
+          }
+        ]
+      },
+      {
+        "title": "Live Scholarly API Pipelines",
+        "items": [
+          {
+            "text": "Crossref Integration: Real-time DOI resolution fetching structured citation metadata and Crossmark retraction status flags.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Unpaywall Integration: Legal open-access PDF locator to surface publisher-compliant full texts instantly.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "OpenAlex & ORCID Live Sync: 1-click author metrics synchronization pulling verified works counts, total citations, h-index, and i10-index directly into the researcher profile.",
+            "href": "/docs/research-vault"
+          }
+        ]
+      },
+      {
+        "title": "Google Scholar & ResearchGate Publication Importer",
+        "items": [
+          {
+            "text": "Zero-dependency parser handling BibTeX (.bib), RIS (.ris), and Google Scholar CSV exports.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Native support for ResearchGate private and working-paper DOIs (10.13140/RG).",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Interactive multi-select review table with dual destination toggles (Add to Research Vault vs. Track in Universal Tracker).",
+            "href": "/docs/research-vault"
+          }
+        ]
+      },
+      {
+        "title": "Design System & Mobile Overhaul",
+        "items": [
+          {
+            "text": "Enforced standardized 38px desktop / 40px mobile form input heights.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Responsive horizontal scrolling wrappers for complex multi-column academic data tables (< 768px).",
+            "href": "/docs/research-vault"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-09-25",
+    "date": "September 25, 2026",
+    "title": "Organizer Intelligence & Public People Data",
+    "era": "September 2026 — Academic Intelligence Suite & V2 Production Cutover",
+    "status": "Project history",
+    "summary": "Empowering conference organizers with dynamic target metrics and verified speaker registries.",
+    "groups": [
+      {
+        "title": "Dynamic Conference Target Telemetry",
+        "items": [
+          {
+            "text": "Real-time countdowns and progress bars tracking submission targets, registration capacity, and review deadlines.",
+            "href": "/docs/organizer"
+          }
+        ]
+      },
+      {
+        "title": "Public Speaker & Committee Registry (`/api/conferences/[slug]/public-people`)",
+        "items": [
+          {
+            "text": "Cached, CDN-accelerated endpoint delivering verified keynote speakers, session chairs, and committee rosters to public conference landing sites.",
+            "href": "/docs/organizer"
+          },
+          {
+            "text": "High-resolution avatar uploads with dark/light mode backdrop contrast optimization.",
+            "href": "/docs/organizer"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-09-18",
+    "date": "September 18, 2026",
+    "title": "Conference-Specific Branded Workspaces & UI Modality",
+    "era": "September 2026 — Academic Intelligence Suite & V2 Production Cutover",
+    "status": "Project history",
+    "summary": "Dynamic multi-tenant workspace adaptation adhering to individual conference visual identities.",
+    "groups": [
+      {
+        "title": "Adaptive Visual Theming",
+        "items": [
+          {
+            "text": "Conference operations interface dynamically adopts edition brand guidelines (e.g., emerald/slate for ISIAI, deep-tech indigo/gold for SVRIDS).",
+            "href": "/docs/organizer"
+          }
+        ]
+      },
+      {
+        "title": "Modality-Aware Acceptance Letters",
+        "items": [
+          {
+            "text": "Separate legal clauses and visa verification clauses for in-person delegates vs. virtual oral presenters.",
+            "href": "/docs/certificates"
+          },
+          {
+            "text": "Embedded cryptographic QR codes linking to public tamper-evident verification pages.",
+            "href": "/docs/certificates"
+          }
+        ]
+      },
+      {
+        "title": "CORS & Trust Badge Preflight",
+        "items": [
+          {
+            "text": "Hardened CORS configuration allowing verified conference microsites to embed live ScholarVault Trust Badges.",
+            "href": "/docs/organizer"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-09-14",
+    "date": "September 14, 2026",
+    "title": "Context-Aware Conference Discovery & Voice Search",
+    "era": "September 2026 — Academic Intelligence Suite & V2 Production Cutover",
+    "status": "Project history",
+    "summary": "Precision candidate discovery with AI query intent parsing and geographic relevance filtering.",
+    "groups": [
+      {
+        "title": "Multilingual Voice Search Integration",
+        "items": [
+          {
+            "text": "Multilingual Speech-to-Text (voice-stt) and Text-to-Speech (voice-tts) endpoints enabling spoken search queries in regional dialects.",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      },
+      {
+        "title": "Intent Parsing & Rolling 90-Day Horizon",
+        "items": [
+          {
+            "text": "Natural language query parser separating disciplinary domain from geographic target (e.g., \"Computer Vision in Bangalore this November\").",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "Automatic filtering to hide expired conference editions and clone aggregator mirrors.",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      },
+      {
+        "title": "Candidate Relevancy Feedback",
+        "items": [
+          {
+            "text": "User feedback mechanism on candidate relevance to continuously fine-tune ranking models.",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-09-07",
+    "date": "September 7, 2026",
+    "title": "Accountless Guest Submission Intake & Reviewer Workspace",
+    "era": "September 2026 — Academic Intelligence Suite & V2 Production Cutover",
+    "status": "Project history",
+    "summary": "Reducing author friction while providing robust peer review management tools.",
+    "groups": [
+      {
+        "title": "Secure Guest Conference Submission Intake",
+        "items": [
+          {
+            "text": "Frictionless manuscript submission for first-time authors without prior account creation.",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "Automatic submission claiming and identity linking upon subsequent sign-in via Clerk/Google.",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "WhatsApp and international country code auto-detection with timezone alignment.",
+            "href": "/docs/submissions"
+          }
+        ]
+      },
+      {
+        "title": "Dedicated Reviewer Workspace",
+        "items": [
+          {
+            "text": "In-browser manuscript PDF reader with secure, watermarked viewing.",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "Download telemetry tracking for audit integrity.",
+            "href": "/docs/submissions"
+          },
+          {
+            "text": "Structured rubric-based evaluation forms with confidential author/organizer remark separation.",
+            "href": "/docs/submissions"
+          }
+        ]
+      },
+      {
+        "title": "Dual Payment Rail Foundation",
+        "items": [
+          {
+            "text": "Integration of Federal Bank Omniware for domestic Indian delegates (UPI, RuPay, NetBanking).",
+            "href": "/docs/billing"
+          },
+          {
+            "text": "Integration of Dodo Payments for global international delegates (Credit Cards, USD billing).",
+            "href": "/docs/billing"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-09-01",
+    "date": "September 1, 2026",
+    "title": "ScholarVault V2 Production Baseline & Guided Onboarding",
+    "era": "September 2026 — Academic Intelligence Suite & V2 Production Cutover",
+    "status": "Project history",
+    "summary": "Launching the comprehensive V2 portal architecture.",
+    "groups": [
+      {
+        "title": "Role-Based Portal Architecture",
+        "items": [
+          {
+            "text": "Scaffolding of dedicated workspaces: Researcher, Organizer, Reviewer.",
+            "href": "/docs/research-vault"
+          },
+          {
+            "text": "Guided interactive onboarding tour (DashboardWelcomeTour) with role-tailored step checklists.",
+            "href": "/docs/research-vault"
+          }
+        ]
+      },
+      {
+        "title": "Credit & Billing Foundations",
+        "items": [
+          {
+            "text": "Introduction of monthly billing grants, assessment consumption credits, and currency-aware pricing ($ USD / ₹ INR).",
+            "href": "/docs/billing"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-08-24",
+    "date": "August 24–31, 2026",
+    "title": "Digital Credential Engine & Multi-Role Lifecycle",
+    "era": "August 2026 — Verifiable Credentials & Live Event Operations",
+    "status": "Project history",
+    "summary": "Transitioning from a conference evaluation tool to an end-to-end academic credential issuing platform.",
+    "groups": [
+      {
+        "title": "Tamper-Evident Credential Engine",
+        "items": [
+          {
+            "text": "Cryptographically signed digital certificates for participation, best paper awards, and peer review service.",
+            "href": "/docs/certificates"
+          },
+          {
+            "text": "Public verification gateway (/verify/credential/[number]) with instant QR code scanning.",
+            "href": "/docs/certificates"
+          }
+        ]
+      },
+      {
+        "title": "Credential Lifecycle & Correction Workflows",
+        "items": [
+          {
+            "text": "Self-serve attendee correction requests (name spelling, institutional affiliation, title amendments).",
+            "href": "/docs/certificates"
+          },
+          {
+            "text": "Organizer review queue with 1-click re-issuance and revocation audit logs.",
+            "href": "/docs/certificates"
+          }
+        ]
+      },
+      {
+        "title": "Centralized Event Email Service",
+        "items": [
+          {
+            "text": "Unified asynchronous delivery worker powered by Resend with queued outbox delivery and delivery receipt tracking.",
+            "href": "/docs/certificates"
+          }
+        ]
+      },
+      {
+        "title": "Database Schema Expansion",
+        "items": [
+          {
+            "text": "Migration of live conference operations, reviewer assignment workflows, and immutable credential event logs in Supabase.",
+            "href": "/docs/certificates"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-07-03",
+    "date": "July 3, 2026",
+    "title": "Migration from Single-Page Web App to Next.js App Router Dashboard",
+    "era": "July 2026 — The Architectural Re-Platforming (Monolith to App Router Dashboard)",
+    "status": "Project history",
+    "summary": "The defining structural milestone: dissolving the legacy single-page interface into an enterprise-grade multi-page SaaS dashboard.",
+    "groups": [
+      {
+        "title": "Deconstruction of Monolithic `page.tsx`",
+        "items": [
+          {
+            "text": "Extraction of monolithic search and verification components into dedicated App Router subtrees: /dashboard — Central researcher cockpit powered by unified UserProvider. /verify — Standalone SCVS Conference Verification Engine. /discover — High-density Call for Papers (CFP) discovery explorer. /vault — Dedicated Research Vault replacing local browser storage with persistent state. /alerts — Chronological CFP deadline tracking with color-coded milestone pills. /blacklist — Public predatory conference directory and deceptive organizer registry. /settings — Profile management, ORCID linking, and notification preferences.",
+            "href": "/docs"
+          }
+        ]
+      },
+      {
+        "title": "Performance & Cold-Start Optimization",
+        "items": [
+          {
+            "text": "Dynamic next/dynamic lazy loading for heavy modals, PDF rendering engines, and splash screens.",
+            "href": "/docs"
+          },
+          {
+            "text": "Resolution of SSR hydration mismatches and strict Content Security Policy (CSP) enforcement.",
+            "href": "/docs"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-06-01",
+    "date": "June 1–30, 2026",
+    "title": "Multi-Tenant Architecture & Data Isolation",
+    "era": "June 2026 — Architectural Blueprinting & Security Tightening",
+    "status": "Project history",
+    "summary": "Planning and preparatory infrastructure for the multi-role platform.",
+    "groups": [
+      {
+        "title": "Role & Persona Schema Design",
+        "items": [
+          {
+            "text": "Architecting data separation between researcher submissions, organizer administrative controls, and reviewer evaluations.",
+            "href": "/docs/organizer"
+          }
+        ]
+      },
+      {
+        "title": "Session & Identity Groundwork",
+        "items": [
+          {
+            "text": "Integrating Clerk authentication middleware with Supabase Row Level Security (RLS) policies.",
+            "href": "/docs/profile"
+          },
+          {
+            "text": "Removing anonymous client bypasses in favor of strictly scoped database roles.",
+            "href": "/docs/profile"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-05-10",
+    "date": "May 10–26, 2026",
+    "title": "Transactional Emailing & Live Support Migration",
+    "era": "May 2026 — Communications Infrastructure & Service Resilience",
+    "status": "Project history",
+    "summary": "Improving delivery reliability and direct customer interaction channels.",
+    "groups": [
+      {
+        "title": "Transactional Email Templates v2",
+        "items": [
+          {
+            "text": "Redesigned, mobile-responsive HTML email templates for welcome onboarding, audit report delivery, and passwordless authentication.",
+            "href": "/docs"
+          }
+        ]
+      },
+      {
+        "title": "Support Chat Modernization",
+        "items": [
+          {
+            "text": "Deprecated legacy Crisp Chat widget in favor of lightweight Tawk.to across primary and conference domains.",
+            "href": "/docs"
+          },
+          {
+            "text": "CSP updates permitting zero-latency live chat script execution.",
+            "href": "/docs"
+          }
+        ]
+      },
+      {
+        "title": "Database Client Hardening",
+        "items": [
+          {
+            "text": "Refactored server-side Supabase client initialization to prevent auth session token leakage on public edge routes.",
+            "href": "/docs"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-04-03",
+    "date": "April 3–28, 2026",
+    "title": "Payment Gateways, Analytics & QR Verification",
+    "era": "April 2026 — Monetization, Telemetry & ScholarVault Gold",
+    "status": "Project history",
+    "summary": "Introducing paid tiers and deeper audit verification capabilities.",
+    "groups": [
+      {
+        "title": "ScholarVault Gold & Dodo Payments Checkout",
+        "items": [
+          {
+            "text": "Official launch of ScholarVault Gold subscription plans for researchers requiring unlimited SCVS audits and automated CFP monitoring.",
+            "href": "/docs/billing"
+          },
+          {
+            "text": "Seamless international checkout flow with redirect return handling to application dashboard.",
+            "href": "/docs/billing"
+          }
+        ]
+      },
+      {
+        "title": "Google Analytics 4 (GA4) Telemetry",
+        "items": [
+          {
+            "text": "Client-side event instrumentation tracking search funnels, audit triggers, and upgrade conversions.",
+            "href": "/docs/billing"
+          }
+        ]
+      },
+      {
+        "title": "Tamper-Evident Report Verification",
+        "items": [
+          {
+            "text": "Integrated dynamic verification QR codes on PDF reports, pre-fetching images to prevent print rendering blank spots.",
+            "href": "/docs/billing"
+          }
+        ]
+      },
+      {
+        "title": "Guest Gold Checkout",
+        "items": [
+          {
+            "text": "Enabled one-off report purchases for non-logged-in researchers inspecting urgent conference venues.",
+            "href": "/docs/billing"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-03-14",
+    "date": "March 14–25, 2026",
+    "title": "Academic Growth Engine & Forensic Predator Detection",
+    "era": "March 2026 — SCVS Audit Engine v3.4, Growth Engine & Early Vault",
+    "status": "Project history",
+    "summary": "Expanding the platform from an ad-hoc scanner into a daily habit for academic researchers.",
+    "groups": [
+      {
+        "title": "Audit Engine v3.4 Deployment",
+        "items": [
+          {
+            "text": "Expanded heuristic ruleset incorporating 22 newly detected predatory academic organizers and paper-mill fronts.",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "Automated blocking of deceptive conference aggregator hub domains.",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "University trust heuristics: domain reputation algorithms granting automatic trust bonuses to legitimate .edu, .ac.uk, .ac.in and .edu.au institutional organizers.",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      },
+      {
+        "title": "Academic Growth Mechanics",
+        "items": [
+          {
+            "text": "Daily research verification streak tracker with gamified Academic XP system (+1 for running an audit, +2 for saving verified citations).",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "Initial referral experiments offered complimentary Gold access. The October 2, 2026 program uses qualifying ScholarVault Credit rewards instead.",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "Featured legitimate conferences curated directly on the home interface.",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      },
+      {
+        "title": "PWA & Desktop Convenience",
+        "items": [
+          {
+            "text": "Progressive Web App (PWA) manifest support with clipboard auto-detection for instant URL analysis upon opening the app.",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "PWA share target registration on mobile operating systems.",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-03-06",
+    "date": "March 6–13, 2026",
+    "title": "Vector PDF Reports & Headless Crawling",
+    "era": "March 2026 — SCVS Audit Engine v3.4, Growth Engine & Early Vault",
+    "status": "Project history",
+    "summary": "Overcoming dynamic single-page conference websites and generating printable audit documentation.",
+    "groups": [
+      {
+        "title": "Firecrawl Headless Scraping Integration",
+        "items": [
+          {
+            "text": "Integrated headless SPA crawler to parse modern JavaScript-rendered conference websites (React, Vue, Wix) that blocked standard fetch scrapers.",
+            "href": "/docs"
+          }
+        ]
+      },
+      {
+        "title": "Client-Side PDF Report Generation",
+        "items": [
+          {
+            "text": "Re-engineered PDF export to use client-side vector printing (window.print()), bypassing serverless Chromium binary size limitations on Vercel AL2023 environments.",
+            "href": "/docs"
+          }
+        ]
+      },
+      {
+        "title": "Interactive Circular SVG Progress",
+        "items": [
+          {
+            "text": "Redesigned the conference scanning screen with real-time SVG progress rings displaying individual forensic checks (Domain Age, Committee Verification, Indexing Claims, Payment Channels).",
+            "href": "/docs"
+          }
+        ]
+      },
+      {
+        "title": "The First \"Research Vault\" Prototype",
+        "items": [
+          {
+            "text": "Initial bookmarking capability allowing scholars to save inspected conferences and revisit historical audit scores.",
+            "href": "/docs/research-vault"
+          }
+        ]
+      },
+      {
+        "title": "Community Reporting Engine",
+        "items": [
+          {
+            "text": "Crowdsourced reporting mechanism enabling researchers to submit suspicious conference URLs for verification review.",
+            "href": "/docs"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "2026-02-01",
+    "date": "February 2026",
+    "title": "Single-Page Conference Auditor & Predator Radar",
+    "era": "February 2026 — The Genesis: ScholarVault v1.0 (The Original Web App)",
+    "status": "Project history",
+    "summary": "The inaugural launch of ScholarVault as a standalone predatory conference verification utility.",
+    "groups": [
+      {
+        "title": "The Original Single-Page Auditor Interface",
+        "items": [
+          {
+            "text": "Simple, focused single-page interface (pre-dashboard): a centered search bar accepting any conference URL or CFP title.",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "Instant diagnostic output screen displaying a 0–100 Trust Score and High Risk / Suspicious / Verified badge.",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      },
+      {
+        "title": "Core Deceptive Publisher Heuristics (SCVS v1.0)",
+        "items": [
+          {
+            "text": "First-generation matching against conference predatory aggregators, publishers, and paper-mill networks.",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "Domain age calculation via WHOIS lookups to flag conferences registered less than 90 days before event dates.",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "Generic contact detection (Gmail/Yahoo organizer addresses, missing institutional affiliations).",
+            "href": "/docs/conference-finder"
+          },
+          {
+            "text": "Unrealistic indexing claims detector (false claims of Scopus, Web of Science, or IEEE Xplore indexing).",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      },
+      {
+        "title": "Beall's List & Predatory Journal Cross-Referencing",
+        "items": [
+          {
+            "text": "Cross-referencing organizer imprints against historical Beall’s list archives and UGC-CARE blacklists.",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      },
+      {
+        "title": "Lightweight Academic Web Architecture",
+        "items": [
+          {
+            "text": "Lightweight Next.js single-page deployment built for instant, account-free evaluation by Indian researchers and faculty.",
+            "href": "/docs/conference-finder"
+          }
+        ]
+      }
+    ]
+  }
+]
