@@ -321,7 +321,8 @@ export function mountResearcherReal(app: Hono<any>) {
   app.get("/real/researcher/vault/:id/file", async (c: C) => {
     c.header("Cache-Control","private, no-store");
     const d = db(c);
-    const id=c.req.param("id");
+    const id=c.req.param("id")??"";
+    if(!id)return c.json({error:"Not found"},404);
     if(id.startsWith("sent-")){
       const linked=await findLinkedVaultVersion(d,uid(c),c.env,new URL(c.req.url).origin,id);
       if(linked.error)return c.json({error:"Could not load your file."},502);
