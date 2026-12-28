@@ -1,6 +1,6 @@
-import {useState} from "react";
+import {useId,useState} from "react";
 import { Button } from "@/components/ui/button";
-import { Link2, Undo2, FileSignature } from "lucide-react";
+import { Link2, Undo2, FileSignature, MailWarning } from "lucide-react";
 import { authorOf, type ProdSub } from "@/app/real/abstracts";
 import { useOpenAuthed, useOrgApi, useRefreshOrg } from "@/app/real/organizer";
 
@@ -12,6 +12,10 @@ export function DuplicatePaperDesk({slug,subs}:{slug:string;subs:ProdSub[]}){
  const c=subs.find(s=>s.id===canonical),d=subs.find(s=>s.id===duplicate);
  const a=c&&authorOf(c),b=d&&authorOf(d);
  const linked=subs.filter(s=>s.custom_answers?.duplicate_link);
+ const blockedId=useId();
+ const unverified=[c&&c.email_verification_status!=="verified"&&{name:a?.name||"Presenting author",role:"presenting author"},d&&d.email_verification_status!=="verified"&&{name:b?.name||"Co-author",role:"co-author"}].filter(Boolean) as {name:string;role:string}[];
+ const blocked=busy?"Saving the link…":!c||!d?"Choose the accepted paper and the matching pending submission.":unverified.length?`${unverified.map(x=>x.name+" ("+x.role+")").join(" and ")} must independently verify their email before linking.`:!confirmed?"Confirm both authors, the matching research and agreed roles first.":"";
+
  async function save(unlink?:ProdSub){
   setBusy(true);setMessage("");
   try{
@@ -28,7 +32,8 @@ export function DuplicatePaperDesk({slug,subs}:{slug:string;subs:ProdSub[]}){
    <label className="block text-sm">Matching duplicate<select className="mt-1 block w-full rounded-lg border border-line bg-paper p-2 text-sm" value={duplicate} onChange={e=>{setDuplicate(e.target.value);setConfirmed(false);}}><option value="">Choose pending submission</option>{waiting.map(s=><option key={s.id} value={s.id}>{choice(s)}</option>)}</select></label>
    {a&&b&&<div className="grid gap-3 sm:grid-cols-2">{([{x:a,role:"Presenting author",p:c},{x:b,role:"Co-author",p:d}]).map(({x,role,p})=><div key={role} className="rounded-xl border border-line bg-paper p-3 text-sm"><p className="text-xs font-medium text-ink-3">{role}</p><p className="font-semibold">{x.name}</p><p className="break-all text-xs">{x.email}</p><p className="text-xs">{p.email_verification_status==="verified"?"Email verified":"Verification required"}</p></div>)}</div>}
    {c&&d&&<><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={title} onChange={e=>{setTitle(e.target.checked);setConfirmed(false);}}/>Use the duplicate's title as the accepted paper's corrected title: {String(d.title).slice(0,150)}</label><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I have confirmed both authors, that this is the same research paper and these are the agreed presentation roles.</label></>}
-   <Button disabled={busy||!confirmed||!c||!d||c.email_verification_status!=="verified"||d.email_verification_status!=="verified"} onClick={()=>void save()}>Link duplicate</Button>
+   {blocked&&<div id={blockedId} role="status" className={unverified.length?"flex gap-2 rounded-lg border border-warn/50 bg-warn-wash p-3 text-sm text-ink":"rounded-lg bg-sunken p-2.5 text-xs text-ink-2"}>{unverified.length>0&&<MailWarning aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn"/>}<div><p className="font-medium">{blocked}</p>{unverified.length>0&&<p className="mt-1 text-xs text-ink-2">Ask the author to open the original verification email (check spam), or request a fresh private link from their submission's paper page. Leave the duplicate pending until verification is complete; screening it separately is not required.</p>}</div></div>}
+   <Button disabled={Boolean(blocked)} aria-describedby={blocked?blockedId:undefined} onClick={()=>void save()}>Link duplicate</Button>
    {linked.length>0&&<div className="space-y-2 border-t border-line pt-3"><h3 className="text-sm font-semibold">Linked records</h3>{linked.map(s=>{const l=s.custom_answers.duplicate_link;const primary=subs.find(x=>x.id===l.canonical_id);return <div className="rounded-xl border border-line bg-paper p-3 text-sm" key={s.id}><p className="font-medium">{s.submission_number} → {l.canonical_reference}</p><p className="text-xs text-ink-3">Duplicate retained for audit · {authorOf(s)?.name}</p><div className="mt-2 flex flex-wrap gap-2">{primary&&[...(primary.authors||[])].map((x:ProdSub)=><Button key={x.id} size="sm" variant="outline" onClick={()=>void open("/conferences/"+slug+"/submissions/"+primary.submission_number+"/acceptance-letter?author="+encodeURIComponent(x.id)).catch(e=>setMessage(e.message))}><FileSignature className="size-3"/>Letter · {x.name}</Button>)}<Button size="sm" variant="outline" disabled={busy} onClick={()=>{if(window.confirm("Restore this original record? Only possible before later letters and registration."))void save(s)}}><Undo2 className="size-3"/>Undo link</Button></div></div>})}</div>}
    {message&&<p role="status" className="rounded-lg bg-sunken p-3 text-sm">{message}</p>}
   </div>}

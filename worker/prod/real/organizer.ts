@@ -24,6 +24,7 @@ import {designOf,type MailDesign} from "../../../src/lib/conferenceMail";
  *   GET /real/organizer/:slug/credentials/:id/pdf   a five-minute link to the issued PDF
  */
 import type { Hono, Context } from "hono";
+import { screeningStatusForMail, summarizeMail, type MailSummary, type ScreeningStatus } from "./screening-mail";
 import { confirmedSubmissionIds } from "../../../src/lib/conference-registration-metrics";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { runInRequest } from "../shim/context";
@@ -331,13 +332,14 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
     if (regs.error) return c.json({ error: regs.error.message }, 502);
     if (accepted.error) return c.json({ error: accepted.error.message }, 502);
     if (events.error) return c.json({ error: events.error.message }, 502);
-    // The latest email each submission produced, and whether it arrived (Resend's delivery events).
-    const mail = await db.from("conference_email_outbox").select("id,template_key,recipient_email,status,idempotency_key,sent_at,created_at").eq("conference_edition_id", a.edition.id).order("created_at", { ascending: false }).limit(2000);
+    // Latest overall mail and the latest email for each screening verdict. A later
+    // acceptance failure must not replace the historical screening delivery.
+    const mail = await db.from("conference_email_outbox").select("id,template_key,recipient_email,status,idempotency_key,sent_at,created_at,template_data,provider_message_id").eq("conference_edition_id", a.edition.id).order("created_at", { ascending: false }).limit(2000);
     if (mail.error) return c.json({ error: mail.error.message }, 502);
     const mailIds = (mail.data ?? []).map((m) => m.id as string);
     const prov = mailIds.length ? await db.from("conference_email_provider_events").select("outbox_id,event_type").in("outbox_id", mailIds.slice(0, 1000)) : { data: [] as { outbox_id: string; event_type: string }[] };
     type AiOut = { agents: { name: string; score: number; feedback: string }[]; score: number; verdict: string; comment: string };
-    const out: Record<string, { registered?: boolean; letter?: string; guest?: boolean; verified?: boolean; mail?: { template: string; to: string; delivery: string; at: string }; ai?: AiOut }> = {};
+    const out: Record<string, { registered?: boolean; letter?: string; guest?: boolean; verified?: boolean; mail?: MailSummary; screeningMail?: Partial<Record<ScreeningStatus, MailSummary>>; ai?: AiOut }> = {};
     const of = (id: string) => (out[id] = out[id] ?? {});
     for (const id of confirmedSubmissionIds(regs.data ?? [], new Set((accepted.data ?? []).map(s => s.id as string)))) of(id).registered = true;
     const latestRevisionAt=new Map<string,number>();
@@ -353,10 +355,15 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
       const sid = String(m.idempotency_key ?? "").match(uuid)?.[0];
       if (!sid) continue;
       const x = of(sid);
-      if (x.mail) continue;
+      const screening = screeningStatusForMail(m);
+      if (x.mail && (!screening || x.screeningMail?.[screening])) continue;
       const ev = (prov.data ?? []).filter((p) => p.outbox_id === m.id).map((p) => String(p.event_type));
-      const delivery = ev.some((e) => /bounce|complain/.test(e)) ? "bounced" : ev.includes("email.delivered") ? "delivered" : m.status === "sent" ? "sent" : m.status === "failed" ? "bounced" : "queued";
-      x.mail = { template: m.template_key as string, to: m.recipient_email as string, delivery, at: (m.sent_at ?? m.created_at) as string };
+      const summary = summarizeMail(m, ev);
+      x.mail ??= summary;
+      if (screening) {
+        x.screeningMail ??= {};
+        x.screeningMail[screening] ??= summary;
+      }
     }
     // The latest AI committee review per paper (kept in its audit entry since 13 Dec 2026; older ones had no notes).
     const ai = await db.from("conference_audit_log").select("entity_id,new_data,created_at").eq("conference_edition_id", a.edition.id).eq("action", "submission.ai_reviewed").order("created_at", { ascending: false }).limit(1000);

@@ -7,7 +7,7 @@
  */
 import { useMemo } from "react";
 import type { ComboboxOption } from "@/components/hairline/combobox";
-import type { ScreenItem } from "@/app/conference/ScreeningQueue";
+import type { ScreenItem, ScreenVerdict } from "@/app/conference/ScreeningQueue";
 import type { AbstractPaper } from "@/app/organizer/abstracts/AbstractsBoard";
 import type { Assignment, Desk, Rec } from "@/app/organizer/abstracts/ReviewDesk";
 import type { Waiver } from "@/app/organizer/abstracts/grant";
@@ -15,7 +15,8 @@ import { useOrgQuery, shortDay, isoDay } from "./organizer";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type ProdSub = Record<string, any>;
-export type Extras = Record<string, { registered?: boolean; letter?: string; guest?: boolean; verified?: boolean; mail?: { template: string; to: string; delivery: string; at: string }; ai?: { agents: { name: string; score: number; feedback: string }[]; score: number; verdict: string; comment: string } }>;
+type MailSummary = { template: string; to: string; delivery: ScreenItem["delivery"]; at: string; failureStage?: ScreenItem["deliveryFailureStage"] };
+export type Extras = Record<string, { registered?: boolean; letter?: string; guest?: boolean; verified?: boolean; mail?: MailSummary; screeningMail?: Partial<Record<ScreenVerdict, MailSummary>>; ai?: { agents: { name: string; score: number; feedback: string }[]; score: number; verdict: string; comment: string } }>;
 export type ProdReviewer = { userId: string; name: string; email: string; institution: string | null; activeAssignments: number };
 
 const REC_OF: Record<string, Rec> = { accept: "accept", accepted: "accept", minor_revision: "minor", minor: "minor", major_revision: "major", major: "major", reject: "reject", rejected: "reject" };
@@ -106,6 +107,7 @@ export function toScreenItem(s: ProdSub, x: Extras[string] | undefined): ScreenI
   const versions: ProdSub[] = [...(s.versions ?? [])].sort((p, q) => (p.version_number ?? 0) - (q.version_number ?? 0));
   const file = versions[versions.length - 1];
   const verdict = s.screening_status === "pending" ? undefined : (s.screening_status as ScreenItem["verdict"]);
+  const screeningMail = verdict ? x?.screeningMail?.[verdict] : undefined;
   const reasonEv = [...(s.events ?? [])].filter((e: ProdSub) => e.event_type === "screening.updated").sort((p: ProdSub, q: ProdSub) => String(q.created_at).localeCompare(String(p.created_at)))[0];
   return {
     subId: s.id,
@@ -122,7 +124,8 @@ export function toScreenItem(s: ProdSub, x: Extras[string] | undefined): ScreenI
     received: Date.parse(s.submitted_at ?? s.created_at ?? new Date().toISOString()),
     verdict,
     reason: verdict ? reasonEv?.reason ?? undefined : undefined,
-    delivery: verdict ? ((x?.mail?.delivery as ScreenItem["delivery"]) ?? "sent") : undefined,
+    delivery: verdict ? screeningMail?.delivery ?? "unknown" : undefined,
+    deliveryFailureStage: screeningMail?.failureStage,
     note: versions.length > 1 && s.screening_status === "pending" ? `Revised: version ${versions.length} came back after changes were asked.` : undefined,
   };
 }

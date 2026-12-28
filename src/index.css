@@ -720,3 +720,26 @@ body:has([aria-modal="true"], [role="menu"], [role="listbox"], input:focus, text
 
 /* Defer the optional cookie chooser while in a live call; preserve saved preferences and restore on leave. */
 body:has([data-stage-dock]) [data-cookie-strip] { display: none !important; }
+
+
+/* Editorial choices need a visible, non-colour-only selected state on both OLED
+   and light themes. This treatment is local to the decision desk. */
+.sv-editorial-verdict { height: auto; gap: 4px; }
+.sv-editorial-verdict > span[aria-hidden="true"] { display: none; }
+.sv-editorial-verdict > [data-segment] {
+  min-width: 0;
+  height: auto;
+  min-height: 44px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+}
+.sv-editorial-verdict > [data-segment="accepted"] { --verdict-color: var(--ok); --verdict-bg: var(--ok-wash); }
+.sv-editorial-verdict > [data-segment="revision"] { --verdict-color: var(--warn); --verdict-bg: var(--warn-wash); }
+.sv-editorial-verdict > [data-segment="rejected"] { --verdict-color: var(--bad); --verdict-bg: var(--bad-wash); }
+.sv-editorial-verdict > [data-segment][aria-checked="true"] {
+  border-color: var(--verdict-color);
+  background: var(--verdict-bg);
+  color: var(--ink);
+  font-weight: 600;
+}
+.sv-editorial-verdict [data-verdict-check] { color: var(--verdict-color); }

@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { screeningStatusForMail, summarizeMail } from "../worker/prod/real/screening-mail.ts";
+const base={recipient_email:"fixture@example.test",created_at:"2026-12-28T09:00:00Z",status:"sent",provider_message_id:"test-provider-id"};
+const screened={...base,template_key:"submission_screening",template_data:{status:"passed"}};
+const accepted={...base,template_key:"submission_accepted",template_data:{status:"accepted"},status:"failed",provider_message_id:null,created_at:"2026-12-28T10:00:00Z"};
+assert.equal(screeningStatusForMail(screened),"passed");
+assert.equal(screeningStatusForMail(accepted),undefined);
+assert.equal(summarizeMail(screened,["email.delivered"]).delivery,"delivered");
+assert.deepEqual(summarizeMail(accepted,[]),{template:"submission_accepted",to:"fixture@example.test",delivery:"failed",at:accepted.created_at,failureStage:"before-provider"});
+assert.equal(summarizeMail({...screened,status:"failed"},["email.bounced"]).delivery,"bounced");
+assert.equal(summarizeMail({...screened,status:"failed"},["email.complained"]).delivery,"complained");
+assert.equal(summarizeMail({...screened,status:"pending",provider_message_id:null},[]).delivery,"queued");
+assert.equal(screeningStatusForMail({...screened,template_key:"revision_requested",template_data:{status:"minor_revision"}}),undefined);
+assert.equal(screeningStatusForMail({...screened,template_key:"revision_requested",template_data:{status:"revision_required"}}),"revision_required");
+assert.equal(screeningStatusForMail({...screened,template_data:{status:"failed"}}),"failed");
+console.log("PASS: screening-specific email status, delivery, failure and revision distinctions (10 assertions)");

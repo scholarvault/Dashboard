@@ -3,7 +3,7 @@
  *   1 Screening → 2 Peer review → 3 Decision, then Accepted.
  * One strip across the top picks the step; each step is the tool for that job.
  *  - Screening: the Screening queue (Pass, Ask for changes, Decline; the email
- *    is shown before it goes, with five seconds to undo).
+ *    is shown before it goes; Demo has five seconds to undo).
  *  - Peer review: each paper opens into a review desk (ReviewDesk.tsx):
  *    assign reviewers with a due date, or run the AI committee review, whose
  *    feedback can be carried into the decision.
@@ -26,6 +26,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {DuplicatePaperDesk} from "./DuplicatePaperDesk";
 import {AuthorPapers} from "./AuthorPapers";
 import { guestRevisionAiBlocked, toPaper, toScreenItem, deskOf as realDesk, waiverOf as realWaiver, useRealAbstracts, type ProdSub } from "@/app/real/abstracts";
+import { useScreeningDecision } from "@/app/real/screening";
 import { useOpenAuthed, useOrgApi, useRealMode, useRefreshOrg } from "@/app/real/organizer";
 import type { ScreeningFeed } from "@/app/conference/ScreeningQueue";
 import type { AiReport, PaperOps, Verdict } from "./ReviewDesk";
@@ -143,6 +144,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
   }, [real, R.subs, R.extras]);
 
   const slug = R.slug;
+  const liveScreening = useScreeningDecision(slug);
   const subOf = (p: Paper) => R.subs.find((x) => x.id === p.subId);
   const patch = (p: Paper, body: Record<string, unknown>) => api(`/conferences/organizer/${slug}/submissions`, { method: "PATCH", body: JSON.stringify({ submission_id: p.subId, ...body }) });
   const changed = () => (R.refetch(), refreshOrg("org-submissions", "org-abstracts-extra", "org-reviewers"));
@@ -194,14 +196,12 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
               .map((x) => toScreenItem(x, R.extras[x.id]))
               .sort((a, b) => b.received - a.received)
               .slice(0, 40),
-            decide: async (item, verdict, reason) => {
-              await api(`/conferences/organizer/${R.slug}/submissions`, { method: "PATCH", body: JSON.stringify({ submission_id: item.subId, action: "screening", status: verdict, reason }) });
-              changed();
-            },
+            saving: liveScreening.saving,
+            decide: liveScreening.decide,
             openFile: (item) => void openAuthed(`/conferences/organizer/${R.slug}/submissions/${item.subId}/document`),
           }
         : undefined,
-    [real, R.subs, R.extras, R.loading, R.slug], // eslint-disable-line react-hooks/exhaustive-deps
+    [real, R.subs, R.extras, R.loading, R.slug, liveScreening.saving, liveScreening.decide], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const waiverOf = (p: Paper): Waiver => waivers[p.id] ?? { status: "none" };
   const setWaiver = (id: string, w: Waiver) => setWaivers((all) => ({ ...all, [id]: w }));

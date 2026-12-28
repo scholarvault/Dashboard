@@ -2,7 +2,7 @@
  * Screening: the first look at every new paper, before reviewers see it.
  * Production screens to pending / passed / revision_required / failed, and
  * each result emails the author a link to the paper's page. Here the email is
- * shown before it goes, every result can be undone for five seconds, and each
+ * shown before it goes, sample results can be undone for five seconds, and each
  * sent email shows whether it arrived (Resend's delivery events).
  *
  * Papers from guests, embedded forms and signed-in authors share one queue,
@@ -11,8 +11,8 @@
  *
  * Sample with Demo data on (no email is sent and nothing is saved). With it
  * off, the Abstracts board passes `real`: the conference's own submissions,
- * and each result PATCHes production's submissions route when the undo
- * window closes (the author is emailed by that route).
+ * and each explicitly confirmed result PATCHes production's submissions
+ * route immediately (the author notification is queued by that route).
  */
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -29,8 +29,9 @@ import { askChanges, declinePaper, passPaper, useFlow, type ChangeNote, type Pap
 import { bytes, openFile, pdfFromLines, wrap } from "@/app/flow/pdf";
 import { OutlineFrame, SectionHead } from "@/preview/organizer/OutlineFrame";
 
-type Verdict = "passed" | "revision_required" | "failed";
-type Delivery = "queued" | "sent" | "delivered" | "bounced";
+export type ScreenVerdict = "passed" | "revision_required" | "failed";
+type Verdict = ScreenVerdict;
+type Delivery = "queued" | "sent" | "delivered" | "bounced" | "failed" | "complained" | "unknown";
 type Source = "page" | "embed" | "account" | "import";
 type Item = {
   /** conference_submissions.id, on real records. */
@@ -51,6 +52,7 @@ type Item = {
   verdict?: Verdict;
   reason?: string;
   delivery?: Delivery;
+  deliveryFailureStage?: "before-provider" | "provider";
   /** Came back from the author with a new file, after changes were asked. */
   revised?: { files: PaperFile[]; notes: ChangeNote[]; afterReview: boolean };
 };
@@ -61,6 +63,7 @@ export type ScreeningFeed = {
   waiting: Item[];
   done: Item[];
   loading?: boolean;
+  saving?: ReadonlySet<string>;
   decide: (item: Item, verdict: Verdict, reason: string) => Promise<void>;
   openFile: (item: Item) => void;
 };
@@ -149,12 +152,10 @@ export function ScreeningQueue({ real }: { real?: ScreeningFeed } = {}) {
       setDone((d) => d.filter((x) => x.reference !== ref));
     }
   }, [flow.papers, demo]);
-  // Real records arrive after the first render, and again after each change.
-  useEffect(() => {
-    if (!real) return;
-    setWaiting(real.waiting);
-    setDone(real.done);
-  }, [real?.waiting, real?.done]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Live records are always rendered from the acknowledged query cache. The
+  // local lists and undo animation below belong exclusively to demo data.
+  const visibleWaiting = real ? real.waiting : waiting;
+  const visibleDone = real ? real.done : done;
   const [pending, setPending] = useState<{ item: Item; until: number } | null>(null);
   const rows = useRef(new Map<string, HTMLElement>());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -162,17 +163,6 @@ export function ScreeningQueue({ real }: { real?: ScreeningFeed } = {}) {
   /** After the undo window: the email goes, and its delivery is followed. */
   const commit = (item: Item) => {
     setPending(null);
-    if (real) {
-      setDone((d) => [{ ...item, delivery: "queued" }, ...d]);
-      real.decide(item, item.verdict!, item.reason ?? "").then(
-        () => setDone((d) => d.map((x) => (x.reference === item.reference ? { ...x, delivery: "sent" } : x))),
-        (e: unknown) => {
-          setDone((d) => d.filter((x) => x.reference !== item.reference));
-          setWaiting((w) => [{ ...item, verdict: undefined, reason: undefined, note: `Not saved: ${e instanceof Error ? e.message : "the server didn't answer"}` }, ...w]);
-        },
-      );
-      return;
-    }
     // Papers that have a page tell their author, through the sample's inbox.
     if (findPaper(item.reference, true)) {
       if (item.verdict === "revision_required") {
@@ -189,6 +179,7 @@ export function ScreeningQueue({ real }: { real?: ScreeningFeed } = {}) {
   };
 
   const decide = async (item: Item, verdict: Verdict, reason: string) => {
+    if (real) return real.decide(item, verdict, reason);
     if (pending) {
       clearTimeout(timer.current);
       commit(pending.item);
@@ -218,16 +209,16 @@ export function ScreeningQueue({ real }: { real?: ScreeningFeed } = {}) {
     <OutlineFrame title="Screening" items={(real ? SECTIONS.slice(0, 2) : SECTIONS).map((s) => ({ ...s, level: 2 }))}>
       <div className="flex flex-col gap-10">
         <section id="sq-waiting" className="scroll-mt-4">
-          <SectionHead icon={<ScrollText />} title={`Waiting · ${waiting.length}`} line="A first look before reviewers: is it complete, in scope, and from a real person? Each result emails the author a link to their paper's page." />
+          <SectionHead icon={<ScrollText />} title={`Waiting · ${visibleWaiting.length}`} line="A first look before reviewers: is it complete, in scope, and from a real person? Each result emails the author a link to their paper's page." />
           {!demo && !real ? (
             <Empty line="New papers appear here as they arrive." />
           ) : real?.loading ? (
             <div className="h-40 animate-pulse rounded-2xl border border-line bg-surface" aria-busy="true" />
-          ) : waiting.length === 0 ? (
+          ) : visibleWaiting.length === 0 ? (
             <Empty line="Nothing waiting. New papers from your page, embedded forms and signed-in authors land here." />
           ) : (
             <ul className="flex flex-col gap-3">
-              {waiting.map((it) => (
+              {visibleWaiting.map((it) => (
                 <li
                   key={it.reference}
                   ref={(el) => {
@@ -235,7 +226,7 @@ export function ScreeningQueue({ real }: { real?: ScreeningFeed } = {}) {
                     else rows.current.delete(it.reference);
                   }}
                 >
-                  <Row item={it} onDecide={decide} onFile={real ? () => real.openFile(it) : undefined} live={!!real} />
+                  <Row item={it} onDecide={decide} onFile={real ? () => real.openFile(it) : undefined} live={!!real} saving={!!it.subId && real?.saving?.has(it.subId)} />
                 </li>
               ))}
             </ul>
@@ -244,11 +235,11 @@ export function ScreeningQueue({ real }: { real?: ScreeningFeed } = {}) {
 
         <section id="sq-done" className="scroll-mt-4">
           <SectionHead icon={<MailCheck />} title="Screened" line="What you decided, and whether the email reached the author." />
-          {done.length === 0 ? (
+          {visibleDone.length === 0 ? (
             <Empty line="Papers you screen move here, with their email's delivery." />
           ) : (
             <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
-              {done.map((it) => (
+              {visibleDone.map((it) => (
                 <DoneRow key={it.reference} item={it} />
               ))}
             </ul>
@@ -263,7 +254,7 @@ export function ScreeningQueue({ real }: { real?: ScreeningFeed } = {}) {
         )}
       </div>
 
-      {pending && <UndoBar item={pending.item} until={pending.until} onUndo={undo} />}
+      {!real && pending && <UndoBar item={pending.item} until={pending.until} onUndo={undo} />}
     </OutlineFrame>
   );
 }
@@ -272,13 +263,27 @@ function Empty({ line }: { line: string }) {
   return <p className="rounded-xl border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">{line}</p>;
 }
 
-function Row({ item, onDecide, onFile, live }: { item: Item; onDecide: (item: Item, verdict: Verdict, reason: string) => void; onFile?: () => void; live?: boolean }) {
+function Row({ item, onDecide, onFile, live, saving }: { item: Item; onDecide: (item: Item, verdict: Verdict, reason: string) => Promise<void>; onFile?: () => void; live?: boolean; saving?: boolean }) {
   const [open, setOpen] = useState<Verdict | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
+  const [localSaving, setLocalSaving] = useState(false);
+  const savingLock = useRef(false);
+  const busy = Boolean(saving || localSaving);
+  const submit = async () => {
+    if (!open || busy || savingLock.current) return;
+    if (open !== "passed" && reason.trim().length < 8) return setError("Say what the author should know, in a sentence.");
+    if (!live) { void onDecide(item, open, reason.trim()); return; }
+    savingLock.current = true;
+    setLocalSaving(true);
+    setError("");
+    try { await onDecide(item, open, reason.trim()); }
+    catch (e) { setError(e instanceof Error ? e.message : "The screening result was not confirmed. Check the queue before retrying."); }
+    finally { savingLock.current = false; setLocalSaving(false); }
+  };
   const src = SOURCE[item.source];
   return (
-    <article className="rounded-2xl border border-line bg-surface p-4 shadow-card">
+    <article aria-busy={busy || undefined} className="rounded-2xl border border-line bg-surface p-4 shadow-card">
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
         {item.revised && <span className="rounded-full bg-brand-wash px-2 py-0.5 font-medium text-brand-ink">Revised · v{item.revised.files.length}{item.revised.afterReview ? " · after review" : ""}</span>}
         <span className="num text-ink-3">{item.reference}</span>
@@ -312,6 +317,7 @@ function Row({ item, onDecide, onFile, live }: { item: Item; onDecide: (item: It
       )}
       {item.note && <p className="mt-2 rounded-lg bg-warn-wash/50 px-3 py-1.5 text-[11px] text-ink-2">{item.note}</p>}
 
+      {busy && <p role="status" className="mt-3 rounded-lg border border-brand/50 bg-brand-wash px-3 py-2 text-xs font-medium text-brand-ink">Saving screening result… The paper will move when the server confirms it.</p>}
       {open ? (
         <div className="mt-3 flex flex-col gap-2 rounded-xl border border-line bg-paper p-3">
           {open !== "passed" && (
@@ -319,23 +325,21 @@ function Row({ item, onDecide, onFile, live }: { item: Item; onDecide: (item: It
               <label className="text-[12px] font-medium text-ink" htmlFor={`why-${item.reference}`}>
                 {open === "failed" ? "Why it's declined" : item.revised ? "What still needs changing" : "What to change"} <span className="font-normal text-ink-3">(the author sees this{open === "revision_required" ? "; one change per line becomes their checklist" : ""})</span>
               </label>
-              <Textarea id={`why-${item.reference}`} rows={open === "revision_required" ? 3 : 2} value={reason} onChange={(x) => (setReason(x.target.value), setError(""))} placeholder={open === "failed" ? "e.g. Outside the conference's scope." : "e.g. Shorten the abstract to 300 words.\nRemove author names from the PDF."} />
+              <Textarea id={`why-${item.reference}`} rows={open === "revision_required" ? 3 : 2} value={reason} disabled={busy} onChange={(x) => (setReason(x.target.value), setError(""))} placeholder={open === "failed" ? "e.g. Outside the conference's scope." : "e.g. Shorten the abstract to 300 words.\nRemove author names from the PDF."} />
             </>
           )}
           <EmailPreview item={item} verdict={open} reason={reason} live={live} />
-          {error && <p className="text-[11px] text-bad">{error}</p>}
+          {error && <p role="alert" className="rounded-md border border-bad/50 bg-bad-wash px-2 py-1.5 text-xs text-ink"><span className="font-semibold text-bad">Not confirmed: </span>{error}</p>}
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
               variant={open === "failed" ? "destructive" : "default"}
-              onClick={() => {
-                if (open !== "passed" && reason.trim().length < 8) return setError("Say what the author should know, in a sentence.");
-                onDecide(item, open, reason.trim());
-              }}
+              disabled={busy}
+              onClick={() => void submit()}
             >
-              {VERDICT[open].verb} and email
+              {busy ? "Saving…" : `${VERDICT[open].verb} and email`}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => (setOpen(null), setReason(""), setError(""))}>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => (setOpen(null), setReason(""), setError(""))}>
               Cancel
             </Button>
           </div>
@@ -343,13 +347,13 @@ function Row({ item, onDecide, onFile, live }: { item: Item; onDecide: (item: It
       ) : (
         // 17 Dec 2026: two tidy rows of two on a phone (they used to fall into a ragged column), one row on a computer.
         <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-          <Button size="sm" onClick={() => setOpen("passed")}>
+          <Button size="sm" disabled={busy} onClick={() => setOpen("passed")}>
             <BadgeCheck /> Pass
           </Button>
-          <Button size="sm" variant="outline" onClick={() => setOpen("revision_required")}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => setOpen("revision_required")}>
             <MessageSquareWarning /> Ask for changes
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setOpen("failed")}>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen("failed")}>
             <CircleSlash /> Decline
           </Button>
           <Button size="sm" variant="ghost" className="sm:ml-auto" render={<Link to="/p/$reference" params={{ reference: item.reference }} target="_blank" />}>
@@ -445,7 +449,7 @@ function EmailPreview({ item, verdict, reason, live }: { item: Item; verdict: Ve
         {body}
       </p>
       <p className="num mt-2 text-brand-ink">{link}</p>
-      <p className="mt-2 text-[10px] text-ink-3">{live ? "Goes when the five-second undo closes." : "Not sent from this preview."}</p>
+      <p className="mt-2 text-[10px] text-ink-3">{live ? "Confirm to save immediately and queue the email. Delivery is shown separately." : "Not sent from this preview."}</p>
     </div>
   );
 }
@@ -455,11 +459,14 @@ const DELIVERY: Record<Delivery, { label: string; tone: string }> = {
   sent: { label: "Sent", tone: "bg-sunken text-ink-2" },
   delivered: { label: "Delivered", tone: "bg-ok-wash/60 text-ok" },
   bounced: { label: "Bounced", tone: "bg-bad-wash/60 text-bad" },
+  failed: { label: "Send failed", tone: "bg-bad-wash/60 text-bad" },
+  complained: { label: "Complaint reported", tone: "bg-bad-wash/60 text-bad" },
+  unknown: { label: "Delivery unknown", tone: "bg-sunken text-ink-3" },
 };
 
 function DoneRow({ item }: { item: Item }) {
   const v = VERDICT[item.verdict!];
-  const d = DELIVERY[item.delivery ?? "queued"];
+  const d = DELIVERY[item.delivery ?? "unknown"];
   return (
     <li className="flex flex-col gap-1 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3">
       <span className={cn("inline-flex w-32 shrink-0 items-center gap-1 text-[12px] font-medium [&_svg]:size-3.5", v.tone)}>
@@ -472,9 +479,10 @@ function DoneRow({ item }: { item: Item }) {
         </span>
       </span>
       <span className={cn("inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium", d.tone)} aria-live="polite">
-        {item.delivery === "bounced" ? <MailWarning className="size-3" /> : <MailCheck className="size-3" />} {d.label}
+        {["bounced", "failed", "complained", "unknown"].includes(item.delivery ?? "unknown") ? <MailWarning className="size-3" /> : <MailCheck className="size-3" />} {d.label}
       </span>
-      {item.delivery === "bounced" && <span className="text-[11px] text-ink-3">The address doesn't exist. Their paper's page still shows the result.</span>}
+      {item.delivery === "bounced" && <span className="text-[11px] text-ink-3">The mail provider reported a bounce. The paper's page still shows the result.</span>}
+      {item.delivery === "failed" && <span className="text-[11px] text-ink-3">{item.deliveryFailureStage === "before-provider" ? "The email failed before a provider message was created." : "The email was not sent successfully."} The paper's page still shows the result.</span>}
     </li>
   );
 }

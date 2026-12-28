@@ -429,11 +429,15 @@ export function Decision({ desk, onChange, onSend, flag, live }: { desk: Desk; o
             label="Verdict"
             block
             radius="rounded"
+            size="lg"
+            className="sv-editorial-verdict"
             value={draft.verdict}
             onValueChange={(v) => set({ verdict: v as Verdict })}
             options={(["accepted", "revision", "rejected"] as Verdict[]).map((v) => ({ value: v, label: (
               <span className="flex items-center gap-1.5">
-                <span className={cn("size-1.5 shrink-0 rounded-full", VERDICTS[v].dot)} />
+                <span className="grid size-3.5 shrink-0 place-items-center" aria-hidden="true">
+                  {draft.verdict === v ? <Check className="size-3.5" strokeWidth={3} data-verdict-check="" /> : <span className={cn("size-1.5 rounded-full", VERDICTS[v].dot)} />}
+                </span>
                 {v === "revision" ? (
                   <>
                     <span className="sm:hidden">Revise</span>
