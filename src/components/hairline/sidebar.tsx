@@ -679,7 +679,11 @@ export function Sidebar({
     if (i < 0) return;
     e.preventDefault();
     const next = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : clamp(i + (e.key === "ArrowDown" ? 1 : -1), 0, rows.length - 1);
-    rows[next]?.focus();
+    const row = rows[next];
+    if (drawer && row) {
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else row?.focus();
   };
 
   /* rows */
@@ -689,7 +693,7 @@ export function Sidebar({
     const active = shownActive === item.id;
     const current = value === item.id;
     const rowClass = `group/row relative z-[1] flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] text-left outline-none transition-[background-color,color] duration-150 focus-visible:ring-2 focus-visible:ring-ring/50 ${
-      depth ? "h-8 pl-10 pr-2 text-[13px]" : "h-9 pl-[14px] pr-2 text-[13.5px]"
+      depth ? `${drawer ? "h-11" : "h-8"} pl-10 pr-2 text-[13px]` : `${drawer ? "h-11" : "h-9"} pl-[14px] pr-2 text-[13.5px]`
     } ${
       active
         ? "bg-accent text-foreground [transition-delay:300ms] [transition-duration:0ms] motion-reduce:[transition-delay:0ms]"
@@ -830,7 +834,7 @@ export function Sidebar({
   );
 
   const search = onSearch && (
-    <div className="@container shrink-0 px-2 pb-2">
+    <div className="@container shrink-0 px-2 pb-2" onKeyDown={onNavKey}>
       <button
         type="button"
         onClick={() => {
@@ -842,7 +846,7 @@ export function Sidebar({
         data-tour="search"
         onPointerEnter={(e) => e.pointerType === "mouse" && rail && showPeek({ id: "__search", label: searchLabel, icon: Search }, e.currentTarget)}
         onPointerLeave={(e) => e.pointerType === "mouse" && rail && hidePeek()}
-        className="relative flex h-9 w-full cursor-pointer items-center gap-2 overflow-clip rounded-[10px] bg-background pl-3 pr-2 text-[13px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        className={`relative flex ${drawer ? "h-11" : "h-9"} w-full cursor-pointer items-center gap-2 overflow-clip rounded-[10px] bg-background pl-3 pr-2 text-[13px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50`}
       >
         <Search className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-left" style={LABEL}>
@@ -936,7 +940,7 @@ export function Sidebar({
             role={drawer ? "dialog" : undefined}
             aria-modal={drawer && drawerOpen ? true : undefined}
             aria-label={drawer ? `${label} navigation` : undefined}
-            className="flex h-full min-h-0 w-full flex-col overflow-clip outline-none [touch-action:pan-y]"
+            className={`flex h-full min-h-0 w-full flex-col overflow-clip outline-none [touch-action:pan-y] ${drawer ? "pb-[env(safe-area-inset-bottom,0px)]" : ""}`}
             onPointerDown={(e) => startSwipe(e, false)}
             onPointerMove={moveSwipe}
             onPointerUp={endSwipe}
@@ -944,50 +948,59 @@ export function Sidebar({
           >
             {header}
             {search}
-            <nav
-              aria-label={label}
-              onScroll={onNavScroll}
+            {/* In the phone drawer the conference rows, seasonal notice and footer share
+                one scroll surface. The footer follows the rows instead of covering clipped
+                links, and keyboard focus can always bring a row into view. On desktop keep
+                the original scrolling nav and the pinned footer. */}
+            <div
+              data-sidebar-scroll={drawer ? "drawer" : "desktop"}
               onKeyDown={onNavKey}
-              className="relative min-h-0 flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain px-2 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              style={{
-                maskImage: `linear-gradient(to bottom, ${scrollEdge.top ? "black" : "transparent"}, black 20px, black calc(100% - 20px), ${scrollEdge.bottom ? "black" : "transparent"})`,
-              }}
+              className={`flex min-h-0 flex-1 flex-col ${drawer ? "overflow-y-auto overflow-x-hidden overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`}
             >
-              <div ref={navContent} className="relative">
-                <div ref={ghost} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 rounded-[10px] bg-accent opacity-0" />
-                {sections.map((section, i) => (
-                  <div key={section.id} className={i ? "pt-3" : ""}>
-                    {section.label && (
-                      <div className="relative flex h-7 items-end pb-1.5 pl-[14px] text-[11.5px] font-medium text-muted-foreground">
-                        <span className="whitespace-nowrap" style={LABEL}>
-                          {section.label}
-                        </span>
-                        <span aria-hidden="true" className="absolute bottom-[11px] left-[14px] h-px w-4 bg-border" style={RULE} />
-                      </div>
-                    )}
-                    <ul className="flex flex-col gap-px">{section.items.map((item) => renderRow(item, 0))}</ul>
-                  </div>
-                ))}
-              </div>
-            </nav>
-            {notice && (
-              <div
-                inert={rail}
-                className="grid shrink-0 transition-[grid-template-rows] duration-[420ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
-                style={{ gridTemplateRows: rail ? "0fr" : "1fr" }}
+              <nav
+                aria-label={label}
+                onScroll={drawer ? undefined : onNavScroll}
+                className={`relative min-h-0 px-2 pb-2 ${drawer ? "grow shrink-0" : "flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}`}
+                style={drawer ? undefined : {
+                  maskImage: `linear-gradient(to bottom, ${scrollEdge.top ? "black" : "transparent"}, black 20px, black calc(100% - 20px), ${scrollEdge.bottom ? "black" : "transparent"})`,
+                }}
               >
-                <div className="min-h-0 overflow-clip">
-                  <div className="w-full min-w-[204px] px-2 pb-2" style={LABEL}>
-                    {notice}
+                <div ref={navContent} className="relative">
+                  <div ref={ghost} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 rounded-[10px] bg-accent opacity-0" />
+                  {sections.map((section, i) => (
+                    <div key={section.id} className={i ? "pt-3" : ""}>
+                      {section.label && (
+                        <div className="relative flex h-7 items-end pb-1.5 pl-[14px] text-[11.5px] font-medium text-muted-foreground">
+                          <span className="whitespace-nowrap" style={LABEL}>
+                            {section.label}
+                          </span>
+                          <span aria-hidden="true" className="absolute bottom-[11px] left-[14px] h-px w-4 bg-border" style={RULE} />
+                        </div>
+                      )}
+                      <ul className="flex flex-col gap-px">{section.items.map((item) => renderRow(item, 0))}</ul>
+                    </div>
+                  ))}
+                </div>
+              </nav>
+              {notice && (
+                <div
+                  inert={rail}
+                  className="grid shrink-0 transition-[grid-template-rows] duration-[420ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+                  style={{ gridTemplateRows: rail ? "0fr" : "1fr" }}
+                >
+                  <div className="min-h-0 overflow-clip">
+                    <div className="w-full min-w-[204px] px-2 pb-2" style={LABEL}>
+                      {notice}
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
-            {footer.length > 0 && (
-              <ul className="flex shrink-0 flex-col gap-px px-2 pb-2" onKeyDown={onNavKey}>
-                {footer.map((item) => renderRow(item, 0))}
-              </ul>
-            )}
+              )}
+              {footer.length > 0 && (
+                <ul className="flex shrink-0 flex-col gap-px px-2 pb-2">
+                  {footer.map((item) => renderRow(item, 0))}
+                </ul>
+              )}
+            </div>
             {account}
           </div>
 
