@@ -73,7 +73,7 @@ function GuestAbstract({slug,config,conference}:{slug:string;config:GuestOptions
   catch(e){setError((e as Error).message);}
   finally{setBusy(false);}
  }
- if(reference)return <Card title="Check your email" description="Your abstract was received. Confirm your email address using the link to complete your submission."><div className="rounded-xl border border-line bg-paper p-4"><Mail className="mb-2 size-6 text-brand"/><p className="text-xs text-ink-3">Submission reference</p><p className="text-lg font-semibold text-ink">{reference}</p><p className="mt-2 text-sm text-ink-3">If the message has not arrived, check your spam folder. The verification link expires after 24 hours.</p></div></Card>;
+ if(reference)return <Card title="Check your email" description="Your abstract was received. Confirm your email address using the link to complete your submission."><div className="rounded-xl border border-line bg-paper p-4"><Mail className="mb-2 size-6 text-brand"/><p className="text-xs text-ink-3">Submission reference</p><p className="text-lg font-semibold text-ink">{reference}</p><p className="mt-2 text-sm text-ink-3">If the message has not arrived, check your spam folder. The verification link expires after seven days.</p></div></Card>;
  return <Card title="Submit your abstract" description={`${conference.name} · No ScholarVault account is required. Your email will be verified after submitting.`}>
  <form className="flex flex-col gap-4" onSubmit={submit}>
  <div className="grid gap-3 sm:grid-cols-2"><Field label="Full name"><input name="author_name" required maxLength={150} className={field} autoComplete="name"/></Field><Field label="Email"><input name="author_email" type="email" required maxLength={254} className={field} autoComplete="email"/></Field><Field label="Institution"><InstitutionField value={institution} onChange={setInstitution}/></Field><Field label="Country"><CountryField value={country} onChange={setCountry}/></Field></div>
@@ -134,7 +134,7 @@ function RequestTracker({slug,reference}:{slug:string;reference:string}){
  if(state==="sent")return <p role="status">If the address matches the corresponding author, a private link will arrive by email. Check your inbox and spam folder.</p>;
  return <form onSubmit={submit} className="space-y-3">
   <label className="block text-sm">Corresponding author’s email<input required type="email" name="email" autoComplete="email" maxLength={254} className={field+" mt-2"}/></label>
-  <p className="text-xs text-ink-2">Open your submission and editorial status with a private link valid for 24 hours.</p>
+  <p className="text-xs text-ink-2">Open your submission and editorial status with a private link. New verification links last seven days. Returning access links last 24 hours.</p>
   {state==="failed"&&<p role="alert">The link could not be requested. Please try again later.</p>}
   <Button type="submit" disabled={state==="working"}><Mail className="size-4"/>{state==="working"?"Requesting…":"Email a private link"}</Button>
   <a className="block text-sm underline" href={"/p/"+encodeURIComponent(reference)}>View public paper record</a>

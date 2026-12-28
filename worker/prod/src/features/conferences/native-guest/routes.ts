@@ -122,7 +122,7 @@ export const guestSubmissionRecord={
   const email=String(input?.email??"").trim().toLowerCase();
   if(!validReference(reference)||!/^\S+@\S+\.\S+$/.test(email)||email.length>254||input?.action) return fail("Enter the corresponding author's email.");
   const {data:s,error}=await db.from("conference_submissions")
-   .select("id,title,submission_number,guest_author_id,authors:conference_submission_authors(name,email,is_corresponding)")
+   .select("id,title,submission_number,email_verification_status,guest_author_id,authors:conference_submission_authors(name,email,is_corresponding)")
    .eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
   if(error)return fail("Could not check author access. Try again.",503);
   const author=s?.authors?.find(a=>a.is_corresponding&&a.email?.trim().toLowerCase()===email);
@@ -130,7 +130,7 @@ export const guestSubmissionRecord={
    const recent=await db.from("conference_guest_access_tokens").select("id").eq("submission_id",s.id).eq("purpose","tracker_access").gt("created_at",new Date(Date.now()-120000).toISOString()).limit(1);
    if(!recent.error&&!recent.data?.length){
     const token=createGuestSecret();
-    const issued=await db.from("conference_guest_access_tokens").insert({submission_id:s.id,purpose:"tracker_access",token_hash:hashSecret(token),expires_at:new Date(Date.now()+86400000).toISOString()});
+    const issued=await db.from("conference_guest_access_tokens").insert({submission_id:s.id,purpose:"tracker_access",token_hash:hashSecret(token),expires_at:new Date(Date.now()+(s.email_verification_status==="pending"?7:1)*86400000).toISOString()});
     if(!issued.error){
      const idempotencyKey="guest_access_token:"+s.id+":"+randomUUID();
      const url=new URL("/conference/"+encodeURIComponent(slug)+"/access",currentOrigin(req));url.searchParams.set("token",token);

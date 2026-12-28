@@ -125,15 +125,16 @@ def run(browser,url,width,height,dark):
     page.keyboard.press("End");expect(reject).to_be_focused();selected(reject)
     page.screenshot(path=str(OUT/f"decision-{theme}-{width}.png"),full_page=True)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),"Horizontal overflow"
-    # Verification guard remains. No PATCH or email triggered.
+    # Organizer confirmation permits an editorial link only. No PATCH or email triggered.
     page.get_by_role("button",name="duplicate",exact=True).click()
     page.get_by_role("button",name="Manage duplicates").click()
     page.locator("select").nth(0).select_option("canonical")
     page.locator("select").nth(1).select_option("duplicate")
-    page.get_by_role("checkbox",name="I have confirmed both authors, that this is the same research paper and these are the agreed presentation roles.").check()
     expect(page.get_by_role("button",name="Link duplicate")).to_be_disabled()
-    expect(page.get_by_role("status").filter(has_text="Fixture co-author")).to_contain_text("independently verify their email")
-    expect(page.get_by_role("status").filter(has_text="Fixture co-author")).to_contain_text("Leave the duplicate pending")
+    page.get_by_role("checkbox",name="I have confirmed both authors, that this is the same research paper and these are the agreed presentation roles.").check()
+    expect(page.get_by_role("button",name="Link duplicate")).to_be_enabled()
+    expect(page.get_by_role("status").filter(has_text="Fixture co-author")).to_contain_text("verify email for private access")
+    expect(page.get_by_role("status").filter(has_text="Fixture co-author")).to_contain_text("independently confirming")
     page.screenshot(path=str(OUT/f"duplicate-{theme}-{width}.png"),full_page=True)
     # Demo still has the local five-second undo; no live PATCH ever.
     page.get_by_role("button",name="demo",exact=True).click()
@@ -146,7 +147,7 @@ def run(browser,url,width,height,dark):
     expect(page.locator("#sq-waiting article").first).to_be_visible()
     assert len(patches)==3,patches
     ctx.close()
-    print(f"PASS {width}x{height} {theme}: immediate save, navigation, duplicate click guard, refetch, rejection/retry, screening-only badges, keyboard selected states, blocked duplicate, demo undo")
+    print(f"PASS {width}x{height} {theme}: immediate save, navigation, duplicate click guard, refetch, rejection/retry, screening-only badges, keyboard selected states, organizer confirmation guard, demo undo")
 
 def main():
     p=port();url=f"http://127.0.0.1:{p}{FIXTURE}"

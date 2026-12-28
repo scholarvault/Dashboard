@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-28 · Editorial decisions and author access
+
+- Save confirmed screening actions immediately, clarify OLED selections and scope delivery badges to the actual message.
+- Organizers can confirm matching guest papers before email verification. Private access still requires verification. New verification links last seven days.
+
+
 ## 2026-12-28 · Organizer paper history
 
 - Group submissions by corresponding email, compare similar abstracts and open specific manuscript versions within the same edition. Shared website forms now suggest countries while typing and announcement submission links use the public form.

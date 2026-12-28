@@ -71,6 +71,8 @@ export function highlightsFor(space: Space, admin: boolean): Highlight[] {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {id:"2026-12-28-access",date:"2026-12-28",title:"More time to verify your abstract",tags:["improved"],body:<p>New guest verification links last seven days. Verify your email before opening your private submission and letters.</p>},
+  {id:"2026-12-28-desk",date:"2026-12-28",title:"Confirm screening and link matching papers",tags:["improved"],body:<p>Confirmed decisions save immediately. Check both authors and their roles before linking matching submissions. You can resend the private link separately.</p>},
   {id:"2026-12-28-papers",date:"2026-12-28",title:"Review papers by author",tags:["improved"],body:<p>In Abstracts, group papers by corresponding email, compare possible duplicates and open earlier files without changing the current manuscript.</p>},
   {id:"2026-12-28-season",date:"2026-12-28",title:"Seasonal greetings in local time",tags:["improved"],body:<p>New Year opens silently. With seasonal decorations enabled, look for your greeting in the bell from January 1 to 3.</p>},
   {id:"2026-12-28-studio",date:"2026-12-28",title:"One contact form across editions",tags:["improved"],body:<p>Find the reusable website snippet under Conference settings → Website Studio. When an author adds an alternate contact, it appears in the organizer’s paper details.</p>},
@@ -602,6 +604,8 @@ const ENTRY_SPACES: Record<string, Space[]> = {
   "2026-12-25-stage-video": ["research", "organize"],
   "2026-12-25-stage-meeting-end": ["organize"],
   "2026-12-25-money-tabs": ["organize"],
+  "2026-12-28-desk": ["organize"],
+  "2026-12-28-access": ["research"],
   "2026-12-28-papers": ["organize"],
   "2026-12-28-studio": ["organize"],
   "2026-12-28-contact": ["research"],

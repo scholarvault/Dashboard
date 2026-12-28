@@ -283,7 +283,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { error: uploadError } = await supabaseAdmin.storage.from("conference-submissions").upload(storagePath, buffer, { contentType: uploadMime, upsert: false });
   if (uploadError) { await supabaseAdmin.from("conference_submissions").delete().eq("id", submission.id); return respondWithCors(NextResponse.json({ ok: false, error: { code: "upload", message: "File upload failed. Please retry." } }, { status: 500 }), origin, edition); }
   const rawToken = createGuestSecret();
-  const tokenExpires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const tokenExpires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
   const writes = await Promise.all([
     supabaseAdmin.from("conference_submission_authors").insert({ submission_id: submission.id, user_id: null, name, email, institution, country, author_order: 1, is_corresponding: true, is_presenting: true }),
     supabaseAdmin.from("conference_submission_versions").insert({ submission_id: submission.id, version_number: 1, version_type: "original", storage_bucket: "conference-submissions", storage_path: storagePath, original_filename: uploadName, mime_type: uploadMime, file_size: buffer.length, checksum: checksum(buffer), uploaded_by_guest_id: guest.id }),
