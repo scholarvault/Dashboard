@@ -24,7 +24,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {AuthorPapers} from "./AuthorPapers";
-import { toPaper, toScreenItem, deskOf as realDesk, waiverOf as realWaiver, useRealAbstracts, type ProdSub } from "@/app/real/abstracts";
+import { guestRevisionAiBlocked, toPaper, toScreenItem, deskOf as realDesk, waiverOf as realWaiver, useRealAbstracts, type ProdSub } from "@/app/real/abstracts";
 import { useOpenAuthed, useOrgApi, useRealMode, useRefreshOrg } from "@/app/real/organizer";
 import type { ScreeningFeed } from "@/app/conference/ScreeningQueue";
 import type { AiReport, PaperOps, Verdict } from "./ReviewDesk";
@@ -137,7 +137,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
     setReview(papers(live.filter((x) => !ready(x))));
     setDecide(papers(live.filter(ready)));
     setAccepted(papers(R.subs.filter((x) => x.decision_status === "accepted")));
-    setDesks((prev) => Object.fromEntries(R.subs.map((x) => [x.submission_number, { ...realDesk(x), ai: prev[x.submission_number]?.ai ?? R.extras[x.id]?.ai, draft: prev[x.submission_number]?.draft }])));
+    setDesks((prev) => Object.fromEntries(R.subs.map((x) => [x.submission_number, { ...realDesk(x), ai: guestRevisionAiBlocked(x) ? undefined : prev[x.submission_number]?.ai ?? R.extras[x.id]?.ai, draft: guestRevisionAiBlocked(x) && prev[x.submission_number]?.ai ? undefined : prev[x.submission_number]?.draft }])));
     setWaivers(Object.fromEntries(R.subs.map((x) => [x.submission_number, realWaiver(x)])));
   }, [real, R.subs, R.extras]);
 
@@ -152,6 +152,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
     real && slug
       ? {
           // The paper's own author is never offered as its reviewer (production enforces it too).
+          aiBlockedReason: guestRevisionAiBlocked(subOf(p)) ? "Review the current revised PDF or assign a reviewer. Earlier AI feedback belongs to the original abstract; AI rerun is unavailable until the revised manuscript can be read." : undefined,
           pool: R.pool.filter((r) => r.value !== subOf(p)?.owner_user_id),
           assign: async (pick, isNew, due) => {
             const due_at = new Date(`${due}T23:59:00`).toISOString();
@@ -301,7 +302,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
                   let ok = 0;
                   for (const p of rows) {
                     const ops = paperOps(p);
-                    if (!ops) continue;
+                    if (!ops || ops.aiBlockedReason) continue;
                     try {
                       const ai = await ops.runAi();
                       setDesks((all) => ({ ...all, [p.id]: { ...(all[p.id] ?? { reviewers: [] }), ai } }));

@@ -81,6 +81,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         .eq("conference_edition_id", access.edition.id)
         .maybeSingle();
 
+      if (!sub) return NextResponse.json({success:false,error:"Submission not found."},{status:404});
+      const latest=await supabaseAdmin.from("conference_submission_versions").select("version_type,uploaded_by_guest_id").eq("submission_id",submissionId).order("version_number",{ascending:false}).limit(1).maybeSingle();
+      if(latest.error)return NextResponse.json({success:false,error:"Could not check the current manuscript version."},{status:503});
+      if(latest.data?.version_type==="revision"&&latest.data.uploaded_by_guest_id)
+        return NextResponse.json({success:false,error:"The current revision is a PDF. Open the revised manuscript or assign a reviewer; AI review of the original abstract is not valid for this version."},{status:409});
       if (sub) {
         if (!paperTitle && sub.title) paperTitle = sub.title;
         if (!paperAbstract && sub.abstract) paperAbstract = sub.abstract;

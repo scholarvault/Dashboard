@@ -37,7 +37,11 @@ assert.equal((await revise({sessionId:actual})).status,"forbidden");
 await db.query("update conference_guest_sessions set expires_at=now()+interval '1 day' where id=$1",[actual]);
 await db.query("update conference_submissions set owner_user_id='fixture_clerk' where id=$1",[paper]);
 assert.equal((await revise({sessionId:actual})).status,"forbidden");
-await db.query("update conference_submissions set owner_user_id=null,revision_due_at=now()-interval '1 day' where id=$1",[paper]);
+await db.query("update conference_submissions set owner_user_id=null where id=$1",[paper]);
+await db.query("update conference_guest_authors set claimed_user_id='fixture_claimed' where id=(select guest_author_id from conference_submissions where id=$1)",[paper]);
+assert.equal((await revise({sessionId:actual})).status,"forbidden"); // claimed guest identity, even with null paper owner
+await db.query("update conference_guest_authors set claimed_user_id=null where id=(select guest_author_id from conference_submissions where id=$1)",[paper]);
+await db.query("update conference_submissions set revision_due_at=now()-interval '1 day' where id=$1",[paper]);
 assert.equal((await revise({sessionId:actual})).status,"closed");
 await db.query("update conference_submissions set revision_due_at=now()+interval '1 day' where id=$1",[paper]);
 assert.equal((await revise({sessionId:actual,expected:2})).status,"stale");
@@ -49,6 +53,7 @@ assert.equal((await one("select count(*)::int n from conference_submissions")).n
 assert.equal((await one("select count(*)::int n from conference_submission_versions where submission_id=$1",[paper])).n,2);
 assert.equal((await one("select count(*)::int n from conference_submission_events where event_type='revision_submitted'")).n,1);
 assert.equal((await one("select count(*)::int n from conference_email_outbox where template_key='revision_received'")).n,1);
+assert.equal((await one("select idempotency_key from conference_email_outbox where template_key='revision_received'")).idempotency_key,"revision_received:"+paper+":"+created.id);
 assert.equal((await one("select submission_number,decision_status,review_status from conference_submissions where id=$1",[paper])).decision_status,"pending");
 await db.query("insert into conference_review_assignments(submission_id,reviewer_user_id) values($1,'reviewer')",[paper]);
 await db.query("update conference_submissions set decision_status='major_revision' where id=$1",[paper]);

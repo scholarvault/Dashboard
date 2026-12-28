@@ -48,6 +48,10 @@ function toAssignment(a: ProdSub): Assignment & { opened?: string | null; submit
 }
 
 /** The paper's desk: its assigned reviewers, then anyone invited by email who hasn't an account yet. */
+export function guestRevisionAiBlocked(s:ProdSub|undefined):boolean {
+  const latest=[...(s?.versions??[])].sort((a:ProdSub,b:ProdSub)=>b.version_number-a.version_number)[0];
+  return latest?.version_type==="revision"&&Boolean(latest.uploaded_by_guest_id);
+}
 export function deskOf(s: ProdSub): Desk {
   const assigned = (s.assignments ?? []).map(toAssignment);
   const invited = (s.invitations ?? [])

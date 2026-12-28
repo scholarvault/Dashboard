@@ -326,7 +326,7 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
     const [regs, accepted, events] = await Promise.all([
       db.from("conference_registrations").select("id,submission_id,participant_type,registration_status,payment_status").eq("conference_edition_id", a.edition.id).not("submission_id", "is", null),
       db.from("conference_submissions").select("id").eq("conference_edition_id", a.edition.id).eq("decision_status", "accepted").is("withdrawn_at", null),
-      db.from("conference_submission_events").select("submission_id,event_type,created_at,submission:conference_submissions!inner(conference_edition_id)").eq("submission.conference_edition_id", a.edition.id).in("event_type", ["acceptance_letter_downloaded", "guest_submission_received", "guest_email_verified"]).order("created_at", { ascending: true }),
+      db.from("conference_submission_events").select("submission_id,event_type,created_at,submission:conference_submissions!inner(conference_edition_id)").eq("submission.conference_edition_id", a.edition.id).in("event_type", ["acceptance_letter_downloaded", "guest_submission_received", "guest_email_verified", "revision_submitted"]).order("created_at", { ascending: true }),
     ]);
     if (regs.error) return c.json({ error: regs.error.message }, 502);
     if (accepted.error) return c.json({ error: accepted.error.message }, 502);
@@ -340,8 +340,10 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
     const out: Record<string, { registered?: boolean; letter?: string; guest?: boolean; verified?: boolean; mail?: { template: string; to: string; delivery: string; at: string }; ai?: AiOut }> = {};
     const of = (id: string) => (out[id] = out[id] ?? {});
     for (const id of confirmedSubmissionIds(regs.data ?? [], new Set((accepted.data ?? []).map(s => s.id as string)))) of(id).registered = true;
+    const latestRevisionAt=new Map<string,number>();
     for (const e of events.data ?? []) {
       const x = of(e.submission_id as string);
+      if (e.event_type === "revision_submitted") latestRevisionAt.set(e.submission_id as string,Date.parse(String(e.created_at)));
       if (e.event_type === "acceptance_letter_downloaded") x.letter = x.letter ?? (e.created_at as string);
       if (e.event_type === "guest_submission_received") x.guest = true;
       if (e.event_type === "guest_email_verified") x.verified = true;
@@ -361,7 +363,8 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
     for (const row of ai.data ?? []) {
       const r = (row.new_data as { review?: { consensus?: { verdict?: string; score?: number; summary?: string; chair_comment?: string }; agents?: { name: string; score: number; feedback: string }[] } } | null)?.review;
       const x = of(row.entity_id as string);
-      if (x.ai || !r?.consensus || !Array.isArray(r.agents)) continue;
+      // Unlike the immutable audit history, the current desk must not reuse a report made before a revision.
+      if (x.ai || !r?.consensus || !Array.isArray(r.agents) || (latestRevisionAt.has(row.entity_id as string)&&Date.parse(String(row.created_at))<=latestRevisionAt.get(row.entity_id as string)!)) continue;
       x.ai = { agents: r.agents.map((g) => ({ name: String(g.name), score: Number(g.score), feedback: String(g.feedback ?? "") })), score: Number(r.consensus.score), verdict: String(r.consensus.verdict ?? ""), comment: String(r.consensus.chair_comment || r.consensus.summary || "") };
     }
     return c.json({ submissions: out });

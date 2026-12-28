@@ -44,6 +44,7 @@ export type PaperOps = {
   pool: (ComboboxOption & { load: number; tracks: string[]; conflict?: string; availability?: Availability })[];
   assign: (pick: ComboboxOption, isNew: boolean, due: string) => Promise<void>;
   runAi: () => Promise<AiReport>;
+  aiBlockedReason?: string;
 };
 export type AiAgent = { name: string; score: number; feedback: string };
 export type AiReport = { agents: AiAgent[]; score: number; verdict: string; comment: string };
@@ -106,11 +107,11 @@ export function PeerReview({ title, track, desk, onChange, onToDecision, ops }: 
   const reviewed = desk.reviewers.filter((r) => r.state === "reviewed").length;
   // Production lets the chair decide on any evidence; we say plainly when it is thin.
   const strong = reviewed >= 2 || (reviewed >= 1 && !!desk.ai);
-  const some = reviewed >= 1 || !!desk.ai;
+  const some = reviewed >= 1 || !!desk.ai || Boolean(ops?.aiBlockedReason);
   const note = strong
     ? "Enough to decide."
     : some
-      ? `You can decide now, or wait: two reviews, or one with the AI review, make a firmer decision.`
+      ? ops?.aiBlockedReason ? "Review the revised PDF before deciding, or assign a reviewer." : `You can decide now, or wait: two reviews, or one with the AI review, make a firmer decision.`
       : "Assign reviewers or run the AI review first.";
   return (
     <div className="flex min-w-0 flex-col gap-3 py-1">
@@ -287,7 +288,7 @@ function AiLane({ title, report, onReport, onUse, ops }: { title: string; report
         {!ops && <span className="ml-auto rounded-full border border-dashed border-line-strong px-1.5 text-[10px] text-ink-3">Sample</span>}
       </header>
 
-      {phase !== null ? (
+      {ops?.aiBlockedReason ? <p className="text-sm text-ink-2">{ops.aiBlockedReason}</p> : phase !== null ? (
         <TaskProgress className="min-w-0" title="Reading the paper" status="running" phases={["Method", "Literature", "Evidence", "Consensus"]} phase={phase} startedAt={startedAt} message={phase < AGENTS.length ? `${AGENTS[phase]} is reading` : "Writing the consensus"} />
       ) : report ? (
         <>

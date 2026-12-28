@@ -151,7 +151,8 @@ export const guestSubmissionRecord={
   const latestDecision=(decisions||[]).filter(d=>d.decision===s.decision_status).sort((a,b)=>String(b.decided_at).localeCompare(String(a.decided_at)))[0];
   const latestScreening=(events||[]).filter(x=>x.visible_to_author&&x.event_type==="screening.updated").sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)))[0];
   const ordered=(versions||[]).sort((a,b)=>b.version_number-a.version_number);
-  const revisionAllowed=!!guest_author_id&&!owner_user_id&&s.email_verification_status==="verified"&&s.submission_status==="submitted"&&asking&&["published","submission_open","registration_open","live"].includes(e.status)&&(!s.revision_due_at||new Date(s.revision_due_at)>=new Date());
+  const guestIdentity=guest_author_id?await db.from("conference_guest_authors").select("claimed_user_id").eq("id",guest_author_id).maybeSingle():null;
+  const revisionAllowed=!!guestIdentity?.data&&!guestIdentity.error&&!guestIdentity.data.claimed_user_id&&!owner_user_id&&s.email_verification_status==="verified"&&s.submission_status==="submitted"&&asking&&["published","submission_open","registration_open","live"].includes(e.status)&&(!s.revision_due_at||new Date(s.revision_due_at)>=new Date());
   return json({ok:true,data:{...record,versions:ordered,revisionAllowed,latestVersion:ordered[0]?.version_number??0,revisionFeedback:asking?(latestDecision?.public_comments||latestScreening?.reason||null):null}});
  },true);}
 };
@@ -163,7 +164,8 @@ export const guestRevision={
   const {data:s,error}=await db.from("conference_submissions").select("id,submission_number,title,abstract,guest_author_id,owner_user_id,email_verification_status").eq("conference_edition_id",e.id).eq("submission_number",reference).maybeSingle();
   if(error||!s||!s.guest_author_id||s.owner_user_id||s.email_verification_status!=="verified")return fail("Submission not found or access expired.",404);
   const session=await getGuestSession(req,s.id);
-  if(!session)return fail("Submission not found or access expired.",404);
+  const guestIdentity=await db.from("conference_guest_authors").select("claimed_user_id").eq("id",s.guest_author_id).maybeSingle();
+  if(!session||guestIdentity.error||!guestIdentity.data||guestIdentity.data.claimed_user_id)return fail("Submission not found or access expired.",404);
   const form=await(await body(req,22*1024*1024)).formData().catch(()=>{throw new GuestError("Invalid revision form.");});
   const version=Number(form.get("expected_version"));
   if(!Number.isSafeInteger(version)||version<1||version>1000)throw new GuestError("Refresh your submission and try again.",409);
@@ -181,7 +183,7 @@ export const guestRevision={
    // remove any object until positively confirmed not referenced.
    const persisted=await db.from("conference_submission_versions").select("id,version_number,storage_path").eq("id",revision).eq("submission_id",s.id).maybeSingle();
    if(persisted.error)throw new GuestError("Check your submission before retrying; the result could not be confirmed.",503);
-   if(persisted.data){await scheduleConferenceEmail("revision_received:"+revision).catch(()=>undefined);return json({ok:true,data:{version:persisted.data.version_number}},201);}
+   if(persisted.data){await scheduleConferenceEmail("revision_received:"+s.id+":"+revision).catch(()=>undefined);return json({ok:true,data:{version:persisted.data.version_number}},201);}
    await db.storage.from("conference-submissions").remove([path]);
    throw new GuestError("Could not save the revision. Please retry.",503);
   }
@@ -192,7 +194,7 @@ export const guestRevision={
    return fail(saved?.status==="stale"?"A newer version already exists. Refresh the submission.":"This paper is not currently accepting a revision.",409);
   }
   if(saved.path!==path)await db.storage.from("conference-submissions").remove([path]);
-  await scheduleConferenceEmail("revision_received:"+saved.id).catch(()=>undefined);
+  await scheduleConferenceEmail("revision_received:"+s.id+":"+saved.id).catch(()=>undefined);
   if(saved.status==="created"){
    // Best effort on top of the durable version, public event and outbox row.
    try{

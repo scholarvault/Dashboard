@@ -29,7 +29,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   if (access.response) return access.response;
   const { data, error } = await supabaseAdmin
     .from("conference_submissions")
-    .select("*, track:conference_tracks(id,name,code), authors:conference_submission_authors(*), versions:conference_submission_versions(id,version_number,version_type,original_filename,created_at), assignments:conference_review_assignments(id,reviewer_user_id,status,conflict_status,due_at,assigned_at,completed_at,manuscript_downloaded_at,review:conference_reviews(id,status,recommendation,scores,comments_to_author,confidential_comments,submitted_at)), invitations:conference_reviewer_invitations(id,email,status,created_at,due_at), events:conference_submission_events(id,event_type,created_at,reason,new_state)")
+    .select("*, track:conference_tracks(id,name,code), authors:conference_submission_authors(*), versions:conference_submission_versions(id,version_number,version_type,original_filename,created_at,uploaded_by_guest_id), assignments:conference_review_assignments(id,reviewer_user_id,status,conflict_status,due_at,assigned_at,completed_at,manuscript_downloaded_at,review:conference_reviews(id,status,recommendation,scores,comments_to_author,confidential_comments,submitted_at)), invitations:conference_reviewer_invitations(id,email,status,created_at,due_at), events:conference_submission_events(id,event_type,created_at,reason,new_state)")
     .eq("conference_edition_id", access.edition.id)
     .order("submitted_at", { ascending: false });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

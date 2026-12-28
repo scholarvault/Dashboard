@@ -26,7 +26,7 @@ begin
  select * into e from public.conference_editions where id=p_edition;
  if not found then return jsonb_build_object('status','forbidden'); end if;
  select a.* into author from public.conference_submission_authors a join public.conference_guest_authors g on g.id=sub.guest_author_id
- where a.submission_id=sub.id and a.is_corresponding and lower(trim(a.email))=g.email_normalized and g.email_verified_at is not null limit 1;
+ where a.submission_id=sub.id and a.is_corresponding and lower(trim(a.email))=g.email_normalized and g.email_verified_at is not null and g.claimed_user_id is null limit 1;
  if not found then return jsonb_build_object('status','forbidden'); end if;
  if p_expected_version is null or p_expected_version<1 or p_revision is null or length(trim(coalesce(p_response,''))) not between 20 and 10000
     or coalesce(p_file->>'mime','')<>'application/pdf' or coalesce(p_file->>'checksum','') !~ '^[0-9a-f]{64}$'
@@ -64,7 +64,7 @@ begin
  values(sub.id,'revision_submitted',jsonb_build_object('screening_status',sub.screening_status,'review_status',sub.review_status,'decision_status',sub.decision_status),
  jsonb_build_object('version',current_version+1,'screening_status',next_screening,'review_status',next_review,'decision_status',next_decision),trim(p_response),sub.guest_author_id,true);
  insert into public.conference_email_outbox(conference_edition_id,event_key,idempotency_key,recipient_email,template_key,template_data)
- values(p_edition,'revision_received','revision_received:'||p_revision::text,author.email,'revision_received',
+ values(p_edition,'revision_received','revision_received:'||sub.id::text||':'||p_revision::text,author.email,'revision_received',
  jsonb_build_object('conferenceName',e.name,'conferenceTag',e.short_name,'submissionNumber',sub.submission_number,
  'paperTitle',sub.title,'recipientName',author.name,'version',current_version+1,'actionUrl','/c/'||e.slug||'/guest/submission/'||sub.submission_number));
  return jsonb_build_object('status','created','version',current_version+1,'id',p_revision,'path',p_file->>'path','back_to',case when screening_asked then 'screening' else 'review' end);
