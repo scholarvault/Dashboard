@@ -139,10 +139,11 @@ function dateIssues(d: Draft): Record<string, string> {
 
 const money = (f: Fee, n: number | null) => (n == null ? "—" : new Intl.NumberFormat("en-IN", { style: "currency", currency: f.currency, maximumFractionDigits: 0 }).format(n));
 
-type GroupId = "mail" | "basics" | "dates" | "tracks" | "fees" | "team" | "check" | "danger";
+type GroupId = "studio" | "mail" | "basics" | "dates" | "tracks" | "fees" | "team" | "check" | "danger";
 type Group = { id: GroupId; label: string; icon: ReactNode; line: string; summary: (d: Draft) => string; warn?: (d: Draft) => boolean };
 
 const GROUPS: Group[] = [
+  {id:"studio",label:"Website Studio",icon:<Mail/>,line:"Shared abstract form and website integration.",summary:()=>"Platform defaults"},
   {id:"mail",label:"Email design",icon:<Mail/>,line:"Logo, colour and closing line for conference notifications.",summary:d=>d.mail.logo?"Custom logo":"ScholarVault"},
   { id: "basics", label: "Basics", icon: <Settings2 />, line: "Name, format, place and the days it runs.", summary: (d) => `${MODE_LABEL[d.mode]}${d.city ? ` · ${d.city}` : ""}` },
   { id: "dates", label: "Key dates", icon: <CalendarDays />, line: "Deadlines authors and delegates plan around.", summary: (d) => `${d.dates.length} dates`, warn: (d) => Object.keys(dateIssues(d)).length > 0 },
@@ -238,6 +239,7 @@ function Panel({ c, ops }: { c: Conference; ops: Ops }) {
                   <p className="text-xs text-ink-3">{g.line}</p>
                 </div>
               </div>
+              {group === "studio" && <StudioDefaults/>}
               {group === "mail" && <EmailDesign value={draft.mail} tag={draft.short} change={mail=>set({mail})}/>}
               {group === "basics" && <Basics d={draft} set={set} />}
               {group === "dates" && <Dates d={draft} set={set} />}
@@ -713,4 +715,14 @@ function SaveBar({ changes, blocked, onDiscard, onSave }: { changes: number; blo
       )}
     </AnimatePresence>
   );
+}
+
+function StudioDefaults(){
+ const snippet='<div data-sv-contact></div>\n<script defer src="https://app.scholarvault.in/conference-contact.js"></script>';
+ return <section className="grid min-w-0 gap-4">
+ <div className="rounded-xl border border-line bg-surface p-4"><p className="text-xs text-ink-2">All editions · Automatic</p><h3 className="my-2 font-semibold">Corresponding author</h3>
+ <p className="text-sm">Email receives official decisions. Authors can add one other way to reach them for conference updates.</p>
+ <div className="mt-4 grid gap-2 border-t border-line pt-3 text-sm"><span>Phone · WhatsApp, calls, SMS or Viber</span><span>Username or ID · Telegram, LINE or Messenger</span></div></div>
+ <details><summary className="cursor-pointer text-sm font-medium">Use on a separate conference website</summary><p className="my-3 text-sm">Add once inside your abstract form template. Submit the entire form as FormData to the ScholarVault abstract endpoint. All editions using this template inherit updates.</p>
+ <textarea readOnly onFocus={e=>e.target.select()} className="w-full rounded-lg border border-line bg-sunken p-3 font-mono text-sm" rows={5} aria-label="Contact embed code" value={snippet}/></details></section>
 }

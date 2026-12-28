@@ -1,3 +1,5 @@
+import {ContactChoice,emptyChoice} from "./ContactChoice";
+import {normalizeContact,contactFields} from "@/lib/abstractContact";
 import { AbstractContentInput, abstractContentProblem, useAbstractContent } from "./AbstractContentInput";
 /**
  * Submit an abstract to a hosted conference, signed in or not.
@@ -32,7 +34,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PublicConference } from "./real-edition";
 import { Tag } from "@/widgets/kit";
 import { countryOption } from "@/app/countries";
-import { CountryField, EmailWithCode, guessCountry, InstitutionField, PhoneField, phoneProblem, type PhoneState } from "@/app/public/fields";
+import { CountryField, EmailWithCode, guessCountry, InstitutionField } from "@/app/public/fields";
 import { PublicFrame, type PreviewStates } from "@/app/public/PublicFrame";
 import { conferenceSearch, useConferenceOrigin, withConferenceOrigin } from "./navigation";
 import { usePageState } from "@/app/public/preview";
@@ -97,7 +99,7 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
   const [emailOk, setEmailOk] = useState(false);
   const email = v.signedIn ? v.email : guestEmail;
   const [country, setCountry] = useState<ComboboxOption | null>(() => guessCountry());
-  const [phone, setPhone] = useState<PhoneState | null>(null);
+  const [contact,setContact]=useState(emptyChoice);
   const [institution, setInstitution] = useState<ComboboxOption | null>(null);
   const [department, setDepartment] = useState("");
   // Paper (restored from this device's draft)
@@ -194,9 +196,7 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
           <Field label="Country" hint={country?.value === "IN" && guessCountry()?.value === "IN" ? "It looks like you're in India. Change it if not." : undefined}>
             <CountryField value={country} onChange={setCountry} />
           </Field>
-          <Field label="WhatsApp" hint="Only for conference-day updates. Never shared.">
-            <PhoneField key={country?.value ?? "x"} value={phone} onChange={setPhone} country={country?.value ?? "IN"} />
-          </Field>
+          <ContactChoice value={contact} country={country?.value} onChange={setContact}/>
           <Field label="Institution" hint="Searches universities and companies. Not listed? Add it as you type it.">
             <InstitutionField value={institution} onChange={setInstitution} />
           </Field>
@@ -211,8 +211,7 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
         if (v.signedIn && isYou === "ask") return `Tell us if you are ${v.name}.`;
         if (name.trim().length < 2) return "Add the author's full name.";
         if (!countryOption(country?.value)) return "Choose your country from the list.";
-        const bad = phoneProblem(phone);
-        if (bad) return bad;
+        try{normalizeContact(contact.method,contact.raw,contact.code)}catch(e){return (e as Error).message}
         if (!institution) return "Add your institution.";
       },
     },
@@ -374,7 +373,7 @@ function SubmitFlowInner({scope}:{scope:DraftScope}) {
           form.set("coauthors", JSON.stringify(coauthors.map((a) => ({ name: a.name.trim(), email: a.email.trim(), institution: a.affiliation.trim(), presenting: a.presenting }))));
           form.set(
             "custom_answers",
-            JSON.stringify({ ethics_confirmed: original, ai_use: ai, ai_note: ai === "disclosed" ? aiNote.trim() : null, early_career: early === "yes" ? { mentor_name: mentor.name.trim(), mentor_email: mentor.email.trim() } : null, presenting_author: youPresent ? "submitter" : "co-author", institution: institution?.label ?? null, department: department || null, country: countryOption(country?.value)?.label ?? null, phone: phone?.e164 ?? null, submitted_from: "dashboard" }),
+            JSON.stringify({ ethics_confirmed: original, ai_use: ai, ai_note: ai === "disclosed" ? aiNote.trim() : null, early_career: early === "yes" ? { mentor_name: mentor.name.trim(), mentor_email: mentor.email.trim() } : null, presenting_author: youPresent ? "submitter" : "co-author", institution: institution?.label ?? null, department: department || null, country: countryOption(country?.value)?.label ?? null, ...contactFields(normalizeContact(contact.method,contact.raw,contact.code)), submitted_from: "dashboard" }),
           );
           if (content.mode==="upload" && file) {
             form.set("paper",file);

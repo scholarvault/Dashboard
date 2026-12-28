@@ -77,6 +77,7 @@ export function toPaper(s: ProdSub, x: Extras[string] | undefined): AbstractPape
     title: s.title || "Untitled",
     author: a?.name ?? "Author",
     email: a?.email ?? undefined,
+    alternateContact: s.custom_answers?.contact_method && s.custom_answers?.contact_value ? [s.custom_answers.contact_method,s.custom_answers.contact_value].join(' · ') : undefined,
     inst: a?.institution ?? "Not given",
     country: a?.country ?? s.custom_answers?.country ?? undefined,
     applied: Boolean(w && (w.applied || w.requested || w.status === "requested" || w.status === "pending")),

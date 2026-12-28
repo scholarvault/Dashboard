@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-28 · Abstract submission
+
+- Paste an abstract or extract it from PDF or DOCX. Submitted documents appear in the research workspace.
+- Conference forms accept email alone, with optional international phone or messaging ID for organizer follow-up. Website Studio includes the shared contact embed.
+
+
 ## 2026-12-28 · Conference communication
 
 - Added edition email branding, example previews and IST opening controls. Settings now submit changed fields only. Public abstract intake honors the opening time.

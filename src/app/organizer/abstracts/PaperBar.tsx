@@ -58,7 +58,7 @@ import { checkGrant, waiverLabel, type GrantFacts, type Waiver } from "./grant";
 export type PaperStage = "review" | "decide" | "accepted";
 export type Decided = "accepted" | "revision" | "rejected";
 
-export type PaperFacts = GrantFacts & { id: string; author: string; email?: string };
+export type PaperFacts = GrantFacts & { id: string; author: string; email?: string; alternateContact?: string };
 
 /** One paper's real actions (Demo data off). */
 export type BarOps = {
@@ -162,6 +162,7 @@ export function PaperBar({
         <PaperActions key={paper.id} paper={paper} tools={tools} />
       </div>
 
+      {paper.alternateContact && <p className="break-words text-sm text-ink-2">Alternate contact for submission updates · <span className="select-all font-medium text-ink">{paper.alternateContact}</span></p>}
       {/* The waiver and, once accepted, the letter. */}
       {stage === "accepted" ? (
         <div className="grid min-w-0 items-start gap-2.5 lg:grid-cols-2">

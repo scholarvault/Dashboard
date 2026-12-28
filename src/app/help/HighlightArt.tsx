@@ -15,6 +15,13 @@ const BARS = [[40, 30, 20], [105, 20, 25], [120, 40, 20], [40, 30, 25], [60, 30,
 const BG = "bg-[radial-gradient(120%_90%_at_50%_0%,var(--surface),var(--sunken))]";
 
 export function HighlightArt({ art, className }: { art: Highlight["art"]; className?: string }) {
+  if (art === "abstract") return <div aria-hidden className={cn("grid place-items-center",BG,className)}>
+    <div className="w-56 max-w-full rounded-xl border border-line bg-surface p-3 text-xs shadow-sm">
+      <div className="flex items-center gap-2 font-medium"><FileText className="size-4"/> Abstract.docx <CheckCircle2 className="ml-auto size-4 text-green-600"/></div>
+      <div className="mt-3 flex items-center gap-2 border-t border-line pt-2"><Mail className="size-4"/>Email for decisions</div>
+      <div className="mt-2 text-ink-2">+ Add another contact (optional)</div>
+    </div>
+  </div>;
   if (art === "cv") return <div aria-hidden className={cn("flex items-center justify-center overflow-hidden", BG, className)}>
     {["#745329","#195350","#445486"].map((color,i)=><div key={color} style={{color,rotate:(i-1)*9+"deg",zIndex:i===1?1:0}} className="-mx-1 h-28 w-20 rounded border border-black/10 bg-white p-2 shadow-lg">
       <div className="mb-2 h-4 w-4 rounded-full" style={{background:color}}/>

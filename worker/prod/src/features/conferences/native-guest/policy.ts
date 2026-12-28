@@ -1,3 +1,4 @@
+import {formContact,contactFields} from "../../../../../../src/lib/abstractContact";
 import { createHash, createHmac } from "node:crypto";
 export const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const TOKEN=/^[0-9a-f]{64}$/i;
@@ -52,5 +53,7 @@ export function validateAbstract(form:FormData,e:Record<string,unknown>){
  if(form.get("ethics_confirmed")!=="true")throw new GuestError("Confirm the authorship and ethics declaration.");
  let coauthors=String(form.get("coauthors")??"").trim();
  if(coauthors.length>3000)throw new GuestError("Co-author details are too long.");
- return {title,abstract,name,email,track,keywords,coauthors,institution:string(form.get("institution"),0,250,"institution"),country:string(form.get("country"),0,100,"country"),studentGrant:form.get("student_grant")==="yes",attemptId:attempt(form.get("attempt_id"))};
+ let contact;
+ try{contact=formContact(form)}catch(err){throw new GuestError((err as Error).message)}
+ return {...(contact?{alternate:contactFields(contact)}:{}),title,abstract,name,email,track,keywords,coauthors,institution:string(form.get("institution"),0,250,"institution"),country:string(form.get("country"),0,100,"country"),studentGrant:form.get("student_grant")==="yes",attemptId:attempt(form.get("attempt_id"))};
 }

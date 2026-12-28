@@ -67,6 +67,7 @@ type Paper = {
   /** Real records: conference_submissions.id, the author's email, the decision, whether a file was sent. */
   subId?: string;
   email?: string;
+  alternateContact?: string;
   student?: boolean;
   decision?: string;
   hasFile?: boolean;

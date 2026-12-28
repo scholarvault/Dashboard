@@ -1,3 +1,4 @@
+import {normalizeContact,contactFields} from "../../../../../../../../src/lib/abstractContact";
 // Ported from the production app (ScholarVault Web App v2) on 12 Dec 2026. Keep in step with it.
 // @ts-nocheck
 /* eslint-disable @typescript-eslint/no-explicit-any -- Multipart form values and Supabase write results are validated at this API boundary. */
@@ -76,6 +77,11 @@ export async function POST(
   );
   const coauthors = parseArray(String(form.get("coauthors") || "[]"));
   const customAnswers = parseObject(String(form.get("custom_answers") || "{}"));
+  try{
+    const c=normalizeContact(String(customAnswers.contact_method||"WhatsApp"),String(customAnswers.contact_value??customAnswers.phone??""));
+    for(const k of ["contact_method","contact_value","phone","author_whatsapp"])delete customAnswers[k];
+    Object.assign(customAnswers,contactFields(c));
+  }catch(e){return NextResponse.json({error:(e as Error).message},{status:422})}
   const attemptId = String(form.get("attempt_id") || "");
 
   const file = form.get("paper");

@@ -1,3 +1,5 @@
+import {countryOption} from "../../../src/app/countries";
+import {formContact,contactFields} from "../../../src/lib/abstractContact";
 // Website compatibility handler from ScholarVault v2 3d309c4.
 import { NextRequest, NextResponse } from "../shim/next-server";
 import { appendCors, checksum, createReference, getEditionBySlug } from "../src/features/conferences/server";
@@ -209,6 +211,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const isDocx = hasFile && (file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" || fileNameLower.endsWith(".docx"));
   const fileMime = isPdf ? "application/pdf" : isDocx ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "";
   if (typeof form.get("title")!=="string" || typeof form.get("abstract")!=="string" || title.length<5 || title.length>500 || abstract.length<50 || abstract.length>10000 || title.replace(/\s+/gu," ").toLowerCase()===abstract.replace(/\s+/gu," ").toLowerCase() || !name || !/^\S+@\S+\.\S+$/.test(email)) return respondWithCors(NextResponse.json({ ok: false, error: { code: "validation", message: "Enter a distinct paper title (5-500 characters), valid abstract and author details." } }, { status: 422 }), origin, edition);
+  let contact;
+  try { if(!form.get("dial_region")&&countryOption(country))form.set("dial_region",countryOption(country)!.value); contact=formContact(form) } catch(e){return respondWithCors(NextResponse.json({ok:false,error:{code:"contact",message:(e as Error).message}},{status:422}),origin,edition)}
   const settings = (edition.settings ?? {}) as Record<string, any>;
   const minWords = Number(settings.abstract_words?.min ?? settings.abstract_min_words ?? 0);
   const maxWords = Number(settings.abstract_words?.max ?? settings.abstract_max_words ?? 0);
@@ -253,7 +257,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     author_name: name,
     author_email: email,
     author_institution: institution,
-    author_country: country,
+    author_country: country, ...contactFields(contact),
     coauthors: String(form.get("coauthors") || form.get("co_authors") || "").trim() || "None",
     ror_id: String(form.get("ror_id") || "").trim() || null,
   };

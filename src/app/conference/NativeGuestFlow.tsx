@@ -1,3 +1,6 @@
+import {ContactChoice,emptyChoice} from "./ContactChoice";
+import {normalizeContact} from "@/lib/abstractContact";
+import {CountryField,InstitutionField} from "@/app/public/fields";
 import type { ComboboxOption } from "@/components/hairline/combobox";
 import { RegistrationBillingCountry } from "./RegistrationBillingCountry";
 import { useLocalRegistrationPrice, formatLocalQuote } from "./use-local-registration-price";
@@ -45,6 +48,7 @@ function VerifiedPresenterRegistration({slug,reference,config,conference}:{slug:
 type Conference=NonNullable<ReturnType<typeof usePublicConference>["data"]>;
 function GuestAbstract({slug,config,conference}:{slug:string;config:GuestOptions;conference:Conference}){
  const [attemptId]=useState(()=>crypto.randomUUID()),[text,setText]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[reference,setReference]=useState("");
+ const [country,setCountry]=useState<ComboboxOption|null>(null),[institution,setInstitution]=useState<ComboboxOption|null>(null),[contact,setContact]=useState(emptyChoice);
  const limits=config.abstractWords;
  const content=useAbstractContent(text,setText);
  async function submit(ev:FormEvent<HTMLFormElement>){
@@ -56,6 +60,8 @@ function GuestAbstract({slug,config,conference}:{slug:string;config:GuestOptions
   if(problem){setError(problem);return;}
   const normalized=(v:string)=>v.trim().replace(/\s+/gu," ").toLowerCase();
   if(normalized(title)===normalized(text)){setError("The paper title and abstract must be different.");return;}
+  form.set("country",country?.label||"");form.set("institution",institution?.label||"");
+  try{const c=normalizeContact(contact.method,contact.raw,contact.code);if(c){form.set("contact_method",c.method);form.set("contact_value",c.value)}}catch(e){setError((e as Error).message);return}
   form.set("title",title);
   form.set("abstract",text.trim());
   form.set("attempt_id",attemptId);
@@ -69,7 +75,8 @@ function GuestAbstract({slug,config,conference}:{slug:string;config:GuestOptions
  if(reference)return <Card title="Check your email" description="Your abstract was received. Confirm your email address using the link to complete your submission."><div className="rounded-xl border border-line bg-paper p-4"><Mail className="mb-2 size-6 text-brand"/><p className="text-xs text-ink-3">Submission reference</p><p className="text-lg font-semibold text-ink">{reference}</p><p className="mt-2 text-sm text-ink-3">If the message has not arrived, check your spam folder. The verification link expires after 24 hours.</p></div></Card>;
  return <Card title="Submit your abstract" description={`${conference.name} · No ScholarVault account is required. Your email will be verified after submitting.`}>
  <form className="flex flex-col gap-4" onSubmit={submit}>
- <div className="grid gap-3 sm:grid-cols-2"><Field label="Full name"><input name="author_name" required maxLength={150} className={field} autoComplete="name"/></Field><Field label="Email"><input name="author_email" type="email" required maxLength={254} className={field} autoComplete="email"/></Field><Field label="Institution"><input name="institution" maxLength={250} className={field}/></Field><Field label="Country"><input name="country" maxLength={100} className={field} autoComplete="country-name"/></Field></div>
+ <div className="grid gap-3 sm:grid-cols-2"><Field label="Full name"><input name="author_name" required maxLength={150} className={field} autoComplete="name"/></Field><Field label="Email"><input name="author_email" type="email" required maxLength={254} className={field} autoComplete="email"/></Field><Field label="Institution"><InstitutionField value={institution} onChange={setInstitution}/></Field><Field label="Country"><CountryField value={country} onChange={setCountry}/></Field></div>
+ <ContactChoice country={country?.value} value={contact} onChange={setContact}/>
  <Field label="Conference track"><select name="track_id" required defaultValue="" className={field}><option value="" disabled>Select a track</option>{conference.tracks.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
  <Field label="Abstract title"><input name="title" minLength={5} maxLength={500} required className={field}/></Field>
  <AbstractContentInput state={content} text={text} setText={setText} limits={limits} allowVault={false}/>

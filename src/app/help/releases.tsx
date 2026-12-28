@@ -36,7 +36,7 @@ export type Highlight = {
   title: string;
   line: string;
   cta: string;
-  art: "cv" | "display" | "explorer" | "stories" | "guide" | "checks" | "individuals" | "desk" | "sources" | "credits" | "foil" | "ask" | "voice" | "rate" | "stage" | "money";
+  art: "abstract" | "cv" | "display" | "explorer" | "stories" | "guide" | "checks" | "individuals" | "desk" | "sources" | "credits" | "foil" | "ask" | "voice" | "rate" | "stage" | "money";
   /** Which workspace it belongs to. A highlight is only shown there. */
   space: Space;
   /** Only the platform admin has it (Money, the WhatsApp engine). */
@@ -47,11 +47,12 @@ export type Highlight = {
  * Small fixes update the changelog/seen dot without reopening the after-update notice.
  */
 export const RELEASE = {
-  id: "2026-12-28-library",
+  id: "2026-12-28-contact",
   date: "2026-12-28",
   name: "December product updates",
   notify: false,
   highlights: [
+    {id:"abstract-contact",space:"research",page:"conferences",icon:FileText,title:"Submit an abstract with email alone",line:"Paste your abstract or upload a PDF or DOCX. Add a phone number or messaging ID only if you want another way to be reached.",cta:"Open My conferences",art:"abstract"},
     {id:"library",space:"research",page:"help",icon:FileText,title:"Find answers in ScholarVault Docs",line:"Search the library, try example questions for Ask AI and explore the full release history.",cta:"Open help",art:"guide"},
     {id:"cv-guided",space:"research",page:"cv",icon:FileText,title:"Build your academic CV, step by step",line:"Enter your own details, arrange pages with Auto flow or manual breaks, refine spacing and sections, then export PDF or Word.",cta:"Build your CV",art:"cv"},
     {id:"stage-layout-research",space:"research",page:"conferences",icon:Video,title:"See more of your Virtual Stage",line:"Cameras fit the frame, your own preview stays visible beside a presentation, and phone galleries show six participants per page.",cta:"Open My conferences",art:"stage"},
@@ -70,6 +71,8 @@ export function highlightsFor(space: Space, admin: boolean): Highlight[] {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {id:"2026-12-28-studio",date:"2026-12-28",title:"One contact form across editions",tags:["improved"],body:<p>Find the reusable website snippet under Conference settings → Website Studio. When an author adds an alternate contact, it appears in the organizer’s paper details.</p>},
+  {id:"2026-12-28-contact",date:"2026-12-28",title:"Submit with email alone",tags:["improved"],body:<p>Paste your abstract or upload a PDF or Word document. Add a phone number or messaging ID if you want another way for the organizer to reach you. Official decisions still arrive by email.</p>},
   {id:"2026-12-28-mail",date:"2026-12-28",title:"Style your conference emails",tags:["improved"],body:<p>Choose a logo, accent and sign-off under Conference settings → Email design. Preview the layout on mobile and desktop. Set submission and registration opening times under Dates.</p>},
   {id:"2026-12-28-usage",date:"2026-12-28",title:"Usage has its own page",tags:["improved"],body:<p>Platform admins can open Usage in Organizer to compare activity by day, tool and account, check credit differences and see the Firecrawl balance.</p>},
   {id:"2026-12-28-library",date:"2026-12-28",title:"Explore ScholarVault Docs",tags:["improved"],body:<p>Search the <a href="/docs">documentation library</a>, try <a href="/docs/ask-ai">Ask AI examples</a> and browse the release archive back to February. Direct Pay has a new payment summary.</p>},
@@ -597,6 +600,8 @@ const ENTRY_SPACES: Record<string, Space[]> = {
   "2026-12-25-stage-video": ["research", "organize"],
   "2026-12-25-stage-meeting-end": ["organize"],
   "2026-12-25-money-tabs": ["organize"],
+  "2026-12-28-studio": ["organize"],
+  "2026-12-28-contact": ["research"],
   "2026-12-28-mail": ["organize"],
   "2026-12-28-usage": ["organize"],
   "2026-12-25-checkout-attempts": ["organize"],

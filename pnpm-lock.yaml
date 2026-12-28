@@ -265,6 +265,9 @@ importers:
       jszip:
         specifier: ^3.10.2
         version: 3.10.2
+      libphonenumber-js:
+        specifier: ^1.13.19
+        version: 1.13.19
       longpipe:
         specifier: 0.0.29
         version: 0.0.29
@@ -2441,6 +2444,9 @@ packages:
   kleur@4.1.5:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
     engines: {node: '>=6'}
+
+  libphonenumber-js@1.13.19:
+    resolution: {integrity: sha512-8M4x3urCocM+QsOy5jX4GQkWFBMCBQEw9GUO8ydnWmeiZhRV9cRLFAnDR/dkwEnlJWNGfe8sBL2/xaAiOf4yNw==}
 
   lie@3.3.0:
     resolution: {integrity: sha512-UaiMJzeWRlEujzAuw5LokY1L5ecNQYZKfmyZ9L7wDHb/p5etKaxXhohBcrw0EYby+G/NA52vRSN4N39dxHAIwQ==}
@@ -4882,6 +4888,8 @@ snapshots:
       setimmediate: 1.0.5
 
   kleur@4.1.5: {}
+
+  libphonenumber-js@1.13.19: {}
 
   lie@3.3.0:
     dependencies:

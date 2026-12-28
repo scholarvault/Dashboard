@@ -6,7 +6,7 @@
   "packageManager": "pnpm@12.11.2",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/build-contact.mjs && tsc -b && vite build",
     "typecheck": "tsc -b",
     "preview": "vite build && vite preview",
     "cf-typegen": "wrangler types",
@@ -49,6 +49,7 @@
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "jszip": "^3.10.2",
+    "libphonenumber-js": "^1.13.19",
     "longpipe": "0.0.29",
     "lucide-react": "^1.87.0",
     "motion": "^15.0.1",
