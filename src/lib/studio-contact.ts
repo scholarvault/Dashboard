@@ -7,12 +7,78 @@ document.querySelectorAll<HTMLElement>("[data-sv-contact]").forEach((root,i)=>{
  root.dataset.ready="true";
  const country=form.querySelector<HTMLInputElement>('input[name="author_country"],input[name="country"]');
  if(country){
-   const list=document.createElement("datalist");
+   const list=document.createElement("div");
    list.id="sv-countries-"+i;
-   for(const c of COUNTRY_OPTIONS)list.append(new Option(c.label,c.label));
-   country.setAttribute("list",list.id);
-   country.autocomplete="country-name";
-   root.append(list);
+   list.setAttribute("role","listbox");
+   list.setAttribute("aria-label","Country suggestions");
+   list.hidden=true;
+   list.style.cssText="position:absolute;top:100%;left:0;right:0;z-index:60;margin-top:4px;max-height:210px;overflow:auto;border:1px solid #8885;border-radius:12px;box-shadow:0 12px 30px #0002";
+   const container=document.createElement("div");
+   container.style.cssText="position:relative;min-width:0;width:100%";
+   country.before(container);
+   container.append(country,list);
+   country.placeholder="Start typing a country";
+   country.autocomplete="off";
+   country.setAttribute("role","combobox");
+   country.setAttribute("aria-label","Country");
+   country.setAttribute("aria-autocomplete","list");
+   country.setAttribute("aria-controls",list.id);
+   let pos=-1;
+   function hide(){
+     list.hidden=true;pos=-1;
+     country!.setAttribute("aria-expanded","false");
+     country!.removeAttribute("aria-activedescendant");
+   }
+   hide();
+   function select(name:string){
+     country!.value=name;
+     country!.dispatchEvent(new Event("input",{bubbles:true}));
+     country!.dispatchEvent(new Event("change",{bubbles:true}));
+     hide();
+   }
+   country.addEventListener("input",()=>{
+     hide();list.replaceChildren();
+     const q=country.value.trim().toLowerCase();
+     if(!q)return;
+     const dark=document.documentElement.dataset.theme==="dark";
+     list.style.background=dark?"#19211c":"#fff";
+     list.style.color=dark?"#f7faf6":"#17221a";
+     const matches=COUNTRY_OPTIONS.filter(c=>[c.label,c.value,...c.keywords].some(k=>k.toLowerCase().startsWith(q))).slice(0,5);
+     for(const c of matches){
+       const item=document.createElement("div");
+       item.id=list.id+"-"+c.value;
+       item.setAttribute("role","option");
+       item.style.cssText="padding:12px 14px;cursor:pointer;font-size:15px;line-height:20px";
+       item.textContent=String.fromCodePoint(...[...c.value].map(x=>127397+x.charCodeAt(0)))+"  "+c.label;
+       item.onmousedown=e=>e.preventDefault();
+       item.onclick=()=>select(c.label);
+       item.onmouseenter=()=>highlight(matches.indexOf(c));
+       list.append(item);
+     }
+     list.hidden=!matches.length;
+     country.setAttribute("aria-expanded",String(!list.hidden));
+   });
+   function highlight(index:number){
+     pos=index;
+     [...list.children].forEach((el,j)=>{
+       (el as HTMLElement).style.background=j===pos?"#87af5833":"";
+       el.setAttribute("aria-selected",String(j===pos));
+     });
+     country!.setAttribute("aria-activedescendant",list.children[pos].id);
+   }
+   country.addEventListener("keydown",e=>{
+     if(list.hidden)return;
+     if(e.key==="Escape")hide();
+     if(e.key==="Enter"&&pos>=0){e.preventDefault();(list.children[pos] as HTMLElement).click()}
+     if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+       e.preventDefault();
+       const n=list.children.length;
+       highlight(pos<0?(e.key==="ArrowDown"?0:n-1):(pos+n+(e.key==="ArrowDown"?1:-1))%n);
+       list.children[pos].scrollIntoView({block:"nearest"});
+     }
+   });
+   country.addEventListener("blur",hide);
+   form.addEventListener("reset",hide);
  }
  const toggle=document.createElement("button");
  toggle.type="button";

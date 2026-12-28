@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-28 · Organizer paper history
+
+- Group submissions by corresponding email, compare similar abstracts and open specific manuscript versions within the same edition. Shared website forms now suggest countries while typing and announcement submission links use the public form.
+
+
 ## 2026-12-28 · Seasonal display and Usage
 
 - New Year uses local dates, silent loading and a device-local greeting on January 1–3. Usage now previews the layout as data loads.

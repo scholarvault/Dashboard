@@ -71,6 +71,7 @@ export function highlightsFor(space: Space, admin: boolean): Highlight[] {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {id:"2026-12-28-papers",date:"2026-12-28",title:"Review papers by author",tags:["improved"],body:<p>In Abstracts, group papers by corresponding email, compare possible duplicates and open earlier files without changing the current manuscript.</p>},
   {id:"2026-12-28-season",date:"2026-12-28",title:"Seasonal greetings in local time",tags:["improved"],body:<p>New Year opens silently. With seasonal decorations enabled, look for your greeting in the bell from January 1 to 3.</p>},
   {id:"2026-12-28-studio",date:"2026-12-28",title:"One contact form across editions",tags:["improved"],body:<p>Find the reusable website snippet under Conference settings → Website Studio. When an author adds an alternate contact, it appears in the organizer’s paper details.</p>},
   {id:"2026-12-28-contact",date:"2026-12-28",title:"Submit with email alone",tags:["improved"],body:<p>Paste your abstract or upload a PDF or Word document. Add a phone number or messaging ID if you want another way for the organizer to reach you. Official decisions still arrive by email.</p>},
@@ -601,6 +602,7 @@ const ENTRY_SPACES: Record<string, Space[]> = {
   "2026-12-25-stage-video": ["research", "organize"],
   "2026-12-25-stage-meeting-end": ["organize"],
   "2026-12-25-money-tabs": ["organize"],
+  "2026-12-28-papers": ["organize"],
   "2026-12-28-studio": ["organize"],
   "2026-12-28-contact": ["research"],
   "2026-12-28-mail": ["organize"],

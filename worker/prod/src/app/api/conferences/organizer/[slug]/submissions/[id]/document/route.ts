@@ -25,11 +25,16 @@ export async function GET(
     return NextResponse.json({ error: "Organizer permission required" }, { status: 403 });
   }
 
-  // Get the latest version of the manuscript for this submission
-  const { data: version, error: versionError } = await supabaseAdmin
+  const number = new URL(_request.url).searchParams.get("version");
+  if(number!==null&&!/^[1-9]\d{0,8}$/.test(number))return NextResponse.json({error:"Invalid version"},{status:400});
+  const {data:paper,error:paperError}=await supabaseAdmin.from("conference_submissions").select("id").eq("conference_edition_id",edition.id).eq("id",id).maybeSingle();
+  if(paperError||!paper)return NextResponse.json({error:"Paper unavailable"},{status:404});
+  const query = supabaseAdmin
     .from("conference_submission_versions")
     .select("id, version_number, original_filename, storage_bucket, storage_path")
-    .eq("submission_id", id)
+    .eq("submission_id", id);
+  if(number!==null)query.eq("version_number",Number(number));
+  const { data: version, error: versionError } = await query
     .order("version_number", { ascending: false })
     .limit(1)
     .maybeSingle();

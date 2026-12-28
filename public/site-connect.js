@@ -51,7 +51,7 @@
     }
     if (a.action_url && a.action_label) {
       var link = document.createElement("a");
-      link.href = a.action_url.charAt(0) === "/" ? PROD + a.action_url : a.action_url;
+      link.href = a.action_url === "/dashboard/conferences/" + slug + "/submit" ? (me.getAttribute("data-submit-path") || "/submit-paper") : a.action_url.charAt(0) === "/" ? PROD + a.action_url : a.action_url;
       link.textContent = a.action_label + " \u2192";
       link.style.cssText = "color:#1c1b18;text-decoration:underline;text-underline-offset:3px";
       bar.appendChild(link);
