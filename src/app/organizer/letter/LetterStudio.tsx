@@ -193,7 +193,7 @@ export function LetterStudio() {
 type SetFn = (patch: Partial<Letter> | ((l: Letter) => Partial<Letter>)) => void;
 
 function Editor({ l, set, as, suggest }: { l: Letter; set: SetFn; as: Delivery; suggest?: { brand?: string | null; logo: string | null; tile: string | null } }) {
-  const FORMAT = { auto: "Choose by mode", single: "Single page", dossier: "Two-page dossier" };
+  const FORMAT = { auto: "Choose by mode", single: "Single page (online)", dossier: "Two-page dossier" };
   const signed = l.chairs.filter((ch) => ch.sign.image || ch.sign.typed).length;
   return (
     <Accordion.Root defaultValue={["format"]} className="flex flex-col gap-2">
@@ -205,7 +205,7 @@ function Editor({ l, set, as, suggest }: { l: Letter; set: SetFn; as: Delivery; 
           onValueChange={(v) => set({ format: v as Letter["format"] })}
           options={[
             { value: "auto", label: "Choose by mode", description: "Online talks get one page; in person and hybrid add the visa page." },
-            { value: "single", label: "Single page", description: "Acceptance and credentials on one page, for everyone." },
+            { value: "single", label: "Single page (online)", description: "Online acceptance and credentials on one page; in-person and hybrid still include visa details." },
             { value: "dossier", label: "Two-page dossier", description: "Always add page 2: visa invitation and annexure." },
           ]}
         />
@@ -270,7 +270,7 @@ function Editor({ l, set, as, suggest }: { l: Letter; set: SetFn; as: Delivery; 
       </Section>
 
       <Section value="visa" icon={<Plane />} title="Visa page" summary={pagesFor(l, as) === 2 ? `${l.clauses.filter((x) => x.on).length} clauses · on page 2` : "Not on this author's letter"}>
-        <p className="text-xs text-ink-3">Page 2 goes to in-person and hybrid authors (or everyone, with the two-page dossier). Addressed to the visa officer.</p>
+        <p className="text-xs text-ink-3">In-person and hybrid presentations always include the visa invitation. Online authors only get a second technical annexure when a dossier is selected.</p>
         <div>
           <p className="mb-1.5 text-xs font-medium text-ink-2">Written to meet</p>
           <div className="flex flex-wrap gap-1.5">

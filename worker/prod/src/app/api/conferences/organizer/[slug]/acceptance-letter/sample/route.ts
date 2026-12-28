@@ -41,7 +41,7 @@ async function handleSampleGeneration(
   };
 
   const origin = request.nextUrl.origin || "https://scholarvault.in";
-  const format = incomingFormat || (request.nextUrl.searchParams.get("format") as AcceptanceLetterFormat | null) || effectiveSettings.default_format;
+  const format = incomingFormat || (request.nextUrl.searchParams.get("format") as AcceptanceLetterFormat | null);
 
   let submission: any = {
     ...SAMPLE_SUBMISSION,

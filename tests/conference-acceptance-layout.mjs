@@ -14,11 +14,23 @@ render("online",paper,online,undefined,1);
 render("long-title",{...paper,title:Array(8).fill("Comparing transparent and reliable source labels in research assistants").join(" ").slice(0,500)},online,undefined,1);
 for(const [name,mode] of [["in-person","in_person"],["hybrid","hybrid"]]){
  const e={...online,delivery_mode:mode,city:"Chennai",country:"India",settings:{acceptance_letter:{...settings,default_format:"auto",venue_details:"Example Conference Centre, Chennai, India"}}};
- render(name,paper,e,undefined,2);render(name+"-compact",paper,e,"single_page_compact",1);
+ render(name,paper,e,undefined,2);
+ const inherited={...e,settings:{acceptance_letter:{...e.settings.acceptance_letter,default_format:"single_page_compact"}}};
+ render(name+"-inherited-compact",paper,inherited,undefined,2);render(name+"-compact",paper,e,"single_page_compact",1);
  const d=buildAcceptanceLetterData(paper,e);
  assert.equal(d.passport,true); assert.equal(d.specs.find(s=>s.id==="av").value.includes("Zoom"),false);
  assert.equal(d.nonRemunerationText,settings.non_remuneration_text);
 }
 render("online-dossier",paper,online,"two_page_dossier",2);
-console.log("PASS: online, 500-char title, in-person and hybrid dossier/compact and online dossier");
+const fillTo=(sentence,n)=>Array(Math.ceil(n/sentence.length)+1).fill(sentence).join(" ").slice(0,n);
+const longSettings={...settings,
+ body_template:fillTo("The organizing committee welcomes your academic presentation and confirms the accepted contribution. ",828),
+ financial_clause_text:fillTo("The participant is responsible for travel expenses and accommodation, unless a separate grant is issued. ",498),
+ non_remuneration_text:fillTo("No payment or employment is associated with this visit. The purpose is academic participation only. ",330),
+ consular_authority_text:fillTo("The competent visa authority independently determines admission, and the participant shall obey all applicable rules. ",376)};
+for(const mode of ["in_person","hybrid"]){
+ const e={...online,delivery_mode:mode,settings:{acceptance_letter:longSettings}};
+ render(mode+"-full-length",paper,e,undefined,2);
+}
 
+console.log("PASS: online, 500-char title, in-person and hybrid dossier/compact and online dossier");

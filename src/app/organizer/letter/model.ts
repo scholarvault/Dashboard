@@ -137,9 +137,9 @@ export function resetLetter(conf: string) {
 
 /** How many pages a given author's letter has. */
 export function pagesFor(l: Letter, d: Delivery): 1 | 2 {
-  if (l.format === "single") return 1;
-  if (l.format === "dossier") return 2;
-  return d === "virtual" ? 1 : 2;
+  // A saved compact default applies only to online authors; physical/hybrid authors need their visa dossier.
+  if (d !== "virtual") return 2;
+  return l.format === "dossier" ? 2 : 1;
 }
 
 export function fill(text: string, v: Record<string, string>) {

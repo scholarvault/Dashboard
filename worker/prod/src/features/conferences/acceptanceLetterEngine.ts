@@ -339,11 +339,11 @@ export function resolveLetterFormat(
   configuredDefault?: AcceptanceLetterFormat,
   isVirtual?: boolean
 ): "single_page_compact" | "two_page_dossier" {
-  const chosen = formatOverride || configuredDefault || "auto";
-  if (chosen === "single_page_compact") return "single_page_compact";
-  if (chosen === "two_page_dossier") return "two_page_dossier";
-  // Auto routing: Virtual presentations get 1-page compact credential; in-person/hybrid get 2-page dossier
-  return isVirtual ? "single_page_compact" : "two_page_dossier";
+  // Only an explicit export choice may override a physical/hybrid author's visa dossier.
+  // An inherited compact default (e.g. copied from an online edition) never suppresses the visa page.
+  if (formatOverride === "single_page_compact" || formatOverride === "two_page_dossier") return formatOverride;
+  if (!isVirtual) return "two_page_dossier";
+  return configuredDefault === "two_page_dossier" ? "two_page_dossier" : "single_page_compact";
 }
 
 /**
