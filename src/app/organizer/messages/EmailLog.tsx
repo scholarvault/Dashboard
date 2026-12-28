@@ -44,7 +44,7 @@ const KIND: Record<Kind, { label: string; icon: typeof Mail }> = {
 const TEMPLATE: Record<string, { kind: Kind; subject: string }> = {
   submission_received: { kind: "submission", subject: "Submission received" },
   guest_submission_confirmation: { kind: "submission", subject: "Confirm your submission" },
-  submission_accepted: { kind: "decision", subject: "Your paper is accepted, letter attached" },
+  submission_accepted: { kind: "decision", subject: "Your paper is accepted" },
   revision_requested: { kind: "decision", subject: "Revision requested" },
   registration_confirmed: { kind: "registration", subject: "Registration confirmed" },
   payment_required: { kind: "payment", subject: "Complete your registration payment" },

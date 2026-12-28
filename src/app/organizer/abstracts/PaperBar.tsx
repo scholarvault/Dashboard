@@ -177,7 +177,7 @@ export function PaperBar({
               downloaded
                 ? [
                     { id: "d", label: "The author downloaded the letter", time: downloaded },
-                    ...(ops ? [] : [{ id: "s", label: "Acceptance email sent, letter attached", time: "5 Dec" }]),
+                    ...(ops ? [] : [{ id: "s", label: "Acceptance email sent", time: "5 Dec" }]),
                   ]
                 : undefined
             }

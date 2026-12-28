@@ -225,13 +225,13 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
       const bad = res.filter((x) => x.status === "rejected").length;
       changed();
       if (bad) toast.error(`${bad} not sent`, { description: (res.find((x) => x.status === "rejected") as PromiseRejectedResult | undefined)?.reason?.message });
-      else toast.success(verdict === "accept" ? `${rows.length} accepted` : `${rows.length} rejected`, { description: verdict === "accept" ? "Each author gets the acceptance email with the letter attached." : "Each author is told." });
+      else toast.success(verdict === "accept" ? `${rows.length} accepted` : `${rows.length} rejected`, { description: verdict === "accept" ? "Acceptance email queued with the official letter. Check delivery status." : "Each author is told." });
       return;
     }
     const ids = new Set(rows.map((r) => r.id));
     setDecide((d) => d.filter((p) => !ids.has(p.id)));
     if (verdict === "accept") setAccepted((a) => [...rows.map((r) => ({ ...r, downloaded: false as const, registered: false })), ...a]);
-    toast.success(verdict === "accept" ? `${rows.length} accepted` : `${rows.length} rejected`, { description: verdict === "accept" ? "Each author gets the acceptance email with the letter attached. Sample: nothing was sent." : "Sample: no email went to the authors." });
+    toast.success(verdict === "accept" ? `${rows.length} accepted` : `${rows.length} rejected`, { description: verdict === "accept" ? "Acceptance email queued with the official letter. Check delivery status. Sample: nothing was sent." : "Sample: no email went to the authors." });
   };
 
   return (
@@ -374,7 +374,7 @@ export function AbstractsBoard({ tab }: { tab?: string }) {
               onSend={async (v, text) => {
                 if (real) {
                   await patch(p, { action: "decision", decision: toDecision(v, p), comments: text });
-                  toast.success(v === "accepted" ? `${p.id} accepted` : v === "rejected" ? `${p.id} rejected` : `Revision asked on ${p.id}`, { description: v === "accepted" ? "The author gets the acceptance email with the letter attached." : `${p.author} is emailed now.` });
+                  toast.success(v === "accepted" ? `${p.id} accepted` : v === "rejected" ? `${p.id} rejected` : `Revision asked on ${p.id}`, { description: v === "accepted" ? "Acceptance email queued with the official letter. Check delivery status." : `${p.author} is emailed now.` });
                   changed();
                   return;
                 }

@@ -489,7 +489,7 @@ export function Decision({ desk, onChange, onSend, flag, live }: { desk: Desk; o
             <p className="text-[11px] text-ink-3 sm:mr-auto">
               {draft.text.trim() ? (
                 <>
-                  The author gets the decision email{draft.verdict === "accepted" ? " with the acceptance letter attached" : draft.verdict === "revision" ? " and a link to upload a revised paper" : ""}. Reviewer names stay hidden.
+                  The decision email is queued{draft.verdict === "accepted" ? " with the official acceptance letter" : draft.verdict === "revision" ? " and a link to upload a revised paper" : ""}. Reviewer names stay hidden.
                 </>
               ) : (
                 <span className="text-warn">Write the note to the author, or add one from the reviews, to send.</span>

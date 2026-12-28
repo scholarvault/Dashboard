@@ -449,7 +449,8 @@ export function buildAcceptanceLetterData(
   }
 
   const referenceId = submission?.submission_number || "";
-  const dateOfIssue = new Date().toLocaleDateString("en-US", {
+  const issueDate = new Date(submission?.acceptance_letter_issue_at || Date.now());
+  const dateOfIssue = (Number.isFinite(issueDate.getTime()) ? issueDate : new Date()).toLocaleDateString("en-US", {
     month: "long",
     day: "numeric",
     year: "numeric",

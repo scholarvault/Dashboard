@@ -28,6 +28,7 @@ import { VerifyCode } from "@/components/hairline/verify-code";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useOpenAuthed } from "@/app/real/organizer";
 import { useDemo } from "@/app/demo";
 import { useViewer } from "@/app/conference/viewer";
 import { inr, usd } from "@/app/conference/edition";
@@ -460,6 +461,8 @@ function NextStep({ paper: p }: { paper: Paper }) {
   const from = useConferenceOrigin();
   const [claimed, setClaimed] = useState(false);
   const [demo] = useDemo();
+  const openAuthed = useOpenAuthed();
+  const openLetter = () => demo ? downloadLetter(p) : void openAuthed(`/conferences/${encodeURIComponent(p.edition.slug)}/submissions/${encodeURIComponent(p.reference)}/acceptance-letter`);
   const flow = usePaperFlow(p.reference);
   const bounced = p.events.find((e) => e.email?.status === "bounced");
 
@@ -533,7 +536,7 @@ function NextStep({ paper: p }: { paper: Paper }) {
       <>
         <Head icon={<BadgeCheck />} title="You're on the programme" line={`${p.edition.name}, ${p.edition.dates}. The stage link arrives the day before.`} />
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => (demo ? downloadLetter(p) : window.open(`/api/conferences/${p.edition.slug}/submissions/${encodeURIComponent(p.reference)}/acceptance-letter`, "_blank"))}>
+          <Button size="sm" onClick={openLetter}>
             <Download /> Acceptance letter
           </Button>
           <Button size="sm" variant="outline" onClick={() => downloadIcs(p)}>
@@ -556,6 +559,7 @@ function NextStep({ paper: p }: { paper: Paper }) {
         </p>
       )}
       {content}
+      {p.decision === "accepted" && !p.registration && <Button size="sm" variant="outline" className="self-start" onClick={openLetter}><Download /> Acceptance letter</Button>}
     </section>
   );
 }

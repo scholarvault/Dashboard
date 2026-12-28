@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "../../../shim/supabase-admin";
 import { keepAlive, runInRequest, scope } from "../../../shim/context";
 import { renderConferenceEmail, retryDelayMinutes, type ConferenceEmailRow } from "./emailOutbox";
+import { prepareOfficialAcceptanceAttachment, withEditionMailIdentity } from "./acceptanceLetterMail";
 
 const MAX_ATTEMPTS = 5;
 const WORKER_MAIL_ORIGIN = "https://app.scholarvault.in";
@@ -39,6 +40,7 @@ const ALLOWED_TEMPLATES = [
   "submission_received",
   "submission_screening",
   "revision_requested",
+  "revision_received",
   "submission_accepted",
   "submission_rejected",
   "reviewer_invitation",
@@ -163,8 +165,12 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
     }
 
     try {
-      const edition=row.conference_edition_id?await supabaseAdmin.from("conference_editions").select("settings").eq("id",row.conference_edition_id).maybeSingle():null;
-      const message = renderConferenceEmail(row as ConferenceEmailRow,edition?.data?.settings);
+      const edition = row.conference_edition_id ? await supabaseAdmin.from("conference_editions")
+        .select("*,series:conference_series(id,name,acronym,slug)").eq("id",row.conference_edition_id).maybeSingle() : null;
+      if (row.conference_edition_id && (edition?.error || !edition?.data)) throw new Error("Conference edition unavailable for delivery");
+      const canonicalRow = withEditionMailIdentity(row, edition?.data ?? null);
+      const attachments = await prepareOfficialAcceptanceAttachment(supabaseAdmin, edition?.data ?? null, canonicalRow);
+      const message = renderConferenceEmail(canonicalRow as ConferenceEmailRow, edition?.data?.settings, attachments.length > 0);
       const response = await new Resend(String(env.RESEND_API_KEY)).emails.send({
         from: typeof env.CONFERENCE_EMAIL_FROM === "string" && env.CONFERENCE_EMAIL_FROM ? env.CONFERENCE_EMAIL_FROM : "ScholarVault <notifications@scholarvault.in>",
         replyTo: typeof env.CONFERENCE_EMAIL_REPLY_TO === "string" && env.CONFERENCE_EMAIL_REPLY_TO ? env.CONFERENCE_EMAIL_REPLY_TO : "support@scholarvault.in",
@@ -172,7 +178,8 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
         subject: message.subject,
         html: message.html,
         text: message.text,
-      }, { idempotencyKey: `conference-outbox/${row.id}` });
+        ...(attachments.length ? { attachments } : {}),
+      }, { idempotencyKey: `conference-outbox/${row.id}`, verifiedAcceptanceAttachment: attachments.length === 1 });
       if (response.error) throw new Error(response.error.message);
 
       const providerId = response.data?.id || null;

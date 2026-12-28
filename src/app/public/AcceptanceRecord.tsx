@@ -151,8 +151,8 @@ export function AcceptanceRecord({ paper: p }: { paper: PublicPaper }) {
         <Button variant="outline" render={<a href={authorAccess} />}>Manage submission <LockKeyhole className="size-3.5" /></Button>
         <ShareProof stacked url={url} label={`Link to paper ${p.reference}`}>
           {accepted && (
-            <Button size="sm" variant="outline" render={<a href={`/api/conferences/${encodeURIComponent(e.slug)}/submissions/${encodeURIComponent(p.reference)}/acceptance-letter`} target="_blank" rel="noreferrer" />}>
-              <FileDown /> Acceptance letter
+            <Button size="sm" variant="outline" render={<a href={authorAccess} />}>
+              <FileDown /> Author access to letter
             </Button>
           )}
         </ShareProof>

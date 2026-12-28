@@ -3,11 +3,14 @@
 import { NextRequest, NextResponse } from "../../../../../../../../shim/next-server";
 import { auth } from "../../../../../../../../shim/clerk";
 import { supabaseAdmin } from "../../../../../../../../shim/supabase-admin";
-import { getEditionBySlug } from "../../../../../../../features/conferences/server";
+import { getEditionBySlug, userCanManageConference } from "../../../../../../../features/conferences/server";
 import {
-  generateAcceptanceLetterPdf,
   AcceptanceLetterFormat,
 } from "../../../../../../../features/conferences/acceptanceLetterEngine";
+import { acceptanceLetterSubmissionColumns, officialAcceptancePdf } from "../../../../../../../features/conferences/acceptanceLetterMail";
+import { getGuestSession } from "../../../../../../../features/conferences/guestAccess";
+import { scope } from "../../../../../../../../shim/context";
+import { myPaper, productionPaperEmails } from "../../../../../../../../../paper-access";
 
 export async function GET(
   request: NextRequest,
@@ -25,7 +28,7 @@ export async function GET(
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(decodedRef);
   const query = supabaseAdmin
     .from("conference_submissions")
-    .select("*, track:conference_tracks(id,name,code), authors:conference_submission_authors(*), registration:conference_registrations(id,participation_mode,payment_status,registration_status)")
+    .select(acceptanceLetterSubmissionColumns)
     .eq("conference_edition_id", edition.id);
 
   const { data: submission, error: subErr } = isUuid
@@ -36,7 +39,26 @@ export async function GET(
     return NextResponse.json({ error: "Submission not found" }, { status: 404 });
   }
 
-  if (submission.decision_status !== "accepted") {
+  const { userId } = await auth();
+  const guest = await getGuestSession(request, submission.id);
+  let allowed = Boolean(guest);
+  if (!allowed && userId) {
+    const { env, request: raw } = scope();
+    const origin = new URL(raw.url).origin;
+    allowed = submission.owner_user_id === userId || await userCanManageConference(userId, edition.id);
+    if (!allowed) {
+      const access = await myPaper(supabaseAdmin, userId, env, origin, "id", { id: submission.id, editionId: edition.id });
+      if (access.error) return NextResponse.json({error:"Could not verify access to this submission."},{status:502});
+      allowed = Boolean(access.data);
+      if (!allowed && submission.owner_user_id) {
+        const emails = await productionPaperEmails(userId, env, origin);
+        allowed = (submission.authors || []).some((a:any) => a.user_id === userId && emails.includes(String(a.email || "").trim().toLowerCase()));
+      }
+    }
+  }
+  if (!allowed) return NextResponse.json({error:"Use your verified author access to download the acceptance letter."},{status:404});
+
+  if (submission.decision_status !== "accepted" || submission.withdrawn_at) {
     return NextResponse.json(
       {
         error: "Acceptance letter is only issued for accepted submissions",
@@ -48,14 +70,7 @@ export async function GET(
 
   const origin = request.nextUrl.origin || "https://scholarvault.in";
   const format = request.nextUrl.searchParams.get("format") as AcceptanceLetterFormat | null;
-  const doc = await generateAcceptanceLetterPdf(
-    submission,
-    edition,
-    edition.settings?.acceptance_letter,
-    origin,
-    format || undefined
-  );
-  const pdfBuffer = Buffer.from(doc.output("arraybuffer"));
+  const pdfBuffer = await officialAcceptancePdf(supabaseAdmin, submission, edition, origin, format);
 
   const isVirtual =
     submission.presentation_modality === "virtual" ||
@@ -73,17 +88,8 @@ export async function GET(
 
   // Record download event in database so any direct download, browser open, or link click updates organizer dashboard
   try {
-    let actorUserId: string | null = null;
-    try {
-      const { userId } = await auth();
-      if (userId) actorUserId = userId;
-    } catch {
-      // Non-blocking
-    }
-    const actorGuestId = !actorUserId && submission.guest_author_id ? submission.guest_author_id : null;
-    if (!actorUserId && !actorGuestId) {
-      actorUserId = submission.owner_user_id || "author";
-    }
+    const actorUserId = guest ? null : userId;
+    const actorGuestId = guest ? submission.guest_author_id || null : null;
 
     await supabaseAdmin.from("conference_submission_events").insert({
       submission_id: submission.id,

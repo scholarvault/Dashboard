@@ -22,6 +22,9 @@ import type { Context, Hono } from "hono";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createWhatsAppAdapter, normalizePhone } from "../../whatsapp";
 import { resolveWhatsAppConfig } from "../../connectors";
+import { scheduleConferenceEmail } from "../src/features/conferences/emailDelivery";
+import { withEditionMailIdentity } from "../src/features/conferences/acceptanceLetterMail";
+import { runInRequest } from "../shim/context";
 import { renderConferenceEmail } from "../src/features/conferences/emailOutbox";
 import { costPaise } from "../../ai";
 import { recordFree } from "../../credits";
@@ -701,17 +704,25 @@ export function mountPlatformReal(app: Hono<any>, h?: Helpers) {
     } else if (!(await helpers.isPlatformAdmin(c))) return c.json({ error: "Only the ScholarVault team can resend this." }, 403);
     const bounced = await bouncedEmails(db);
     if (bounced.has(row.recipient_email.toLowerCase())) return c.json({ error: "This address bounced before. Ask the person for a working address first." }, 409);
+    const idempotencyKey = `resend:${row.id}:${Date.now()}`;
+    const acceptance = row.template_key === "submission_accepted";
     const ins = await db
       .from("conference_email_outbox")
-      .insert({ conference_edition_id: row.conference_edition_id, event_key: row.event_key, idempotency_key: `resend:${row.id}:${Date.now()}`, recipient_email: row.recipient_email, recipient_user_id: row.recipient_user_id, template_key: row.template_key, template_data: { ...row.template_data, resentFrom: row.id }, status: "processing", attempts: 1 })
+      .insert({ conference_edition_id: row.conference_edition_id, event_key: row.event_key, idempotency_key: idempotencyKey, recipient_email: row.recipient_email, recipient_user_id: row.recipient_user_id, template_key: row.template_key, template_data: { ...row.template_data, resentFrom: row.id }, status: acceptance ? "pending" : "processing", attempts: acceptance ? 0 : 1 })
       .select("id")
       .single();
     if (ins.error) return c.json({ error: ins.error.message }, 502);
+    if (acceptance) {
+      // Use the official outbox sender, which checks the current accepted paper and attaches its PDF.
+      const result = await runInRequest({ userId: c.get("userId") ?? null, env: c.env, db, request: c.req.raw, cookies: new Map(), background: [] }, () => scheduleConferenceEmail(idempotencyKey));
+      const sent = result?.sent ?? 0;
+      return c.json({ id: ins.data.id, sent, failed: result?.failed ?? (sent ? 0 : 1) }, sent ? 200 : 502);
+    }
     const d = row.template_data as { subject?: string; text?: string };
     const msg =
       row.template_key === BROADCAST
         ? { subject: String(d.subject ?? ""), html: broadcastHtml(String(d.subject ?? ""), String(d.text ?? ""), ed), text: String(d.text ?? "") }
-        : renderConferenceEmail({ id: String(ins.data.id), template_key: row.template_key, recipient_email: row.recipient_email, template_data: row.template_data, attempts: 1 }, (await db.from("conference_editions").select("settings").eq("id",row.conference_edition_id).maybeSingle()).data?.settings);
+        : renderConferenceEmail(withEditionMailIdentity({ id: String(ins.data.id), conference_edition_id: row.conference_edition_id, template_key: row.template_key, recipient_email: row.recipient_email, template_data: row.template_data, attempts: 1 }, ed), (await db.from("conference_editions").select("settings").eq("id",row.conference_edition_id).maybeSingle()).data?.settings);
     const out = await deliver(c, db, [{ outboxId: String(ins.data.id), to: row.recipient_email, ...msg }]);
     return c.json({ id: ins.data.id, ...out }, out.sent ? 200 : 502);
   });

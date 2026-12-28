@@ -76,6 +76,7 @@ type RenderedCopy = {
 function buildTemplateCopy(
   row: ConferenceEmailRow,
   data: Record<string, unknown>,
+  letterAttached = false,
 ): RenderedCopy {
   const confName = String(data.conferenceName || "ScholarVault Conference").trim();
   let tag = String(data.conferenceTag || data.shortName || "").trim();
@@ -356,11 +357,28 @@ function buildTemplateCopy(
       };
     }
 
+    case "revision_received": {
+      const version = Number(data.version);
+      return {
+        subject: `${tagPrefix}Revised Submission Received: ${refId || paperSubject}`,
+        heading: "Revised Submission Received",
+        message: `Thank you for uploading the revised manuscript for <strong>${escapeHtml(paper)}</strong> at <strong>${escapeHtml(confName)}</strong>. Your revision is recorded against your existing submission reference.`,
+        actionLabel: "View Submission Tracker",
+        actionUrl,
+        metadata: [
+          { label: "Submission Reference", value: escapeHtml(refId) },
+          { label: "Version", value: Number.isInteger(version) && version > 1 ? escapeHtml(version) : "Revised manuscript" },
+          { label: "Status", value: "Submitted for review" },
+        ],
+        nextSteps: ["The organizers will review your revised manuscript. No new submission is required."],
+      };
+    }
+
     case "submission_accepted": {
       return {
         subject: `${tagPrefix}Congratulations! Abstract Accepted: ${paperSubject}`,
         heading: "Official Acceptance Notification",
-        message: `On behalf of the Technical Program Committee and Conference Chairs, we are pleased to inform you that your abstract <strong>"${escapeHtml(paper)}"</strong> has been <strong>ACCEPTED</strong> for presentation at <strong>${escapeHtml(confName)}</strong>!`,
+        message: `On behalf of the Technical Program Committee and Conference Chairs, we are pleased to inform you that your abstract <strong>"${escapeHtml(paper)}"</strong> has been <strong>ACCEPTED</strong> for presentation at <strong>${escapeHtml(confName)}</strong>!${letterAttached ? " Your official acceptance letter is attached as a PDF." : " Open your author record to access your official acceptance letter."}`,
         actionLabel: "View Decision & Register as Presenter →",
         actionUrl,
         metadata: [
@@ -1109,7 +1127,7 @@ function buildTemplateCopy(
   }
 }
 
-export function renderConferenceEmail(row: ConferenceEmailRow,settings?:unknown) {
+export function renderConferenceEmail(row: ConferenceEmailRow,settings?:unknown, letterAttached = false) {
   const design=designOf(settings);
   const data = row.template_data || {};
   const confName = String(data.conferenceName || "ScholarVault Conference").trim();
@@ -1140,7 +1158,7 @@ export function renderConferenceEmail(row: ConferenceEmailRow,settings?:unknown)
       (row.recipient_email ? row.recipient_email.split("@")[0] : "") ||
       "Researcher",
   );
-  const copy = buildTemplateCopy(row, data);
+  const copy = buildTemplateCopy(row, data, letterAttached);
   const safeUrl = escapeHtml(copy.actionUrl);
 
   // Render Metadata Table
