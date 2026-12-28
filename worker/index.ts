@@ -1660,7 +1660,7 @@ app.post("/review/ratings", async (c) => {
 
 /* ── researcher workspace ─────────────────────────────────── */
 
-type Stage = "draft" | "submitted" | "review" | "revision" | "accepted" | "certificate" | "declined" | "withdrawn";
+type Stage = "draft" | "submitted" | "review" | "revision" | "accepted" | "certificate" | "declined" | "withdrawn" | "linked_coauthor";
 
 /** Where a paper stands, read from the three status columns the beta keeps. */
 function stageOf(s: { submission_status: string; screening_status: string; review_status: string; decision_status: string }): Stage {
@@ -1687,7 +1687,7 @@ app.get("/research", async (c) => {
   const ed = "edition:conference_editions(name,short_name,year)";
   const [profile, subs, creds, regs, docs] = await Promise.all([
     db.from("user_profiles").select("plan_tier").eq("clerk_id", userId).maybeSingle(),
-    myPaperRows(db,userId,c.env,new URL(c.req.url).origin,`id,title,submission_number,conference_edition_id,submission_status,screening_status,review_status,decision_status,updated_at,${ed}`,{},"updated_at"),
+    myPaperRows(db,userId,c.env,new URL(c.req.url).origin,`id,title,submission_number,conference_edition_id,submission_status,screening_status,review_status,decision_status,linked_reference:custom_answers->duplicate_link->>canonical_reference,updated_at,${ed}`,{},"updated_at"),
     db.from("conference_credentials").select(`id,credential_number,credential_type,title,status,issued_at,conference_edition_id,${ed}`).eq("user_id", userId).order("created_at", { ascending: false }),
     registrations(db,userId,c.env),
     db.from("vault_documents").select("name,size_bytes,updated_at").eq("user_id", userId).order("updated_at", { ascending: false }),
@@ -1699,7 +1699,7 @@ app.get("/research", async (c) => {
   const presentedAt = new Set(issued.filter((x) => x.credential_type === "presentation" || x.credential_type === "speaker").map((x) => x.conference_edition_id as string));
 
   const submissions = (subs.data ?? []).map((s) => {
-    let stage = stageOf(s);
+    let stage: Stage = s.linked_reference?"linked_coauthor":stageOf(s);
     if (stage === "accepted" && presentedAt.has(s.conference_edition_id as string)) stage = "certificate";
     return { id: s.id as string, title: (s.title as string) || "Untitled paper", number: (s.submission_number as string | null) ?? null, conference: editionLabel(s.edition as unknown as EditionJoin), stage, updatedAt: s.updated_at as string };
   });

@@ -43,17 +43,19 @@ import { TOPIC_LABEL, useFlow, writeToOrganizers, type PaperFlow, type PaperTopi
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
-type State = "check" | "changes" | "review" | "accepted" | "closed";
+type State = "check" | "changes" | "review" | "accepted" | "closed" | "linked";
 const STATE: Record<State, { label: string; chip: string; bar: string; note: string }> = {
   check: { label: "First check", chip: "bg-sunken text-ink-2", bar: "bg-ink-3", note: "The organizers check scope, completeness and length before review." },
   changes: { label: "Changes asked", chip: "bg-warn-wash text-warn", bar: "bg-warn", note: "Something to fix and send back before a date." },
   review: { label: "In review", chip: "bg-brand-wash text-brand-ink", bar: "bg-brand", note: "With reviewers. Nothing for you to do." },
+  linked: { label: "Linked co-author", chip: "bg-ok-wash text-ok", bar: "bg-ok", note: "Your original record is linked to the accepted paper. No presenter action is required." },
   accepted: { label: "Accepted", chip: "bg-ok-wash text-ok", bar: "bg-ok", note: "Accepted to present." },
   closed: { label: "Not taken", chip: "bg-sunken text-ink-3", bar: "bg-line-strong", note: "Not taken this time. The reason is on the paper." },
 };
-const ORDER: State[] = ["changes", "check", "review", "accepted", "closed"];
+const ORDER: State[] = ["changes", "check", "review", "accepted", "linked", "closed"];
 
 function stateOf(p: Paper): State {
+  if (p.linkedReference) return "linked";
   if (p.screening === "revision_required" || p.decision === "minor_revision" || p.decision === "major_revision") return "changes";
   if (p.decision === "accepted") return "accepted";
   if (p.screening === "failed" || p.decision === "rejected") return "closed";
@@ -272,7 +274,7 @@ const STOPS = ["Sent", "First check", "Review", "Decision", "Registered"];
 function stopOf(r: Row) {
   const { p, state } = r;
   if (p.registration?.payment === "paid") return 5;
-  if (state === "accepted" || state === "closed") return 4;
+  if (state === "accepted" || state === "closed" || state === "linked") return 4;
   if (p.screening === "passed" || p.decision !== "pending") return 2;
   if (state === "changes") return 1;
   return 1;
@@ -383,6 +385,7 @@ function Detail({ r, flow }: { r: Row; flow?: PaperFlow }) {
           <span className="num min-w-0 flex-1 truncate text-[12px] text-ink-2">{p.reference}</span>
           <CopyButton text={p.reference} label="Copy reference" size="xs" variant="ghost" />
         </div>
+        {p.linkedReference&&<p className="mt-3 rounded-xl border border-line bg-paper p-3 text-sm">Linked as co-author to accepted paper <strong>{p.linkedReference}</strong>. Your own submission and files are retained. No separate presenter registration is required.</p>}
         {r.needs && (
           <div className="mt-3 rounded-xl border border-warn/40 bg-warn-wash/40 p-3">
             <p className="text-[13px] font-semibold text-ink">{r.needs}</p>

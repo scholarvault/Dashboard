@@ -44,7 +44,7 @@ async function get<T>(path: string, token: string | null): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export type Stage = "draft" | "submitted" | "review" | "revision" | "accepted" | "certificate" | "declined" | "withdrawn";
+export type Stage = "draft" | "submitted" | "review" | "revision" | "accepted" | "certificate" | "declined" | "withdrawn" | "linked_coauthor";
 
 export type Research = {
   submissions: { id: string; title: string; number: string | null; conference: string; stage: Stage; updatedAt: string }[];

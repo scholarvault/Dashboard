@@ -114,7 +114,7 @@ export function BoardPage({
     if (role==="reviewer" && urgentReview) priority=["assigned","coi","rubric"];
     if (role==="organizer" && level==="one" && conf?.phase==="live") priority=["needs","stage","programme"];
     if (role==="researcher") {
-      if (overview?.submissions.some(s=>s.screening==="revision_required" || /revision/.test(s.decision??"") || !s.decision || s.decision==="pending")) priority=["next","drafts"];
+      if (overview?.submissions.some(s=>!s.linkedReference&&(s.screening==="revision_required" || /revision/.test(s.decision??"") || !s.decision || s.decision==="pending"))) priority=["next","drafts"];
       else if (overview?.drafts.length) priority=["drafts","next"];
       else if (scenario.id!=="returning") priority=["setup","venue"];
     }

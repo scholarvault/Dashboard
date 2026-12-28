@@ -139,9 +139,10 @@ function realJourneys(ov: ResearcherOverview, papers: Paper[], certs: Credential
     const records=ov.registrations.filter(r=>r.edition?.slug===slug);
     const confirmed=records.find(r=>r.status==="confirmed"&&["paid","completed","waived"].includes(r.payment??""));
     const reg=confirmed??records.find(r=>r.status!=="cancelled"&&!/refund|cancel/.test(r.payment??""))??records[0];
-    const changes = subs.find((s) => s.screening === "revision_required" || /revision/.test(s.decision ?? ""));
-    const accepted = subs.find((s) => s.decision === "accepted");
-    const waiting = subs.find((s) => !s.decision || s.decision === "pending");
+    const changes = subs.find((s) => !s.linkedReference&&(s.screening === "revision_required" || /revision/.test(s.decision ?? "")));
+    const accepted = subs.find((s) => s.decision === "accepted"&&!s.linkedReference);
+    const linked = subs.find(s=>s.linkedReference);
+    const waiting = subs.find((s) => !s.linkedReference&&(!s.decision || s.decision === "pending"));
     const ref = (id: string) => mine.find((p) => p.reference === subs.find((s) => s.id === id)?.number)?.reference ?? subs.find((s) => s.id === id)?.number ?? "";
     const paid = !!confirmed;
     const next: Step | undefined = changes
@@ -152,7 +153,7 @@ function realJourneys(ov: ResearcherOverview, papers: Paper[], certs: Credential
           ? { label: "Register to present", detail: ref(accepted.id), href: `/p/${ref(accepted.id)}/register` }
           : waiting
             ? { label: "Waiting for screening", detail: `${ref(waiting.id)} · nothing to do yet`, href: ref(waiting.id)?`/p/${ref(waiting.id)}`:"/research/papers" }
-            : undefined;
+            : linked ? { label:"Linked as co-author",detail:linked.linkedReference??"",href:`/p/${ref(linked.id)}` } : undefined;
     coming.push({
       id: slug,
       name: e.name,
@@ -165,7 +166,7 @@ function realJourneys(ov: ResearcherOverview, papers: Paper[], certs: Credential
       roles: [...(roles.get(slug) ?? [])],
       // Reviewing only: no author steps to mark (-1), and the next step is the review itself.
       registration:confirmed?[confirmed.payment==="waived"?"Fee waived":"Paid",confirmed.number].filter(Boolean).join(" · "):undefined,
-      stage: paid ? 3 : accepted ? 2 : subs.length ? 1 : reg ? 3 : ov.saved.some((x) => x.edition.slug === slug) ? 0 : -1,
+      stage: paid ? 3 : accepted||linked ? 2 : subs.length ? 1 : reg ? 3 : ov.saved.some((x) => x.edition.slug === slug) ? 0 : -1,
       next: next ?? (roles.get(slug)?.has("Reviewer") ? { label: "Your reviews for this conference", detail: "Open them in the Review workspace", href: "/review/assignments" } : undefined),
       papers: mine,
       certs: [],
@@ -561,7 +562,7 @@ function JourneyCard({ j }: { j: Journey }) {
 
 function PaperState({ p }: { p: Paper }) {
   const [label, tone] =
-    p.decision === "accepted"
+    p.linkedReference ? ["Linked co-author", "ok"] : p.decision === "accepted"
       ? [p.registration?.payment === "paid" ? "Accepted · registered" : "Accepted", "ok"]
       : p.screening === "revision_required" || p.decision.includes("revision")
         ? ["Changes asked", "warn"]

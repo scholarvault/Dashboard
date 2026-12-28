@@ -99,6 +99,7 @@ export function PaperPassport() {
   else if (view === "error" || (!paper && pub.error)) body = <ErrorState reference="ERR-PASS01" onRetry={() => location.reload()} title="We couldn't load this paper" line="The record is safe. This is a problem on our side; try again in a moment." />;
   else if (!paper && pub.data) body = <AcceptanceRecord paper={pub.data} />;
   else if (!paper) body = <FindPaper reference={reference} demo={demo} />;
+  else if(paper.linkedReference&&!demo) body = <LinkedAuthorRecord paper={paper}/>;
   else body = <Passport paper={paper} view={view} />;
 
   return (
@@ -109,6 +110,18 @@ export function PaperPassport() {
 }
 
 /* ── not found, and the "find a paper" page ─────────────── */
+
+
+function LinkedAuthorRecord({paper}:{paper:Paper}){
+ const open=useOpenAuthed(),[error,setError]=useState("");
+ return <div className="space-y-4 rounded-2xl border border-line bg-surface p-5">
+  <span className="inline-flex rounded-full bg-ok-wash px-3 py-1 text-xs font-semibold text-ok">Linked co-author</span>
+  <h1 className="text-xl font-semibold">{paper.title}</h1>
+  <p className="text-sm text-ink-3">Original submission {paper.reference}. This record is retained and linked to accepted paper {paper.linkedReference}. You are acknowledged as a co-author; no separate presenter registration is required.</p>
+  <div className="flex flex-wrap gap-2"><Button onClick={()=>void open("/conferences/"+encodeURIComponent(paper.edition.slug)+"/submissions/"+encodeURIComponent(paper.reference)+"/acceptance-letter").catch(e=>setError(e.message))}><Download/>Download your acceptance letter</Button><Button variant="outline" render={<a href={"/p/"+encodeURIComponent(paper.linkedReference!)} />}>View public accepted paper</Button><Button variant="outline" render={<a href={"/c/"+encodeURIComponent(paper.edition.slug)+"/register"}/>}>Separate optional co-author registration</Button></div>
+  {error&&<p role="alert" className="text-bad text-sm">{error}</p>}
+ </div>
+}
 
 function FindPaper({ reference, demo }: { reference: string; demo: boolean }) {
   const navigate = useNavigate();

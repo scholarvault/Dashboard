@@ -254,13 +254,14 @@ export function mountExtras(app: Hono<any>, access?: { isPlatformAdmin: (c: C) =
       papers.push({
         ...(!reg && paidEditions.has(r.conference_edition_id) ? {paidEditionSeat:true}:{}),
         reference: ref,
+        ...(r.custom_answers?.duplicate_link?.canonical_reference?{linkedReference:r.custom_answers.duplicate_link.canonical_reference}:{}),
         edition: { slug: ed.slug, name: ed.short_name ?? ed.name, mark: ed.series?.acronym ?? (ed.short_name ?? "").split(" ")[0], dates: dates(ed.starts_at, ed.ends_at), mode: ed.delivery_mode === "virtual" ? "Virtual" : ed.delivery_mode === "hybrid" ? "Hybrid" : "In person" },
         title: r.title,
         track: r.track?.name ?? "",
         type: r.submission_type === "poster" ? "Poster" : r.submission_type === "proposal" ? "Proposal" : "Abstract",
         abstract: r.abstract ?? "",
         keywords: r.keywords ?? [],
-        authors: [...(r.authors ?? [])].sort((a: any, b: any) => a.author_order - b.author_order).map((a: any) => ({ name: a.name, institution: a.institution ?? "", country: "", email: a.email, corresponding: a.is_corresponding, presenting: a.is_presenting })), // eslint-disable-line @typescript-eslint/no-explicit-any
+        authors: [...(r.authors ?? [])].sort((a: any, b: any) => a.author_order - b.author_order).map((a: any) => ({ name: a.name, institution: a.institution ?? "", country: "", email: a.email, corresponding: a.is_corresponding, presenting: r.custom_answers?.duplicate_link?false:a.is_presenting })), // eslint-disable-line @typescript-eslint/no-explicit-any
         submittedAt: r.submitted_at,
         origin: r.guest_author_id ? "guest" : "account",
         screening: r.screening_status,
@@ -283,7 +284,7 @@ export function mountExtras(app: Hono<any>, access?: { isPlatformAdmin: (c: C) =
     const db = c.get("db") as SupabaseClient;
     const userId = c.get("userId") as string;
     const [subs, drafts] = await Promise.all([
-      myPaperRows(db,userId,c.env,new URL(c.req.url).origin,"id,submission_number,title,submission_type,screening_status,review_status,decision_status,submitted_at,updated_at,edition:conference_editions(name,short_name,slug,status),track:conference_tracks(name),events:conference_submission_events(event_type,created_at,reason,visible_to_author),decisions:conference_decisions(decision,public_comments,decided_at),registration:conference_registrations(id,registration_number,payment_status,registration_status),versions:conference_submission_versions(version_number,version_type,original_filename,created_at)"),
+      myPaperRows(db,userId,c.env,new URL(c.req.url).origin,"id,submission_number,title,submission_type,screening_status,review_status,decision_status,linked_reference:custom_answers->duplicate_link->>canonical_reference,submitted_at,updated_at,edition:conference_editions(name,short_name,slug,status),track:conference_tracks(name),events:conference_submission_events(event_type,created_at,reason,visible_to_author),decisions:conference_decisions(decision,public_comments,decided_at),registration:conference_registrations(id,registration_number,payment_status,registration_status),versions:conference_submission_versions(version_number,version_type,original_filename,created_at)"),
       db.from("conference_submission_drafts").select("id,title,updated_at,step,edition:conference_editions(name,short_name,slug)").eq("user_id", userId).is("submitted_submission_id", null).order("updated_at", { ascending: false }),
     ]);
     if (subs.error) return c.json({ error: subs.error.message }, 502);

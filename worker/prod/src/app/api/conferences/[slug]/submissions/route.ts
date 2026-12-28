@@ -26,8 +26,18 @@ export async function GET(
     "*, versions:conference_submission_versions(*), authors:conference_submission_authors(*)",{editionId:edition.id},"updated_at");
   if (error)
     return NextResponse.json({ error: error.message }, { status: 500 });
+  // Linked record keeps only its own files and an explicitly public canonical
+  // reference. Do not return organizer audit metadata, original canonical title,
+  // or other canonical identity details from the private link marker.
+  const submissions=(data||[]).map(row=>{
+    const link=row.custom_answers?.duplicate_link;
+    if(!link)return row;
+    const {duplicate_link:_,...own}=row.custom_answers;
+    return {...row,custom_answers:own,linked_reference:link.canonical_reference};
+  });
   return NextResponse.json(
-    { submissions: data || [] },
+    { submissions },
+
     { headers: { "Cache-Control": "private, no-store" } },
   );
 }

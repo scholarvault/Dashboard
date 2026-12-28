@@ -52,7 +52,7 @@ export type RealCheckRow = { id: string; url: string | null; domain: string; tit
 export type RealDraft = { id: string; kind: "submission" | "abstract" | "manuscript"; title: string | null; step?: string | null; words?: number | null; format?: string | null; updatedAt: string; edition: RealEdition | null };
 export type ResearcherOverview = {
   saved: { at: string; edition: RealEdition }[];
-  submissions: { id: string; number: string | null; title: string; type: string | null; screening: string | null; decision: string | null; revisionDue: string | null; updatedAt: string; edition: RealEdition | null }[];
+  submissions: { linkedReference?: string|null; id: string; number: string | null; title: string; type: string | null; screening: string | null; decision: string | null; revisionDue: string | null; updatedAt: string; edition: RealEdition | null }[];
   registrations: { id: string; number: string | null; payment: string | null; status: string | null; amount: number; currency: string; at: string; edition: RealEdition | null }[];
   roles: { role: string; edition: RealEdition }[];
   drafts: RealDraft[];

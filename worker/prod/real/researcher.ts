@@ -167,7 +167,7 @@ export function mountResearcherReal(app: Hono<any>) {
     const today = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
     const [saved, subs, regs, subDrafts, absDrafts, checks, checkCount, calls, members, open, items] = await Promise.all([
       d.from("saved_conference_editions").select(`created_at,edition:conference_editions(${ED})`).eq("user_id", me).order("created_at", { ascending: false }),
-      myPaperRows(d,me,c.env,new URL(c.req.url).origin,`id,submission_number,title,submission_type,screening_status,decision_status,revision_due_at,updated_at,edition:conference_editions(${ED})`,{},"updated_at"),
+      myPaperRows(d,me,c.env,new URL(c.req.url).origin,`id,submission_number,title,submission_type,screening_status,decision_status,linked_reference:custom_answers->duplicate_link->>canonical_reference,revision_due_at,updated_at,edition:conference_editions(${ED})`,{},"updated_at"),
       registrations(d,me,c.env),
       d.from("conference_submission_drafts").select(`id,title,step,updated_at,edition:conference_editions(${ED})`).eq("user_id", me).is("submitted_submission_id", null).order("updated_at", { ascending: false }).limit(10),
       d.from("scholar_abstract_drafts").select("id,title,word_count,target_format,kind,updated_at").eq("user_id", me).order("updated_at", { ascending: false }).limit(10),
@@ -196,6 +196,7 @@ export function mountResearcherReal(app: Hono<any>) {
         type: (s.submission_type as string | null) ?? null,
         screening: (s.screening_status as string | null) ?? null,
         decision: (s.decision_status as string | null) ?? null,
+        linkedReference: typeof s.linked_reference==="string"?s.linked_reference:null,
         revisionDue: (s.revision_due_at as string | null) ?? null,
         updatedAt: s.updated_at as string,
         edition: edition(s.edition as unknown as Ed),

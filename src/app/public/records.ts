@@ -24,6 +24,7 @@ export type PaperEvent = {
   email?: { template: string; to: string; status: Delivery };
 };
 export type Paper = {
+  linkedReference?: string;
   paidEditionSeat?: boolean;
   reference: string;
   edition: { slug: string; name: string; mark: string; dates: string; mode: string };
