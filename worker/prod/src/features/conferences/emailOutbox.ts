@@ -715,10 +715,12 @@ function buildTemplateCopy(
           ],
         };
       }
+      const hostedGuest = data.guestHostedCheckout === true;
+      const adaptiveMYR = hostedGuest && data.billingCurrency === "MYR";
       return {
         subject: `${tagPrefix}Complete Payment for Registration: ${registration}`,
         heading: "Registration Awaiting Payment",
-        message: `Your registration for <strong>${escapeHtml(confName)}</strong> has been reserved. Please complete the ${escapeHtml(amount || "required")} payment securely to confirm your seat and participation.`,
+        message: `Your registration for <strong>${escapeHtml(confName)}</strong> has been reserved. ${adaptiveMYR ? `The base fee is ${escapeHtml(amount || "in USD")}; your checkout shows the final MYR amount. Complete payment securely to confirm your seat and participation.` : `Please complete the ${escapeHtml(amount || "required")} payment securely to confirm your seat and participation.`}`,
         actionLabel: "Complete Payment Securely →",
         actionUrl,
         metadata: [
@@ -727,7 +729,7 @@ function buildTemplateCopy(
             value: `<code style="font-family:monospace;font-weight:700;color:#111827">${escapeHtml(registration)}</code>`,
           },
           {
-            label: "Amount Due",
+            label: adaptiveMYR ? "Base Fee" : "Amount Due",
             value: `<strong>${escapeHtml(amount || "Required payment")}</strong>`,
           },
           {
@@ -736,7 +738,8 @@ function buildTemplateCopy(
           },
         ],
         nextSteps: [
-          "Click the payment button above to checkout securely via our payment gateway.",
+          hostedGuest ? "Use the button above to resume your existing hosted payment session. It may expire according to the payment provider's rules." : "Click the payment button above to checkout securely via our payment gateway.",
+          ...(hostedGuest ? ["If the link has expired or you already paid, do not submit a second registration or payment. Contact our support team with your registration reference."] : []),
           "Once payment is processed, your official confirmation receipt will be generated automatically.",
         ],
       };

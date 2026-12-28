@@ -6,6 +6,7 @@ import { supabaseAdmin } from "../../../shim/supabase-admin";
 import { keepAlive, runInRequest, scope } from "../../../shim/context";
 import { renderConferenceEmail, retryDelayMinutes, type ConferenceEmailRow } from "./emailOutbox";
 import { prepareOfficialAcceptanceAttachment, withEditionMailIdentity } from "./acceptanceLetterMail";
+import { hostedPaymentEmailEligibility } from "../../../compat/site-checkout-payment-email";
 
 const MAX_ATTEMPTS = 5;
 const WORKER_MAIL_ORIGIN = "https://app.scholarvault.in";
@@ -165,6 +166,13 @@ export async function dispatchConferenceEmailOutbox(options: DispatchOptions = {
     }
 
     try {
+      if (row.template_key === "payment_required" && row.template_data?.guestHostedCheckout === true
+        && await hostedPaymentEmailEligibility(supabaseAdmin, row) === "cancel") {
+        await supabaseAdmin.from("conference_email_outbox").update({ status: "cancelled", next_attempt_at: null,
+          last_error: "Hosted registration payment email no longer applicable" }).eq("id", row.id).eq("status", "processing");
+        results.push({ id: row.id, status: "skipped" });
+        continue;
+      }
       const edition = row.conference_edition_id ? await supabaseAdmin.from("conference_editions")
         .select("*,series:conference_series(id,name,acronym,slug)").eq("id",row.conference_edition_id).maybeSingle() : null;
       if (row.conference_edition_id && (edition?.error || !edition?.data)) throw new Error("Conference edition unavailable for delivery");

@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "../shim/next-server";
 import { auth } from "../shim/clerk";
 import { appendCors, createReference, getEditionBySlug } from "../src/features/conferences/server";
 import { scheduleConferenceEmail } from "../src/features/conferences/emailDelivery";
+import { queueWebsiteCheckoutEmail, websiteCheckoutMailEnabled } from "./site-checkout-payment-email";
 import { supabaseAdmin } from "../shim/supabase-admin";
 import {
   calculateOmniwareHash,
@@ -493,28 +494,45 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const attemptSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
   const orderId = `SV-${cleanShortName}-${cleanRegSeq}-${attemptSuffix}`.substring(0, 30);
 
-  // Store payment attempt
-  await supabaseAdmin
+  // The provider must never start without a persisted payment attempt. Preserve
+  // the existing order ID for callback correlation; keep the hosted session ID separately.
+  const paymentProvider = paymentMethod === "bank_transfer" ? "bank_transfer" : (paymentMethod === "dodo" ? "dodo" : "federal_omniware");
+  const paymentMetadata = {
+    order_id: orderId,
+    attendee_email: email,
+    attendee_name: name,
+    category_name: matchedCategory.name,
+    category_code: matchedCategory.code,
+    utr_number: utrNumber || null,
+    transfer_status: paymentMethod === "bank_transfer" ? "awaiting_verification" : null,
+  };
+  const { data: payment, error: paymentError } = await supabaseAdmin
     .from("conference_payments")
     .insert({
       registration_id: registration.id,
-      provider: paymentMethod === "bank_transfer" ? "bank_transfer" : (paymentMethod === "dodo" ? "dodo" : "federal_omniware"),
+      provider: paymentProvider,
       provider_checkout_id: orderId,
       amount: finalAmount,
       currency,
       status: "pending",
-      metadata: {
-        order_id: orderId,
-        attendee_email: email,
-        attendee_name: name,
-        category_name: matchedCategory.name,
-        category_code: matchedCategory.code,
-        utr_number: utrNumber || null,
-        transfer_status: paymentMethod === "bank_transfer" ? "awaiting_verification" : null,
-      },
+      metadata: paymentMetadata,
       created_at: now,
       updated_at: now,
-    });
+    }).select("id").single();
+  if (paymentError || !payment) {
+    return appendCors(NextResponse.json({ error: "Payment could not be started. Contact support with your registration reference.", registration_number: registration.registration_number }, { status: 503 }), origin, edition.allowed_embed_origins || ["*"]);
+  }
+
+  // Normal transactional delivery is separately gated by production origin. Do
+  // not send preview/test provider sessions or start recovery reminders here.
+  const enqueueHostedEmail = async (hosted: Parameters<typeof queueWebsiteCheckoutEmail>[1]["hosted"]) => {
+    const env = scope().env;
+    if (!websiteCheckoutMailEnabled(request.nextUrl.origin, env)) return;
+    const queued = await queueWebsiteCheckoutEmail(supabaseAdmin, {
+      registration, edition, recipient: { name, email }, paymentId: payment.id, orderId, paymentMetadata, hosted,
+    }, scheduleConferenceEmail);
+    if (!queued) console.warn("Website hosted checkout pending-payment email was not queued.");
+  };
 
   // Branch 1: Direct Bank Transfer
   if (paymentMethod === "bank_transfer") {
@@ -588,6 +606,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const omniwareResult = await requestOmniwarePaymentUrl(omniwareParams);
 
     if (omniwareResult.success && omniwareResult.url) {
+      if (config.environment === "LIVE") await enqueueHostedEmail({
+        provider: "federal_omniware", url: omniwareResult.url, sessionId: omniwareResult.uuid,
+        billingCurrency: "INR", expiresAt: new Date(Date.parse(now) + 30 * 60_000).toISOString(),
+      });
       return appendCors(
         NextResponse.json({
           success: true,
@@ -723,6 +745,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       );
     }
 
+    if (config.environment === "live_mode") await enqueueHostedEmail({
+      provider: "dodo", url: session.checkout_url, sessionId: session.session_id,
+      dodoEnvironment: config.environment, billingCurrency: dodoBillingCurrency ?? "USD",
+    });
     return appendCors(
       NextResponse.json({
         success: true,
