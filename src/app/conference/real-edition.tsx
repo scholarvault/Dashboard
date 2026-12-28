@@ -145,7 +145,7 @@ export function RealEdition({ children, slug: forced }: { children: ReactNode; s
 
 
 const FORMS = {
-  submit: { icon: Upload, title: "Submit your abstract", page: "submit-paper", line: "No account needed. Paste your abstract, optionally attach a PDF or DOCX, and confirm your email to receive a submission reference." },
+  submit: { icon: Upload, title: "Submit your abstract", page: "submit-paper", line: "No account needed. Paste your abstract or upload a PDF or DOCX, then confirm your email to receive a submission reference." },
   register: { icon: Ticket, title: "Register for the conference", page: "register", line: "No account needed. Use the conference’s official registration form to see available fees, currencies and secure payment options." },
   apply: { icon: UserPlus, title: "Apply to speak or join the committee", page: "speaker-form", line: "Applications go through the conference's official form; the organizers reply by email." },
 } as const;
