@@ -4,13 +4,14 @@ function navigate(){
  const requested=(editing?hash[1]:hash[0])||(config.embedded?'index':'')||location.pathname.split('/').pop().replace(/\.html$/,'')||'index'
  route=Object.hasOwn(titles,requested)?requested:(location.protocol==='file:'||location.href.startsWith('about:')||location.protocol==='blob:'?'index':'404')
  document.body.classList.toggle('editing',editing)
- if(!editing)art.style.maxWidth=''
+ if(!editing){art.style.maxWidth='';q('examples').checked=false}
  render();window.scrollTo(0,0)
 }
 function saveLocal(event){
  if(feed&&(!event||Object.hasOwn(fields,event.target.id)||event.target.id==='name')){feed=null;badge=null;source='Local override'}
  persist();render()
 }
+q('examples').onchange=render
 q('pages').onchange=()=>location.hash='studio/'+q('pages').value
 q('view').onclick=()=>window.open(location.href.split('#')[0]+'#'+route,'_blank','noopener')
 q('reset').onclick=()=>{if(confirm('Restore the initial edition and discard local edits?')){draft={...defaults,...config};loadControls();saveLocal()}}
@@ -54,3 +55,11 @@ if(config.embedded){
 }
 loadControls();navigate()
 if(config.followPublished===true)refresh()
+
+q('visit').onchange=()=>{
+ const id=q('visit').value
+ if(!id)return
+ if(route!=='index'){location.hash='studio/index';addEventListener('hashchange',jump,{once:true})}
+ else jump()
+ function jump(){q(id)?.scrollIntoView({block:'start'});q('visit').value=''}
+}

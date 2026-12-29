@@ -2,6 +2,8 @@
 
 ## Unreleased · Organizer Website Studio
 
+- Preview a scroll-expanding cover, interactive backgrounds, deadline or conference clocks, a globe, track galleries and audience panels. Choose speaker profiles, draggable registration passes and lighting above forms independently. Save visual settings locally.
+
 - Choose mobile navigation independently, dismiss an announcement for the current session and preview research photographs and accent-aware sections across both themes.
 
 - Set full-width, panoramic or separate artwork, layer a local photograph, and compare navigation and scroll treatments. The illustrated paper journey supports reduced motion and direct step controls.

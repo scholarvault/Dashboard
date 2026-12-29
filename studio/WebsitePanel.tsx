@@ -7,11 +7,11 @@ import css from "./site.css?raw";
 import intake from "./intake.js?raw";
 import boot from "./boot.js?raw";
 import lab from "./hero-lab.html?raw";
-type Person={status:string;source:string;name:string;institution?:string;topic?:string;designation?:string};
+type Person={photo?:string;status:string;source:string;name:string;institution?:string;topic?:string;designation?:string};
 type Model={speakers:Person[];committee:Person[];sessions:{title:string;at:string}[]};
 type Props={slug?:string;name:string;short:string;tracks:string[];date:string;mode:string;edition?:Record<string,unknown>;fees?:{name:string;currency:string;amount:number;is_active:boolean}[]};
 const text=(s:string='')=>(s||'').replace(/[|\r\n]/g,' ').trim();
-const members=(a:Person[]=[])=>a.filter(p=>p.status==='confirmed'&&p.source==='site').map(p=>[p.name,p.institution,p.topic||p.designation].map(text).join('|')).join('\n');
+const members=(a:Person[]=[])=>a.filter(p=>p.status==='confirmed'&&p.source==='site').map(p=>[p.name,p.institution,p.topic||p.designation,p.photo?.startsWith('https://')?p.photo:''].map(text).join('|')).join('\n');
 export default function WebsitePanel(props:Props){
  const {name,short,tracks,date,mode,slug,edition,fees}=props;
  const modal=useRef<HTMLDialogElement>(null);
@@ -47,7 +47,7 @@ export default function WebsitePanel(props:Props){
  }
  return <section className="rounded-xl border border-line bg-surface p-4">
   <h3 className="font-semibold">Website and hero design</h3>
-  <p className="my-2 text-sm text-ink-2">Choose from 16 backgrounds and nine hero layouts. {match?'Preview this edition’s settings, site appointments and programme.':'The ICAHCR example is independent of this edition.'} Forms run locally. Save your hero settings before closing.</p>
+  <p className="my-2 text-sm text-ink-2">Choose from 20 interactive backgrounds and nine hero layouts. {match?'Preview this edition’s settings, site appointments and programme.':'The ICAHCR example is independent of this edition.'} Forms run locally. Save your hero settings before closing.</p>
   <div className="flex flex-wrap gap-2">
    <button className="rounded-xl border border-line px-3 py-2" onClick={()=>open(false)}>Hero Lab</button>
    <button className="rounded-xl bg-ink text-surface px-3 py-2" disabled={match&&data.isLoading} onClick={()=>open(true)}>ICAHCR 2027 · {match?'Preview edition':'Explore example'}</button>

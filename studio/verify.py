@@ -24,7 +24,7 @@ with sync_playwright() as p:
   a.wait_for_selector('#studioBar')
   a.screenshot(path=out/f'ICAHCR-editor-{w}.png')
   assert a.locator('#sections .block').count()==20
-  assert a.locator('#tiles button').count()==17
+  assert a.locator('#tiles button').count()==21
  a.set_viewport_size({'width':1440,'height':940})
  a.locator('#edition summary').first.click()
  for k,v in [('speakers','Sample speaker | University | Imaging'),('committee','Example chair | Campus | Chair'),('starts','2027-07-10'),('announcement','Test banner'),('fees','Standard | INR | 100')]:

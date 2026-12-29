@@ -2,13 +2,13 @@
 
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const titles={'index':'Home',about:'About', 'call-for-papers':'Call for Papers','submit-paper':'Submit abstract',speakers:'Speakers','speaker-form':'Propose a talk','speaker-posters':'Speaker posters',committee:'Committee','committee-form':'Join the committee',agenda:'Agenda',register:'Register',awards:'Awards',blog:'Blog',contact:'Contact',announcement:'Announcements',badge:'Conference badge',brochure:'Brochure','brochure-doc':'Print brochure','call-for-papers-doc':'Print call for papers',downloads:'Downloads','interest-form':'Express interest',media:'Media kit',poster:'Conference poster',privacy:'Privacy',refund:'Refund policy',shipping:'Delivery',terms:'Terms','404':'Page not found'}
-const defaults={coverage:'full',zoom:108,intensity:82,photo:'',focusX:50,focusY:50,strength:85,run:!matchMedia('(prefers-reduced-motion: reduce)').matches,navigation:'float',phoneMenu:'drawer',story:'journey',name:'AI in Healthcare & Clinical Research',tagline:'Responsible AI: From Research Evidence to Clinical Impact',layout:'split',texture:'9',accent:'#006958',density:38,dark:false,speed:0.65,
+const defaults={profiles:true,passesOn:true,laser:"both",respond:true,depth:true,world:true,trackMode:'rail',audience:'stack',veil:'off',cell:6,radius:105,highlight:'auto',buttonStyle:'shine',entrance:'zoom',startTime:'',ends:'',endTime:'',abstractTime:'',registrationTime:'',coverage:'full',zoom:108,intensity:82,photo:'',focusX:50,focusY:50,strength:85,run:!matchMedia('(prefers-reduced-motion: reduce)').matches,navigation:'float',phoneMenu:'drawer',story:'journey',name:'AI in Healthcare & Clinical Research',tagline:'Responsible AI: From Research Evidence to Clinical Impact',layout:'split',texture:'9',accent:'#006958',density:38,dark:false,speed:0.65,
  tracks:['Clinical AI validation, diagnostics and medical imaging','Generative AI in clinical workflows and drug research','Privacy, ethics, reproducibility and patient safety','Digital health, public health and equitable healthcare'].join('\n'),
  starts:'',submissionOpens:'',registrationOpens:'',submissionCloses:'',registrationCloses:'',speakers:'',committee:'',fees:'',announcement:'',programme:'',mode:'Virtual'}
 const read=()=>{try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
 let draft={...defaults,...config,...read()},feed=null,source='Local draft',route='index',editing=false
-const fields={mode:'Format',starts:'Conference date',submissionOpens:'Abstracts open',registrationOpens:'Registration opens',submissionCloses:'Abstract deadline',registrationCloses:'Registration deadline',announcement:'Announcement',tracks:'Tracks · one per line',speakers:'Speakers · name | institution | talk',committee:'Committee · name | institution | role',fees:'Passes · name | currency | amount',programme:'Agenda · time | session'}
-q('edition').innerHTML='<b>ICAHCR 2027 · Edition</b><small id="sync"></small><details><summary>Organizer preview data</summary><small>Only on this browser. Enter public details only. Dates in the planning brief stay private until entered here.</small>'+Object.entries(fields).map(([k,label])=>'<label for="'+k+'">'+label+'</label>'+(/starts|Opens|Closes/.test(k)?'<input type="date" id="'+k+'">':'<textarea rows="2" id="'+k+'"></textarea>')).join('')+'<button id="pull">Refresh public feed</button><button id="reset">Restore edition defaults</button></details><details><summary>Organizer inbox · local checks</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="checks" aria-live="polite"></pre></details><label for="pages">Preview page</label><select id="pages">'+Object.entries(titles).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select>'
+const fields={mode:'Format',starts:'Conference date',startTime:'Start time · IST',ends:'Conference end date',endTime:'End time · IST',submissionOpens:'Abstracts open',registrationOpens:'Registration opens',submissionCloses:'Abstract deadline',abstractTime:'Abstract cutoff · IST',registrationCloses:'Registration deadline',registrationTime:'Registration cutoff · IST',announcement:'Announcement',tracks:'Tracks · one per line',speakers:'Speakers · name | institution | talk | photo URL',committee:'Committee · name | institution | role',fees:'Passes · name | currency | amount',programme:'Agenda · time | session'}
+q('edition').innerHTML='<b>ICAHCR 2027 · Edition</b><small id="sync"></small><details><summary>Organizer preview data</summary><small>Only on this browser. Enter public details only. Dates in the planning brief stay private until entered here.</small>'+Object.entries(fields).map(([k,label])=>'<label for="'+k+'">'+label+'</label>'+(k.endsWith('Time')?'<input type="time" id="'+k+'">':/starts|ends|Opens|Closes/.test(k)?'<input type="date" id="'+k+'">':'<textarea rows="2" id="'+k+'"></textarea>')).join('')+'<button id="pull">Refresh public feed</button><button id="reset">Restore edition defaults</button></details><details><summary>Organizer inbox · local checks</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="checks" aria-live="polite"></pre></details><label for="pages">Preview page</label><select id="pages">'+Object.entries(titles).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select>'
 const controls=Object.keys(defaults)
 function loadControls(){for(const k of controls){if(q(k).type==='checkbox')q(k).checked=!!draft[k];else q(k).value=draft[k]??''}}
 function persist(){
@@ -19,16 +19,21 @@ const lines=v=>String(v||'').split('\n').map(x=>x.trim()).filter(Boolean)
 const link=(k,label=titles[k],cls='outline')=>'<a class="'+cls+'" href="#'+k+'">'+esc(label)+'</a>'
 const chips=(...ids)=>'<div class="row">'+ids.map(k=>link(k)).join('')+'</div>'
 const para=v=>'<p>'+esc(v)+'</p>'
-const cards=rows=>'<div class="cards">'+rows.map(([a,b,c,img])=>'<div>'+(img&&/^https:\/\//.test(img)?'<img alt="" loading="lazy" referrerpolicy="no-referrer" src="'+esc(img)+'">':'')+'<small>'+esc(a)+'</small><b>'+esc(b)+'</b>'+(c?para(c):'')+'</div>').join('')+'</div>'
+const cards=(rows,style='')=>'<div class="cards '+style+'">' +rows.map(([a,b,c,img])=>'<div>'+(img&&/^https:\/\//.test(img)?'<img alt="" loading="lazy" referrerpolicy="no-referrer" src="'+esc(img)+'">':'')+'<small>'+esc(a)+'</small><b>'+esc(b)+'</b>'+(c?para(c):'')+'</div>').join('')+'</div>'
 const date=v=>{if(!v||!Number.isFinite(Date.parse(v)))return 'To be confirmed'
  const plain=/^\d{4}-\d\d-\d\d$/.test(v)
  return new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'long',year:'numeric',timeZone:plain?'UTC':'Asia/Kolkata',...plain?{}:{hour:'numeric',minute:'2-digit',timeZoneName:'short'}}).format(new Date(v))}
-const localPeople=(v,role)=>lines(v).map(row=>{let [name,institution,topic]=row.split('|');return {name,institution,role,topic}})
+const localPeople=(v,role)=>lines(v).map(row=>{let [name,institution,topic,photo]=row.split('|');return {name,institution,role,topic,photo}})
 function edition(){
  const e=feed||draft
  const people=feed?feed.websitePeople:[...localPeople(e.speakers,'speaker'),...localPeople(e.committee,'committee')]
  const group=roles=>people.filter(p=>p.name&&roles.includes(p.role)).filter((p,i,all)=>all.findIndex(x=>x.name.trim().toLowerCase()===p.name.trim().toLowerCase()&&(x.institution||'')===(p.institution||''))===i)
- return {...e,tracks:feed?feed.tracks.map(t=>t.name):lines(draft.tracks),announcement:feed?[feed.announcement?.title,feed.announcement?.body].filter(Boolean).join(' · '):e.announcement,
+ const timing={}
+ if(!feed)for(const [field,time] of Object.entries({starts:'startTime',ends:'endTime',submissionCloses:'abstractTime',registrationCloses:'registrationTime'})){
+  const d=e[field]||(field==='ends'&&e.endTime?e.starts:'')
+  timing[field]=d&&e[time]?d+'T'+e[time]+':00+05:30':d
+ }
+ return {...e,...timing,tracks:feed?feed.tracks.map(t=>t.name):lines(draft.tracks),announcement:feed?[feed.announcement?.title,feed.announcement?.body].filter(Boolean).join(' · '):e.announcement,
  speakers:group(['keynote_speaker','invited_speaker','speaker','plenary_speaker','panelist','session_chair','moderator']),
  committee:group(['committee','committee_member','chair','general_chair','programme_chair','program_chair','advisory_member','track_chair','reviewer_committee']),
  fees:feed?feed.fees.filter(f=>!(Date.parse(f.opens_at)>Date.now()||Date.parse(f.closes_at)<Date.now())):lines(e.fees).map(row=>{let [name,currency,amount]=row.split('|');return {name,currency,amount}})}
@@ -38,9 +43,14 @@ const faq=[['Can I submit a validation study?','Yes. Describe the target populat
 const form=intake
 function render(){
  const e=edition(),heading=feed?.name||draft.name,day=date(e.starts)
+ // Illustrate empty sections without feeding sample data into forms, storage or public views.
+ if(editing&&q('examples').checked){
+  if(!e.speakers.length)e.speakers=['Medical imaging','Patient safety','Digital health'].map((topic,i)=>({name:'Sample speaker '+(i+1),role:'Preview only',topic}))
+  if(!e.fees.length)e.fees=['Student','Faculty','Delegate'].map(name=>({name,currency:'Sample pass',amount:'· Preview only'}))
+ }
  const block=(id,tag,title,body)=>'<div class="block" id="section-'+id+'"><small>'+esc(tag)+'</small><h2>'+esc(title)+'</h2>'+body+'</div>'
- const people=(kind,role)=>e[kind].length?cards(e[kind].map(p=>[p.designation||p.role.replaceAll('_',' '),p.name,[p.institution,p.topic].filter(Boolean).join(' · '),p.photo])):para('Confirmed '+role+' will appear here once announced.')
- const passes=e.fees.length?cards(e.fees.map(f=>[f.currency,f.name,[f.currency,f.amount].join(' ')])):para('Registration fees, eligibility and grant terms are pending. No payment is being collected.')
+ const people=(kind,role)=>e[kind].length?cards(e[kind].map(p=>[p.designation||p.role.replaceAll('_',' '),p.name,[p.institution,p.topic].filter(Boolean).join(' · '),p.photo]),kind==='speakers'&&draft.profiles?'portraits':''):para('Confirmed '+role+' will appear here once announced.')
+ const passes=e.fees.length?cards(e.fees.map(f=>[f.currency,f.name,f.currency==='Sample pass'?'Preview only':[f.currency,f.amount].join(' ')]),draft.passesOn?'badges':''):para('Registration fees, eligibility and grant terms are pending. No payment is being collected.')
  const programme=(e.programme||draft.programme)?cards(lines(e.programme||draft.programme).map(v=>v.split('|'))):cards([['Proposed · Panel','A clinical case review','Clinicians discuss what evidence would change a decision.'],['Proposed · Research','Peer-reviewed presentations','Authors present methods, results and limitations.'],['Proposed · Discussion','From model to practice','Who monitors performance after deployment?']])
  const trackCards=cards(e.tracks.map((t,i)=>['Track '+String(i+1).padStart(2,'0'),t]))
  const history='<a class="outline" href="https://aihealth.scholarvault.in/" target="_blank" rel="noopener">Explore ICAHCR 2026 ↗</a>'
@@ -72,6 +82,7 @@ function render(){
  q('section-about-theme').innerHTML='<div>'+q('section-about-theme').innerHTML+'</div>'+q('brain').innerHTML
  q('label').textContent='2nd International Conference  /  ICAHCR 2027'
  q('meta').textContent=[day,e.mode,e.tracks.length+' tracks'].join('   ·   ')
+ showHighlight(e)
  q('schedule').innerHTML='<small>Programme</small><b>ICAHCR 2027</b><span>'+esc(day)+'</span>'+link('agenda','View agenda')
  q('day').innerHTML='<small>Conference day</small><b>'+esc(e.starts?day.split(' ').slice(0,2).join(' '):'TBC')+'</b><span>'+esc(e.mode)+'</span>'
  notice(e.announcement||'ICAHCR 2027 · '+day)
@@ -111,6 +122,7 @@ function render(){
  '404':()=>para('This page could not be found.')+chips('index','contact')
  }
  q('home').hidden=route!=='index';q('subpage').hidden=route==='index'
+ if(route==='index')q('subpage').replaceChildren()
  if(route!=='index'){
  q('sections').replaceChildren()
  q('subpage').innerHTML=link('index','← ICAHCR 2027','crumb')+'<small>ICAHCR 2027 · '+esc(e.mode)+'</small><h2>'+titles[route]+'</h2>'+(pages[route]?pages[route]():form(route))
@@ -191,6 +203,13 @@ function decorate(){
  toggle.setAttribute('aria-controls','chapters');setToggle(toggle,false)
  toggle.onclick=()=>openMenu(!menu.classList.contains('open'))
  menu.insertAdjacentHTML('beforeend','<i class="progress" aria-hidden="true"></i>')
+ art.dataset.buttons=q('buttonStyle').value
+ art.dataset.entrance=q('entrance').value
+ setupParticipation()
+ setupPanels()
+ setupDepth()
+ setupGlobe(edition().starts)
+ setupChapters()
  reveal.disconnect()
  if(animated()&&q('story').value!=='none')for(const b of blocks)reveal.observe(b)
  progress()
@@ -220,11 +239,7 @@ const clamp01=x=>Math.min(1,Math.max(x,0))
 function progress(){
  const rect=art.getBoundingClientRect()
  art.style.setProperty('--progress',clamp01(-rect.top/Math.max(1,rect.height-innerHeight)))
- const hero=q('hero'),r=q('home').getBoundingClientRect()
- const p=art.dataset.story==='journey'&&r.height?clamp01((q('menu').offsetHeight-r.top)/hero.offsetHeight):0
- hero.style.scale=String(1-p*.18)
- hero.style.rotate=(-4*p)+'deg'
- hero.style.borderRadius=24*p+'px'
+ if(art.dataset.story==='journey'&&route==='index')updateChapters()
  const journey=q('section-journey')
  if(!journey)return
  const steps=[...journey.querySelectorAll('.cards>div')]
@@ -241,7 +256,7 @@ function progress(){
 let framePending=false
 matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{
  art.dataset.story=animated()?q('story').value:'none'
- requestProgress()
+ measureChapters()
 })
 function requestProgress(){
  if(framePending)return
@@ -250,3 +265,334 @@ function requestProgress(){
 }
 addEventListener('scroll',requestProgress,{passive:true})
 addEventListener('resize',requestProgress)
+
+// Natural vertical scrolling drives the chapters. No wheel or touch interception.
+let trackGallery=null,chapterObserver=null,measureFrame=0
+function setupChapters(){
+ chapterObserver?.disconnect()
+ trackGallery=null
+ if(route!=='index')return
+ const tracks=q('section-tracks'),rail=tracks.querySelector('.cards')
+ if(rail&&rail.children.length>1&&q('trackMode').value==='rail'){
+  const shell=document.createElement('div')
+  shell.className='track-run'
+  tracks.before(shell)
+  shell.append(tracks)
+  const clip=document.createElement('div')
+  clip.className='track-clip'
+  rail.before(clip)
+  clip.append(rail)
+  const tools=document.createElement('div')
+  tools.className='track-tools'
+  tools.innerHTML='<button type="button" class="skip">Skip tracks ↓</button><span></span><button type="button" aria-label="Previous research track">←</button><button type="button" aria-label="Next research track">→</button>'
+  tracks.prepend(tools)
+  const [skip,prev,next]=tools.querySelectorAll('button')
+  const go=y=>scrollTo({top:y,behavior:animated()?'smooth':'instant'})
+  skip.onclick=()=>{const el=q('section-why-submit');go(scrollY+el.getBoundingClientRect().top-trackGallery.top);el.tabIndex=-1;el.focus({preventScroll:true})}
+  function shift(dir){
+   const g=trackGallery
+   if(!g)return
+   const y=scrollY+shell.getBoundingClientRect().top-g.top
+   const idx=Math.round(g.fraction*(rail.children.length-1))
+   go(y+g.distance*clamp01((idx+dir)/(rail.children.length-1)))
+  }
+  prev.onclick=()=>shift(-1);next.onclick=()=>shift(1)
+  trackGallery={shell,tracks,rail,clip,prev,next,counter:tools.querySelector('span'),distance:0,fraction:0}
+ }
+ const quote=q('section-voices')?.querySelector('p')
+ if(quote){
+  const words=quote.textContent.split(' ')
+  quote.replaceChildren(...words.map(w=>{const part=document.createElement('span');part.textContent=w+' ';return part}))
+ }
+ chapterObserver=new ResizeObserver(queueMeasure)
+ for(const el of [art,q('menu'),q('hero'),trackGallery?.tracks,trackGallery?.rail])if(el)chapterObserver.observe(el)
+ measureChapters()
+}
+function queueMeasure(){
+ cancelAnimationFrame(measureFrame)
+ measureFrame=requestAnimationFrame(measureChapters)
+}
+function measureChapters(){
+ const hero=q('hero'),frame=hero.parentElement,topInset=q('menu').offsetHeight+12
+ const expand=route==='index'&&art.dataset.story==='journey'&&art.dataset.entrance==='expand'
+ frame.classList.toggle('expanding',expand)
+ frame.style.setProperty('--hero-top',Math.min(topInset,innerHeight-hero.offsetHeight)+'px')
+ const g=trackGallery
+ if(g){
+  const {shell,tracks,rail,clip}=g
+  const active=art.dataset.story==='journey'&&innerHeight>=580
+  const top=q('menu').offsetHeight+20
+  shell.classList.toggle('pinned',active)
+  const travel=Math.max(0,rail.scrollWidth-clip.clientWidth)
+  // Restore the ordinary grid if zoom, landscape or long titles need more height.
+  const fits=active&&travel>2&&tracks.offsetHeight+top<=innerHeight-4
+  shell.classList.toggle('pinned',fits)
+  if(!fits){rail.style.transform='';g.lastTravel=null}
+  g.travel=fits?travel:0
+  g.distance=fits?Math.round(travel*1.08):0
+  g.top=top
+  shell.style.setProperty('--run',g.distance+'px')
+  shell.style.setProperty('--stick',top+'px')
+ }
+ requestProgress()
+}
+function updateChapters(){
+ const vh=innerHeight,hero=q('hero'),hr=hero.getBoundingClientRect()
+ if(hr.bottom>=0){
+  if(art.dataset.entrance==='expand'){
+   const frame=hero.parentElement.getBoundingClientRect()
+   const zoom=clamp01((hr.top-frame.top)/Math.max(1,frame.height-hr.height))
+   hero.style.setProperty('--crop',(14*(1-zoom))+'%')
+   hero.style.setProperty('--corners',(36*(1-zoom))+'px')
+  }
+  const t=clamp01((q('menu').offsetHeight-hr.top)/Math.max(hr.height,1))
+  hero.style.setProperty('--drift',Math.round(t*90)+'px')
+  hero.style.setProperty('--zoom-in',1+t*.42)
+  hero.style.setProperty('--soften',(t*6).toFixed(2)+'px')
+  hero.style.setProperty('--fade-out',1-.87*t)
+ }
+ const g=trackGallery
+ if(g?.distance){
+  const r=g.shell.getBoundingClientRect()
+  const t=clamp01((g.top-r.top)/g.distance)
+  if(g.fraction!==t||g.lastTravel!==g.travel){
+   g.fraction=t;g.lastTravel=g.travel
+   const raw=t*(g.rail.children.length-1),base=Math.floor(raw)
+   const mix=clamp01((raw-base-.18)/.64)
+   const eased=(base+mix*mix*(3-2*mix))/(g.rail.children.length-1)
+   g.rail.style.transform='translate3d('+(-eased*g.travel)+'px,0,0)'
+   const n=g.rail.children.length,i=Math.round(t*(n-1))
+   g.counter.textContent=String(i+1).padStart(2,'0')+' / '+String(n).padStart(2,'0')
+   g.prev.setAttribute('aria-disabled',i===0)
+   g.next.setAttribute('aria-disabled',i===n-1)
+   g.clip.style.setProperty('--done',(100*(1+t*(n-1))/n)+'%')
+  }
+ }
+ for(const id of ['open-data','about-theme','publication','dates','voices']){
+  const el=q('section-'+id)
+  if(!el)continue
+  const r=el.getBoundingClientRect()
+  const t=clamp01((vh-r.top)/(vh*.48+r.height*.38))
+  if(el.dataset.reveal===t.toFixed(3))continue
+  el.dataset.reveal=t.toFixed(3)
+  el.style.setProperty('--reveal',t)
+  if(id==='voices'){
+   const words=el.querySelectorAll('p span')
+   words.forEach((word,i)=>word.classList.toggle('read',i<t*words.length))
+  }
+ }
+}
+addEventListener('resize',queueMeasure)
+
+// Local date-only entries stay date-only. Published ISO timestamps are instants.
+function showHighlight(e){
+ const box=q('spotlight'),now=Date.now()
+ box.hidden=true
+ box.replaceChildren()
+ const precise=v=>typeof v==='string'&&v.includes('T')&&Number.isFinite(Date.parse(v))
+ const labels={submissionCloses:'Abstract deadline',registrationCloses:'Registration deadline',starts:'Conference hours',announcement:'Announcement'}
+ let field=draft.highlight
+ if(field==='none')return
+ const end=v=>precise(v)?Date.parse(v):Date.parse(v+'T23:59:59+05:30')
+ const live=precise(e.starts)&&Date.parse(e.starts)<=now&&precise(e.ends)&&Date.parse(e.ends)>now
+ if(field==='auto'){
+  field=live?'starts':Object.keys(labels).filter(k=>k!=='announcement'&&end(e[k])>=now).sort((a,b)=>Date.parse(e[a])-Date.parse(e[b]))[0]
+  if(!field&&e.announcement)field='announcement'
+ }
+ if(!field)return
+ const v=e[field],conference=field==='starts'
+ let detail=field==='announcement'?v||'No announcement yet':date(v)
+ if(conference&&e.ends&&v&&e.ends!==v){
+  const fmt=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})
+  if(Date.parse(e.ends)<Date.parse(v))detail='Check the conference end date and time'
+  else if(precise(v)&&precise(e.ends))detail=fmt.formatRange(new Date(v),new Date(e.ends))
+  else detail+=' – '+date(e.ends)
+ }
+ let countdown=''
+ if(field!=='announcement'&&precise(v)){
+  const delta=(conference&&live?Date.parse(e.ends):Date.parse(v))-now
+  const mins=Math.ceil(delta/60000)
+  if(mins>0)countdown=(conference&&live?'Ends in ':conference?'Starts in ':'Closes in ')+
+   (mins>=1440?Math.floor(mins/1440)+'d ':'')+Math.floor(mins%1440/60)+'h '+String(mins%60).padStart(2,'0')+'m'
+  else if(!conference)countdown='Closed'
+ }
+ box.innerHTML='<div><small>'+esc(labels[field])+'</small><strong>'+esc(detail)+'</strong></div>'+(countdown?'<b>'+esc(countdown)+'</b>':'')
+ box.hidden=false
+}
+setInterval(()=>{if(!document.hidden&&route==='index')showHighlight(edition())},30000)
+
+
+// Natural Earth 1:110m land, public domain. Two-degree scan lines, longitude in hundredths.
+const landPoints=atob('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')
+
+function setupDepth(){
+ if(!q('depth').checked)return
+ for(const card of art.querySelectorAll('.cards>div:has(.track-photo)')){
+  card.classList.add('depth')
+  card.onpointermove=ev=>{
+   if(!animated()||!q('respond').checked||ev.pointerType==='touch')return
+   const box=card.getBoundingClientRect()
+   const x=clamp01((ev.clientX-box.left)/box.width)-.5,y=clamp01((ev.clientY-box.top)/box.height)-.5
+   card.style.setProperty('--rx',(-y*12)+'deg')
+   card.style.setProperty('--ry',(x*14)+'deg')
+   card.style.setProperty('--pan',(-x*18)+'px')
+   card.style.setProperty('--glint',((x+.5)*100)+'%')
+  }
+  card.onpointerleave=()=>card.removeAttribute('style')
+ }
+}
+let stopWorld=()=>{}
+function setupGlobe(starts){
+ stopWorld()
+ const host=q('section-contact-location')
+ if(!host||!q('world').checked)return
+ const cities=[['Chennai',13,80,'Asia/Kolkata'],['Kuala Lumpur',3,102,'Asia/Kuala_Lumpur'],['Dubai',25,55,'Asia/Dubai'],['London',51,0,'Europe/London'],['Lagos',6,3,'Africa/Lagos'],['New York',41,-74,'America/New_York'],['Sydney',-34,151,'Australia/Sydney']]
+ host.insertAdjacentHTML('afterbegin','<div class="world"><canvas aria-hidden="true" width="720" height="520"></canvas><div><label>Conference time in <select aria-label="Conference city">'+cities.map(([city],i)=>'<option value="'+i+'">'+city+'</option>').join('')+'</select></label><button type="button">Pause</button></div><output aria-live="polite"></output></div>')
+ const panel=host.querySelector('.world'),map=panel.querySelector('canvas'),c=map.getContext('2d')
+ const citiesSelect=panel.querySelector('select'),pause=panel.querySelector('button')
+ const rad=Math.PI/180,dots=[]
+ for(let i=0;i<landPoints.length;i+=3){
+  const lon=((landPoints.charCodeAt(i)*256+landPoints.charCodeAt(i+1))/100-180)*rad
+  const lat=(landPoints.charCodeAt(i+2)-90)*rad
+  dots.push([Math.cos(lat)*Math.sin(lon),Math.sin(lat),Math.cos(lat)*Math.cos(lon)])
+ }
+ let longitude=80,drag=null,paused=!animated(),frame=0,active=false,lastTime=0
+ const point=([,lat,lon])=>[Math.cos(lat*rad)*Math.sin((lon-longitude)*rad),Math.sin(lat*rad),Math.cos(lat*rad)*Math.cos((lon-longitude)*rad)]
+ function paintWorld(){
+  c.clearRect(0,0,720,520)
+  const palette=getComputedStyle(art),s=Math.sin(longitude*rad),k=Math.cos(longitude*rad)
+  c.save();c.translate(360,259)
+  c.fillStyle=palette.getPropertyValue('--sea');c.strokeStyle=c.fillStyle
+  c.globalAlpha=.24;c.beginPath();c.arc(0,0,234,0,Math.PI*2);c.stroke()
+  for(const [x,y,z] of dots){
+   const d=z*k+x*s
+   if(d<=0)continue
+   c.globalAlpha=.25+d*.52;c.fillRect(232*(x*k-z*s)-2,-232*y-2,4,4)
+  }
+  const chosen=citiesSelect.selectedIndex,[X,Y]=point(cities[0])
+  cities.forEach((city,i)=>{
+   const [x,y,z]=point(city)
+   if(z<0)return
+   const a=x*232,b=-y*232
+   if(i&&point(cities[0])[2]>0){
+    c.globalAlpha=.66;c.lineWidth=2;c.beginPath();c.moveTo(232*X,-232*Y);c.quadraticCurveTo((232*X+a)/2,Math.min(b,-232*Y)-80,a,b);c.stroke()
+   }
+   c.globalAlpha=1;c.beginPath();c.arc(a,b,i===chosen?10:5,0,Math.PI*2);c.fill()
+   if(i===chosen){c.beginPath();c.arc(a,b,16,0,Math.PI*2);c.stroke()}
+  })
+  c.restore()
+ }
+ function loop(now){
+  if(!active||paused||!animated())return
+  if(now-lastTime>50){longitude+=.24;paintWorld();lastTime=now}
+  frame=requestAnimationFrame(loop)
+ }
+ function play(next){
+  paused=!next
+  pause.textContent=paused?'Rotate':'Pause';pause.disabled=!animated()
+  cancelAnimationFrame(frame);paintWorld()
+  if(!paused&&active)frame=requestAnimationFrame(loop)
+ }
+ function showTime(){
+  const city=cities[citiesSelect.selectedIndex]
+  panel.querySelector('output').textContent=starts?.includes('T')&&Number.isFinite(Date.parse(starts))?new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:city[3]}).format(new Date(starts))+' · '+city[0]+' local time':'Start time to be confirmed'
+  longitude=city[2];paintWorld()
+ }
+ citiesSelect.onchange=()=>{showTime();play(false)}
+ pause.onclick=()=>play(paused)
+ map.onpointerdown=e=>{drag=e.clientX;map.setPointerCapture(e.pointerId);play(false)}
+ map.onpointermove=e=>{if(drag!==null){longitude+=(drag-e.clientX)*.55;drag=e.clientX;paintWorld()}}
+ map.onlostpointercapture=()=>drag=null
+ const observer=new IntersectionObserver(([entry])=>{active=entry.isIntersecting;play(!paused)})
+ observer.observe(map);showTime();play(!paused)
+ stopWorld=()=>{observer.disconnect();active=false;cancelAnimationFrame(frame)}
+}
+
+function setupPanels(){
+ art.dataset.audience=q('audience').value
+ const tracks=q('section-tracks')?.querySelector('.cards')
+ const audience=q('section-why-submit')?.querySelector('.cards')
+ if(tracks&&q('trackMode').value==='accordion')expandPanels(tracks,'accordion')
+ if(audience&&q('audience').value==='feature')expandPanels(audience,'showcase')
+}
+function expandPanels(list,kind){
+ const rows=[...list.children]
+ if(!rows.length)return
+ list.classList.add(kind)
+ function activate(i){
+  rows.forEach((row,j)=>{
+   row.classList.toggle('current',j===i)
+   row.querySelector('button').setAttribute('aria-expanded',String(j===i))
+  })
+ }
+ rows.forEach((row,i)=>{
+  const button=document.createElement('button')
+  button.type='button'
+  button.textContent=row.querySelector('small').textContent
+  button.setAttribute('aria-label',button.textContent+' · '+row.querySelector('b').textContent)
+  row.querySelector('small').replaceWith(button)
+  if(kind==='showcase')illustrate(row,['research','lab','models'][i%3],'scene')
+  row.onpointerenter=ev=>{if(ev.pointerType==='mouse'&&q('respond').checked)activate(i)}
+  button.onfocus=button.onclick=()=>activate(i)
+  button.onkeydown=e=>{
+   if(['ArrowRight','ArrowDown','ArrowLeft','ArrowUp'].includes(e.key)){
+    e.preventDefault()
+    rows[(i+(/Right|Down/.test(e.key)?1:-1)+rows.length)%rows.length].querySelector('button').focus()
+   }
+  }
+ })
+ activate(0)
+}
+
+function setupParticipation(){
+ art.dataset.tug=String(animated()&&draft.respond)
+ const form=q('subpage').querySelector('form.panel')
+ if(form&&['submit-paper','register'].includes(route)&&['both',route].includes(draft.laser)){
+  const light=document.createElement('div')
+  light.className='laser-floor'
+  light.setAttribute('aria-hidden','true')
+  light.innerHTML='<i></i><i></i><i></i>'
+  form.before(light)
+  light.onpointermove=ev=>{
+   if(!animated()||!draft.respond)return
+   const r=light.getBoundingClientRect()
+   light.style.setProperty('--beam',40+20*(ev.clientX-r.left)/r.width+'%')
+  }
+  light.onpointerleave=()=>light.style.removeProperty('--beam')
+ }
+ for(const card of art.querySelectorAll('.portraits>div')){
+  if(!card.querySelector('img')){
+   const initials=document.createElement('span')
+   initials.textContent=card.querySelector('b').textContent.trim().split(/\s+/).slice(-2).map(n=>n[0]).join('')
+   initials.setAttribute('aria-hidden','true')
+   card.prepend(initials)
+  }
+  card.onpointermove=ev=>{
+   if(!animated()||!draft.respond||ev.pointerType==='touch')return
+   const r=card.getBoundingClientRect(),x=(ev.clientX-r.left)/r.width,y=(ev.clientY-r.top)/r.height
+   card.style.setProperty('--light',x*100+'% '+y*100+'%')
+   card.style.transform='perspective(900px) rotateX('+(0.5-y)*10+'deg) rotateY('+(x-.5)*12+'deg)'
+  }
+  card.onpointerleave=()=>card.removeAttribute('style')
+ }
+ for(const badge of art.querySelectorAll('.badges>div')){
+  const label=document.createElement('span')
+  label.textContent='ICAHCR   /   2027'
+  badge.prepend(label)
+  if(!animated()||!draft.respond)continue
+  badge.onpointerdown=ev=>{
+   if(ev.button!==0||!ev.isPrimary)return
+   badge.setPointerCapture(ev.pointerId)
+   badge.classList.add('held')
+   badge.onpointermove=e=>{
+    const dx=Math.min(1,Math.max(-1,(e.clientX-ev.clientX)/105))
+    badge.style.transform='rotate('+(-14*dx)+'deg)'
+   }
+  }
+  badge.onlostpointercapture=()=>{
+   badge.onpointermove=null
+   badge.classList.remove('held')
+   badge.style.transform=''
+  }
+ }
+}

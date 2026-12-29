@@ -36,7 +36,11 @@ article[data-cover=band] section{padding-bottom:max(14cqw,150px)}
 <label>Image strength<input type="range" id="strength" value="85"></label>
 <button type="button" id="clearPhoto">Remove photograph</button><small id="photoNote" role="status">Local only. Choose No artwork for a photo alone.</small></details>
 <div class="controls"><label>Accent<input type="color" id="accent" value="#116462"></label><label>Density<input id="density" type="range" min="8" max="60" value="36"></label><label><input id="dark" type="checkbox"> Dark cover</label><label><input type="checkbox" id="run"> Motion</label></div>
-<details open><summary>Background gallery · 16</summary><div id="tiles"></div></details>
+<div><label><input type="checkbox" id="respond" checked> React to pointer and touch</label><small id="interactionHint"></small></div>
+<details><summary>Dither reveal</summary><label>Veil<select id="veil"><option value="off">Off</option><option value="square">Pixel squares</option><option value="dot">Halftone dots</option></select></label>
+<label>Cell size<input id="cell" type="range" min="4" max="18" value="6"></label><label>Reveal radius<input id="radius" type="range" min="40" max="240" value="105"></label>
+<small>Move over the artwork or your photograph to reveal the original colour.</small></details>
+<details open><summary>Background gallery · 20</summary><div id="tiles"></div></details>
 <details><summary>Copy and motion</summary><label>Supporting text<input id="tagline" value="Research and collaboration across disciplines"></label><label>Speed<input type="range" id="speed" min="0.15" max="2" step="0.05" value="0.65"></label></details>
 <details open><summary>Design from inspiration</summary><p>Choose a reference image to sample colours. Pick a swatch, then try a different pattern.</p><input aria-label="Reference image" id="source" type="file" accept="image/png,image/jpeg,image/webp"><div class="row" id="swatches"></div><small id="status">Processed in this browser. No image upload.</small></details>
 <details><summary>SVACS homepage order · 21</summary><ol id="list"></ol></details>
@@ -48,10 +52,24 @@ article[data-cover=band] section{padding-bottom:max(14cqw,150px)}
 <script>
 const q=id=>document.getElementById(id),art=document.querySelector("article"),canvas=document.querySelector("canvas"),ctx=canvas.getContext("2d")
 for(const s of "Hero|Open scholarly data|About the theme|Tracks|Who should attend|Past institutions|Partners|Conference journey|Key dates|Speakers and committee|Registration tiers|Awards|SDG alignment|Past record|Voices|Publication|Resource kit|Trust charter|FAQ|Contact and location|Newsletter".split("|")){let li=document.createElement('li');li.textContent=s;q('list').append(li)}
-const names=['Grain mass','Contour tide','ASCII waves','Silk waves','Perspective grid','Aurora blur','Square matrix','Rising particles','Research network','DNA helix','Orbital paths','Spectral fan','Solar eclipse','Dot globe','Interference','Prism folds','No artwork']
+const names=['Grain mass','Contour tide','ASCII waves','Silk waves','Perspective grid','Aurora blur','Square matrix','Rising particles','Research network','DNA helix','Orbital paths','Spectral fan','Solar eclipse','Dot globe','Interference','Prism folds','No artwork','Pulse field','Magnetic needles','Sonar rings','Crystal lattice']
 const layouts={split:'Split • artwork right',reverse:'Split • artwork left',center:'Centred headline',editorial:'Editorial serif',ticket:'Conference pass',poster:'Poster • stacked',windowed:'Framed illustration',agenda:'Programme spotlight',datecard:'Date spotlight'}
 const PI=Math.PI,{cos,sin}=Math
 const rnd=i=>{let r=sin(i*139.43+23.8)*23151;return r-Math.floor(r)}
+const pointer={x:.5,y:.5,power:0,inside:false}
+const reactions=['Scatter grains','Pull contours','Scramble symbols','Bend the wave','Shift the horizon','Attract the lights','Clear tiles and illuminate the rim','Repel particles','Connect nearby nodes','Twist strands','Steer the orbits','Spread the fan','Move the eclipse','Spin the globe','Move the wave sources','Shift the vanishing point','No artwork','Ripple through dots','Orient needles','Move the radar','Raise a cluster']
+function aim(e){
+ const rect=canvas.getBoundingClientRect()
+ if(!rect.width||!rect.height)return
+ const u=(e.clientX-rect.left)/rect.width,v=(e.clientY-rect.top)/rect.height
+ pointer.inside=u>=0&&u<=1&&v>=0&&v<=1
+ if(pointer.inside){pointer.x=art.classList.contains('reverse')?1-u:u;pointer.y=v}
+}
+const surface=canvas.closest('section')
+for(const type of ['pointermove','pointerdown'])surface.addEventListener(type,aim,{passive:true})
+for(const type of ['pointerleave','pointercancel','pointerup'])surface.addEventListener(type,e=>{
+ if(type!=='pointerup'||e.pointerType!=='mouse')pointer.inside=false
+},{passive:true})
 function paint(ctx,id,w,h,col,t,n){
  ctx.clearRect(0,0,w,h)
  ctx.save()
@@ -65,6 +83,16 @@ function paint(ctx,id,w,h,col,t,n){
   const unit=ribbon?w/392:Math.max(w,h)/420
   ctx.scale(unit*zoom,(band?h/670:ribbon?h/375:unit)*zoom)
  }else ctx.scale(scale*zoom,scale*zoom)
+ const power=ctx.canvas===canvas&&q('respond').checked&&q('run').checked&&!matchMedia('(prefers-reduced-motion: reduce)').matches?pointer.power:0
+ const pos=power?ctx.getTransform().inverse().transformPoint({x:pointer.x*canvas.width,y:pointer.y*canvas.height}):{x:0,y:0}
+ const px=pos.x,py=pos.y,dx=(pointer.x-.5)*power,dy=(pointer.y-.5)*power
+ const near=(x,y,r=85)=>power*Math.max(0,1-Math.hypot(x-px,y-py)/r)**2
+ if(id===1)ctx.translate(dx*72,dy*72)
+ if(id===4)ctx.transform(1,0,-dx*.65,1,-dx*50,dy*60)
+ if(id===9)ctx.rotate(dx*.95)
+ if(id===10){ctx.translate(dx*105,dy*105);ctx.rotate(dy*2)}
+ if(id===11)ctx.rotate(dx*1.5)
+ if(id===15)ctx.translate(dx*235,dy*210)
  ctx.fillStyle=ctx.strokeStyle=col;ctx.lineWidth=1.15
  function line(x,y,X,Y){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.stroke()}
  function dot(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,PI*2);ctx.fill()}
@@ -74,47 +102,80 @@ function paint(ctx,id,w,h,col,t,n){
  for(let i=0;i<n*105;i++){
  const x=rnd(i)*434-217,a=rnd(i+9921),b=rnd(i+19001),k=x/68+t*.45
  const y=75*sin(k+a*1.9)+39*cos(x/52-a*5+t*.8)+(b-.5)*(12+40*a)
- ctx.globalAlpha=.23+b*.7;dot(x,y, .5+1.05*a)
+ ctx.globalAlpha=.23+b*.7;const k2=near(x,y)*2;dot(x+(x-px)*k2,y+(y-py)*k2, .5+1.05*a+k2)
  }break
  case 1:
- for(let i=1;i<=n;i++){path(145,f=>{let a=f*2*PI,r=(28+170*i/n)*(1+.14*sin(3*a+i/n+t*.6)+.088*cos(5*a-t*.42));return [r*cos(a),r*sin(a)]})}break
+ for(let i=1;i<=n;i++){path(145,f=>{let a=f*2*PI,r=(28+170*i/n)*(1+.14*sin(3*a+i/n+t*.6)+.088*cos(5*a-t*.42));return [(r+near(r*cos(a),r*sin(a))*28)*cos(a),r*sin(a)]})}break
  case 2:
  ctx.font='bold 11px monospace';for(let i=-18;i<19;i++)for(let j=-15;j<=15;j++){
  let v=cos(i*.26+t*.6+j*.11)+sin(j*.34-i*.1-t*.5)
- ctx.globalAlpha=Math.max(0,Math.min(1,(v+.24)*n/48));ctx.fillText('01+|:.$#'[(Math.abs(i*j)+i+80)%8],i*11,j*12)
+ const scramble=near(i*11,j*12);ctx.globalAlpha=Math.max(scramble,Math.min(1,(v+.24)*n/48));ctx.fillText('01+|:.$#'[(Math.abs(i*j)+i+80+Math.floor(t*12*scramble))%8],i*11,j*12)
  }break
  case 3:
- for(let i=0;i<n*2;i++){let u=i/n;ctx.globalAlpha=.25+.35*(1+sin(u*3));path(100,f=>[f*450-225,80*sin(f*5+t*.46+u)+75*sin(f*3-u*2+t*.25)+26*u-20])}break
+ for(let i=0;i<n*2;i++){let u=i/n;ctx.globalAlpha=.25+.35*(1+sin(u*3));path(100,f=>[f*450-225,80*sin(f*5+t*.46+u)+75*sin(f*3-u*2+t*.25)+26*u-20+dy*135*Math.exp(-12*(f-pointer.x)**2)])}break
  case 4:
  for(let i=-n;i<=n;i++)line(i*4, -66,i*31,204)
  for(let i=0;i<n;i++){let y=-66+270*((i+t*1.5)%n/n)**2;line(-245,y,245,y)}
  ctx.globalAlpha=.78;dot(0,-119,44);break
  case 5:
  for(let i=0;i<6;i++){
- const x=98*cos(i+t*.39),y=106*sin(2*i+t*.51),r=95+n
+ const x=98*cos(i+t*.39)+dx*(i+2)*32,y=106*sin(2*i+t*.51)+dy*(i+2)*32,r=95+n
  const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,i%2?col:'#70c9dd');g.addColorStop(1,col+'00');ctx.fillStyle=g;ctx.globalAlpha=.72;dot(x,y,r)
  }break
  case 6:
- {let l=400/n;for(let i=0;i<n;i++)for(let j=0;j<n;j++){let d=Math.hypot(i-n/2,j-n/2),v=(1+cos(d*.56-t+i*.2))*.5;ctx.globalAlpha=.08+.9*v*rnd(i*121+j);ctx.fillRect(i*l-200,j*l-200,l*.83,l*.83)}}break
+ {let l=400/n;for(let i=0;i<n;i++)for(let j=0;j<n;j++){let d=Math.hypot(i-n/2,j-n/2),v=(1+cos(d*.56-t+i*.2))*.5;const x=i*l-200,y=j*l-200,r=Math.hypot(x+l*.42-px,y+l*.42-py)
+ const hollow=power*Math.max(0,Math.min(1,(53-r)/22)),rim=power*Math.max(0,1-Math.abs(57-r)/20)
+ ctx.globalAlpha=Math.max((.08+.9*v*rnd(i*121+j))*(1-hollow),rim)
+ ctx.fillRect(x,y,l*(.83+.15*rim),l*(.83+.15*rim))}}break
  case 7:
- for(let i=0;i<n*12;i++){let v=rnd(i+120);ctx.globalAlpha=.14+.85*v;dot(rnd(i)*410-205+16*sin(t+i),205-((rnd(i+330)*410+t*(10+v*32))%410),.6+2.6*v*v)}break
+ for(let i=0;i<n*12;i++){let v=rnd(i+120);ctx.globalAlpha=.14+.85*v;let x=rnd(i)*410-205+16*sin(t+i),y=205-((rnd(i+330)*410+t*(10+v*32))%410),push=near(x,y,110)*3;dot(x+(x-px)*push,y+(y-py)*push,.6+2.6*v*v)}break
  case 8:{
  const nodes=Array.from({length:n*2},(_,i)=>[rnd(i)*360-180+12*cos(i+t*.5),rnd(i+80)*360-180+12*sin(i+t*.4)])
+ if(power>.05)nodes.push([px,py])
  nodes.forEach(([x,y],i)=>{for(let j=0;j<i;j++){let [X,Y]=nodes[j],d=Math.hypot(x-X,y-Y);if(d<88){ctx.globalAlpha=(1-d/88)*.72;line(x,y,X,Y)}}ctx.globalAlpha=.94;dot(x,y,1.6+3*rnd(i))});break}
  case 9:
- ctx.rotate(.56);for(let i=0;i<=n;i++){let y=i/n*400-200,x=84*sin(y*.029+t*.72);ctx.globalAlpha=.5;line(-x,y,x,y);ctx.globalAlpha=.95;dot(x,y,4+2*cos(y*.029+t*.72));dot(-x,y,4-2*cos(y*.029+t*.72))}break
+ ctx.rotate(.56);for(let i=0;i<=n;i++){let y=i/n*400-200,x=84*sin(y*.029+t*.72+dy*3);ctx.globalAlpha=.5;line(-x,y,x,y);ctx.globalAlpha=.95;dot(x,y,4+2*cos(y*.029+t*.72+dy*3));dot(-x,y,4-2*cos(y*.029+t*.72+dy*3))}break
  case 10:
  dot(0,0,18);for(let i=0;i<Math.ceil(n/6);i++){ctx.rotate(2.4);ctx.globalAlpha=.65;ctx.beginPath();ctx.ellipse(0,0,174,52,0,0,PI*2);ctx.stroke();dot(174*cos(i+t*.53),52*sin(i+t*.53),6)}break
  case 11:
- for(let i=0;i<n*3;i++){let a=i/n*2.09,r=133+59*sin(a*3+t*.6);ctx.lineWidth=2;line(40*cos(a),40*sin(a),r*cos(a+.6),r*sin(a+.6))}break
+ for(let i=0;i<n*3;i++){let a=i/n*2.09,r=133+dy*90+59*sin(a*3+t*.6);ctx.lineWidth=2;line(40*cos(a),40*sin(a),r*cos(a+.6),r*sin(a+.6))}break
  case 12:{
- let g=ctx.createRadialGradient(0,0,105,0,0,201);g.addColorStop(0,col);g.addColorStop(1,col+'00');ctx.fillStyle=g;dot(0,0,201);ctx.globalCompositeOperation='destination-out';dot(10*cos(t*.5),12*sin(t*.5),105);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=.4;for(let i=0;i<n;i++){ctx.beginPath();ctx.arc(0,0,112+2.6*i,0,PI*2);ctx.stroke()}break}
+ let g=ctx.createRadialGradient(0,0,105,0,0,201);g.addColorStop(0,col);g.addColorStop(1,col+'00');ctx.fillStyle=g;dot(0,0,201);ctx.globalCompositeOperation='destination-out';dot(10*cos(t*.5)+dx*120,12*sin(t*.5)+dy*120,105);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=.4;for(let i=0;i<n;i++){ctx.beginPath();ctx.arc(0,0,112+2.6*i,0,PI*2);ctx.stroke()}break}
  case 13:
- ctx.rotate(-.33);for(let i=0;i<n;i++)for(let j=0;j<2*n;j++){let a=(i/n-.5)*PI,b=j/n*PI+t*.32,z=cos(a)*sin(b);ctx.globalAlpha=.45+.43*z;dot(168*cos(a)*cos(b),168*sin(a),1.4+z*.85)}break
+ ctx.rotate(-.33+dy);for(let i=0;i<n;i++)for(let j=0;j<2*n;j++){let a=(i/n-.5)*PI,b=j/n*PI+t*.32+dx*3,z=cos(a)*sin(b);ctx.globalAlpha=.45+.43*z;dot(168*cos(a)*cos(b),168*sin(a),1.4+z*.85)}break
  case 14:
- for(let side of [-1,1])for(let i=1;i<n;i++){ctx.beginPath();ctx.arc(side*(48+18*sin(t*.7)),0,176*i/n,0,PI*2);ctx.stroke()}break
+ for(let side of [-1,1])for(let i=1;i<n;i++){ctx.beginPath();ctx.arc(side*(48+18*sin(t*.7)+dx*60),side*dy*135,176*i/n,0,PI*2);ctx.stroke()}break
  case 15:
  for(let i=0;i<n;i++){ctx.globalAlpha=.07+.25*rnd(i);ctx.rotate(.12+.01*sin(t*.5));ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(190,-30);ctx.lineTo(110,140);ctx.fill()}break
+ case 17:
+ case 18:
+ case 20:{
+ const count=Math.min(n,46),step=410/count
+ for(let row=0;row<=count;row++)for(let col=0;col<=count;col++){
+  const x=col*step-205,y=row*step-205,d=Math.hypot(px-x,py-y),force=near(x,y,128)
+  if(id===17){
+   const wave=sin(x*.035+y*.025+t)*.55+power*cos(d*.12-t*4)*Math.exp(-d/100)
+   ctx.globalAlpha=Math.min(.96,.42+.3*wave+.25*force)
+   dot(x,y+step*wave,step*(.18+.07*wave+.13*force))
+  }else if(id===18){
+   const a=sin(x/70+t)+cos(y/67-t*.4),b=Math.atan2(py-y,px-x),pull=Math.min(1,near(x,y,200)*2)
+   const dir=a+Math.atan2(sin(b-a),cos(b-a))*pull
+   const r=step*(.33+.26*pull)
+   ctx.globalAlpha=.35+.6*pull;ctx.lineWidth=1.7
+   line(x-r*cos(dir),y-r*sin(dir),x+r*cos(dir),y+r*sin(dir))
+  }else{
+   const X=x+(row%2)*step*.5,Y=y-force*30
+   ctx.globalAlpha=.12+.1*(1+sin(t+x/45+y/60))+.6*force
+   ctx.beginPath();ctx.moveTo(X,Y-step*.47);ctx.lineTo(X+step*.49,Y+step*.38);ctx.lineTo(X-step*.49,Y+step*.38);ctx.fill()
+  }
+ }
+ break}
+ case 19:{
+ const x=dx*280,y=dy*280
+ for(let i=0;i<8;i++){const radius=(t*29+i*30)%240;ctx.globalAlpha=1-radius/240;ctx.beginPath();ctx.arc(x,y,radius,0,2*PI);ctx.stroke()}
+ ctx.globalAlpha=.85;dot(x,y,5)
+ for(let i=0;i<50;i++){const a=t*.7-i*.01;ctx.globalAlpha=(50-i)/250;line(x,y,x+235*cos(a),y+235*sin(a))}
+ break}
  }
  ctx.restore()
 }
@@ -122,15 +183,59 @@ const pick=q('texture'),layout=q('layout')
 pick.replaceChildren(...names.map((s,i)=>new Option(s,i)))
 layout.replaceChildren(...Object.entries(layouts).map(([k,v])=>new Option(v,k)))
 let time=0,last=0,visible=true
+// Sample the selected artwork at cell resolution and restore colour near the pointer.
+const sample=document.createElement('canvas'),pixel=sample.getContext('2d',{willReadFrequently:true})
+const touches=[]
+function dither(w,h){
+ if(q('veil').value==='off'){touches.length=0;return}
+ const cell=+q('cell').value,cols=Math.ceil(w/cell),rows=Math.ceil(h/cell)
+ if(sample.width!==cols||sample.height!==rows){sample.width=cols;sample.height=rows}
+ pixel.clearRect(0,0,cols,rows)
+ const photo=q('heroPhoto')
+ if(!photo.hidden&&photo.naturalWidth){
+  const k=Math.max(w/photo.naturalWidth,h/photo.naturalHeight)
+  pixel.drawImage(photo,(photo.naturalWidth-w/k)*q('focusX').value/100,(photo.naturalHeight-h/k)*q('focusY').value/100,w/k,h/k,0,0,cols,rows)
+ }
+ pixel.drawImage(canvas,0,0,cols,rows)
+ const data=pixel.getImageData(0,0,cols,rows).data
+ const dot=q('veil').value==='dot',dark=q('dark').checked
+ const base=dark?'#080c16':'#ffffff',ink=q('accent').value
+ const bayer=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5]
+ const now=performance.now()
+ if(pointer.inside&&q('respond').checked&&q('run').checked&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+  touches.push([pointer.x*w,pointer.y*h,now])
+ while(touches.length>11||touches.length&&now-touches[0][2]>520)touches.shift()
+ const radius=+q('radius').value
+ ctx.save()
+ for(let i=0;i<rows;i++)for(let j=0;j<cols;j++){
+  const offset=(i*cols+j)*4,alpha=data[offset+3]/255
+  if(alpha<.01)continue
+  const x=j*cell,y=i*cell,level=(data[offset]*.3+data[offset+1]*.58+data[offset+2]*.12)/255
+  const brightness=(dark?level:1-level)*alpha
+  const threshold=(bayer[(i%4)*4+j%4]+.5)/16
+  let open=false
+  for(let k=touches.length-1;k>=0;k--){
+   const [u,v,then]=touches[k]
+   if((x-u)**2+(y-v)**2<(radius*(1-(now-then)/540)*(.7+threshold*.5))**2){open=true;break}
+  }
+  if(open)continue
+  ctx.fillStyle=base;ctx.fillRect(x,y,cell,cell)
+  if(dot){ctx.fillStyle=ink;ctx.beginPath();ctx.arc(x+cell/2,y+cell/2,cell*.49*Math.sqrt(brightness),0,PI*2);ctx.fill()}
+  else if(brightness>threshold){ctx.fillStyle=ink;ctx.fillRect(x,y,cell,cell)}
+ }
+ ctx.restore()
+}
+q('heroPhoto').addEventListener('load',()=>draw())
 function draw(){
  const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return
  const ratio=Math.min(devicePixelRatio,1.5)
  if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)}
  ctx.setTransform(ratio,0,0,ratio,0,0)
  paint(ctx,+pick.value,w,h,q('accent').value,time,+q('density').value)
+ dither(w,h)
 }
 function animate(now){
- if(now-last>48){if(visible&&!document.hidden&&q('run').checked&&!matchMedia('(prefers-reduced-motion: reduce)').matches){time+=Math.min((now-last)/1000,.1)*Number(q('speed').value);draw()}last=now}
+ if(now-last>48){if(visible&&!document.hidden&&q('run').checked&&!matchMedia('(prefers-reduced-motion: reduce)').matches){pointer.power+=((pointer.inside?1:0)-pointer.power)*(pointer.inside?.5:.22);if(pointer.power<.005)pointer.power=0;time+=Math.min((now-last)/1000,.1)*Number(q('speed').value);draw()}last=now}
  requestAnimationFrame(animate)
 }
 new IntersectionObserver(([e])=>visible=e.isIntersecting).observe(canvas)
@@ -146,7 +251,7 @@ function gallery(){
  })
 }
 gallery()
-const mediaKeys=['coverage','zoom','intensity','photo','strength','focusX','focusY']
+const mediaKeys=['veil','cell','radius','coverage','zoom','intensity','photo','strength','focusX','focusY']
 const photoPattern=/^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/
 function changePhoto(url){
  q('photo').value=url
@@ -168,6 +273,7 @@ q('photoFile').onchange=async ev=>{
  }catch{q('photoNote').textContent='Try a smaller JPG, PNG or WebP up to 12 MB.'}
 }
 function update(){
+ q('interactionHint').textContent=q('respond').checked&&q('run').checked?reactions[pick.value]:'Pointer effects paused'
  art.dataset.cover=q('coverage').value
  art.style.setProperty('--alpha',q('intensity').value/100)
  const image=q('heroPhoto'),photo=q('photo').value
@@ -191,7 +297,7 @@ function update(){
 q('next').onclick=()=>{pick.selectedIndex=(pick.selectedIndex+1)%names.length;update()}
 q('mobile').onclick=()=>{let phone=art.style.maxWidth!=='390px';art.style.maxWidth=phone?'390px':'';q('mobile').textContent=phone?'Full width':'Phone view';art.scrollIntoView({block:'nearest'})}
 q('export').onclick=()=>{
- const ids=[...mediaKeys,...['navigation','story'].filter(q),'name','tagline','layout','texture','accent','dark','run','speed','density']
+ const ids=[...mediaKeys,...['navigation','story'].filter(q),'name','tagline','layout','texture','accent','dark','run','respond','speed','density']
  const data=Object.fromEntries(ids.map(id=>[id,q(id).type==='checkbox'?q(id).checked:q(id).value]))
  const a=document.createElement('a');a.download='ScholarVault-hero.json';a.href=URL.createObjectURL(new Blob([JSON.stringify({...data,background:names[pick.value]},null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
 }
@@ -202,7 +308,7 @@ q('restore').onchange=async e=>{
  const d=JSON.parse(await f.text())
  if(!Object.hasOwn(layouts,d.layout)||!names.includes(d.background)||!/^#[0-9a-f]{6}$/i.test(d.accent))throw Error()
  for(const id of ['name','tagline','layout','accent','speed','density'])q(id).value=d[id]
- for(const id of ['dark','run'])q(id).checked=d[id]===true
+ for(const id of ['dark','run','respond'])q(id).checked=d[id]===true||(id==='respond'&&d[id]===undefined)
  for(const id of [...mediaKeys,'navigation','story'])if(q(id)&&typeof d[id]==='string'){
  const el=q(id)
  if(id==='photo'&&d[id]&&!photoPattern.test(d[id]))continue

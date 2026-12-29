@@ -36,7 +36,7 @@ with sync_playwright() as p:
    assert not a.locator('#chapters').is_visible()
   a.evaluate('scrollTo(0,380)')
   a.wait_for_timeout(250)
-  assert a.evaluate("Number(q('hero').style.scale)<1")
+  assert a.evaluate("q('hero').style.rotate==='' && parseFloat(q('hero').style.getPropertyValue('--drift'))>0")
   a.evaluate("q('section-journey').scrollIntoView()")
   a.wait_for_timeout(700)
   a.screenshot(path=out/f'ICAHCR-journey-{width}.png')
