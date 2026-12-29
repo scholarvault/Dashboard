@@ -2,6 +2,8 @@
 
 ## Unreleased · Organizer Website Studio
 
+- Set full-width, panoramic or separate artwork, layer a local photograph, and compare navigation and scroll treatments. The illustrated paper journey supports reduced motion and direct step controls.
+
 - Preview the ICAHCR site across 28 destinations with edition-specific public speakers, committee, dates, fees, announcements and SCVS evidence. Check ten form routes locally with sample data. Hero Lab offers nine layouts and sixteen backgrounds.
 
 - Create offline, editable conference plans from edition settings. Preview responsive pages, arrange sections, review form and email drafts, and compare proposed dates. The editor does not publish, send messages, or change live forms.

@@ -9,12 +9,32 @@ main{grid-template-columns:318px minmax(0,1fr);max-width:1900px;margin:auto}head
 @media(max-width:800px){aside{max-height:none;overflow:visible;padding:6px}main{display:flex}aside>div,aside>details{grid-column:1/-1}#tiles{grid-template-columns:repeat(3,minmax(0,1fr))}#tiles button{font-size:11px}#jump{display:block;position:fixed;right:14px;bottom:12px;width:auto;background:#171918;color:white;z-index:3}header small{display:none}article{scroll-margin-top:10px}}
 @container(min-width:681px){.center section canvas{width:52%;mask-image:linear-gradient(90deg,transparent 18%,#000 100%);opacity:.66}.center section:before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at left center,color-mix(in srgb,var(--accent) 22%,transparent),transparent 50%)}.poster section canvas{width:53%;opacity:.78;mask-image:linear-gradient(90deg,transparent,#000 80%)}.poster h1{max-width:74%}}
 @container(max-width:680px){.center section canvas,.poster section canvas{opacity:1;mask-image:none}.agenda section,.datecard section{padding-bottom:115px}.agenda section canvas,.datecard section canvas{height:200px}}
+#heroPhoto{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;pointer-events:none;mask-image:linear-gradient(100deg,#0003 12%,#0006 48%,black 95%)}
+.reverse #heroPhoto{mask-image:linear-gradient(270deg,#0002,black)}
+.center #heroPhoto{mask-image:radial-gradient(ellipse,#0002 18%,#0006 58%,black)}
+article[data-cover] section canvas{opacity:var(--alpha)}
+article[data-cover]:not([data-cover=side]) section canvas{inset:0;width:100%;height:100%;border:0;border-radius:0;background:none;mask-image:linear-gradient(95deg,#0003 5%,#0004 41%,#000 78%)}
+article.reverse[data-cover]:not([data-cover=side]) section canvas{mask-image:linear-gradient(270deg,#0002,#000)}
+article.center[data-cover]:not([data-cover=side]) section canvas{mask-image:radial-gradient(ellipse,#0002 10%,#0004 46%,black 81%)}
+article[data-cover=band] section canvas{mask-image:linear-gradient(transparent 30%,black 95%)!important}
+article[data-cover=band] section{padding-bottom:max(14cqw,150px)}
+@container(max-width:680px){
+ article[data-cover]:not([data-cover=side]) section{padding:clamp(56px,13cqw,96px) 6% 145px;min-height:530px}
+ article[data-cover]:not([data-cover=side]) section canvas,#heroPhoto,.center #heroPhoto,.reverse #heroPhoto{mask-image:linear-gradient(#0009,#0002 24%,#0003 60%,black 86%)!important}
+ article[data-cover=band] section{padding-bottom:190px}
+}
 </style>
 <header><b>ScholarVault</b> / New series <small>Design study · No publishing or submissions</small><button id="mobile">Phone view</button><button id="next">Next effect →</button><button id="export">Save settings ↓</button></header><button id="jump">View hero ↓</button>
 <main><aside>
 <div><label for="name">Series name</label><input id="name" value="New conference"></div>
 <div><label for="layout">Hero layout</label><select id="layout"><option value="split">Split</option><option value="center">Centred</option><option value="editorial">Editorial</option></select></div>
 <div><label for="texture">Background</label><select id="texture"><option>Contours</option><option>Particle ribbon</option><option>Signal grid</option><option>None</option></select></div>
+<div><label for="coverage">Artwork placement</label><select id="coverage"><option value="full">Full hero</option><option value="band">Panoramic lower wave</option><option value="side">Separate illustration</option></select></div>
+<div class="controls"><label>Artwork size<input id="zoom" type="range" min="70" max="185" value="108"></label><label>Intensity<input type="range" id="intensity" min="5" max="100" value="82"></label></div>
+<details><summary>Hero photograph</summary><input type="file" id="photoFile" aria-label="Hero photograph" accept="image/jpeg,image/webp,image/png"><input type="hidden" id="photo">
+<label>Horizontal focus<input type="range" id="focusX" value="50"></label><label>Vertical focus<input type="range" id="focusY" value="50"></label>
+<label>Image strength<input type="range" id="strength" value="85"></label>
+<button type="button" id="clearPhoto">Remove photograph</button><small id="photoNote" role="status">Local only. Choose No artwork for a photo alone.</small></details>
 <div class="controls"><label>Accent<input type="color" id="accent" value="#116462"></label><label>Density<input id="density" type="range" min="8" max="60" value="36"></label><label><input id="dark" type="checkbox"> Dark cover</label><label><input type="checkbox" id="run"> Motion</label></div>
 <details open><summary>Background gallery · 16</summary><div id="tiles"></div></details>
 <details><summary>Copy and motion</summary><label>Supporting text<input id="tagline" value="Research and collaboration across disciplines"></label><label>Speed<input type="range" id="speed" min="0.15" max="2" step="0.05" value="0.65"></label></details>
@@ -22,7 +42,7 @@ main{grid-template-columns:318px minmax(0,1fr);max-width:1900px;margin:auto}head
 <details><summary>SVACS homepage order · 21</summary><ol id="list"></ol></details>
 <details><summary>Load saved settings</summary><input type="file" id="restore" accept=".json"></details></aside>
 <article><div id="choice"></div><nav><b>ScholarVault</b><span>About</span><span>Call for Papers</span><span>Speakers</span><span>Programme</span><span>Committee</span><strong>Register ↗</strong></nav>
-<section><canvas></canvas><div class="copy"><span class="chip">International Conference &nbsp; / &nbsp; First edition</span><h1></h1><p>Research and collaboration across disciplines</p><div class="row">2027 &nbsp; · &nbsp; Virtual &nbsp; · &nbsp; 3 research tracks</div><div class="row"><b class="cta">Submit abstract ↗</b><span>Explore tracks</span></div></div><div class="feature"><div class="program"><small>SAMPLE PROGRAMME</small><b>Opening morning</b><span>09:00 · Keynote</span><span>10:00 · Research talks</span><span>11:30 · Panel</span></div><div class="date"><small>ILLUSTRATIVE DATE</small><b>18 SEP</b><span>2027 · Online</span></div></div></section>
+<section><img alt="" hidden id="heroPhoto"><canvas></canvas><div class="copy"><span class="chip">International Conference &nbsp; / &nbsp; First edition</span><h1></h1><p>Research and collaboration across disciplines</p><div class="row">2027 &nbsp; · &nbsp; Virtual &nbsp; · &nbsp; 3 research tracks</div><div class="row"><b class="cta">Submit abstract ↗</b><span>Explore tracks</span></div></div><div class="feature"><div class="program"><small>SAMPLE PROGRAMME</small><b>Opening morning</b><span>09:00 · Keynote</span><span>10:00 · Research talks</span><span>11:30 · Panel</span></div><div class="date"><small>ILLUSTRATIVE DATE</small><b>18 SEP</b><span>2027 · Online</span></div></div></section>
 <h2>Research tracks</h2><div class="grid"><div><small>01 &nbsp; / &nbsp; Climate</small><b>Heat and health</b>Mapping urban exposure and local responses.</div><div><small>02 &nbsp; / &nbsp; Infrastructure</small><b>Flood resilience</b>Designing for extreme rainfall.</div><div><small>03 &nbsp; / &nbsp; Policy</small><b>Adaptation finance</b>Measuring which investments work.</div></div>
 <footer><small>Illustrative first edition · Only the hero and tracks are shown. Navigation and conference actions are visual examples. Open the SVACS list for the complete section order.</small></footer></article></main>
 <script>
@@ -36,8 +56,15 @@ function paint(ctx,id,w,h,col,t,n){
  ctx.clearRect(0,0,w,h)
  ctx.save()
  ctx.translate(w/2,h/2)
- const scale=Math.min(w,h)/400
- ctx.scale(scale,scale)
+ const expand=ctx.canvas===canvas&&q('coverage').value!=='side'
+ const scale=Math.min(w,h)/400, zoom=ctx.canvas===canvas?+q('zoom').value/100:1
+ if(expand){
+  const band=q('coverage').value==='band'
+  ctx.translate(0,band?h*.29:w<680?h*.15:0)
+  const ribbon=[0,2,3,4,7,14].includes(id)
+  const unit=ribbon?w/392:Math.max(w,h)/420
+  ctx.scale(unit*zoom,(band?h/670:ribbon?h/375:unit)*zoom)
+ }else ctx.scale(scale*zoom,scale*zoom)
  ctx.fillStyle=ctx.strokeStyle=col;ctx.lineWidth=1.15
  function line(x,y,X,Y){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.stroke()}
  function dot(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,PI*2);ctx.fill()}
@@ -103,7 +130,7 @@ function draw(){
  paint(ctx,+pick.value,w,h,q('accent').value,time,+q('density').value)
 }
 function animate(now){
- if(now-last>48){if(visible&&!document.hidden&&q('run').checked){time+=Math.min((now-last)/1000,.1)*Number(q('speed').value);draw()}last=now}
+ if(now-last>48){if(visible&&!document.hidden&&q('run').checked&&!matchMedia('(prefers-reduced-motion: reduce)').matches){time+=Math.min((now-last)/1000,.1)*Number(q('speed').value);draw()}last=now}
  requestAnimationFrame(animate)
 }
 new IntersectionObserver(([e])=>visible=e.isIntersecting).observe(canvas)
@@ -119,7 +146,37 @@ function gallery(){
  })
 }
 gallery()
+const mediaKeys=['coverage','zoom','intensity','photo','strength','focusX','focusY']
+const photoPattern=/^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/
+function changePhoto(url){
+ q('photo').value=url
+ q('photo').dispatchEvent(new Event('input',{bubbles:true}))
+}
+q('clearPhoto').onclick=()=>{q('photoFile').value='';changePhoto('');q('photoNote').textContent='Photograph removed.'}
+q('photoFile').onchange=async ev=>{
+ const file=ev.target.files[0]
+ if(!file)return
+ try{
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12000000)throw Error()
+  const bitmap=await createImageBitmap(file),c=document.createElement('canvas')
+  const ratio=Math.min(1,1800/Math.max(bitmap.width,bitmap.height))
+  c.width=Math.max(1,Math.round(bitmap.width*ratio));c.height=Math.max(1,Math.round(bitmap.height*ratio))
+  c.getContext('2d').drawImage(bitmap,0,0,c.width,c.height);bitmap.close()
+  const url=c.toDataURL('image/webp',.82)
+  if(url.length>1900000)throw Error()
+  changePhoto(url);q('photoNote').textContent='Stored locally and included in saved designs.'
+ }catch{q('photoNote').textContent='Try a smaller JPG, PNG or WebP up to 12 MB.'}
+}
 function update(){
+ art.dataset.cover=q('coverage').value
+ art.style.setProperty('--alpha',q('intensity').value/100)
+ const image=q('heroPhoto'),photo=q('photo').value
+ if(image.getAttribute('src')!==photo){
+  image.hidden=!photoPattern.test(photo)
+  if(image.hidden)image.removeAttribute('src');else image.src=photo
+ }
+ image.style.objectPosition=q('focusX').value+'% '+q('focusY').value+'%'
+ image.style.opacity=q('strength').value/100
  art.className=layout.value+(q('dark').checked?' night':'')
  document.querySelector('h1').textContent=q('name').value
  document.querySelector('.copy p').textContent=q('tagline').value
@@ -134,18 +191,24 @@ function update(){
 q('next').onclick=()=>{pick.selectedIndex=(pick.selectedIndex+1)%names.length;update()}
 q('mobile').onclick=()=>{let phone=art.style.maxWidth!=='390px';art.style.maxWidth=phone?'390px':'';q('mobile').textContent=phone?'Full width':'Phone view';art.scrollIntoView({block:'nearest'})}
 q('export').onclick=()=>{
- const ids=['name','tagline','layout','texture','accent','dark','run','speed','density']
+ const ids=[...mediaKeys,...['navigation','story'].filter(q),'name','tagline','layout','texture','accent','dark','run','speed','density']
  const data=Object.fromEntries(ids.map(id=>[id,q(id).type==='checkbox'?q(id).checked:q(id).value]))
  const a=document.createElement('a');a.download='ScholarVault-hero.json';a.href=URL.createObjectURL(new Blob([JSON.stringify({...data,background:names[pick.value]},null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
 }
 q('restore').onchange=async e=>{
  try{
  const f=e.target.files[0];if(!f)return
- if(f.size>24000)throw Error()
+ if(f.size>2000000)throw Error()
  const d=JSON.parse(await f.text())
  if(!Object.hasOwn(layouts,d.layout)||!names.includes(d.background)||!/^#[0-9a-f]{6}$/i.test(d.accent))throw Error()
  for(const id of ['name','tagline','layout','accent','speed','density'])q(id).value=d[id]
  for(const id of ['dark','run'])q(id).checked=d[id]===true
+ for(const id of [...mediaKeys,'navigation','story'])if(q(id)&&typeof d[id]==='string'){
+ const el=q(id)
+ if(id==='photo'&&d[id]&&!photoPattern.test(d[id]))continue
+ if(el.tagName==='SELECT'&&![...el.options].some(o=>o.value===d[id]))continue
+ el.value=d[id]
+ }
  pick.selectedIndex=names.indexOf(d.background);update()
  }catch{alert('Choose a saved ScholarVault hero JSON file.')}
 }
