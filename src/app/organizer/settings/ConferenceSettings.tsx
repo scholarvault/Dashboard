@@ -67,7 +67,7 @@ function fromReal(c: Conference, r: RealSettings): Draft {
     ends: c.ends,
     dates: c.dates,
     tracks: r.tracks.filter((t) => t.is_active).map((t) => ({ id: t.id, value: t.name })),
-    fees: r.fees.filter((f) => f.is_active).map((f) => ({ id: f.id, label: f.name, currency: f.currency === "USD" ? "USD" : "INR", amount: f.amount })),
+    fees: r.fees.filter((f) => f.is_active).map((f) => ({ id: f.id, label: f.name, currency: f.currency === "USD" || f.currency === "MYR" ? f.currency : "INR", amount: f.amount })),
     early: { on: false, off: 20 },
     submissionOpen:istInput(r.edition.submission_opens_at), registrationOpen:istInput(r.edition.registration_opens_at),
     mail: designOf(r.edition.settings),
@@ -75,7 +75,7 @@ function fromReal(c: Conference, r: RealSettings): Draft {
   };
 }
 
-type Currency = "INR" | "USD";
+type Currency = "INR" | "USD" | "MYR";
 type Fee = { id: string; label: string; currency: Currency; amount: number | null };
 type Draft = {
   name: string;
@@ -240,7 +240,7 @@ function Panel({ c, ops }: { c: Conference; ops: Ops }) {
                   <p className="text-xs text-ink-3">{g.line}</p>
                 </div>
               </div>
-              {group === "studio" && <><StudioLaunch slug={String(ops.data?.edition.slug??"")} edition={ops.data?.edition && {...ops.data.edition, submission_opens_at:draft.submissionOpen,registration_opens_at:draft.registrationOpen,submission_closes_at:draft.dates.find(k=>k.id==="abstracts")?.at??ops.data.edition.submission_closes_at,registration_closes_at:draft.dates.find(k=>k.id==="registration")?.at??ops.data.edition.registration_closes_at}} fees={draft.fees.flatMap(f=>f.amount==null?[]:[{name:f.label,currency:f.currency,amount:f.amount,is_active:true}])} name={draft.name} short={draft.short} tracks={draft.tracks.map(t=>t.value)} date={draft.starts} mode={MODE_LABEL[draft.mode]} /><StudioDefaults/></>}
+              {group === "studio" && <><StudioLaunch slug={String(ops.data?.edition.slug??"")} edition={ops.data?.edition && {...ops.data.edition, previewEnd:draft.ends, submission_opens_at:draft.submissionOpen,registration_opens_at:draft.registrationOpen,submission_closes_at:draft.dates.find(k=>k.id==="abstracts")?.at??ops.data.edition.submission_closes_at,registration_closes_at:draft.dates.find(k=>k.id==="registration")?.at??ops.data.edition.registration_closes_at}} fees={draft.fees.flatMap(f=>f.amount==null?[]:[{name:f.label,currency:f.currency,amount:f.amount,is_active:true}])} name={draft.name} short={draft.short} tracks={draft.tracks.map(t=>t.value)} date={draft.starts} mode={MODE_LABEL[draft.mode]} /><StudioDefaults/></>}
               {group === "mail" && <EmailDesign value={draft.mail} tag={draft.short} change={mail=>set({mail})}/>}
               {group === "basics" && <Basics d={draft} set={set} />}
               {group === "dates" && <Dates d={draft} set={set} />}
@@ -512,7 +512,7 @@ function Fees({ d, set, goDates }: { d: Draft; set: (p: Partial<Draft>) => void;
               <motion.li key={f.id} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 p-3 md:grid-cols-[minmax(0,1fr)_96px_170px_110px_32px] md:gap-3">
                   <Input aria-label="Category" size="sm" value={f.label} onValueChange={(label) => change(f.id, { label })} error={f.label.trim() ? undefined : "Name it"} />
-                  <Seg value={f.currency} onChange={(currency) => change(f.id, { currency, amount: f.amount })} options={[{ value: "INR", label: "₹" }, { value: "USD", label: "$" }]} />
+                  <Seg value={f.currency} onChange={(currency) => change(f.id, { currency, amount: f.amount })} options={[{ value: "INR", label: "₹" }, { value: "USD", label: "$" }, { value: "MYR", label: "RM" }]} />
                   <CurrencyInput label={<span className="sr-only">{`${f.label} price`}</span>} size="sm" locale="en-IN" currency={f.currency} value={f.amount} min={0} onValueChange={(amount) => change(f.id, { amount })} error={f.amount == null ? "Set a price" : undefined} className="max-md:col-span-1" />
                   <div className="flex items-center justify-end gap-1 md:contents">
                   <span className="num text-right text-[13px] font-medium text-ink max-md:text-xs">

@@ -26,7 +26,28 @@ article[data-cover=band] section{padding-bottom:max(14cqw,150px)}
 </style>
 <style>/*SITE_STYLE*/</style>
 <header id="studioBar"><b>ScholarVault / Conference Studio</b><small>Local preview</small><button id="mobile">Phone view</button><button id="next">Next effect</button><button id="export">Save design</button><button id="view">View site ↗</button></header>
-<button id="jump">View hero ↓</button><main><aside><div id="edition"></div><div><label for="name">Series name</label><input id="name"></div>
+<button id="jump">View hero ↓</button><main><aside><div id="edition"></div>
+<details id="composer"><summary>Home page sections</summary>
+<small>Arrange the home page. Headings and introductions also update matching pages.</small>
+<label>Choose a section<select id="zone"></select></label>
+<div class="row"><button id="earlier">↑ Earlier</button><button id="later">↓ Later</button><button id="locate">View</button></div>
+<label><input id="visibleZone" type="checkbox"> Show on home page</label>
+<label>Section heading<input id="zoneTitle" maxlength="110"></label>
+<label>Introduction<textarea id="zoneCopy" rows="4" maxlength="1400"></textarea></label>
+<label>Section image<input id="zoneFile" type="file" accept="image/jpeg,image/png,image/webp"></label>
+<label>Image description<input id="zoneAlt" maxlength="180"></label>
+<div class="row"><button id="removeImg">Remove image</button><button id="resetZone">Reset section</button></div>
+<small id="zoneNote" role="status"></small>
+</details>
+<details id="versions"><summary>Drafts and versions</summary>
+<small>Save a checkpoint in this window before trying changes. Download a design to keep it after closing.</small>
+<button id="snapshot">Save checkpoint</button>
+<select aria-label="Saved checkpoints" id="checkpoints"></select>
+<button id="revert" disabled>Restore selected version</button>
+<div id="duplicate"><label>New edition slug<input id="newSlug" placeholder="research-summit-2028"></label>
+<button id="fork">Copy layout into new edition</button></div>
+<small id="versionNote" role="status"></small>
+</details><div><label for="name">Series name</label><input id="name"></div>
 <div><label>Hero highlight<select id="highlight"><option value="auto">Next important date</option><option value="submissionCloses">Abstract deadline</option><option value="starts">Conference hours</option><option value="registrationCloses">Registration deadline</option><option value="announcement">Announcement</option><option value="none">Hidden</option></select></label><small>Set dates and optional times in Organizer preview data. Times shown in IST.</small></div>
 <div><label for="layout">Hero layout</label><select id="layout"><option value="split">Split</option><option value="center">Centred</option><option value="editorial">Editorial</option></select></div>
 <div><label for="texture">Background</label><select id="texture"><option>Contours</option><option>Particle ribbon</option><option>Signal grid</option><option>None</option></select></div>
@@ -327,27 +348,43 @@ function update(){
 }
 q('next').onclick=()=>{pick.selectedIndex=(pick.selectedIndex+1)%names.length;update()}
 q('mobile').onclick=()=>{let phone=art.style.maxWidth!=='390px';art.style.maxWidth=phone?'390px':'';q('mobile').textContent=phone?'Full width':'Phone view';art.scrollIntoView({block:'nearest'})}
-q('export').onclick=()=>{
+function designData(){
  const ids=[...mediaKeys,...['navigation','phoneMenu','story','highlight','buttonStyle','entrance','trackMode','audience','laser'].filter(q),'name','tagline','layout','texture','accent','dark','run','respond','depth','world','profiles','passesOn','speed','density']
  const data=Object.fromEntries(ids.map(id=>[id,q(id).type==='checkbox'?q(id).checked:q(id).value]))
- const a=document.createElement('a');a.download='ScholarVault-hero.json';a.href=URL.createObjectURL(new Blob([JSON.stringify({...data,background:names[pick.value]},null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+ return {...data,editionSlug:slug,sections:draft.sections,order:draft.order,background:names[pick.value]}
+}
+q('export').onclick=()=>{
+ const data=designData()
+ const a=document.createElement('a');a.download=slug+'-design.json';a.href=URL.createObjectURL(new Blob([JSON.stringify({...data,editionFields:config.embedded?undefined:Object.fromEntries(Object.keys(fields).map(k=>[k,q(k).value]))},null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
 }
 q('restore').onchange=async e=>{
  try{
  const f=e.target.files[0];if(!f)return
- if(f.size>2000000)throw Error()
- const d=JSON.parse(await f.text())
+ if(f.size>16000000)throw Error()
+ applyDesign(JSON.parse(await f.text()))
+ }catch{alert('Choose a saved ScholarVault design file.')}
+}
+function applyDesign(d){
  if(!Object.hasOwn(layouts,d.layout)||!names.includes(d.background)||!/^#[0-9a-f]{6}$/i.test(d.accent))throw Error()
- for(const id of ['name','tagline','layout','accent','speed','density'])q(id).value=d[id]
+ const portable=d.editionSlug&&d.editionSlug!==slug
+ if(!portable&&d.editionFields&&!config.embedded)for(const k of Object.keys(fields)){
+  if(typeof d.editionFields[k]==='string')q(k).value=d.editionFields[k]
+ }
+ if(d.editionSlug){
+  draft.sections=portable?{}:cleanSections(d.sections)
+  draft.order=Array.isArray(d.order)?d.order.filter(v=>typeof v==='string').slice(0,60):[]
+ }
+ for(const id of [...(portable?[]:config.embedded?['tagline']:['name','tagline']),'layout','accent','speed','density'])q(id).value=d[id]
  for(const id of ['dark','run','respond','depth','world','profiles','passesOn'])if(typeof d[id]==='boolean')q(id).checked=d[id]
  for(const id of [...mediaKeys,'navigation','phoneMenu','story','highlight','buttonStyle','entrance','trackMode','audience','laser'])if(q(id)&&typeof d[id]==='string'){
  const el=q(id)
+ if(id==='photo'&&portable)continue
  if(id==='photo'&&d[id]&&!photoPattern.test(d[id]))continue
  if(el.tagName==='SELECT'&&![...el.options].some(o=>o.value===d[id]))continue
  el.value=d[id]
  }
  pick.selectedIndex=names.indexOf(d.background);update()
- }catch{alert('Choose a saved ScholarVault hero JSON file.')}
+
 }
 
 new ResizeObserver(draw).observe(canvas)

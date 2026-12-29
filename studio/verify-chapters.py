@@ -35,7 +35,9 @@ with sync_playwright() as p:
   assert a.evaluate("trackGallery.distance>0")
   for at in [0,1/3,1,.25]:
    a.evaluate("t=>scrollBy(0,trackGallery.shell.getBoundingClientRect().top-trackGallery.top+t*trackGallery.distance)",at)
-   a.wait_for_timeout(250)
+   a.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))")
+   assert not errors,errors
+
    assert a.evaluate("t=>Math.abs(trackGallery.fraction-t)<.02 && Math.abs(trackGallery.tracks.getBoundingClientRect().top-trackGallery.top)<2",at)
    if at==1/3:a.screenshot(path=out/f'ICAHCR-pinned-{w}.png')
   a.locator('.skip').click()

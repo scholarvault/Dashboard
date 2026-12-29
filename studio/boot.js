@@ -14,7 +14,7 @@ function saveLocal(event){
 q('examples').onchange=render
 q('pages').onchange=()=>location.hash='studio/'+q('pages').value
 q('view').onclick=()=>window.open(location.href.split('#')[0]+'#'+route,'_blank','noopener')
-q('reset').onclick=()=>{if(confirm('Restore the initial edition and discard local edits?')){draft={...defaults,...config};loadControls();saveLocal()}}
+q('reset').onclick=()=>{if(confirm('Restore the initial edition and discard local edits?')){draft={...defaults,...seed};loadControls();saveLocal()}}
 document.querySelector('aside').addEventListener('input',ev=>{
  if(!controls.includes(ev.target.id))return
  saveLocal(ev)
@@ -31,7 +31,7 @@ document.addEventListener('click',ev=>{
  if(location.hash==='#'+hash)navigate();else location.hash=hash
 })
 window.addEventListener('hashchange',navigate)
-window.addEventListener('storage',ev=>{if(ev.key===reportKey)receipts();if(ev.key===key){draft={...defaults,...config,...read()};feed=null;badge=null;loadControls();render()}})
+window.addEventListener('storage',ev=>{if(ev.key===reportKey)receipts();if(ev.key===key){draft={...defaults,...seed,...read()};feed=null;badge=null;loadControls();render()}})
 async function refresh(){
  q('sync').textContent='Checking published edition…'
  try{
@@ -53,7 +53,24 @@ if(config.embedded){
  q('view').textContent='Hide controls'
  q('view').onclick=()=>{document.body.classList.toggle('focusSite');q('view').textContent=document.body.classList.contains('focusSite')?'Show controls':'Hide controls'}
 }
-loadControls();navigate()
+loadControls()
+if(deviceHistory){
+ q('versions').querySelector('small').textContent='Keep the latest five designs on this device. Dates, prices and speakers come from Organizer when you reopen.'
+ for(const version of deviceHistory){
+  if(version.design?.editionSlug!==slug)continue
+  snapshots.push(version)
+  q('checkpoints').add(new Option(new Date(version.saved).toLocaleString()))
+ }
+ if(snapshots.length){
+  q('revert').disabled=false
+  applyDesign(snapshots[0].design)
+  for(const k of controls)draft[k]=q(k).type==='checkbox'?q(k).checked:q(k).value
+ }
+ addEventListener('message',ev=>{
+  if(ev.source===parent&&ev.data?.type==='studio:saved')q('versionNote').textContent=ev.data.ok?'Saved on this device.':'Device storage unavailable. Download the design before closing.'
+ })
+}
+navigate()
 if(config.followPublished===true)refresh()
 
 q('visit').onchange=()=>{

@@ -2,6 +2,9 @@
 
 ## Unreleased · Organizer Website Studio
 
+- Use the same editor for new series and returning editions. Arrange home sections, edit introductions and images, and reuse a design without copying the prior roster or prices. Organizer keeps five design checkpoints per account and edition on this device.
+- Preserve MYR in the fee editor and include the last day and available India-time deadlines in the website preview.
+
 - Preview a scroll-expanding cover, interactive backgrounds, deadline or conference clocks, a globe, track galleries and audience panels. Choose speaker profiles, draggable registration passes and lighting above forms independently. Save visual settings locally.
 
 - Choose mobile navigation independently, dismiss an announcement for the current session and preview research photographs and accent-aware sections across both themes.

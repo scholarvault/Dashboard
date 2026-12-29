@@ -5,10 +5,15 @@ const titles={'index':'Home',about:'About', 'call-for-papers':'Call for Papers',
 const defaults={profiles:true,passesOn:true,laser:"both",respond:true,depth:true,world:true,trackMode:'rail',audience:'stack',veil:'off',cell:6,radius:105,highlight:'auto',buttonStyle:'shine',entrance:'zoom',startTime:'',ends:'',endTime:'',abstractTime:'',registrationTime:'',coverage:'full',zoom:108,intensity:82,photo:'',focusX:50,focusY:50,strength:85,run:!matchMedia('(prefers-reduced-motion: reduce)').matches,navigation:'float',phoneMenu:'drawer',story:'journey',name:'AI in Healthcare & Clinical Research',tagline:'Responsible AI: From Research Evidence to Clinical Impact',layout:'split',texture:'9',accent:'#006958',density:38,dark:false,speed:0.65,
  tracks:['Clinical AI validation, diagnostics and medical imaging','Generative AI in clinical workflows and drug research','Privacy, ethics, reproducibility and patient safety','Digital health, public health and equitable healthcare'].join('\n'),
  starts:'',submissionOpens:'',registrationOpens:'',submissionCloses:'',registrationCloses:'',speakers:'',committee:'',fees:'',announcement:'',programme:'',mode:'Virtual'}
+const shortName=()=>String(draft.short||slug).trim()
+if(!clinical)Object.assign(defaults,{name:slug.replaceAll('-',' '),tagline:'Research, practice and new perspectives',tracks:'',texture:'3'})
+defaults.short=clinical?'ICAHCR 2027':slug.replaceAll('-',' ').toUpperCase()
+defaults.subtitle=clinical?'ScholarVault · 2nd edition':'ScholarVault'
 const read=()=>{try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
-let draft={...defaults,...config,...read()},feed=null,source='Local draft',route='index',editing=false
-const fields={mode:'Format',starts:'Conference date',startTime:'Start time · IST',ends:'Conference end date',endTime:'End time · IST',submissionOpens:'Abstracts open',registrationOpens:'Registration opens',submissionCloses:'Abstract deadline',abstractTime:'Abstract cutoff · IST',registrationCloses:'Registration deadline',registrationTime:'Registration cutoff · IST',announcement:'Announcement',tracks:'Tracks · one per line',speakers:'Speakers · name | institution | talk | photo URL',committee:'Committee · name | institution | role',fees:'Passes · name | currency | amount',programme:'Agenda · time | session'}
-q('edition').innerHTML='<b>ICAHCR 2027 · Edition</b><small id="sync"></small><details><summary>Organizer preview data</summary><small>Only on this browser. Enter public details only. Dates in the planning brief stay private until entered here.</small>'+Object.entries(fields).map(([k,label])=>'<label for="'+k+'">'+label+'</label>'+(k.endsWith('Time')?'<input type="time" id="'+k+'">':/starts|ends|Opens|Closes/.test(k)?'<input type="date" id="'+k+'">':'<textarea rows="2" id="'+k+'"></textarea>')).join('')+'<button id="pull">Refresh public feed</button><button id="reset">Restore edition defaults</button></details><details><summary>Organizer inbox · local checks</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="checks" aria-live="polite"></pre></details><label for="pages">Preview page</label><select id="pages">'+Object.entries(titles).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select>'
+const {deviceHistory,...seed}=config
+let draft={...defaults,...seed,...read()},feed=null,source='Local draft',route='index',editing=false
+const fields={short:'Short name and year',subtitle:'Organizer and edition',mode:'Format',starts:'Conference date',startTime:'Start time · IST',ends:'Conference end date',endTime:'End time · IST',submissionOpens:'Abstracts open',registrationOpens:'Registration opens',submissionCloses:'Abstract deadline',abstractTime:'Abstract cutoff · IST',registrationCloses:'Registration deadline',registrationTime:'Registration cutoff · IST',announcement:'Announcement',tracks:'Tracks · one per line',speakers:'Speakers · name | institution | talk | photo URL',committee:'Committee · name | institution | role',fees:'Passes · name | currency | amount',programme:'Agenda · time | session'}
+q('edition').innerHTML='<b>'+esc(slug)+' · Edition</b><small id="sync"></small><details><summary>Organizer preview data</summary><small>Only on this browser. Enter public details only. Dates in the planning brief stay private until entered here.</small>'+Object.entries(fields).map(([k,label])=>'<label for="'+k+'">'+label+'</label>'+(k.endsWith('Time')?'<input type="time" id="'+k+'">':/starts|ends|Opens|Closes/.test(k)?'<input type="date" id="'+k+'">':'<textarea rows="2" id="'+k+'"></textarea>')).join('')+'<button id="pull">Refresh public feed</button><button id="reset">Restore edition defaults</button></details><details><summary>Organizer inbox · local checks</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="checks" aria-live="polite"></pre></details><label for="pages">Preview page</label><select id="pages">'+Object.entries(titles).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select>'
 const controls=Object.keys(defaults)
 function loadControls(){for(const k of controls){if(q(k).type==='checkbox')q(k).checked=!!draft[k];else q(k).value=draft[k]??''}}
 function persist(){
@@ -38,20 +43,26 @@ function edition(){
  committee:group(['committee','committee_member','chair','general_chair','programme_chair','program_chair','advisory_member','track_chair','reviewer_committee']),
  fees:feed?feed.fees.filter(f=>!(Date.parse(f.opens_at)>Date.now()||Date.parse(f.closes_at)<Date.now())):lines(e.fees).map(row=>{let [name,currency,amount]=row.split('|');return {name,currency,amount}})}
 }
-const brand='<a href="#index" class="brand">'+q('logo').innerHTML+'<div>ICAHCR 2027<em>ScholarVault · 2nd edition</em></div></a>'
+const brandMarkup=()=>'<a href="#index" class="brand">'+q('logo').innerHTML+'<div>'+esc(shortName())+'<em>'+esc(draft.subtitle)+'</em></div></a>'
 const faq=[['Can I submit a validation study?','Yes. Describe the target population, test setting, comparator, outcome measures and limits of the evidence.'],['Do I need to include patient records?','No. Exclude identifiable clinical details, patient images and private datasets from abstracts and supporting files.'],['Is my submission a registration?','No. A submission enters review. Registration is a separate step after the terms and fees are published.'],['Will my paper be indexed?','Indexing is never guaranteed. Publication conditions and review decisions will be communicated separately.'],['How do I join?','For a virtual event, use the verified registration email to sign in and check My Conferences for Virtual Stage access.']]
 const form=intake
 function render(){
- const e=edition(),heading=feed?.name||draft.name,day=date(e.starts)
+ const brand=brandMarkup(),e=edition(),heading=feed?.name||draft.name,day=date(e.starts)
  // Illustrate empty sections without feeding sample data into forms, storage or public views.
  if(editing&&q('examples').checked){
   if(!e.speakers.length)e.speakers=['Medical imaging','Patient safety','Digital health'].map((topic,i)=>({name:'Sample speaker '+(i+1),role:'Preview only',topic}))
   if(!e.fees.length)e.fees=['Student','Faculty','Delegate'].map(name=>({name,currency:'Sample pass',amount:'· Preview only'}))
  }
- const block=(id,tag,title,body)=>'<div class="block" id="section-'+id+'"><small>'+esc(tag)+'</small><h2>'+esc(title)+'</h2>'+body+'</div>'
+ const block=(id,tag,title,body)=>{
+  const patch=sectionData(id)
+  const custom=patch.image?'<img class="editorial-photo" alt="'+esc(patch.alt)+'" src="'+esc(patch.image)+'">':''
+  if(patch.copy&&id!=='voices')body=body.startsWith('<p>')?para(patch.copy)+body.slice(body.indexOf('</p>')+4):para(patch.copy)+body
+  title=patch.title||title
+  body=custom+body
+  return '<div class="block" id="section-'+id+'"><small>'+esc(tag)+'</small><h2>'+esc(title)+'</h2>'+body+'</div>'}
  const people=(kind,role)=>e[kind].length?cards(e[kind].map(p=>[p.designation||p.role.replaceAll('_',' '),p.name,[p.institution,p.topic].filter(Boolean).join(' · '),p.photo]),kind==='speakers'&&draft.profiles?'portraits':''):para('Confirmed '+role+' will appear here once announced.')
  const passes=e.fees.length?cards(e.fees.map(f=>[f.currency,f.name,f.currency==='Sample pass'?'Preview only':[f.currency,f.amount].join(' ')]),draft.passesOn?'badges':''):para('Registration fees, eligibility and grant terms are pending. No payment is being collected.')
- const programme=(e.programme||draft.programme)?cards(lines(e.programme||draft.programme).map(v=>v.split('|'))):cards([['Proposed · Panel','A clinical case review','Clinicians discuss what evidence would change a decision.'],['Proposed · Research','Peer-reviewed presentations','Authors present methods, results and limitations.'],['Proposed · Discussion','From model to practice','Who monitors performance after deployment?']])
+ const programme=!clinical&&!e.programme&&!draft.programme?para("The programme will appear here when sessions are confirmed."):(e.programme||draft.programme)?cards(lines(e.programme||draft.programme).map(v=>v.split('|'))):cards([['Proposed · Panel','A clinical case review','Clinicians discuss what evidence would change a decision.'],['Proposed · Research','Peer-reviewed presentations','Authors present methods, results and limitations.'],['Proposed · Discussion','From model to practice','Who monitors performance after deployment?']])
  const trackCards=cards(e.tracks.map((t,i)=>['Track '+String(i+1).padStart(2,'0'),t]))
  const history='<a class="outline" href="https://aihealth.scholarvault.in/" target="_blank" rel="noopener">Explore ICAHCR 2026 ↗</a>'
  const actions=chips('submit-paper','register','interest-form')
@@ -74,18 +85,28 @@ function render(){
  resources:['Author resources','Prepare your submission',chips('downloads','brochure','call-for-papers-doc','poster')],
  'trust-charter':['Integrity','What delegates can verify',cards([['Identity','Confirmed appointments'],['Review','Declared conflicts and revisions'],['Fees','Terms before payment']])+badgeView()+chips('badge','terms','privacy')],
  faq:['Help','Common questions',faq.map(([a,b])=>'<details><summary>'+a+'</summary>'+para(b)+'</details>').join('')],
- 'contact-location':['Secretariat','Contact and access',para('ICAHCR 2027 · '+e.mode+' · '+day)+chips('contact','agenda','announcement')],
+ 'contact-location':['Secretariat','Contact and access',para(shortName()+' · '+e.mode+' · '+day)+chips('contact','agenda','announcement')],
  newsletter:['Updates','Follow the call for papers',form('newsletter')]
  }
- const show=(...ids)=>ids.map(id=>block(id,...B[id])).join('')
- q('subpage').replaceChildren();q('sections').innerHTML=show(...Object.keys(B))
- q('section-about-theme').innerHTML='<div>'+q('section-about-theme').innerHTML+'</div>'+q('brain').innerHTML
- q('label').textContent='2nd International Conference  /  ICAHCR 2027'
+ if(!clinical){
+  for(const id of ['institutions','past-record','voices','sdg-alignment'])delete B[id]
+  B['about-theme']=['About '+shortName(),draft.tagline,para(config.description||heading)+chips('about','call-for-papers')]
+  B['why-submit']=['Who should attend','Take part in the programme',cards([['Researchers','Share a study','Discuss methods, evidence and limitations.'],['Students','Present a first paper','Meet peers working on related questions.'],['Practitioners','Bring a case study','Show how research translates into practice.']])]
+  B.partners=['Partnerships','Propose a session',para('Contact the organizers about a workshop or panel.')+chips('contact')]
+  B.faq[2]=faq.slice(2).map(([a,b])=>'<details><summary>'+esc(a)+'</summary>'+para(b)+'</details>').join('')
+  B.journey[2]=B.journey[2].replace('through Virtual Stage','using the conference joining instructions')
+ }
+ buildSections(B)
+ const show=(...ids)=>ids.filter(id=>Object.hasOwn(B,id)).map(id=>block(id,...B[id])).join('')
+ const coverImage=clinical?q('brain').innerHTML:q('stock-library').innerHTML
+ q('subpage').replaceChildren();q('sections').innerHTML=show(...ordered.filter(id=>!sectionData(id).hidden))
+ if(q('section-about-theme')&&!sectionData('about-theme').image)q('section-about-theme').innerHTML='<div>'+q('section-about-theme').innerHTML+'</div>'+(sectionData('about-theme').image?'':coverImage)
+ q('label').textContent=(clinical?'2nd International Conference':draft.subtitle)+'  /  '+shortName()
  q('meta').textContent=[day,e.mode,e.tracks.length+' tracks'].join('   ·   ')
  showHighlight(e)
- q('schedule').innerHTML='<small>Programme</small><b>ICAHCR 2027</b><span>'+esc(day)+'</span>'+link('agenda','View agenda')
+ q('schedule').innerHTML='<small>Programme</small><b>'+esc(shortName())+'</b><span>'+esc(day)+'</span>'+link('agenda','View agenda')
  q('day').innerHTML='<small>Conference day</small><b>'+esc(e.starts?day.split(' ').slice(0,2).join(' '):'TBC')+'</b><span>'+esc(e.mode)+'</span>'
- notice(e.announcement||'ICAHCR 2027 · '+day)
+ notice(e.announcement||shortName()+' · '+day)
  q('sync').textContent=source+' · '+e.speakers.length+' speakers · '+e.committee.length+' committee · SCVS '+(badge?badge.score+'/100':'pending')+' · Preview only. Local edits never update Organizer.'
  q('menu').innerHTML=brand+'<div class="pills">'+['index','about','call-for-papers','speakers','agenda','committee','register','awards','blog','contact'].map(k=>link(k,titles[k],k===route?'active':'')).join('')+'</div><div class="row"><button aria-label="Toggle dark mode" id="theme">◐</button>'+link('register','Register ↗','button')+'<button class="toggle" aria-expanded="false">Menu</button></div>'
  q('menu').className=''
@@ -104,20 +125,20 @@ function render(){
  agenda:()=>para(day+' · '+e.mode)+programme+show('dates'),
  register:()=>passes+chips('refund','terms','shipping')+form(route),
  awards:()=>para('No awards have been announced. Before nominations open, the committee will need to confirm categories, evaluation criteria, reviewer eligibility and decision dates.')+chips('announcement','contact')+intake('awards'),
- blog:()=>cards([['Methods note','What counts as external validation?','A random split within a single dataset does not establish performance at a second hospital. Report how the external site differs in population and workflow.'],['Writing guide','Describe errors, not just accuracy','Explain what a false positive or a missed case means for the people affected. Include subgroup results where supported.']])+chips('call-for-papers'),
+ blog:()=>!clinical?para(e.announcement||"Conference news will appear here.")+chips("announcement"):cards([['Methods note','What counts as external validation?','A random split within a single dataset does not establish performance at a second hospital. Report how the external site differs in population and workflow.'],['Writing guide','Describe errors, not just accuracy','Explain what a false positive or a missed case means for the people affected. Include subgroup results where supported.']])+chips('call-for-papers'),
  contact:()=>form(route)+show('faq'),
  announcement:()=>para(e.announcement||'No public announcements yet.')+show('dates'),
  badge:()=>show('trust-charter'),
- brochure:()=>q('brain').innerHTML+para(draft.tagline)+chips('brochure-doc','downloads')+intake('brochure')+show('tracks','people','dates','pricing'),
+ brochure:()=>coverImage+para(draft.tagline)+chips('brochure-doc','downloads')+intake('brochure')+show('tracks','people','dates','pricing'),
  'brochure-doc':()=>print+para(heading+' · '+draft.tagline)+show('tracks','dates','people','pricing','publication'),
  'call-for-papers-doc':()=>print+para(heading)+guidance+show('dates','publication'),
  downloads:()=>chips('brochure-doc','call-for-papers-doc','poster','speaker-posters')+show('publication','faq'),
- media:()=>para('ICAHCR 2027 · '+heading+' · '+draft.tagline)+chips('poster','speaker-posters','brochure-doc')+show('partners')+intake('media'),
- poster:()=>'<div class="poster-sheet"><small>ICAHCR 2027 · Draft</small><h3>'+esc(heading)+'</h3>'+para(draft.tagline)+'<b>'+esc(day+' · '+e.mode)+'</b></div>'+print,
+ media:()=>para(shortName()+' · '+heading+' · '+draft.tagline)+chips('poster','speaker-posters','brochure-doc')+show('partners')+intake('media'),
+ poster:()=>'<div class="poster-sheet"><small>'+esc(shortName())+' · Draft</small><h3>'+esc(heading)+'</h3>'+para(draft.tagline)+'<b>'+esc(day+' · '+e.mode)+'</b></div>'+print,
  'speaker-posters':()=>people('speakers','speakers')+(e.speakers.length?print:'')+chips('speakers'),
  privacy:()=>para('Local preview forms do not transmit or retain your answers. Design settings and sample organizer fields are saved in this browser. Do not enter patient data or confidential details. The live privacy notice must be approved before intake opens.'),
  refund:()=>para('There is no active checkout in this preview. Cancellation dates, refund eligibility, processing fees and timelines await organizer approval.')+chips('contact'),
- shipping:()=>para('This edition is planned as a virtual event. No physical shipping is offered. Digital attendance credentials will depend on confirmed eligibility and issuance.')+chips('contact'),
+ shipping:()=>!clinical?para("Contact the organizer for delivery and access details.")+chips("contact"):para('This edition is planned as a virtual event. No physical shipping is offered. Digital attendance credentials will depend on confirmed eligibility and issuance.')+chips('contact'),
  terms:()=>para('Draft for review. Authors must have permission from all contributors, protect participant privacy and disclose conflicts. Final registration terms are pending.')+chips('refund','privacy'),
  '404':()=>para('This page could not be found.')+chips('index','contact')
  }
@@ -125,11 +146,11 @@ function render(){
  if(route==='index')q('subpage').replaceChildren()
  if(route!=='index'){
  q('sections').replaceChildren()
- q('subpage').innerHTML=link('index','← ICAHCR 2027','crumb')+'<small>ICAHCR 2027 · '+esc(e.mode)+'</small><h2>'+titles[route]+'</h2>'+(pages[route]?pages[route]():form(route))
+ q('subpage').innerHTML=link('index','← '+shortName(),'crumb')+'<small>'+esc(shortName())+' · '+esc(e.mode)+'</small><h2>'+titles[route]+'</h2>'+(pages[route]?pages[route]():form(route))
  if(q('print'))q('print').onclick=()=>window.print()
  }
  contactFields();receipts();decorate()
- document.title=titles[route]+' · ICAHCR 2027 | Local preview'
+ document.title=titles[route]+' · '+shortName()+' | Local preview'
  q('pages').value=route
  update()
  if(feed)document.querySelector('h1').textContent=heading
@@ -192,7 +213,7 @@ function decorate(){
  }
  for(const [section,photo] of [['open-data','research'],['publication','library']]){
   const el=q('section-'+section)
-  if(el)illustrate(el,photo,'editorial-photo')
+  if(el&&!sectionData(section).image)illustrate(el,photo,'editorial-photo')
  }
  art.dataset.nav=q('navigation').value
  art.dataset.story=animated()?q('story').value:'none'
@@ -272,7 +293,7 @@ function setupChapters(){
  chapterObserver?.disconnect()
  trackGallery=null
  if(route!=='index')return
- const tracks=q('section-tracks'),rail=tracks.querySelector('.cards')
+ const tracks=q('section-tracks'),rail=tracks?.querySelector('.cards')
  if(rail&&rail.children.length>1&&q('trackMode').value==='rail'){
   const shell=document.createElement('div')
   shell.className='track-run'
@@ -288,7 +309,7 @@ function setupChapters(){
   tracks.prepend(tools)
   const [skip,prev,next]=tools.querySelectorAll('button')
   const go=y=>scrollTo({top:y,behavior:animated()?'smooth':'instant'})
-  skip.onclick=()=>{const el=q('section-why-submit');go(scrollY+el.getBoundingClientRect().top-trackGallery.top);el.tabIndex=-1;el.focus({preventScroll:true})}
+  skip.onclick=()=>{const el=shell.nextElementSibling||q('links');go(scrollY+el.getBoundingClientRect().top-trackGallery.top);el.tabIndex=-1;el.focus({preventScroll:true})}
   function shift(dir){
    const g=trackGallery
    if(!g)return
@@ -577,7 +598,7 @@ function setupParticipation(){
  }
  for(const badge of art.querySelectorAll('.badges>div')){
   const label=document.createElement('span')
-  label.textContent='ICAHCR   /   2027'
+  label.textContent=shortName()
   badge.prepend(label)
   if(!animated()||!draft.respond)continue
   badge.onpointerdown=ev=>{
@@ -595,4 +616,117 @@ function setupParticipation(){
    badge.style.transform=''
   }
  }
+}
+
+function cleanSections(raw){
+ const result={}
+ if(raw&&typeof raw==='object')for(const [id,item] of Object.entries(raw)){
+  if(!/^[a-z-]+$/.test(id)||!item)continue
+  result[id]={hidden:item.hidden===true,title:String(item.title||'').slice(0,110),copy:String(item.copy||'').slice(0,1400),alt:String(item.alt||'').slice(0,180),image:photoPattern.test(item.image)?item.image:''}
+ }
+ return result
+}
+let ordered=[],catalog={}
+function sectionData(id){return draft.sections?.[id]||{}}
+function buildSections(B){
+ catalog=B
+ const keys=Object.keys(B)
+ ordered=[...new Set([...(Array.isArray(draft.order)?draft.order:[]),...keys])].filter(k=>keys.includes(k))
+ const zone=q('zone'),id=ordered.includes(zone.value)?zone.value:ordered[0]
+ if(zone.dataset.list!==ordered.join(',')){
+  zone.dataset.list=ordered.join(',')
+  q('list').previousElementSibling.textContent='Page order · '+(ordered.length+1)
+  q('list').replaceChildren(...['Hero',...ordered.map(k=>B[k][0])].map(t=>{const li=document.createElement('li');li.textContent=t;return li}))
+  zone.replaceChildren(...ordered.map((k,i)=>new Option(String(i+1).padStart(2,'0')+'   '+B[k][0],k)))
+  zone.value=id
+ }
+ if(!q('composer').contains(document.activeElement)||document.activeElement===zone)syncZone()
+ q('earlier').disabled=id===ordered[0]
+ q('later').disabled=id===ordered.at(-1)
+ q('locate').disabled=!!sectionData(id).hidden
+ q('removeImg').disabled=!sectionData(id).image
+ for(const el of q('visit').options)if(el.value.startsWith('section-'))el.disabled=!!sectionData(el.value.slice(8)).hidden
+}
+function syncZone(){
+ const id=q('zone').value,item=sectionData(id),row=catalog[id]
+ q('zoneTitle').placeholder=row[1]
+ q('zoneTitle').value=item.title||''
+ q('zoneCopy').placeholder=row[2].startsWith('<p>')?row[2].split('</p>')[0].slice(3):'Optional introduction'
+ q('zoneCopy').disabled=id==='voices'
+ q('zoneCopy').value=item.copy||''
+ q('zoneAlt').value=item.alt||''
+ q('visibleZone').checked=!item.hidden
+ q('zoneNote').textContent=item.hidden?'Hidden on home. The full page is still available.':''
+}
+function patchZone(change,id=q('zone').value){
+ draft.sections={...draft.sections,[id]:change?{...sectionData(id),...change}:{}}
+ persist();render()
+}
+q('zone').onchange=()=>{syncZone();buildSections(catalog)}
+for(const [key,field] of Object.entries({zoneTitle:'title',zoneCopy:'copy',zoneAlt:'alt'}))
+ q(key).oninput=e=>patchZone({[field]:e.target.value})
+q('visibleZone').onchange=e=>{patchZone({hidden:!e.target.checked});syncZone()}
+q('removeImg').onclick=()=>patchZone({image:''})
+q('resetZone').onclick=()=>{patchZone(null);syncZone()}
+q('locate').onclick=()=>{
+ const id='section-'+q('zone').value
+ const go=()=>q(id)?.scrollIntoView({block:'start'})
+ if(route==='index')go()
+ else{addEventListener('hashchange',go,{once:true});location.hash='studio/index'}
+}
+for(const [key,step] of [['earlier',-1],['later',1]])q(key).onclick=()=>{
+ const i=ordered.indexOf(q('zone').value),j=i+step
+ if(!ordered[j])return
+ const order=ordered.slice()
+ ;[order[i],order[j]]=[order[j],order[i]]
+ draft.order=order;persist();render()
+}
+q('zoneFile').onchange=async ev=>{
+ const file=ev.target.files[0],id=q('zone').value
+ if(!file)return
+ ev.target.value=''
+ try{
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12000000)throw Error()
+  const bitmap=await createImageBitmap(file),c=document.createElement('canvas')
+  const ratio=Math.min(1,1200/Math.max(bitmap.width,bitmap.height))
+  c.width=Math.max(1,bitmap.width*ratio);c.height=Math.max(1,bitmap.height*ratio)
+  c.getContext('2d').drawImage(bitmap,0,0,c.width,c.height);bitmap.close()
+  const image=c.toDataURL('image/webp',.8)
+  if(image.length>550000)throw Error()
+  patchZone({image},id)
+  q('zoneNote').textContent='Image added. Download the design to keep a copy.'
+ }catch{q('zoneNote').textContent='Try a smaller JPG, PNG or WebP image.'}
+}
+const snapshots=[]
+q('snapshot').onclick=()=>{
+ if(deviceHistory){
+  const design=designData()
+  parent.postMessage({type:'studio:checkpoint',design},config.parentOrigin)
+  q('versionNote').textContent='Saving on this device…'
+ }
+ snapshots.unshift({draft:structuredClone(draft)})
+ snapshots.splice(8)
+ q('checkpoints').prepend(new Option(new Date().toLocaleTimeString()+' · '+draft.short))
+ if(q('checkpoints').length>8)q('checkpoints').remove(8)
+ q('checkpoints').selectedIndex=0;q('revert').disabled=false
+}
+q('revert').onclick=()=>{
+ const chosen=snapshots[q('checkpoints').selectedIndex]
+ if(chosen.design){applyDesign(chosen.design);persist();render()}
+ else{draft=structuredClone(chosen.draft);loadControls();saveLocal()}
+ syncZone()
+}
+q('duplicate').hidden=!!config.embedded
+q('fork').onclick=()=>{
+ const next=q('newSlug').value.trim().toLowerCase()
+ const note=q('versionNote'),dest='scholarvault:studio:'+next+':v1'
+ if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(next)||next.length>96||next===slug){note.textContent='Choose a different slug using letters, digits and hyphens.';return}
+ try{
+  if(localStorage.getItem(dest)){note.textContent='This draft already exists. Choose a new slug.';return}
+  const style={}
+  for(const id of [...controls,'order'])if(!Object.hasOwn(fields,id)&&!['name','tagline','photo'].includes(id))style[id]=draft[id]
+  localStorage.setItem(dest,JSON.stringify(style))
+  const url=new URL(location.href);url.searchParams.set('edition',next);url.hash='studio/index'
+  location.assign(url)
+ }catch{note.textContent='Storage unavailable. Download your design instead.'}
 }

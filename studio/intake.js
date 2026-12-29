@@ -1,4 +1,6 @@
-const slug='icahcr-2027',key='scholarvault:studio:'+slug+':v1'
+const editionId=config.slug||(!config.embedded&&new URLSearchParams(location.search).get('edition'))||'icahcr-2027'
+const slug=/^[a-z0-9]+(-[a-z0-9]+)*$/.test(editionId)&&editionId.length<=96?editionId:'local-draft'
+const clinical=slug==='icahcr-2027',key='scholarvault:studio:'+slug+':v1'
 const api='https://app.scholarvault.in/api/conferences/'+slug+'/'
 const target={
  'submit-paper':['guest/submissions','Abstracts'],
