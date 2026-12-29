@@ -1,0 +1,168 @@
+<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>ScholarVault • Series design study</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@600;700;800&display=swap');
+*{box-sizing:border-box}body{margin:0;background:#f6f5f1;color:#20211e;font:14px/1.5 Inter,Arial,sans-serif}header,nav,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{padding:16px 3%;border-bottom:1px solid #deddd7;background:white}header b{font:700 17px Sora,Arial}small{font-size:12px;color:#6a6962}main{display:grid;grid-template-columns:290px minmax(0,1fr);gap:2vw;padding:2vw}aside{padding:2px 12px}label{display:block;margin:16px 0 5px;font-weight:600;font-size:13px}button,input,select{background:white;border:1px solid #dcdad1;font:inherit;border-radius:10px;padding:10px;width:100%;color:inherit}button,select,input[type=color]{cursor:pointer}input[type=color]{width:52px;height:39px;padding:4px}input[type=checkbox]{width:auto}button{font-weight:600}button:hover{border-color:#826629}details{margin:18px 0}summary{cursor:pointer;font-weight:600}article{min-width:0;align-self:start;background:white;border-radius:18px;box-shadow:0 6px 28px #20221f10;overflow:hidden;border:1px solid #deded8;container-type:inline-size}nav{padding:18px 4%;font-size:12px;gap:18px}nav b{margin-right:auto;font-family:Sora,Arial}nav strong,.cta{padding:10px 19px;border-radius:50px;background:var(--accent);color:var(--on)}section{position:relative;isolation:isolate;padding:7% 5% 8%;background:linear-gradient(125deg,white,color-mix(in srgb,var(--accent) 12%,white));overflow:hidden}.night section{background:#09161e;color:#fff}canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}.copy{width:60%}h1{font:800 clamp(34px,5.9cqw,87px)/1.05 Sora,Arial,sans-serif;letter-spacing:-.061em;overflow-wrap:anywhere;margin:20px 0}.center .copy{width:86%;text-align:center;margin:auto}.center .row{justify-content:center}.editorial h1{font:normal clamp(41px,6.7cqw,97px)/1 Georgia;letter-spacing:-.055em}.editorial .copy{width:68%}.row{margin:20px 0 0}.chip{display:inline-block;font-weight:600;font-size:12px;border:1px solid #98988e66;padding:6px 12px;border-radius:22px}.copy p{font-size:clamp(15px,1.65cqw,21px);max-width:44ch}.center p{margin:auto}.cta+span{border:1px solid #92948e7a;padding:9px 18px;border-radius:25px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px;padding:0 5% 5%}.grid div{padding:15px;border:1px solid #deddd8;border-radius:15px}h2{font:700 23px Sora,Arial;margin:5% 5% 2%}.grid b{display:block;margin:6px 0}.grid small{color:#77603c}#swatches button{border-radius:50%;width:32px;height:32px;border:2px solid white;box-shadow:0 0 0 1px #ccc}#swatches{margin-top:8px}#swatches:empty{display:none}footer{padding:0 5% 4%}
+@container(max-width:680px){nav span{display:none}.copy,.editorial .copy,.center .copy{width:100%}section{padding:28px 6% 200px}.copy p{font-size:15px}h1{font-size:9.1cqw}}
+@media(max-width:800px){main{display:flex;flex-direction:column;padding:12px;gap:16px}article{width:100%}aside{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}aside>div{min-width:0}aside div:first-child,details{grid-column:1/-1}label{margin-top:6px}header{font-size:12px}input,select{font-size:16px}}
+main{grid-template-columns:318px minmax(0,1fr);max-width:1900px;margin:auto}header button{width:auto;padding:7px 13px}header small{margin-right:auto}aside{max-height:calc(100dvh - 112px);overflow:auto;padding-right:18px;scrollbar-width:thin}aside>div:first-child label{margin-top:0}#tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:7px}#tiles button{padding:0 0 6px;overflow:hidden;font-size:12px;font-weight:550}#tiles canvas{position:static;display:block;aspect-ratio:2;height:auto;margin-bottom:4px;background:#eef4f1}#tiles [aria-pressed=true]{border-color:#9d631c;box-shadow:inset 0 0 0 1px #9d631c;background:#fdf3dc}#tiles [aria-pressed=true] canvas{background:#fdf3dc}article{margin:0 auto;width:100%}section{min-height:450px;display:flex;align-items:center;padding:6% 5%}section canvas{left:auto;right:0;width:43%;mask-image:linear-gradient(to right,transparent,#000 13%)}.night section canvas{filter:brightness(var(--light))}.copy{width:56%}h1{font-size:clamp(32px,6cqw,100px);text-wrap:balance}.feature{display:none}.reverse section{justify-content:flex-end}.reverse section canvas{left:0;right:auto;transform:scaleX(-1)}.center section{justify-content:center}.center canvas,.poster canvas,.agenda canvas,.datecard canvas{width:100%;mask-image:linear-gradient(90deg,#000,transparent 32%,transparent 68%,#000)}.center .copy{width:78%}.editorial section{border-block:1px solid #9995}.editorial .copy{width:57%}.editorial h1{font-size:7cqw;font-style:italic}.ticket .copy{background:#ffffffed;color:#171916;padding:4%;border-radius:18px;box-shadow:0 12px 50px #20231a19}.ticket h1{font-size:5cqw}.ticket .copy p{padding-bottom:16px;border-bottom:2px dashed #aaa7}.ticket section canvas{width:58%}.poster .copy{width:100%}.poster h1{font-size:8cqw;text-transform:uppercase;letter-spacing:-.065em;max-width:90%}.poster canvas{mask-image:linear-gradient(95deg,transparent 45%,#000);opacity:.42}.windowed section canvas{width:39%;height:80%;top:10%;right:4%;border-radius:200px 200px 16px 16px;background:color-mix(in srgb,var(--accent) 14%,transparent);mask-image:none;border:1px solid #8884}.agenda canvas,.datecard canvas{mask-image:linear-gradient(90deg,transparent 42%,#000)}.agenda .feature,.datecard .feature{display:block;width:33%;margin-left:auto;padding:3%;background:#fffef5eF;color:#20211c;border-radius:18px;box-shadow:0 16px 45px #0001;backdrop-filter:blur(8px)}.feature b{display:block;font:700 20px Sora,Arial;margin:12px 0}.feature span{display:block;padding:12px 0;border-top:1px solid #9995}.agenda .date,.datecard .program{display:none}.date b{font-size:5cqw}.datecard .feature{text-align:center;transform:rotate(3deg)}#choice{font-size:12px;padding:12px 5%;background:#f7f6f3;color:#56544d}.row button{width:auto}select,input{font-size:14px}input[type=range],input[type=checkbox]{accent-color:#146658}summary{margin-bottom:8px}input[type=color]{width:100%}.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}.controls label{margin:8px 0 0}#jump{display:none}
+@container(max-width:680px){section,.reverse section,.center section{display:block;padding:28px 6% 212px}.copy,.center .copy,.editorial .copy{width:100%}section canvas,.reverse section canvas,.windowed section canvas,.ticket section canvas,.agenda section canvas,.datecard section canvas{inset:auto 0 0;width:100%;height:205px;mask-image:none;border-radius:0}.agenda section canvas,.datecard section canvas{height:230px}.agenda section,.datecard section{padding-bottom:25px}.agenda .feature,.datecard .feature{width:94%;margin:26px auto 0;padding:15px;transform:none}.feature span{padding:7px 0}.date b{font-size:35px}.ticket h1,.editorial h1,h1{font-size:9.3cqw}.ticket .copy{padding:6%}.copy .row{gap:8px;font-size:13px}.cta,.cta+span{padding:9px 12px}}
+@media(max-width:800px){aside{max-height:none;overflow:visible;padding:6px}main{display:flex}aside>div,aside>details{grid-column:1/-1}#tiles{grid-template-columns:repeat(3,minmax(0,1fr))}#tiles button{font-size:11px}#jump{display:block;position:fixed;right:14px;bottom:12px;width:auto;background:#171918;color:white;z-index:3}header small{display:none}article{scroll-margin-top:10px}}
+@container(min-width:681px){.center section canvas{width:52%;mask-image:linear-gradient(90deg,transparent 18%,#000 100%);opacity:.66}.center section:before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at left center,color-mix(in srgb,var(--accent) 22%,transparent),transparent 50%)}.poster section canvas{width:53%;opacity:.78;mask-image:linear-gradient(90deg,transparent,#000 80%)}.poster h1{max-width:74%}}
+@container(max-width:680px){.center section canvas,.poster section canvas{opacity:1;mask-image:none}.agenda section,.datecard section{padding-bottom:115px}.agenda section canvas,.datecard section canvas{height:200px}}
+</style>
+<header><b>ScholarVault</b> / New series <small>Design study · No publishing or submissions</small><button id="mobile">Phone view</button><button id="next">Next effect →</button><button id="export">Save settings ↓</button></header><button id="jump">View hero ↓</button>
+<main><aside>
+<div><label for="name">Series name</label><input id="name" value="New conference"></div>
+<div><label for="layout">Hero layout</label><select id="layout"><option value="split">Split</option><option value="center">Centred</option><option value="editorial">Editorial</option></select></div>
+<div><label for="texture">Background</label><select id="texture"><option>Contours</option><option>Particle ribbon</option><option>Signal grid</option><option>None</option></select></div>
+<div class="controls"><label>Accent<input type="color" id="accent" value="#116462"></label><label>Density<input id="density" type="range" min="8" max="60" value="36"></label><label><input id="dark" type="checkbox"> Dark cover</label><label><input type="checkbox" id="run"> Motion</label></div>
+<details open><summary>Background gallery · 16</summary><div id="tiles"></div></details>
+<details><summary>Copy and motion</summary><label>Supporting text<input id="tagline" value="Research and collaboration across disciplines"></label><label>Speed<input type="range" id="speed" min="0.15" max="2" step="0.05" value="0.65"></label></details>
+<details open><summary>Design from inspiration</summary><p>Choose a reference image to sample colours. Pick a swatch, then try a different pattern.</p><input aria-label="Reference image" id="source" type="file" accept="image/png,image/jpeg,image/webp"><div class="row" id="swatches"></div><small id="status">Processed in this browser. No image upload.</small></details>
+<details><summary>SVACS homepage order · 21</summary><ol id="list"></ol></details>
+<details><summary>Load saved settings</summary><input type="file" id="restore" accept=".json"></details></aside>
+<article><div id="choice"></div><nav><b>ScholarVault</b><span>About</span><span>Call for Papers</span><span>Speakers</span><span>Programme</span><span>Committee</span><strong>Register ↗</strong></nav>
+<section><canvas></canvas><div class="copy"><span class="chip">International Conference &nbsp; / &nbsp; First edition</span><h1></h1><p>Research and collaboration across disciplines</p><div class="row">2027 &nbsp; · &nbsp; Virtual &nbsp; · &nbsp; 3 research tracks</div><div class="row"><b class="cta">Submit abstract ↗</b><span>Explore tracks</span></div></div><div class="feature"><div class="program"><small>SAMPLE PROGRAMME</small><b>Opening morning</b><span>09:00 · Keynote</span><span>10:00 · Research talks</span><span>11:30 · Panel</span></div><div class="date"><small>ILLUSTRATIVE DATE</small><b>18 SEP</b><span>2027 · Online</span></div></div></section>
+<h2>Research tracks</h2><div class="grid"><div><small>01 &nbsp; / &nbsp; Climate</small><b>Heat and health</b>Mapping urban exposure and local responses.</div><div><small>02 &nbsp; / &nbsp; Infrastructure</small><b>Flood resilience</b>Designing for extreme rainfall.</div><div><small>03 &nbsp; / &nbsp; Policy</small><b>Adaptation finance</b>Measuring which investments work.</div></div>
+<footer><small>Illustrative first edition · Only the hero and tracks are shown. Navigation and conference actions are visual examples. Open the SVACS list for the complete section order.</small></footer></article></main>
+<script>
+const q=id=>document.getElementById(id),art=document.querySelector("article"),canvas=document.querySelector("canvas"),ctx=canvas.getContext("2d")
+for(const s of "Hero|Open scholarly data|About the theme|Tracks|Who should attend|Past institutions|Partners|Conference journey|Key dates|Speakers and committee|Registration tiers|Awards|SDG alignment|Past record|Voices|Publication|Resource kit|Trust charter|FAQ|Contact and location|Newsletter".split("|")){let li=document.createElement('li');li.textContent=s;q('list').append(li)}
+const names=['Grain mass','Contour tide','ASCII waves','Silk waves','Perspective grid','Aurora blur','Square matrix','Rising particles','Research network','DNA helix','Orbital paths','Spectral fan','Solar eclipse','Dot globe','Interference','Prism folds','No artwork']
+const layouts={split:'Split • artwork right',reverse:'Split • artwork left',center:'Centred headline',editorial:'Editorial serif',ticket:'Conference pass',poster:'Poster • stacked',windowed:'Framed illustration',agenda:'Programme spotlight',datecard:'Date spotlight'}
+const PI=Math.PI,{cos,sin}=Math
+const rnd=i=>{let r=sin(i*139.43+23.8)*23151;return r-Math.floor(r)}
+function paint(ctx,id,w,h,col,t,n){
+ ctx.clearRect(0,0,w,h)
+ ctx.save()
+ ctx.translate(w/2,h/2)
+ const scale=Math.min(w,h)/400
+ ctx.scale(scale,scale)
+ ctx.fillStyle=ctx.strokeStyle=col;ctx.lineWidth=1.15
+ function line(x,y,X,Y){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.stroke()}
+ function dot(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,PI*2);ctx.fill()}
+ function path(count,fn){ctx.beginPath();for(let i=0;i<=count;i++)ctx.lineTo(...fn(i/count));ctx.stroke()}
+ switch(id){
+ case 0:
+ for(let i=0;i<n*105;i++){
+ const x=rnd(i)*434-217,a=rnd(i+9921),b=rnd(i+19001),k=x/68+t*.45
+ const y=75*sin(k+a*1.9)+39*cos(x/52-a*5+t*.8)+(b-.5)*(12+40*a)
+ ctx.globalAlpha=.23+b*.7;dot(x,y, .5+1.05*a)
+ }break
+ case 1:
+ for(let i=1;i<=n;i++){path(145,f=>{let a=f*2*PI,r=(28+170*i/n)*(1+.14*sin(3*a+i/n+t*.6)+.088*cos(5*a-t*.42));return [r*cos(a),r*sin(a)]})}break
+ case 2:
+ ctx.font='bold 11px monospace';for(let i=-18;i<19;i++)for(let j=-15;j<=15;j++){
+ let v=cos(i*.26+t*.6+j*.11)+sin(j*.34-i*.1-t*.5)
+ ctx.globalAlpha=Math.max(0,Math.min(1,(v+.24)*n/48));ctx.fillText('01+|:.$#'[(Math.abs(i*j)+i+80)%8],i*11,j*12)
+ }break
+ case 3:
+ for(let i=0;i<n*2;i++){let u=i/n;ctx.globalAlpha=.25+.35*(1+sin(u*3));path(100,f=>[f*450-225,80*sin(f*5+t*.46+u)+75*sin(f*3-u*2+t*.25)+26*u-20])}break
+ case 4:
+ for(let i=-n;i<=n;i++)line(i*4, -66,i*31,204)
+ for(let i=0;i<n;i++){let y=-66+270*((i+t*1.5)%n/n)**2;line(-245,y,245,y)}
+ ctx.globalAlpha=.78;dot(0,-119,44);break
+ case 5:
+ for(let i=0;i<6;i++){
+ const x=98*cos(i+t*.39),y=106*sin(2*i+t*.51),r=95+n
+ const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,i%2?col:'#70c9dd');g.addColorStop(1,col+'00');ctx.fillStyle=g;ctx.globalAlpha=.72;dot(x,y,r)
+ }break
+ case 6:
+ {let l=400/n;for(let i=0;i<n;i++)for(let j=0;j<n;j++){let d=Math.hypot(i-n/2,j-n/2),v=(1+cos(d*.56-t+i*.2))*.5;ctx.globalAlpha=.08+.9*v*rnd(i*121+j);ctx.fillRect(i*l-200,j*l-200,l*.83,l*.83)}}break
+ case 7:
+ for(let i=0;i<n*12;i++){let v=rnd(i+120);ctx.globalAlpha=.14+.85*v;dot(rnd(i)*410-205+16*sin(t+i),205-((rnd(i+330)*410+t*(10+v*32))%410),.6+2.6*v*v)}break
+ case 8:{
+ const nodes=Array.from({length:n*2},(_,i)=>[rnd(i)*360-180+12*cos(i+t*.5),rnd(i+80)*360-180+12*sin(i+t*.4)])
+ nodes.forEach(([x,y],i)=>{for(let j=0;j<i;j++){let [X,Y]=nodes[j],d=Math.hypot(x-X,y-Y);if(d<88){ctx.globalAlpha=(1-d/88)*.72;line(x,y,X,Y)}}ctx.globalAlpha=.94;dot(x,y,1.6+3*rnd(i))});break}
+ case 9:
+ ctx.rotate(.56);for(let i=0;i<=n;i++){let y=i/n*400-200,x=84*sin(y*.029+t*.72);ctx.globalAlpha=.5;line(-x,y,x,y);ctx.globalAlpha=.95;dot(x,y,4+2*cos(y*.029+t*.72));dot(-x,y,4-2*cos(y*.029+t*.72))}break
+ case 10:
+ dot(0,0,18);for(let i=0;i<Math.ceil(n/6);i++){ctx.rotate(2.4);ctx.globalAlpha=.65;ctx.beginPath();ctx.ellipse(0,0,174,52,0,0,PI*2);ctx.stroke();dot(174*cos(i+t*.53),52*sin(i+t*.53),6)}break
+ case 11:
+ for(let i=0;i<n*3;i++){let a=i/n*2.09,r=133+59*sin(a*3+t*.6);ctx.lineWidth=2;line(40*cos(a),40*sin(a),r*cos(a+.6),r*sin(a+.6))}break
+ case 12:{
+ let g=ctx.createRadialGradient(0,0,105,0,0,201);g.addColorStop(0,col);g.addColorStop(1,col+'00');ctx.fillStyle=g;dot(0,0,201);ctx.globalCompositeOperation='destination-out';dot(10*cos(t*.5),12*sin(t*.5),105);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=.4;for(let i=0;i<n;i++){ctx.beginPath();ctx.arc(0,0,112+2.6*i,0,PI*2);ctx.stroke()}break}
+ case 13:
+ ctx.rotate(-.33);for(let i=0;i<n;i++)for(let j=0;j<2*n;j++){let a=(i/n-.5)*PI,b=j/n*PI+t*.32,z=cos(a)*sin(b);ctx.globalAlpha=.45+.43*z;dot(168*cos(a)*cos(b),168*sin(a),1.4+z*.85)}break
+ case 14:
+ for(let side of [-1,1])for(let i=1;i<n;i++){ctx.beginPath();ctx.arc(side*(48+18*sin(t*.7)),0,176*i/n,0,PI*2);ctx.stroke()}break
+ case 15:
+ for(let i=0;i<n;i++){ctx.globalAlpha=.07+.25*rnd(i);ctx.rotate(.12+.01*sin(t*.5));ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(190,-30);ctx.lineTo(110,140);ctx.fill()}break
+ }
+ ctx.restore()
+}
+const pick=q('texture'),layout=q('layout')
+pick.replaceChildren(...names.map((s,i)=>new Option(s,i)))
+layout.replaceChildren(...Object.entries(layouts).map(([k,v])=>new Option(v,k)))
+let time=0,last=0,visible=true
+function draw(){
+ const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return
+ const ratio=Math.min(devicePixelRatio,1.5)
+ if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)}
+ ctx.setTransform(ratio,0,0,ratio,0,0)
+ paint(ctx,+pick.value,w,h,q('accent').value,time,+q('density').value)
+}
+function animate(now){
+ if(now-last>48){if(visible&&!document.hidden&&q('run').checked){time+=Math.min((now-last)/1000,.1)*Number(q('speed').value);draw()}last=now}
+ requestAnimationFrame(animate)
+}
+new IntersectionObserver(([e])=>visible=e.isIntersecting).observe(canvas)
+q('run').checked=!matchMedia('(prefers-reduced-motion: reduce)').matches
+requestAnimationFrame(animate)
+function gallery(){
+ q('tiles').replaceChildren()
+ names.forEach((name,i)=>{
+ const btn=document.createElement('button'),tile=document.createElement('canvas')
+ tile.width=180;tile.height=90;btn.title=name;btn.append(tile,name);btn.setAttribute('aria-pressed',i===+pick.value)
+ btn.onclick=()=>{pick.value=i;update()}
+ q('tiles').append(btn);paint(tile.getContext('2d'),i,180,90,'#105950',1,19)
+ })
+}
+gallery()
+function update(){
+ art.className=layout.value+(q('dark').checked?' night':'')
+ document.querySelector('h1').textContent=q('name').value
+ document.querySelector('.copy p').textContent=q('tagline').value
+ const c=q('accent').value;art.style.setProperty('--accent',c)
+ const l=c.slice(1).match(/../g).map(v=>parseInt(v,16)/255).reduce((s,v,i)=>s+[.2126,.7152,.0722][i]*(v<.04045?v/12.92:((v+.055)/1.055)**2.4),0)
+ art.style.setProperty('--on',l>.179?'black':'white')
+ art.style.setProperty('--light',l<.2?'1.85':'1.1')
+ q('tiles').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',i===+pick.value))
+ q('choice').textContent=layouts[layout.value]+'   /   '+names[pick.value]
+ draw()
+}
+q('next').onclick=()=>{pick.selectedIndex=(pick.selectedIndex+1)%names.length;update()}
+q('mobile').onclick=()=>{let phone=art.style.maxWidth!=='390px';art.style.maxWidth=phone?'390px':'';q('mobile').textContent=phone?'Full width':'Phone view';art.scrollIntoView({block:'nearest'})}
+q('export').onclick=()=>{
+ const ids=['name','tagline','layout','texture','accent','dark','run','speed','density']
+ const data=Object.fromEntries(ids.map(id=>[id,q(id).type==='checkbox'?q(id).checked:q(id).value]))
+ const a=document.createElement('a');a.download='ScholarVault-hero.json';a.href=URL.createObjectURL(new Blob([JSON.stringify({...data,background:names[pick.value]},null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+}
+q('restore').onchange=async e=>{
+ try{
+ const f=e.target.files[0];if(!f)return
+ if(f.size>24000)throw Error()
+ const d=JSON.parse(await f.text())
+ if(!Object.hasOwn(layouts,d.layout)||!names.includes(d.background)||!/^#[0-9a-f]{6}$/i.test(d.accent))throw Error()
+ for(const id of ['name','tagline','layout','accent','speed','density'])q(id).value=d[id]
+ for(const id of ['dark','run'])q(id).checked=d[id]===true
+ pick.selectedIndex=names.indexOf(d.background);update()
+ }catch{alert('Choose a saved ScholarVault hero JSON file.')}
+}
+
+const initial=/*CONFIG*/{};
+if(initial.name){q('name').value=initial.name;document.querySelector('h2').textContent='Research tracks';document.querySelector('.grid').replaceChildren(...initial.tracks.map(t=>{let card=document.createElement('div');card.textContent=t;return card}));document.querySelector('.copy .row').textContent=[initial.date,initial.mode,initial.tracks.length+' tracks'].filter(Boolean).join(' · ');document.querySelector('.chip').textContent=initial.short}
+document.querySelector('aside').oninput=update;new ResizeObserver(draw).observe(canvas);update()
+q('source').onchange=async e=>{
+const f=e.target.files[0];if(!f)return
+q('swatches').replaceChildren()
+try{if(f.size>12000000||!['image/jpeg','image/png','image/webp'].includes(f.type))throw Error()
+const bitmap=await createImageBitmap(f,{resizeWidth:64,resizeHeight:64}),c=document.createElement('canvas').getContext('2d');c.drawImage(bitmap,0,0);bitmap.close()
+const p=c.getImageData(0,0,64,64).data,counts={}
+for(let i=0;i<p.length;i+=4){if(p[i+3]<150)continue;let hex='#'+Array.from(p.slice(i,i+3),x=>((x>>5)*32+16).toString(16)).join('');counts[hex]=(counts[hex]||0)+1}
+for(const v of Object.keys(counts).sort((a,b)=>counts[b]-counts[a]).slice(0,5)){let b=document.createElement('button');b.title=v;b.setAttribute('aria-label',v);b.style.background=v;b.onclick=()=>{q('accent').value=v;update()};q('swatches').append(b)}
+q('status').textContent='Select a colour. Image stays local.'
+}catch{q('status').textContent='Choose a PNG, JPG or WebP under 12 MB.'}}
+q('jump').onclick=()=>{if(art.getBoundingClientRect().top>innerHeight*.5)art.scrollIntoView();else scrollTo(0,0)}
+window.onscroll=()=>{q('jump').textContent=art.getBoundingClientRect().top>innerHeight*.5?'View hero ↓':'Controls ↑'}
+</script></html>

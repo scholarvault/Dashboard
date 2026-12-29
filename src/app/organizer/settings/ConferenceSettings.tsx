@@ -240,7 +240,7 @@ function Panel({ c, ops }: { c: Conference; ops: Ops }) {
                   <p className="text-xs text-ink-3">{g.line}</p>
                 </div>
               </div>
-              {group === "studio" && <><StudioLaunch name={draft.name} short={draft.short} tracks={draft.tracks.map(t=>t.value)} date={draft.starts} mode={MODE_LABEL[draft.mode]} /><StudioDefaults/></>}
+              {group === "studio" && <><StudioLaunch slug={String(ops.data?.edition.slug??"")} edition={ops.data?.edition && {...ops.data.edition, submission_opens_at:draft.submissionOpen,registration_opens_at:draft.registrationOpen,submission_closes_at:draft.dates.find(k=>k.id==="abstracts")?.at??ops.data.edition.submission_closes_at,registration_closes_at:draft.dates.find(k=>k.id==="registration")?.at??ops.data.edition.registration_closes_at}} fees={draft.fees.flatMap(f=>f.amount==null?[]:[{name:f.label,currency:f.currency,amount:f.amount,is_active:true}])} name={draft.name} short={draft.short} tracks={draft.tracks.map(t=>t.value)} date={draft.starts} mode={MODE_LABEL[draft.mode]} /><StudioDefaults/></>}
               {group === "mail" && <EmailDesign value={draft.mail} tag={draft.short} change={mail=>set({mail})}/>}
               {group === "basics" && <Basics d={draft} set={set} />}
               {group === "dates" && <Dates d={draft} set={set} />}

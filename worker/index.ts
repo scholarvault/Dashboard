@@ -283,10 +283,34 @@ app.get("/public/conference/:slug", async (c) => {
   if (ed.error) return c.json({ error: ed.error.message }, 502);
   if (!ed.data || ed.data.status === "draft") return c.json({ error: "No published conference at this address." }, 404);
   const id = ed.data.id as string;
+  // The website only receives confirmed site appointments and opt-in profiles.
+  // Never join previous editions via their short name or series acronym.
+  const website = c.req.query("website") === "1";
+  const sitePeople: Record<string,unknown>[] = [];
+  if (website) {
+    if (ed.data.status === "archived") return c.json({error:"Edition archived"},404);
+    const [speakers,committee,profiles] = await Promise.all([
+      db.from("conf_speakers").select("name,institution,designation,topic,photo_url").eq("conf_id",ed.data.slug).in("status",["confirmed","accepted","completed"]).order("sort_order"),
+      db.from("conf_committee").select("name,institution,designation,expertise,photo_url").eq("conf_id",ed.data.slug).in("status",["confirmed","accepted","completed"]).order("sort_order"),
+      db.from("conference_people").select("display_name,institution,metadata,roles:conference_person_roles(role_code,role_status,conference_edition_id)").eq("conference_edition_id",id)
+    ]);
+    if (speakers.error || committee.error || profiles.error) return c.json({error:"Public roster unavailable"},503);
+    for(const p of speakers.data??[]) sitePeople.push({role:"speaker",name:p.name,institution:p.institution,designation:p.designation,topic:p.topic,photo:p.photo_url});
+    for(const p of committee.data??[]) sitePeople.push({role:"committee",name:p.name,institution:p.institution,designation:p.designation,topic:p.expertise,photo:p.photo_url});
+    const allowed = new Set(["keynote_speaker","invited_speaker","speaker","plenary_speaker","panelist","session_chair","moderator","committee_member","chair","general_chair","programme_chair","program_chair","advisory_member","track_chair","reviewer_committee"]);
+    for(const p of profiles.data??[]){
+      const profile=p.metadata?.public_profile;
+      if(profile?.public_display!==true)continue;
+      for(const r of p.roles??[]){
+        if(r.conference_edition_id!==id || !allowed.has(r.role_code)||!["confirmed","accepted","completed"].includes(r.role_status))continue;
+        sitePeople.push({role:r.role_code,name:p.display_name,institution:p.institution,designation:profile.designation,topic:profile.session_topic,photo:profile.photo_url});
+      }
+    }
+  }
   const now = new Date().toISOString();
   const [tracks, cats, roles, banners, members, forms] = await Promise.all([
     db.from("conference_tracks").select("id,name,code,description").eq("conference_edition_id", id).eq("is_active", true).order("sort_order"),
-    db.from("conference_registration_categories").select("id,name,code,participant_type,amount,currency,closes_at").eq("conference_edition_id", id).eq("is_active", true).order("amount"),
+    db.from("conference_registration_categories").select("id,name,code,participant_type,amount,currency,opens_at,closes_at").eq("conference_edition_id", id).eq("is_active", true).order("amount"),
     db.from("conference_person_roles").select("role_code,role_status,person:conference_people(display_name,institution,country)").eq("conference_edition_id", id).in("role_status", ["accepted", "confirmed", "completed"]),
     db.from("conference_banners").select("title,body,tone,action_label,action_url,starts_at,ends_at").eq("conference_edition_id", id).eq("is_active", true).in("audience", ["all", "all_except_organizers"]).order("created_at", { ascending: false }),
     db.from("conference_members").select("role", { count: "exact", head: true }).eq("conference_edition_id", id).eq("status", "active"),
@@ -333,8 +357,9 @@ app.get("/public/conference/:slug", async (c) => {
       registration: !(t(e.registration_closes_at) < Date.now()) && (cats.data ?? []).length > 0 && e.status !== "completed",
     },
     tracks: tracks.data ?? [],
-    fees: (cats.data ?? []).map((x) => ({ id: x.id, name: x.name, code: x.code, type: x.participant_type, amount: Number(x.amount), currency: x.currency })),
-    people: (roles.data ?? []).map((r) => ({ role: r.role_code, name: (r.person as unknown as { display_name?: string } | null)?.display_name ?? null, institution: (r.person as unknown as { institution?: string } | null)?.institution ?? null })).filter((p) => p.name),
+    fees: (cats.data ?? []).map((x) => ({ id: x.id, name: x.name, code: x.code, type: x.participant_type, amount: Number(x.amount), currency: x.currency,...(website?{opens_at:x.opens_at,closes_at:x.closes_at}:{}) })),
+    ...(website ? {websitePeople:sitePeople} : {}),
+    people: website ? [] : (roles.data ?? []).map((r) => ({ role: r.role_code, name: (r.person as unknown as { display_name?: string } | null)?.display_name ?? null, institution: (r.person as unknown as { institution?: string } | null)?.institution ?? null })).filter((p) => p.name),
     announcement,
     trust: { score: Math.round((checks.filter((x) => x.ok).length / checks.length) * 100), checks },
     at: now,
