@@ -2,6 +2,8 @@
 
 ## Unreleased · Organizer Website Studio
 
+- Choose mobile navigation independently, dismiss an announcement for the current session and preview research photographs and accent-aware sections across both themes.
+
 - Set full-width, panoramic or separate artwork, layer a local photograph, and compare navigation and scroll treatments. The illustrated paper journey supports reduced motion and direct step controls.
 
 - Preview the ICAHCR site across 28 destinations with edition-specific public speakers, committee, dates, fees, announcements and SCVS evidence. Check ten form routes locally with sample data. Hero Lab offers nine layouts and sixteen backgrounds.

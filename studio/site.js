@@ -2,7 +2,7 @@
 
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const titles={'index':'Home',about:'About', 'call-for-papers':'Call for Papers','submit-paper':'Submit abstract',speakers:'Speakers','speaker-form':'Propose a talk','speaker-posters':'Speaker posters',committee:'Committee','committee-form':'Join the committee',agenda:'Agenda',register:'Register',awards:'Awards',blog:'Blog',contact:'Contact',announcement:'Announcements',badge:'Conference badge',brochure:'Brochure','brochure-doc':'Print brochure','call-for-papers-doc':'Print call for papers',downloads:'Downloads','interest-form':'Express interest',media:'Media kit',poster:'Conference poster',privacy:'Privacy',refund:'Refund policy',shipping:'Delivery',terms:'Terms','404':'Page not found'}
-const defaults={coverage:'full',zoom:108,intensity:82,photo:'',focusX:50,focusY:50,strength:85,run:!matchMedia('(prefers-reduced-motion: reduce)').matches,navigation:'float',story:'journey',name:'AI in Healthcare & Clinical Research',tagline:'Responsible AI: From Research Evidence to Clinical Impact',layout:'split',texture:'9',accent:'#006958',density:38,dark:false,speed:0.65,
+const defaults={coverage:'full',zoom:108,intensity:82,photo:'',focusX:50,focusY:50,strength:85,run:!matchMedia('(prefers-reduced-motion: reduce)').matches,navigation:'float',phoneMenu:'drawer',story:'journey',name:'AI in Healthcare & Clinical Research',tagline:'Responsible AI: From Research Evidence to Clinical Impact',layout:'split',texture:'9',accent:'#006958',density:38,dark:false,speed:0.65,
  tracks:['Clinical AI validation, diagnostics and medical imaging','Generative AI in clinical workflows and drug research','Privacy, ethics, reproducibility and patient safety','Digital health, public health and equitable healthcare'].join('\n'),
  starts:'',submissionOpens:'',registrationOpens:'',submissionCloses:'',registrationCloses:'',speakers:'',committee:'',fees:'',announcement:'',programme:'',mode:'Virtual'}
 const read=()=>{try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
@@ -74,7 +74,7 @@ function render(){
  q('meta').textContent=[day,e.mode,e.tracks.length+' tracks'].join('   ·   ')
  q('schedule').innerHTML='<small>Programme</small><b>ICAHCR 2027</b><span>'+esc(day)+'</span>'+link('agenda','View agenda')
  q('day').innerHTML='<small>Conference day</small><b>'+esc(e.starts?day.split(' ').slice(0,2).join(' '):'TBC')+'</b><span>'+esc(e.mode)+'</span>'
- q('notice').innerHTML='<b>Local preview</b> · '+esc(e.announcement||'ICAHCR 2027 · '+day)+link('submit-paper','Submit abstract →','')
+ notice(e.announcement||'ICAHCR 2027 · '+day)
  q('sync').textContent=source+' · '+e.speakers.length+' speakers · '+e.committee.length+' committee · SCVS '+(badge?badge.score+'/100':'pending')+' · Preview only. Local edits never update Organizer.'
  q('menu').innerHTML=brand+'<div class="pills">'+['index','about','call-for-papers','speakers','agenda','committee','register','awards','blog','contact'].map(k=>link(k,titles[k],k===route?'active':'')).join('')+'</div><div class="row"><button aria-label="Toggle dark mode" id="theme">◐</button>'+link('register','Register ↗','button')+'<button class="toggle" aria-expanded="false">Menu</button></div>'
  q('menu').className=''
@@ -129,14 +129,33 @@ function paperPress(){
  const details=Array.from({length:6},(_,i)=>'<path d="M112 '+(87+i*10)+'h'+(i%3?77:54)+'"/>').join('')
  return '<figure class="press"><svg aria-hidden="true" viewBox="0 0 460 366"><defs><linearGradient id="brass"><stop stop-color="#97612b"/><stop offset=".35" stop-color="#ffe5a1"/><stop offset="1" stop-color="#b38237"/></linearGradient></defs>'+
  '<g transform="matrix(.92 .42 -.79 .5 164 44)" stroke-linejoin="round">'+
- '<rect x="6" y="47" width="306" height="196" rx="19" fill="#011f22" opacity=".55"/>'+
- '<rect x="0" y="29" width="308" height="200" rx="18" fill="#427776"/><path d="M0 42V14L308 14V42" fill="#79aaa3"/>'+
- '<rect width="308" height="201" rx="18" fill="#beddd4" stroke="#edfff4" stroke-width="2"/>'+
- '<rect x="20" y="15" width="268" height="163" rx="9" fill="#285656" stroke="#8ebbb1" stroke-width="6"/>'+
- '<g stroke="#092f30" fill="none">'+ticks+'</g>'+
- '<g class="paper"><rect x="87" y="17" width="134" height="158" rx="4" fill="#a0b8ae"/><rect x="87" y="11" width="134" height="158" rx="3" fill="#fffaf0"/><path d="M111 36h86v9h-86zM111 53h64v5h-64z" fill="#105655"/><g stroke="#73938d" stroke-width="3">'+details+'</g><g class="seal"><circle cx="194" cy="136" r="23" fill="url(#brass)" stroke="#845720"/><path d="M182 135l10 9 15-18" stroke="#00443c" stroke-width="5" fill="none"/></g></g>'+
- '<g class="scanner"><rect x="32" y="31" width="245" height="16" rx="6" fill="#142e30"/><rect x="32" y="23" width="245" height="15" rx="4" fill="url(#brass)"/><path d="M64 49h184" stroke="#6affce" stroke-width="4"/><path d="M57 26v9M252 26v9" stroke="#785529" stroke-width="4"/></g>'+
+ '<rect x="6" y="47" width="306" height="196" rx="19" fill="var(--deep)" opacity=".55"/>'+
+ '<rect x="0" y="29" width="308" height="200" rx="18" fill="var(--metal)"/><path d="M0 42V14L308 14V42" fill="var(--tint)"/>'+
+ '<rect width="308" height="201" rx="18" fill="var(--tint)" stroke="white" stroke-width="2"/>'+
+ '<rect x="20" y="15" width="268" height="163" rx="9" fill="var(--metal)" stroke="var(--tint)" stroke-width="6"/>'+
+ '<g stroke="var(--deep)" fill="none">'+ticks+'</g>'+
+ '<g class="paper"><rect x="87" y="17" width="134" height="158" rx="4" fill="#b3b7bc"/><rect x="87" y="11" width="134" height="158" rx="3" fill="#fffaf0"/><path d="M111 36h86v9h-86zM111 53h64v5h-64z" fill="var(--metal)"/><g stroke="#848890" stroke-width="3">'+details+'</g><g class="seal"><circle cx="194" cy="136" r="23" fill="url(#brass)" stroke="#845720"/><path d="M182 135l10 9 15-18" stroke="#111827" stroke-width="5" fill="none"/></g></g>'+
+ '<g class="scanner"><rect x="32" y="31" width="245" height="16" rx="6" fill="var(--deep)"/><rect x="32" y="23" width="245" height="15" rx="4" fill="url(#brass)"/><path d="M64 49h184" stroke="var(--accent)" stroke-width="4"/><path d="M57 26v9M252 26v9" stroke="#785529" stroke-width="4"/></g>'+
  '</g></svg><figcaption><span id="phase"></span><button type="button" id="advance">Next step ↓</button></figcaption></figure>'
+}
+function illustrate(el,photo,style){
+ const img=q('stock-'+photo).content.firstElementChild.cloneNode()
+ img.className=style
+ el.prepend(img)
+}
+let dismissed=''
+function notice(text){
+ const bar=q('notice')
+ try{dismissed=sessionStorage.getItem(key+':notice')||dismissed}catch{}
+ bar.hidden=dismissed===text
+ bar.innerHTML='<span><b>Local preview</b> · '+esc(text)+link('submit-paper','Submit abstract →','')+'</span><button type="button" aria-label="Dismiss announcement">×</button>'
+ bar.querySelector('button').onclick=()=>{
+  dismissed=text
+  try{sessionStorage.setItem(key+':notice',text)}catch{}
+  bar.hidden=true
+  q('menu').querySelector('.brand').focus({preventScroll:true})
+  requestProgress()
+ }
 }
 function decorate(){
  if(!q('explore')){
@@ -151,17 +170,25 @@ function decorate(){
    rows[(+journey.dataset.step+1)%rows.length].scrollIntoView({block:'center',behavior:animated()?'smooth':'instant'})
   }
  }
- const motifs=['M2 23h15l5-7 6 14 8-26 8 34 6-15h28','M3 31Q21 -6 40 20T77 9M3 9Q21 46 40 20T77 31','M6 35V12h12v23zM30 35V4h12v31zM54 35V19h12v16z','M5 20l18-14 18 14-18 14zM36 20 54 6l18 14-18 14z']
  const blocks=[...art.querySelectorAll('.block')]
- blocks.forEach((b,i)=>{
-  const tag=b.querySelector('small')
-  if(tag)tag.insertAdjacentHTML('beforeend','<svg class="mark" viewBox="0 0 80 42" aria-hidden="true"><path pathLength="1" d="'+motifs[i%4]+'"/></svg>')
- })
+ art.dataset.phone=q('phoneMenu').value
+ const images=[[/diagnos|clinical imaging|radiolog|validation/i,'lab'],[/generative|algorithm|machine learning/i,'code'],[/privacy|security|data protection/i,'models'],[/digital health|global|public health/i,'venture']]
+ for(const card of art.querySelectorAll('.cards>div')){
+  if(!/^Track [0-9]/.test(card.querySelector('small')?.textContent||''))continue
+  const match=images.find(([pattern])=>pattern.test(card.querySelector('b').textContent))
+  if(match)illustrate(card,match[1],'track-photo')
+ }
+ for(const [section,photo] of [['open-data','research'],['publication','library']]){
+  const el=q('section-'+section)
+  if(el)illustrate(el,photo,'editorial-photo')
+ }
  art.dataset.nav=q('navigation').value
  art.dataset.story=animated()?q('story').value:'none'
  const menu=q('menu'),toggle=menu.querySelector('.toggle')
  menu.querySelector('.pills').id='chapters'
- toggle.setAttribute('aria-controls','chapters');toggle.textContent='Menu ☰'
+ menu.querySelector('.pills').insertAdjacentHTML('beforeend',link('submit-paper','Submit abstract ↗','phone-submit'))
+ menu.onfocusout=e=>{if(menu.classList.contains('open')&&e.relatedTarget&&!menu.contains(e.relatedTarget))openMenu(false)}
+ toggle.setAttribute('aria-controls','chapters');setToggle(toggle,false)
  toggle.onclick=()=>openMenu(!menu.classList.contains('open'))
  menu.insertAdjacentHTML('beforeend','<i class="progress" aria-hidden="true"></i>')
  reveal.disconnect()
@@ -174,17 +201,21 @@ const reveal=new IntersectionObserver(items=>items.forEach(e=>{
  e.target.classList.add('arrived')
  reveal.unobserve(e.target)
 }),{rootMargin:'0px 0px -5% 0px'})
+function setToggle(toggle,on){
+ toggle.setAttribute('aria-label',on?'Close menu':'Open menu')
+ toggle.innerHTML=on?(art.dataset.phone==='drawer'?'<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l12 12M4 16L16 4"/></svg>':'Close ×'):art.dataset.phone==='drawer'?'<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 5h16M2 10h16M7 15h11"/></svg>':art.dataset.phone==='list'?'Menu ⌄':'Menu ☷'
+}
 function openMenu(on){
  const menu=q('menu'),toggle=menu.querySelector('.toggle')
  menu.classList.toggle('open',on)
  toggle.setAttribute('aria-expanded',String(on))
- toggle.textContent=on?'Close ×':'Menu ☰'
+ setToggle(toggle,on)
  if(on)menu.querySelector('.pills a').focus({preventScroll:true})
 }
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&q('menu').classList.contains('open')){openMenu(false);q('menu').querySelector('.toggle').focus()}
 })
-document.addEventListener('pointerdown',e=>{if(!e.target.closest('#menu'))openMenu(false)})
+document.addEventListener('pointerdown',e=>{if(q('menu').classList.contains('open')&&!e.target.closest('#menu'))openMenu(false)})
 const clamp01=x=>Math.min(1,Math.max(x,0))
 function progress(){
  const rect=art.getBoundingClientRect()
