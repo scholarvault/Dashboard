@@ -1,4 +1,5 @@
 import {Mail} from "lucide-react";
+import {StudioLaunch} from "./StudioLaunch";
 import {EmailDesign} from "./EmailDesign";
 import {designOf,type MailDesign} from "@/lib/conferenceMail";
 /**
@@ -143,7 +144,7 @@ type GroupId = "studio" | "mail" | "basics" | "dates" | "tracks" | "fees" | "tea
 type Group = { id: GroupId; label: string; icon: ReactNode; line: string; summary: (d: Draft) => string; warn?: (d: Draft) => boolean };
 
 const GROUPS: Group[] = [
-  {id:"studio",label:"Website Studio",icon:<Mail/>,line:"Shared abstract form and website integration.",summary:()=>"Platform defaults"},
+  {id:"studio",label:"Website Studio",icon:<Mail/>,line:"Design a website draft, plan the programme and preview forms.",summary:()=>"Local drafts"},
   {id:"mail",label:"Email design",icon:<Mail/>,line:"Logo, colour and closing line for conference notifications.",summary:d=>d.mail.logo?"Custom logo":"ScholarVault"},
   { id: "basics", label: "Basics", icon: <Settings2 />, line: "Name, format, place and the days it runs.", summary: (d) => `${MODE_LABEL[d.mode]}${d.city ? ` · ${d.city}` : ""}` },
   { id: "dates", label: "Key dates", icon: <CalendarDays />, line: "Deadlines authors and delegates plan around.", summary: (d) => `${d.dates.length} dates`, warn: (d) => Object.keys(dateIssues(d)).length > 0 },
@@ -239,7 +240,7 @@ function Panel({ c, ops }: { c: Conference; ops: Ops }) {
                   <p className="text-xs text-ink-3">{g.line}</p>
                 </div>
               </div>
-              {group === "studio" && <StudioDefaults/>}
+              {group === "studio" && <><StudioLaunch name={draft.name} short={draft.short} tracks={draft.tracks.map(t=>t.value)} date={draft.starts} mode={MODE_LABEL[draft.mode]} /><StudioDefaults/></>}
               {group === "mail" && <EmailDesign value={draft.mail} tag={draft.short} change={mail=>set({mail})}/>}
               {group === "basics" && <Basics d={draft} set={set} />}
               {group === "dates" && <Dates d={draft} set={set} />}

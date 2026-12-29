@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScholarVault • Conference Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5f1;color:#24231e;font:14px/1.5 system-ui,sans-serif}
+button,input,textarea,select{font:inherit;color:inherit;padding:9px 12px;border:1px solid #dddcd4;background:white;border-radius:10px;max-width:100%}
+button{cursor:pointer;font-weight:550}button:hover{border-color:#98712e}button:disabled{opacity:.35;cursor:default}
+button[aria-pressed=true],.solid{background:#211f1a;color:white;border-color:transparent}
+header,nav,.line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+header{padding:16px 3%;background:white;border-bottom:1px solid #dfded7}
+header b{font-size:17px;letter-spacing:-.6px}small{color:#746e60}i{font-style:normal;color:#966821}
+main{display:grid;grid-template-columns:385px minmax(0,1fr);height:calc(100dvh - 78px)}
+aside{background:white;border-right:1px solid #dfded7;overflow:auto;padding:18px}
+nav button,.line button{font-size:13px;padding:7px 10px}
+label{display:block;font-weight:550;margin:14px 0 5px;font-size:13px}input,textarea,select{font-size:16px;width:100%;font-weight:400;margin-top:4px}textarea{resize:vertical;min-height:88px}
+section{display:flex;flex-direction:column;min-width:0;padding:18px 3%;background:radial-gradient(#dcd9d1 .7px,transparent .8px) 0 0 / 14px 14px}
+iframe{width:100%;margin:14px auto 0;flex:1;background:white;border:1px solid #dad8ce;border-radius:17px;box-shadow:0 10px 30px #31280c0a}
+.spacer{flex:1}.box{padding:12px;margin:10px 0;background:#f7f6f2;border-radius:12px}.box label{margin:4px 0}
+h2{letter-spacing:-.7px;margin-bottom:5px}p{margin:5px 0 12px}output{display:block;background:#fff3d9;padding:12px;border-radius:10px}
+#jump{display:none}
+@media(max-width:820px){main{display:block;height:auto}section{height:88dvh}aside{border:0}header b{width:100%}nav{gap:4px}#jump{display:block;position:fixed;bottom:10px;right:12px;box-shadow:0 4px 20px #1113}}
+</style>
+<header><b><i>◆</i> ScholarVault &nbsp; / &nbsp; Conference Studio</b><small id="state">Offline draft</small><div class="spacer"></div><button id="copy">New edition</button><button class="solid" id="save">Save editable copy ↓</button></header>
+<main><aside><nav id="tabs"></nav><div id="panel"></div><p><small>Changes stay in this window. Save an editable copy before closing. No publishing, email delivery or data collection.</small></p></aside>
+<section><div class="line"><strong id="caption">Website preview</strong><div class="spacer"></div><button id="desktop" aria-pressed="true">Desktop</button><button id="phone" aria-pressed="false">Phone</button><button id="out">Export preview ↓</button></div><iframe title="Draft preview" sandbox=""></iframe></section></main>
+<button class="solid" id="jump">Preview ↓</button>
+<script>
+const seed=/*EDITION*/{};
+const $=id=>document.getElementById(id);
+const d={short:'New edition',name:'Conference title',theme:'',mode:'Virtual',date:'',confirmed:false,tracks:'',details:'',people:'',fees:'',policy:'',color:'#153d42',
+ order:['Research tracks','Programme','People','Fees','Review and publication'],dates:'',chair:0,speakers:0,campuses:0,interest:0,cost:0,fee:0,variable:0,paid:0,
+ registration:[['Participant','text',true],['Email','email',true],['Country','text',true],['Institution','text',true],['Additional contact','text',false],['Paper reference','text',false]],
+ survey:[['Role','text',true],['Institution','text',false],['Preferred event date','date',true],['Would you submit a paper?','text',true],['What might prevent you attending?','textarea',false]],
+ fields:[['Corresponding author','text',true],['Email','email',true],['Institution','text',true],['Country','text',true],['Additional contact','text',false],['Title','text',true],['Abstract','textarea',true]],
+ emails:{Acknowledgement:['We received your abstract for {event}','Dear {author},\n\nWe received {paper}. Please keep your reference {ref} for future correspondence.'],Decision:['Decision for {ref}','Dear {author},\n\nA decision is ready for {paper}. Open your private record to view the letter.'],Registration:['Registration for {event}','Dear {author},\n\nPlease review the fees and registration conditions before paying.'],Certificate:['Your certificate for {event}','Dear {author},\n\nYour certificate is ready. Open your academic record to download it.']},...seed};
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let tab='Site',mail=Object.keys(d.emails)[0],dirty=false;
+const forms={'Submit an abstract':'fields','Register for the conference':'registration','Interest and date survey':'survey'};
+let form=Object.keys(forms)[0];
+const jump=$('jump');
+jump.onclick=()=>document.querySelector(document.querySelector('section').getBoundingClientRect().top<innerHeight/3?'aside':'section').scrollIntoView();
+window.addEventListener('scroll',()=>{jump.textContent=document.querySelector('section').getBoundingClientRect().top<innerHeight/3?'Editor ↑':'Preview ↓'});
+const el=(tag,parent,str)=>{const x=document.createElement(tag);parent.append(x);if(str!=null)x.textContent=str;return x};
+const panel=$('panel'),frame=document.querySelector('iframe');
+const button=(parent,title,fn)=>{const b=el('button',parent,title);b.onclick=fn;return b};
+function changed(){dirty=true;$('state').textContent='Unsaved changes';preview()}
+function field(label,key,type='text',obj=d,parent=panel){
+ const wrap=el('label',parent,label);
+ const x=el(type==='area'?'textarea':Array.isArray(type)?'select':'input',wrap);
+ if(Array.isArray(type))type.forEach(t=>el('option',x,t));else if(type!=='area')x.type=type;
+ if(type==='number')x.min='0';
+ if(type==='checkbox'){x.checked=obj[key];x.style.width='auto'}else x.value=obj[key];
+ x.oninput=()=>{obj[key]=type==='checkbox'?x.checked:type==='number'?Math.max(0,Number(x.value)):x.value;changed()};
+ return x
+}
+function sortable(arr,render){
+ arr.forEach((v,i)=>{
+ const box=el('div',panel);box.className='box';box.draggable=true;
+ const move=j=>{if(j<0||j>=arr.length)return;arr.splice(j,0,arr.splice(i,1)[0]);draw();changed()};
+ box.ondragstart=e=>e.dataTransfer.setData('text/plain',String(i));box.ondragover=e=>e.preventDefault();
+ box.ondrop=e=>{e.preventDefault();const n=Number(e.dataTransfer.getData('text/plain'));if(Number.isInteger(n)&&n>=0&&n<arr.length){arr.splice(i,0,arr.splice(n,1)[0]);draw();changed()}};
+ const r=el('div',box);r.className='line';el('b',r,'⠿  '+(typeof v==='string'?v:'Field '+(i+1))).className='spacer';
+ button(r,'↑',()=>move(i-1)).disabled=!i;button(r,'↓',()=>move(i+1)).disabled=i===arr.length-1;
+ render?.(v,i,box,r);
+ })
+}
+function draw(){
+ $('tabs').replaceChildren();panel.replaceChildren();
+ for(const name of ['Site','Sections','Form','Email','Plan'])button($('tabs'),name,()=>{tab=name;draw()}).setAttribute('aria-pressed',tab===name);
+ if(tab==='Site'){
+ el('h2',panel,'Edition details');field('Short name','short');field('Conference name','name','area');field('Theme','theme','area');field('Format','mode');field('Proposed start','date','date');field('Date confirmed for display ','confirmed','checkbox');field('Cover colour','color','color')
+ }else if(tab==='Sections'){
+ el('h2',panel,'Page layout');el('p',panel,'Drag sections or use the arrows. Blank sections stay hidden.');
+ sortable(d.order,(v,i,box)=>field(v==='Research tracks'?'One track per line':'Section text',{'Research tracks':'tracks',Programme:'details',People:'people',Fees:'fees','Review and publication':'policy'}[v],'area',d,box))
+ }else if(tab==='Form'){
+ el('h2',panel,'Form builder');
+ const choose=field('Form','form',Object.keys(forms),{form});choose.oninput=()=>{form=choose.value;draw()};
+ const fields=d[forms[form]];
+ el('p',panel,'Preview only. Use sample information.');sortable(fields,(v,i,box,r)=>{
+ button(r,'Remove',()=>{fields.splice(i,1);draw();changed()});
+ field('Label',0,'text',v,box);field('Type',1,['text','email','tel','textarea','file','date'],v,box);field('Required ',2,'checkbox',v,box)});
+ button(panel,'+ Add field',()=>{fields.push(['New question','text',false]);draw();changed();panel.lastChild.scrollIntoView()})
+ }else if(tab==='Email'){
+ el('h2',panel,'Message templates');
+ const select=field('Occasion','mail',Object.keys(d.emails),{mail});select.oninput=()=>{mail=select.value;draw()};
+ field('Subject',0,'text',d.emails[mail]);field('Body',1,'area',d.emails[mail]).rows=9;el('p',panel,'Use {author}, {paper}, {event} and {ref}. Preview uses sample values.')
+ }else{
+ el('h2',panel,'Private launch review');field('Dates and possible conflicts','dates','area').rows=6;
+ for(const [k,v] of Object.entries({chair:'Confirmed clinical chairs',speakers:'Confirmed speakers',campuses:'Institutions ready to circulate',interest:'Interested presenters',cost:'Fixed costs (₹)',fee:'Average fee after grants (₹)',variable:'Cost per attendee incl. processing (₹)',paid:'Expected paid seats'}))field(v,k,'number');
+ el('output',panel).id='result';
+ }
+ preview()
+}
+function preview(){
+ const color=/^#[0-9a-f]{6}$/i.test(d.color)?d.color:'#153d42';
+ const date=d.date?new Date(d.date+'T12:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'Date pending';
+ const style=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(d.short)} draft</title>
+ <style>*{box-sizing:border-box}body{font:16px/1.55 system-ui;color:#21221c;margin:0;background:#fcfbf7;overflow-wrap:anywhere}
+ header,article,footer{padding:22px 6%}header{font-weight:650;display:flex;justify-content:space-between;gap:15px;flex-wrap:wrap;font-size:14px}
+ main{padding:6% 6% 7%;background:radial-gradient(ellipse at 90% 20%,#ffffff22,transparent 45%),repeating-radial-gradient(circle at 100% 120%,transparent 0 16px,#fff1 17px,transparent 18px),linear-gradient(#08171955,#081719bb),${color};color:white}
+ h1{font:normal clamp(30px,5.5vw,65px)/1.06 Georgia;letter-spacing:-.035em;max-width:860px;margin:24px 0}h2{font:normal 28px Georgia;letter-spacing:-.03em}
+ small{color:#855714;text-transform:uppercase;letter-spacing:.09em}b{color:#ffe5a7}p{white-space:pre-line}main p{font-size:19px;max-width:680px}
+ article{border-bottom:1px solid #ddd9ce}ol{list-style:none;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr))}
+ li{border:1px solid #e0ded4;border-radius:14px;background:white;padding:20px}li small{display:block;margin-bottom:10px}
+ label{display:block;margin:15px 0}input,textarea{display:block;width:100%;padding:12px;border:1px solid #d2d2cf;border-radius:9px;font:inherit}footer{font-size:13px}</style>
+ <header>ScholarVault &nbsp; / &nbsp; ${esc(d.short)} <small>Draft · For review</small></header>`;
+ let body='';
+ if(tab==='Plan'){
+ const margin=d.fee-d.variable;
+ const seats=margin>0&&d.cost>0?Math.ceil(d.cost/margin):null;
+ const checks=[['Clinical co-chair',d.chair,1],['Speakers',d.speakers,2],['Institutions',d.campuses,3],['Prospective presenters',d.interest,20]];
+ const ready=checks.every(([,n,min])=>n>=min)&&seats&&d.paid>=seats&&d.confirmed&&d.date;
+ $('result').textContent=seats?'Break-even at '+seats+' paid seats. Projected balance ₹'+(margin*d.paid-d.cost).toLocaleString('en-IN'):'Enter fixed costs and a positive contribution per seat.';
+ body='<main><b>Private planning · '+esc(date)+'</b><h1>'+(ready?'Ready for review':'Decision pending')+'</h1><p>'+esc($('result').textContent)+'</p></main><article><h2>Launch criteria</h2><ol>'+checks.map(([label,n,min])=>'<li><small>'+label+'</small>'+n+' / '+min+' '+(n>=min?'✓':'pending')+'</li>').join('')+'</ol><h2>Date checks</h2><p>'+esc(d.dates)+'</p></article>'
+ }else if(tab==='Email'){
+ const fill=v=>esc(v.replace(/\{(author|event|paper|ref)\}/g,(_,k)=>({author:'Dr Rao',paper:'Sample manuscript',event:d.short,ref:'DEMO-001'})[k]));
+ body='<main><b>'+esc(mail)+'</b><h1>'+fill(d.emails[mail][0])+'</h1></main><article><p>'+fill(d.emails[mail][1])+'</p></article>'
+ }else if(tab==='Form'){
+ body='<article><h2>'+esc(form)+'</h2><small>Preview only · No submission</small>'+d[forms[form]].map(([label,type,required])=>'<label>'+esc(label)+(required?' *':'')+(type==='textarea'?'<textarea rows="5"':'<input type="'+esc(type)+'"')+(required?' required':'')+'>'+(type==='textarea'?'</textarea>':'')+'</label>').join('')+'</article>'
+ }else{
+ body='<main><b>'+esc(d.mode)+' &nbsp; · &nbsp; '+(d.confirmed&&d.date?esc(date):'Date to be confirmed')+'</b><h1>'+esc(d.name)+'</h1><p>'+esc(d.theme)+'</p></main>';
+ for(const title of d.order){
+ const v=({'Research tracks':d.tracks,Programme:d.details,People:d.people,Fees:d.fees,'Review and publication':d.policy})[title];
+ if(v.trim())body+='<article><h2>'+esc(title)+'</h2>'+(title==='Research tracks'?'<ol>'+v.split('\n').filter(x=>x.trim()).map((x,i)=>'<li><small>Track '+String(i+1).padStart(2,'0')+'</small>'+esc(x)+'</li>').join('')+'</ol>':'<p>'+esc(v)+'</p>')+'</article>'
+ }
+ }
+ $('caption').textContent=tab==='Plan'?'Private plan':tab+' preview';
+ $('out').hidden=tab==='Plan';
+ frame.srcdoc=style+body+'<footer>ScholarVault · Review copy only</footer></html>'
+}
+function download(html,label){
+ const a=document.createElement('a');a.download=d.short.replace(/[^a-z0-9-]+/gi,'-')+'-'+label+'.html';a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+const original=document.documentElement.outerHTML;
+$('save').onclick=()=>{
+ const json=JSON.stringify(d).replaceAll('<','\\u003c');
+ download('<!doctype html>'+original.replace(/const seed=.*?;\nconst \$=/s,()=> 'const seed='+json+';\nconst $='),'Studio');
+ dirty=false;$('state').textContent='Copy requested · Check downloads'
+};
+$('copy').onclick=()=>{
+ if(!confirm('Start a new edition in this window? Save your current work first. Only layout, tracks, theme, forms and email templates carry over.'))return;
+ Object.assign(d,{short:'New edition',date:'',confirmed:false,details:'',fees:'',people:'',dates:'',policy:'',chair:0,speakers:0,campuses:0,interest:0,cost:0,fee:0,variable:0,paid:0});
+ tab='Site';draw();changed()
+};
+for(const k of ['desktop','phone'])$(k).onclick=()=>{
+ frame.style.maxWidth=k==='phone'?'390px':'100%';
+ for(const id of ['desktop','phone'])$(id).setAttribute('aria-pressed',id===k)
+};
+$('out').onclick=()=>download(frame.srcdoc,tab+'-review');
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}};
+draw()
+</script></html>

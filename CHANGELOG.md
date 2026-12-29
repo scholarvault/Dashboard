@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Organizer Website Studio
+
+- Create offline, editable conference plans from edition settings. Preview responsive pages, arrange sections, review form and email drafts, and compare proposed dates. The editor does not publish, send messages, or change live forms.
+
 ## 2026-12-28 · Editorial decisions and author access
 
 - Save confirmed screening actions immediately, clarify OLED selections and scope delivery badges to the actual message.
