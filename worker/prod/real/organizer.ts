@@ -382,7 +382,7 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
   app.on(["GET","POST"], "/real/organizer/:slug/website", async c=>{
     const a=await access(c,c.req.param("slug"));
     if ("error" in a) return c.json({error:a.error},a.status);
-    return manageSite(c.req.raw,dbOf(c),a.edition,String(c.get("userId")));
+    return manageSite(c.req.raw,dbOf(c),a.edition,String(c.get("userId")),{admin:!!await platformAccess?.isPlatformAdmin(c),token:c.env.STUDIO_DOMAIN_TOKEN||c.env.CLOUDFLARE_API_TOKEN});
   });
   app.get("/real/organizer/:slug/settings", async (c) => {
     const a = await access(c, c.req.param("slug"));

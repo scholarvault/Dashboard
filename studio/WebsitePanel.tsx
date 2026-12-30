@@ -22,7 +22,7 @@ function localParts(raw:unknown){
  const iso=/T.*(?:Z|[+-]\d\d:?\d\d)$/i.test(value)?new Date(ms+19800000).toISOString():value;
  return {day:iso.slice(0,10),time:iso.includes('T')?iso.slice(11,16):''};
 }
-type SiteHistory={revision:number;published?:number;history:Array<{revision:number;created_at:string;action:string}>;design?:Record<string,unknown>};
+type SiteHistory={preview?:boolean;admin?:boolean;connected?:boolean;label?:string;canBind?:boolean;revision:number;published?:number;history:Array<{revision:number;created_at:string;action:string}>;design?:Record<string,unknown>};
 function editorRequest(frame:Window|null|undefined,design?:Record<string,unknown>){
  return new Promise<Record<string,unknown>>((resolve,reject)=>{
   const channel=new MessageChannel();
@@ -43,10 +43,23 @@ export default function WebsitePanel(props:Props){
  const api=useOrgApi();
  const path='/real/organizer/'+slug+'/website';
  const [cloud,setCloud]=useState<SiteHistory|null>(null);
+ const [address,setAddress]=useState('');
  const [busy,setBusy]=useState(false);
+ async function checkAddress(){
+  const name=address.trim();
+  if(!name){setMessage('Enter an address first.');return}
+  setBusy(true);
+  try{
+   const r=await api<{available:boolean;connected?:boolean}>(path+'?checkAddress='+encodeURIComponent(name));
+   setMessage(name+'.scholarvault.in '+(r.connected?'is connected.':r.available?'is available. Checking does not reserve it.':'is already in use.'));
+  }catch(error){setMessage(error instanceof Error?error.message:'Unable to check address.')}
+  finally{setBusy(false)}
+ }
  async function change(action:'draft'|'publish'|'offline'|'restore',revision?:number){
   if(!cloud||busy)return;
-  if(action==='publish'&&!confirm('Publish this design at /events/'+slug+' using saved Organizer information? Only the design changes.'))return;
+  const label=cloud.label||(cloud.canBind?address.trim():undefined);
+  if(action==='publish'&&label&&(!/^[a-z][a-z0-9-]{1,61}[a-z0-9]$/.test(label)||label.includes('--'))){setMessage('Use 3–63 letters, numbers or single hyphens. Start with a letter and end with a letter or number.');return}
+  if(action==='publish'&&!confirm('Publish at '+(label?label+'.scholarvault.in':'/events/'+slug)+' using saved Organizer information?'+(label&&!cloud.label?' This address will stay with this edition.':'')))return;
   if(action==='offline'&&!confirm('Take this website offline? Conference records and registration remain unchanged.'))return;
   setBusy(true);setMessage('');
   try{
@@ -57,10 +70,10 @@ export default function WebsitePanel(props:Props){
     setMessage('Version '+revision+' loaded for review. Publish to replace the live design.');
    }else{
     const design=await editorRequest(frame.current?.contentWindow);
-    const result=await api<{revision:number}>(path,{method:'POST',body:JSON.stringify({action,revision:cloud.revision,design})});
-    setCloud({...cloud,revision:result.revision,published:action==='draft'?cloud.published:action==='publish'?result.revision:undefined,
+    const result=await api<{revision:number;label?:string}>(path,{method:'POST',body:JSON.stringify({action,label:action==='publish'?label:undefined,revision:cloud.revision,design})});
+    setCloud({...cloud,connected:action==='publish'?!!result.label:cloud.connected,label:result.label||cloud.label,revision:result.revision,published:action==='draft'?cloud.published:action==='publish'?result.revision:undefined,
      history:[{revision:result.revision,action,created_at:new Date().toISOString()},...cloud.history].slice(0,15)});
-    setMessage(action==='draft'?'Shared draft saved.':action==='publish'?'Website published.':'Website offline.');
+    setMessage(action==='draft'?'Shared draft saved.':action==='publish'?result.label&&!cloud.label?'Published. The new address may take a few minutes to activate.':'Website published.':'Website offline.');
    }
   }catch(err){setMessage(err instanceof Error?err.message:'Please try again.')}
   finally{setBusy(false)}
@@ -116,7 +129,7 @@ export default function WebsitePanel(props:Props){
       try{
        const remote=await api<SiteHistory>(path);
        if(!Array.isArray(remote.history))throw Error();
-       setCloud(remote);seed.sharedDesign=remote.design;
+       setAddress(remote.label??slug.replaceAll('-','').slice(0,63));setCloud(remote);seed.sharedDesign=remote.design;
       }catch{setMessage('Shared storage unavailable. You can still edit and download a local design.')}
      }
      try{seed.deviceHistory=await deviceVersions(scope)}
@@ -150,13 +163,18 @@ export default function WebsitePanel(props:Props){
    <div className="flex h-14 items-center gap-3 overflow-x-auto whitespace-nowrap border-b border-line px-4 text-sm">
     <b>Website Studio</b>
     {cloud&&<>
+     {(cloud.admin||cloud.label)&&<label className="inline-flex items-center rounded-xl border border-line px-2 py-1 text-xs">
+      <input aria-label="Conference subdomain" placeholder="Optional address" className="w-32 bg-transparent p-1 text-right font-semibold" disabled={busy||!!cloud.label} maxLength={63} value={address} onChange={e=>setAddress(e.target.value.toLowerCase())}/>.scholarvault.in
+      {!cloud.connected&&!cloud.canBind&&<span className="ml-2 text-ink-2">{cloud.preview?'Preview only':'Setup required'}</span>}
+     </label>}
+     {cloud.admin&&<button className="rounded-xl border border-line px-3 py-2" disabled={busy} onClick={checkAddress}>Check address</button>}
      <button disabled={busy} onClick={()=>change('draft')}>Save shared draft</button>
      <select disabled={busy} aria-label="Review a version" value="" onChange={e=>void change('restore',Number(e.target.value))}>
       <option value="" disabled>Versions</option>
       {cloud.history.map(r=><option key={r.revision} value={r.revision}>v{r.revision} · {r.action} · {new Date(r.created_at).toLocaleString()}</option>)}
      </select>
-     <button className="rounded-xl bg-ink px-3 py-2 text-surface" disabled={busy||props.pending} onClick={()=>change('publish')}>{props.pending?'Save settings first':'Publish'}</button>
-     {cloud.published&&<><a href={'/events/'+slug} target="_blank" rel="noopener">View live ↗</a><button disabled={busy} onClick={()=>change('offline')}>Take offline</button></>}
+     <button className="rounded-xl bg-ink px-3 py-2 text-surface" disabled={busy||props.pending||cloud.preview} onClick={()=>change('publish')}>{cloud.preview?'Publish on main':props.pending?'Save settings first':'Publish'}</button>
+     {cloud.published&&<><a href={cloud.label&&cloud.connected?'https://'+cloud.label+'.scholarvault.in':'/events/'+slug} target="_blank" rel="noopener">View live ↗</a><button disabled={busy||cloud.preview} onClick={()=>change('offline')}>Take offline</button></>}
     </>}
     <button disabled={busy} className="ml-auto" onClick={()=>modal.current?.close()}>Close ×</button>
    </div>

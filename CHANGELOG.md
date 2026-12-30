@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Conference publishing
+
+- Let platform admins connect a dedicated conference address at publish time when domain provisioning is configured. Preserve the address across drafts, offline periods and restored versions.
+
 ## Unreleased · Recording, workshops and Vault PDFs
 
 - Move portrait detection off the UI thread on supported browsers. Combine slide navigation, More and Stop in one auto-hiding row.

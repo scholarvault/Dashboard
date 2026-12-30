@@ -1,3 +1,4 @@
+import {conferenceLabel,lookupDomain,studioReadCheck} from './studio-domain';
 import {serveSite,domainTarget,showcase} from './conference-site';
 import { report, firecrawlBalance } from "./usage-report";
 import { handleDedicatedQuickPay, isDedicatedQuickPay } from "./quickpay-dedicated";
@@ -100,7 +101,7 @@ import {
 import {myPaperRows, productionPaperEmails} from "./paper-access";
 import { receive, providerSecret } from "./prod/callbacks";
 import { APP_HOST, APP_CLERK_PUBLIC } from "../src/production-host";
-type Env = StageEnv &
+type Env = StageEnv & {STUDIO_DOMAIN_TOKEN?:string} &
   PushEnv &
   CheckoutRecoveryEnv &
   ConnectorEnv &
@@ -3452,6 +3453,9 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
       request.headers.delete("X-ScholarVault-Preview");
     }
     const path = url.pathname;
+    if (url.hostname==='preview.app.scholarvault.in'&&path==='/api/health/studio'&&request.method==='GET'){
+      return Response.json({domainRead:await studioReadCheck(env.STUDIO_DOMAIN_TOKEN||env.CLOUDFLARE_API_TOKEN)},{headers:{'Cache-Control':'no-store'}});
+    }
     if (url.hostname==="pay.scholarvault.in" && path==="/") return directPay(request);
     if (isRetiredQuickPayAdmin(url)) return retiredQuickPayAdmin(request);
     if (isDedicatedQuickPay(url)) {
@@ -3479,7 +3483,19 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     }
     const { CLERK_PRODUCTION_SECRET_KEY: liveKey, ...base } = env;
     const asset = !path.startsWith("/api/") && base.ASSETS;
-    const domain=domainTarget(url);
+    const label=conferenceLabel(url.hostname);
+    let domain=domainTarget(url);
+    if(label){
+      const dbUrl=base.SUPABASE_URL??base.NEXT_PUBLIC_SUPABASE_URL;
+      if(!dbUrl||!base.SUPABASE_SERVICE_ROLE_KEY)return new Response('Unavailable',{status:503});
+      try{
+        const db=createClient(dbUrl,base.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+        const slug=await lookupDomain(db,label);
+        if(!slug)return new Response('Not found',{status:404});
+        domain=domainTarget(url,slug);
+      }catch{return new Response('Unavailable',{status:503})}
+    }
+    if(domain?.kind==='site'&&!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
     if(domain?.kind==='missing')return new Response('Not found',{status:404});
     if(domain?.kind==='app')return Response.redirect('https://'+APP_HOST+path,302);
     if(domain?.kind==='api')return app.fetch(request,base,ctx);

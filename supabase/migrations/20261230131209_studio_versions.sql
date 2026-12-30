@@ -1,4 +1,4 @@
--- Approval required. No change to existing conference tables or public grants.
+-- No change to existing conference tables or public grants.
 begin;
 create table public.conference_site_versions (
  conference_edition_id uuid not null references public.conference_editions(id) on delete cascade,
