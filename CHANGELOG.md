@@ -2,6 +2,7 @@
 
 ## Unreleased · Recording, workshops and Vault PDFs
 
+- Move portrait detection off the UI thread on supported browsers. Combine slide navigation, More and Stop in one auto-hiding row.
 - Reset the floating player after each exit and use the playing camera tile for solo iPhone calls where available.
 - Keep native floating video attached across Stage layout changes. Add microphone, camera, return and leave controls in supported desktop mini windows.
 - Smooth background blur in Recording Studio and add local processing for compatible iPhones in Virtual Stage. Use floating stage controls and confirm workshop closure without blocking video processing.

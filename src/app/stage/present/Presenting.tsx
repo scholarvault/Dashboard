@@ -7,7 +7,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
-import { AppWindow, FileText, FileUp, Maximize2, Minimize2, MonitorUp, Mouse, PictureInPicture2, RefreshCw, ScreenShareOff, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
+import { Ellipsis, AppWindow, FileText, FileUp, Maximize2, Minimize2, MonitorUp, Mouse, PictureInPicture2, RefreshCw, ScreenShareOff, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useShared, useSharedScroll, useSharedZoom } from "./share";
 import { stopDocPresentation, useDocShow } from "./doc-present";
@@ -229,8 +229,24 @@ export function PresentationViewport({ children, identity, actions, tools, onSto
   const viewport=useRef<HTMLDivElement>(null),body=useRef<HTMLDivElement>(null),toolbar=useRef<HTMLDivElement>(null);
   const [controlsVisible,setControlsVisible]=useState(true);
   const idle=useRef<number|undefined>(undefined);
-  const reveal=()=>{setControlsVisible(true);clearTimeout(idle.current);idle.current=window.setTimeout(()=>{if(!toolbar.current?.matches(":hover,:focus-within")&&!toolbar.current?.querySelector("details[open],button[aria-expanded=true]"))setControlsVisible(false)},5000)};
-  useEffect(()=>{reveal();return()=>clearTimeout(idle.current)},[identity]);
+  const [more,setMore]=useState(false);
+  const opener=useRef<HTMLButtonElement>(null);
+  const reveal=()=>{
+    setControlsVisible(true);
+    clearTimeout(idle.current);
+    idle.current=window.setTimeout(()=>{
+      if(!toolbar.current?.querySelector("details[open],button[aria-expanded=true],:focus-visible"))setControlsVisible(false);
+    },2600);
+  };
+  useEffect(()=>{setMore(false);reveal();return()=>clearTimeout(idle.current)},[identity]);
+  useEffect(()=>{
+    if(!more)return;
+    const outside=(e:PointerEvent)=>{if(!toolbar.current?.contains(e.target as Node)){setMore(false);reveal()}};
+    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.stopPropagation();setMore(false);opener.current?.focus();reveal()}};
+    document.addEventListener("pointerdown",outside,true);
+    document.addEventListener("keydown",escape,true);
+    return()=>{document.removeEventListener("pointerdown",outside,true);document.removeEventListener("keydown",escape,true)};
+  },[more]);
   const [size,setSize]=useState({width:1,height:1}),[ratio,setRatio]=useState(16/9),[wide,setWide]=useState(false),[zoom,setZoom]=useState(1),[immersive,setImmersive]=useState(false);
   useLayoutEffect(()=>{const el=viewport.current;if(!el)return;const measure=()=>setSize({width:Math.max(1,el.clientWidth),height:Math.max(1,el.clientHeight)});const ro=new ResizeObserver(measure);ro.observe(el);measure();return()=>ro.disconnect();},[]);
   useEffect(()=>{setWide(false);setZoom(1);setRatio(16/9);setImmersive(false);},[identity]);
@@ -256,8 +272,13 @@ export function PresentationViewport({ children, identity, actions, tools, onSto
         <div ref={body} data-presentation-content className="relative shrink-0 overflow-hidden" style={{width,height}}>{children}</div>
       </div>
     </div>
-    <div ref={toolbar} data-controls-visible={controlsVisible?"true":"false"} className="sv-presentation-toolbar absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-1 p-1" data-presentation-control-rail>
-      {tools&&<div className="flex shrink-0 items-center justify-center">{tools}</div>}
+    <div ref={toolbar} data-controls-visible={controlsVisible?"true":"false"} onBlurCapture={reveal} className="sv-presentation-toolbar" data-presentation-control-rail>
+      <div className="sv-slide-row">
+        {tools}
+        <button ref={opener} type="button" aria-label="More presentation options" aria-expanded={more} onClick={()=>setMore(v=>!v)} className="sv-more"><Ellipsis size={19}/></button>
+        {onStop&&<button type="button" aria-label="Stop presenting" className="sv-stop" onClick={onStop}><ScreenShareOff size={16}/>Stop</button>}
+      </div>
+      <div hidden={!more} className="sv-slide-options" role="group" aria-label="Presentation options">
       <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-line bg-[var(--sv-stage-surface,#000)] p-0.5 text-ink [scrollbar-width:none]" role="group" aria-label="Presentation viewing controls">
       <button type="button" aria-pressed={!wide&&zoom===1} title="Fit the whole page" onClick={()=>{setWide(false);setZoom(1);viewport.current?.scrollTo(0,0);}} className={mode}>Fit page</button>
       <button type="button" aria-pressed={wide&&zoom===1} title="Fill the available width" onClick={()=>{setWide(true);setZoom(1);viewport.current?.scrollTo(0,0);}} className={mode}>Full width</button>
@@ -270,7 +291,7 @@ export function PresentationViewport({ children, identity, actions, tools, onSto
       </div>
       {actions&&<div className="flex max-w-full min-w-0 shrink-0 flex-wrap items-center justify-center gap-1">{actions}</div>}
       {ownActions}
-      {immersive&&onStop&&!ownActions&&<button type="button" onClick={onStop} aria-label="Stop presenting" title="Stop presenting" className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-bad/35 bg-bad/15 px-2.5 text-xs font-semibold text-bad hover:bg-bad hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--sv-stage-accent)]"><ScreenShareOff className="size-4" aria-hidden="true"/>Stop</button>}
+      </div>
     </div>
   </div>;
 }
