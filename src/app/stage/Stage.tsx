@@ -17,10 +17,10 @@
  * Built from the kit's own tiles and screen share view; the kit's grid would keep the first share
  * in front and has no way to choose another, so the arrangement is ours.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState,type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import "./stage-polish.css";
-import {PresentationDivider} from "./PresentationDivider";
+import {PresentationCameraRail,PresentationCameraPicker,type PresentationCameraMode} from "./PresentationCameraRail";
 import { Mic, Columns2, LayoutGrid, MicOff, MonitorUp, Pin, PinOff, Presentation, ScreenShareOff, UserRound } from "lucide-react";
 import { roleOf, TimerPill, type StageTimer } from "./host/HostPanel";
 import { askToStop } from "./host/stop-share";
@@ -147,11 +147,11 @@ function MicState({meeting,peer}:{meeting:Meeting;peer:Peer}){
 }
 
 /** One person's tile, as the kit's grids draw it. */
-function Tile({ p, meeting, unmirrorSelf = false, photoPreview }: { p: Peer; meeting: Meeting; unmirrorSelf?: boolean; photoPreview?: HTMLCanvasElement|null }) {
+function Tile({ p, meeting, unmirrorSelf = false, photoPreview,contain = false }: { p: Peer; meeting: Meeting; unmirrorSelf?: boolean; photoPreview?: HTMLCanvasElement|null;contain?:boolean }) {
   const localPreview=p.id===meeting.self.id?photoPreview:null;
   return (
     <>
-    <RtkParticipantTile participant={p} meeting={meeting} nameTagPosition="bottom-left" className={cn("sv-fit-camera !h-full !w-full",localPreview && "sv-photo-preview",unmirrorSelf && p.id === meeting.self.id && !localPreview && "sv-unmirror-camera")}>
+    <RtkParticipantTile participant={p} meeting={meeting} nameTagPosition="bottom-left" className={cn("sv-fit-camera !h-full !w-full",contain&&"sv-camera-contain",localPreview && "sv-photo-preview",unmirrorSelf && p.id === meeting.self.id && !localPreview && "sv-unmirror-camera")}>
       <RtkAvatar participant={p} size="sm" />
       <PhotoSelfPreview canvas={localPreview}/>
     </RtkParticipantTile>
@@ -256,8 +256,8 @@ function ShareStack({ shares, meeting, onPick, control }: { shares: Peer[]; meet
 }
 
 /** People beside a presentation: a column on wide screens, a row on phones. */
-function PeopleRail({ people, meeting, unmirrorSelf = false, photoPreview }: { people: Peer[]; meeting: Meeting; unmirrorSelf?: boolean;photoPreview?: HTMLCanvasElement|null }) {
-  return <CameraStrip people={people} self={meeting.self.id} tile={p => <Tile p={p} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} />} />;
+function PeopleRail({ people, meeting, unmirrorSelf = false, photoPreview,featured }: { people: Peer[]; meeting: Meeting; unmirrorSelf?: boolean;photoPreview?: HTMLCanvasElement|null;featured?:string }) {
+  return <CameraStrip people={people} self={meeting.self.id} featured={featured} tile={p => <Tile p={p} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} contain />} />;
 }
 
 const BACK: Record<View, string> = { auto: "auto", side: "side by side", speaker: "speaker", gallery: "gallery" };
@@ -325,7 +325,7 @@ function AudioSpotlight({ person, title, timer }: { person: Peer; title: string;
   );
 }
 
-export function Stage({ meeting, view, control, title, timer, unmirrorSelf = false, photoPreview }: { meeting: Meeting; view: View; control: ShareControl; title: string; timer: StageTimer; unmirrorSelf?: boolean;photoPreview?: HTMLCanvasElement|null }) {
+export function Stage({ meeting, view, control, title, timer, unmirrorSelf = false, photoPreview,presentingActions,onOwnPresentationVisible }: { meeting: Meeting; view: View; control: ShareControl; title: string; timer: StageTimer; unmirrorSelf?: boolean;photoPreview?: HTMLCanvasElement|null;presentingActions?:ReactNode;onOwnPresentationVisible?:(visible:boolean)=>void }) {
   const compact = useCompactStage();
   const doc=useDocShow();
   const stopOwn=()=>void (doc.status==="presenting"?stopDocPresentation(meeting):meeting.self.disableScreenShare()).catch(()=>{});
@@ -333,10 +333,11 @@ export function Stage({ meeting, view, control, title, timer, unmirrorSelf = fal
   const { people, shares, speaker, selfOnStage, total } = useStageRoster(meeting);
   const capacity = Math.min(view==="gallery"?20:12,galleryCapacity(width, height, compact));
   const [picked, setPicked] = useState<string | null>(null);
+  const [cameraMode,setCameraMode]=useState<PresentationCameraMode|null>(null);
   const newest = shares[0]?.id ?? null;
   const pinned = shares.find((s) => s.id === control.pinned) ? control.pinned : null;
   // A new share, a new pin, or a new view each start fresh: a pick lasts until one of them changes.
-  useEffect(() => setPicked(null), [newest, view, pinned]);
+  useEffect(() => {setPicked(null);setCameraMode(null)}, [newest, view, pinned]);
 
   // A pinned share that ends unpins itself (a host's client clears the key).
   const shareIds = shares.map((s) => s.id).join(",");
@@ -351,6 +352,8 @@ export function Stage({ meeting, view, control, title, timer, unmirrorSelf = fal
   const front = shares.find((s) => s.id === picked) ?? shares.find((s) => s.id === pinned) ?? shares[0] ?? null;
   const sideBySide = view === "side" && shares.length > 1 && !pinned && !picked;
   const presenting = !!front && !sideBySide && (view === "auto" || view === "side" || !!picked || !!pinned);
+  const ownVisible=sideBySide?shares.slice(0,4).some(p=>p.id===meeting.self.id):presenting&&front?.id===meeting.self.id;
+  useEffect(()=>{onOwnPresentationVisible?.(!!ownVisible);return()=>onOwnPresentationVisible?.(false)},[ownVisible,onOwnPresentationVisible]);
   const waiting = useMemo(() => shares.filter((s) => !presenting || s.id !== front?.id), [shares, presenting, front]);
   // Keep SDK active-speaker priority while presenting or using Speaker view. Gallery pages are subscribed by the
   // SDK (including off-page audio). Reserve one of the phone's six places for the local on-stage card.
@@ -368,7 +371,7 @@ export function Stage({ meeting, view, control, title, timer, unmirrorSelf = fal
         <div className={cn("grid min-h-0 min-w-0 flex-1 gap-2", shares.length === 2 ? "sm:grid-cols-2" : "grid-cols-2")}>
           {shares.slice(0, 4).map((p) => (
             <div key={p.id} data-present-frame className="relative min-h-0 overflow-hidden rounded-2xl bg-[var(--sv-stage-surface,#000)]">
-              <PresentationViewport identity={p.id} tools={p.id===meeting.self.id?<PresentTools inline/>:undefined} actions={<ShareActions p={p} meeting={meeting} control={control}/>} onStop={p.id===meeting.self.id?stopOwn:undefined}><RtkScreenshareView participant={p} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" /></PresentationViewport>
+              <PresentationViewport identity={p.id} tools={p.id===meeting.self.id?<PresentTools inline/>:undefined} actions={<ShareActions p={p} meeting={meeting} control={control}/>} ownActions={p.id===meeting.self.id?presentingActions:undefined} onStop={p.id===meeting.self.id?stopOwn:undefined}><RtkScreenshareView participant={p} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" /></PresentationViewport>
             </div>
           ))}
         </div>
@@ -376,24 +379,25 @@ export function Stage({ meeting, view, control, title, timer, unmirrorSelf = fal
       </div>
     );
 
-  const pairedSpeaker = presenting && view==="side" && !pinned && !picked && shares.length===1 ? (people.find(p=>p.id===speaker?.id && p.id!==front?.id) ?? people.find(p=>p.id!==front?.id) ?? speaker) : null;
+  const mode:PresentationCameraMode=cameraMode??(view==="side"||people.length>1?"side":"float");
   if (presenting && front)
     return (
-      <div ref={frame} className="flex h-full min-h-0 gap-2 max-sm:flex-col">
+      <div ref={frame} data-presentation-layout={mode} className="relative flex h-full min-h-0 gap-2 max-sm:flex-col">
         <div data-present-frame className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl bg-[var(--sv-stage-surface,#000)]">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={front.id} initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }} className="h-full w-full">
-              <PresentationViewport identity={front.id} tools={front.id===meeting.self.id?<PresentTools inline/>:undefined} onStop={front.id===meeting.self.id?stopOwn:undefined} actions={<>
+              <PresentationViewport identity={front.id} tools={front.id===meeting.self.id?<PresentTools inline/>:undefined} onStop={front.id===meeting.self.id?stopOwn:undefined} ownActions={front.id===meeting.self.id?presentingActions:undefined} actions={<>
                 {picked&&(picked!==(pinned??newest)||view!=="auto")&&<button type="button" onClick={()=>setPicked(null)} className={cn(pill,"hover:bg-white/10")} title={pinned?"Back to the pinned presentation":view==="auto"?"Back to the newest":`Back to ${BACK[view]}`}>Back</button>}
+                {people.length>0&&<PresentationCameraPicker mode={mode} change={setCameraMode}/>}
                 <ShareActions p={front} meeting={meeting} control={control}/>
               </>}><RtkScreenshareView participant={front} meeting={meeting} nameTagPosition="bottom-left" className="!h-full !w-full" /></PresentationViewport>
             </motion.div>
           </AnimatePresence>
           <ShareStack shares={waiting} meeting={meeting} onPick={pick} control={control} />
         </div>
-        {pairedSpeaker && <div className="flex min-h-0 min-w-0 flex-1"><CameraGallery people={[pairedSpeaker]} self={meeting.self.id} tile={tile} width={width} height={height} compact={compact}/></div>}
-        {!pairedSpeaker&&people.length>0&&<PresentationDivider vertical={width<640}/>}
-        <PeopleRail people={pairedSpeaker ? people.filter(p=>p.id!==pairedSpeaker.id) : people} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} />
+        {people.length>0&&<PresentationCameraRail mode={mode} compact={compact}>
+          <PeopleRail people={people} meeting={meeting} featured={front.id} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview}/>
+        </PresentationCameraRail>}
       </div>
     );
 

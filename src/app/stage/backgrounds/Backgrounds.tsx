@@ -80,7 +80,7 @@ const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const rawId = (m: Meeting) => m.self.videoEnabled && m.self.rawVideoTrack?.readyState === "live" ? m.self.rawVideoTrack.id : null;
 const processed = (m: Meeting) => Boolean(rawId(m) && m.self.videoTrack?.readyState === "live" && m.self.videoTrack.id !== rawId(m));
 type CaptureBudget = { track: MediaStreamTrack; previous: MediaTrackConstraints };
-type Session = { meeting: Meeting; live: boolean; desired: BgChoice; photo: string | null; middleware: Middleware | null; optical: OpticalFlowEffect | null; transformer: Transformer | null; profileKey: string | null; enhanced: boolean; applied: BgChoice; track: string | null; queue: Promise<void>; running: boolean; failedTrack: string | null; budget: CaptureBudget | null };
+type Session = { meeting: Meeting; live: boolean; desired: BgChoice; photo: string | null; middleware: Middleware | null; optical: OpticalFlowEffect | null; transformer: Transformer | null; profileKey: string | null; enhanced: boolean; applied: BgChoice; track: string | null; queue: Promise<void>; running: boolean; failedTrack: string | null; budget: CaptureBudget | null; avoidOptical:string|null };
 
 /** The full landscape mask stays the same; only the camera-sized processing surface
  * is lighter on modest desktops. Leave low-resolution, mobile, portrait and
@@ -185,17 +185,18 @@ export function useBackground(meeting: Meeting | undefined) {
         }
         if (!s.live) return;
         if (next === "none") {await restoreCapture(s);setMotionQuality(false);return;}
-        const local=canUseLocalPortrait();
-        const VB=local?null:(await loadLib()).default;
+        // Reuse the Recording Studio's same MediaPipe blur on desktop and iOS.
+        // Uploaded photos keep the established desktop GPU mirror path.
+        const local=canUseLocalPortrait()&&(appleMobile()||next!=="upload")&&s.avoidOptical!==rawId(s.meeting);
+        let VB=local||appleMobile()?null:(await loadLib().catch(()=>null))?.default;
         if (!local && !VB?.isSupported()) throw new Error("unsupported");
         if (!rawId(s.meeting)) return;
         const hints = deviceHints(), aspect = cameraAspect(s.meeting);
         const webkit = /Safari/i.test(navigator.userAgent) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(navigator.userAgent);
-        const opticalCandidate = local || !hints.mobile && "gpu" in navigator && !!s.meeting.self.rawVideoTrack;
+        const opticalCandidate = local || !hints.mobile && "gpu" in navigator && !!s.meeting.self.rawVideoTrack && s.avoidOptical!==rawId(s.meeting);
         let reducedCapture=false;
-        // The GPU compositor retains the actual camera resolution. The 720p budget is
-        // only for the old inference pipeline, not the new optical-flow path.
-        if (opticalCandidate&&!local) { if(s.budget) await restoreCapture(s); } else reducedCapture=await lightenCapture(s);
+        // The optical compositor limits its own output; only cap raw capture for the older SDK engine.
+        if (opticalCandidate) { if(s.budget) await restoreCapture(s); } else reducedCapture=await lightenCapture(s);
         if (!s.live || !rawId(s.meeting)) return;
         const primary = backgroundQuality(webkit ? "canvas2dCpu" : "webgl2", hints, aspect);
         const profiles = [primary];
@@ -214,9 +215,11 @@ export function useBackground(meeting: Meeting | undefined) {
             await s.meeting.self.setVideoMiddlewareGlobalConfig({disablePerFrameCanvasRendering:true});
             optical = await createEffect(track, next, s.photo, () => {
               if (!s.live || s.optical !== optical) return;
-              s.failedTrack = rawId(s.meeting); setChoice("none"); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);
-              setError("The enhanced effect stopped. The video is blanked; choose None or reapply the effect to retry.");
-            }, hints.cores <= 4 && hints.memory !== undefined && hints.memory <= 4 ? "xs" : "medium");
+              s.failedTrack = rawId(s.meeting); if(!appleMobile())s.avoidOptical=s.failedTrack;setChoice("none"); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);
+              setError(appleMobile()?"The effect stopped. Video is blanked; choose None or retry.":"The effect stopped. Video is blanked; choose None, or retry with the compatibility engine.");
+            }, hints.cores <= 8 || (hints.memory !== undefined && hints.memory <= 4) ? "xs" : "medium", () => {
+              if(s.live&&s.optical===optical){setEffectEngine("local");setMotionQuality(true);}
+            });
             if (!s.live || rawId(s.meeting) !== track.id) { optical.dispose(); return; }
             const mw: Middleware = optical.middleware;
             const result = await s.meeting.self.addVideoMiddleware(mw);
@@ -225,7 +228,7 @@ export function useBackground(meeting: Meeting | undefined) {
             for (let n=0;n<30 && s.live && rawId(s.meeting)===track.id && !processed(s.meeting);n++) await delay(100);
             if (!s.live) return;
             if (!processed(s.meeting) || optical.failed() || rawId(s.meeting) !== track.id) throw new Error("optical-track");
-            s.enhanced = true; appliedRawId=track.id; applied=true;
+            s.enhanced = !local; appliedRawId=track.id; applied=true;
           } catch {
             // If the runtime cannot start, fall back to the existing effects engine.
             // Do not leave an attached, failed canvas or camera clone behind.
@@ -237,6 +240,7 @@ export function useBackground(meeting: Meeting | undefined) {
             optical?.dispose();
           }
         }
+        if(!applied&&!VB&&!appleMobile())VB=(await loadLib().catch(()=>null))?.default;
         if (!applied && !VB?.isSupported()) throw new Error(local?"local-effect":"unsupported");
         if (!applied && opticalCandidate) reducedCapture=await lightenCapture(s);
         for (const q of applied ? [] : profiles) {
@@ -275,7 +279,7 @@ export function useBackground(meeting: Meeting | undefined) {
         }
         if (!applied) throw new Error("effect");
         s.applied = next; s.track = appliedRawId; s.failedTrack = null;
-        if (s.live) { setChoice(next); setEffectEngine(local?"local":s.optical ? "optical-flow" : "cloudflare");setPhotoPreview(s.optical?.photoPreview??null); setEdgeProfile(s.enhanced ? "enhanced" : "balanced");setMotionQuality(reducedCapture); }
+        if (s.live) { setChoice(next); setEffectEngine(s.optical?(local?"local":"optical-flow"):"cloudflare");setPhotoPreview(s.optical?.photoPreview??null); setEdgeProfile(s.enhanced ? "enhanced" : "balanced");setMotionQuality(reducedCapture); }
       } catch (e) {
         if (!s.live) return;
         s.failedTrack = rawId(s.meeting);
@@ -297,7 +301,7 @@ export function useBackground(meeting: Meeting | undefined) {
     const saved = knownChoices.includes(stored) && (stored !== "upload" || photo) ? stored : "none";
     // Retired presets resolve to None; preserve the independently stored personal photo.
     if (stored && stored !== saved) write(keys.choice, saved);
-    const s: Session = { meeting, live: true, desired: saved, photo, middleware: null, optical: null, transformer: null, profileKey: null, enhanced: false, applied: "none", track: null, queue: Promise.resolve(), running: false, failedTrack: null, budget: null };
+    const s: Session = { meeting, live: true, desired: saved, photo, middleware: null, optical: null, transformer: null, profileKey: null, enhanced: false, applied: "none", track: null, queue: Promise.resolve(), running: false, failedTrack: null, budget: null, avoidOptical:null };
     session.current = s;
     setUpload(photo); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);setMotionQuality(false); setChoice("none"); setDesired(saved); setBusy(false); setError(""); setSupported(null);
     if(canUseLocalPortrait()){setSupported(true);if(saved!=="none")void enqueue(s,true)}
@@ -306,7 +310,7 @@ export function useBackground(meeting: Meeting | undefined) {
     const sync = () => {
       clearTimeout(timer);
       if (!s.live) return;
-      if (!rawId(meeting)) { s.optical?.dispose(); setChoice("none"); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);setMotionQuality(false); s.track=null; s.failedTrack = null; return; }
+      if (!rawId(meeting)) { s.optical?.dispose(); setChoice("none"); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);setMotionQuality(false); s.track=null; s.failedTrack = null; s.avoidOptical=null; return; }
       if (s.desired !== "none") timer = setTimeout(() => void enqueue(s), 350);
     };
     meeting.self.on("videoUpdate", sync); meeting.self.on("roomJoined", sync);
@@ -421,7 +425,7 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
         ) : bg.error ? (
           <span className="text-bad">{bg.error}</span>
         ) : (
-          bg.effectEngine==="local" && !bg.pending ? "Live background effect applied on this device." : bg.pending ? "Camera off or effect pending. Turn the camera on to check the live preview." : bg.choice === "upload" && bg.photoPreview ? "Your mirrored self-view keeps photo text readable. The photo stays on this device." : bg.choice === "upload" && bg.effectEngine === "cloudflare" ? "This browser shows the photo as other participants see it. Separate mirrored photo previews require supported WebGPU." : bg.choice !== "none" && bg.effectEngine === "optical-flow" ? "Enhanced optical-flow blur is active. Camera effects stay on your device." : bg.choice !== "none" && bg.motionQuality ? "Smoother effects mode (up to 720p). Normal camera quality returns when effects are off." : bg.choice !== "none" && bg.edgeProfile === "enhanced" ? "Enhanced desktop background effects are active. Your photo stays on this device." : "Done on this device. Your photo isn't uploaded anywhere."
+          bg.effectEngine==="local" && !bg.pending ? bg.motionQuality ? "Lightweight background effect active for smoother motion." : "Live background effect applied on this device." : bg.pending ? "Camera off or effect pending. Turn the camera on to check the live preview." : bg.choice === "upload" && bg.photoPreview ? "Your mirrored self-view keeps photo text readable. The photo stays on this device." : bg.choice === "upload" && bg.effectEngine === "cloudflare" ? "This browser shows the photo as other participants see it. Separate mirrored photo previews require supported WebGPU." : bg.choice !== "none" && bg.effectEngine === "optical-flow" ? "Adaptive background effect active (up to HD). Camera effects stay on your device." : bg.choice !== "none" && bg.motionQuality ? "Smoother effects mode (up to 720p). Normal camera quality returns when effects are off." : bg.choice !== "none" && bg.edgeProfile === "enhanced" ? "Enhanced desktop background effects are active. Your photo stays on this device." : "Done on this device. Your photo isn't uploaded anywhere."
         )}
       </p>
     </div>

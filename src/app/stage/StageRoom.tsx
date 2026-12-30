@@ -786,15 +786,19 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
   // Phones, full screen: the stage reserves the measured header and dock while they are visible. They fade
   // away after a few quiet seconds or on a tap on the video, and come back on the next tap.
   const [immersive,setImmersive]=useState(false);
+  const [ownPresentationVisible,setOwnPresentationVisible]=useState(false);
   const [leaveOpen,setLeaveOpen]=useState(false);
   const busy = workshop || slides || panel || more || pickBg || presentFile || leaveOpen || audioAccessOpen || presenting;
-  const visibility = useStageChromeVisibility(shell,chrome,phone,busy,immersive);
+  const expanded=(immersive||full.on)&&!busy;
+  const chromeCanHide=phone||expanded;
+  const visibility = useStageChromeVisibility(shell,chrome,chromeCanHide,busy,expanded);
+  const presentActions=presenting?<PresentingBar meeting={meeting} popOut={mini.available||pip||videoPip?togglePip:undefined} onPresentFile={()=>setPresentFile(true)} inline/>:undefined;
   const onStageTap = (e: React.MouseEvent) => {
-    if (!phone || e.nativeEvent.composedPath().some(node => node instanceof Element &&
+    if (!chromeCanHide || e.nativeEvent.composedPath().some(node => node instanceof Element &&
       node.matches("button,a,input,textarea,select,[contenteditable],[role=button],[role=menuitem],[data-stage-interactive]"))) return;
     visibility.toggle();
   };
-  const expanded=phone&&immersive&&!busy;
+
 
   // Something unread that has no button in the dock right now: a dot on More says it's in there.
   const moreDot = (signals.unread > 0 && !slots.includes("chat")) || (signals.pollHot && !slots.includes("polls"));
@@ -802,7 +806,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
   return (
     // Pinned to the whole visible screen (not h-dvh, which leaves out the part a phone's
     // address bar can cover and showed the page's cream behind the dock).
-    <div ref={shell} onPointerDown={visibility.activity} onKeyDown={visibility.activity} className="fixed inset-0 z-0 flex min-h-0 flex-col overflow-hidden bg-[var(--sv-stage-bg)] text-ink" data-stage-shell data-stage-immersive={expanded?"true":"false"}>
+    <div ref={shell} onPointerMove={!phone&&expanded?visibility.reveal:undefined} onPointerDown={visibility.activity} onKeyDown={visibility.activity} className="fixed inset-0 z-0 flex min-h-0 flex-col overflow-hidden bg-[var(--sv-stage-bg)] text-ink" data-stage-shell data-stage-immersive={expanded?"true":"false"}>
       <div ref={audioPlayback.root} className="pointer-events-none absolute size-px overflow-hidden opacity-0" aria-hidden="true" />
       <header ref={chrome.header} data-stage-header
         className={cn(
@@ -827,10 +831,10 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col sm:px-3 sm:py-2", expanded ? "max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)]" : "max-sm:pt-[var(--sv-stage-top,64px)] max-sm:pb-[var(--sv-stage-bottom,72px)]")} onClick={onStageTap}>
+        <div data-stage-body className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col sm:px-3 sm:py-2", expanded ? "max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)]" : "max-sm:pt-[var(--sv-stage-top,64px)] max-sm:pb-[var(--sv-stage-bottom,72px)]")} onClick={onStageTap}>
           <div className="shrink-0 px-2" data-stage-interactive><BreakoutStatus meeting={meeting} presets={breakoutPresets} resolveRoles={async participantIds=>(await me.post<{roles:Record<string,BreakoutRole>}>('/stage/breakout-roles',{room,participantIds})).roles}/></div>
           <div data-stage-usable className="relative min-h-0 flex-1">
-          {expanded&&<button type="button" aria-label="Exit immersive view" className="absolute right-2 top-2 z-50 grid size-11 place-items-center rounded-full border border-white/10 bg-black/60 text-white" onClick={()=>setImmersive(false)}><Minimize className="size-5"/></button>}
+          {expanded&&<button type="button" aria-label="Exit immersive view" className="absolute right-2 top-2 z-50 grid size-11 place-items-center rounded-full border border-white/10 bg-black/60 text-white" onClick={()=>{setImmersive(false);if(full.on)full.toggle()}}><Minimize className="size-5"/></button>}
           <Stage
             meeting={meeting}
             title={title}
@@ -838,6 +842,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
             unmirrorSelf={bg.choice === "upload" && !bg.photoPreview && prefs?.mirrorVideo!==false}
             photoPreview={bg.choice==="upload" && prefs?.mirrorVideo!==false ? bg.photoPreview : null}
             view={view}
+            presentingActions={presentActions} onOwnPresentationVisible={setOwnPresentationVisible}
             control={{
               pinned: stage.pinShare?.peerId ?? null,
               pinnedBy: stage.pinShare ? { name: stage.pinShare.by, role: stage.pinShare.role, mine: stage.pinShare.byId === meeting.self.userId } : undefined,
@@ -873,7 +878,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
         <div className={cn("w-full max-w-full sm:hidden", signals.island && "mb-1")}>
           <LiveIsland island={signals.island} onOpen={openSlot} onDismiss={signals.dismiss} />
         </div>
-        {presenting && <PresentingBar meeting={meeting} popOut={mini.available||pip||videoPip?togglePip:undefined} onPresentFile={() => setPresentFile(true)} />}
+        {presenting && !ownPresentationVisible && <PresentingBar meeting={meeting} popOut={mini.available||pip||videoPip?togglePip:undefined} onPresentFile={() => setPresentFile(true)} />}
         {mini.panel}
         <div data-stage-actions>
           <RtkMicToggle size="sm" hideDeviceSelectionMenu />
@@ -925,6 +930,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
                   {full.on ? <Minimize /> : <Maximize />} {full.on ? "Exit full screen" : "Full screen"}
                 </MenuItem>
               )}
+              {!full.on&&<MenuItem onClick={()=>setImmersive(v=>!v)}><Maximize/>{immersive?"Exit immersive view":"Immersive view"}</MenuItem>}
               {videoPip && !pip && !mini.available && (
                 <MenuItem onClick={() => floatVideo(meeting as never)}>
                   <PictureInPicture2 /> Float the call

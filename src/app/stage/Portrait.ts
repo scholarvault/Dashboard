@@ -2,10 +2,11 @@ import {createBackdrop} from "./soft-focus";
 import {ImageSegmenter} from "@mediapipe/tasks-vision";
 import wasmLoaderPath from "sv-vision/vision_wasm_internal.js?url";
 import wasmBinaryPath from "sv-vision/vision_wasm_internal.wasm?url";
+import modelPath from "./models/selfie_segmenter.tflite?url";
 
-// Download model weights only. Frames never leave the browser.
-export async function portrait(){
- const response=await fetch("https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite",{integrity:"sha256-GRrJUprlBu4L7vprLJRaFy2rnQfR6AKikKTkA4ImZYs=",referrerPolicy:"no-referrer"});
+// Serve the same verified Apache-2.0 model from our own origin. Frames never leave the browser.
+export async function portrait(options?:{liveDesktop?:boolean}){
+ const response=await fetch(modelPath,{integrity:"sha256-GRrJUprlBu4L7vprLJRaFy2rnQfR6AKikKTkA4ImZYs=",referrerPolicy:"no-referrer"});
  if(!response.ok)throw Error();
  const model=await ImageSegmenter.createFromOptions({wasmLoaderPath,wasmBinaryPath},{
    baseOptions:{modelAssetBuffer:new Uint8Array(await response.arrayBuffer())},runningMode:"IMAGE",
@@ -27,7 +28,12 @@ export async function portrait(){
     });
     last=now;
    }
-   const ratio=v.videoWidth/v.videoHeight,w=Math.round(Math.min(1280,960*ratio)),h=Math.round(w/ratio);
+   const ratio=v.videoWidth/v.videoHeight;
+   // Never upscale a low-resolution live camera. Bound desktop effects to HD.
+   // Keep the existing Recording Studio and Apple capture sizing unchanged.
+   const scale=options?.liveDesktop?Math.min(1,1280/Math.max(v.videoWidth,v.videoHeight),720/Math.min(v.videoWidth,v.videoHeight)):1;
+   const w=options?.liveDesktop?Math.max(2,2*Math.floor(v.videoWidth*scale/2)):Math.round(Math.min(1280,960*ratio));
+   const h=options?.liveDesktop?Math.max(2,2*Math.floor(v.videoHeight*scale/2)):Math.round(w/ratio);
    if(frame.canvas.width!==w||frame.canvas.height!==h){frame.canvas.width=w;frame.canvas.height=h}
    frame.clearRect(0,0,w,h);
    frame.drawImage(v,0,0,w,h);

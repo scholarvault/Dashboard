@@ -1,7 +1,10 @@
 import {createLocalPortrait} from "../src/app/stage/backgrounds/LocalPortrait";
+import {useBackground,BackgroundPicker} from "../src/app/stage/backgrounds/Backgrounds";
 import {canUseLocalPortrait} from "../src/app/stage/backgrounds/LocalSupport";
 import {CameraFocus,useStageSize,useCompactStage,CameraGallery, CameraStrip, galleryCapacity} from "../src/app/stage/CameraLayout";
 import {PresentationDivider} from "../src/app/stage/PresentationDivider";
+import {PresentationCameraRail,PresentationCameraPicker} from "../src/app/stage/PresentationCameraRail";
+import {PresentationViewport} from "../src/app/stage/present/Presenting";
 import "../src/app/stage/stage-polish.css";
 import {createRoot} from "react-dom/client";
 import {canFloatVideo,floatVideo,preferNativeVideoPip,useAutoFloat} from "../src/app/stage/video-pip";
@@ -30,14 +33,14 @@ function TestStage(){
  <button onClick={()=>change("board")}>Workshop</button>
  <button onClick={async()=>{
   const video=document.querySelector("#input");
-  const stream=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480},audio:false});
+  const stream=await navigator.mediaDevices.getUserMedia({video:location.hash==="#hd"?{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}:{width:640,height:480},audio:false});
   video.srcObject=stream;await video.play();
   const raw=stream.getVideoTracks()[0];
   if(!canUseLocalPortrait())throw Error("Apple path unavailable");
   const effect=await createLocalPortrait(raw,"blur",null,()=>{throw Error("Failed")});
   const canvas=document.querySelector("#processed");
   await effect.middleware({canvas});
-  const output=document.querySelector("#output");output.srcObject=canvas.captureStream(20);await output.play();
+  const output=document.querySelector("#output");output.srcObject=canvas.captureStream(location.hash==="#hd"?30:20);await output.play();
   window.cleanup=()=>{effect.dispose();const result=raw.readyState;raw.stop();output.srcObject.getTracks().forEach(t=>t.stop());return result};
  }}>Enable local effect</button>
  <div className="flex"><video id="input" muted playsInline style={{width:"30%"}}/><canvas id="processed" style={{width:"30%"}}/><video id="output" muted playsInline style={{width:"30%"}}/></div>
@@ -45,13 +48,28 @@ function TestStage(){
  <Workshop meeting={meeting} stage={{board,ready:true,put:async(_,value)=>set(value)}} host open={mode==="board"} close={()=>change("gallery")}/>
  </div>
 }
+function EffectTest(){
+ const [m]=useState(()=>{
+  const events=new EventTarget();
+  const self={customParticipantId:"synthetic",videoEnabled:false,on:events.addEventListener.bind(events),off:events.removeEventListener.bind(events),setVideoMiddlewareGlobalConfig:async()=>{}};
+  const sync=()=>events.dispatchEvent(new Event("videoUpdate"));
+  self.enable=async()=>{const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080}},audio:false});self.rawVideoTrack=stream.getVideoTracks()[0];self.videoTrack=self.rawVideoTrack;self.videoEnabled=true;sync()};
+  self.addVideoMiddleware=async mw=>{const canvas=document.createElement("canvas");await mw({canvas});self.videoTrack=canvas.captureStream(30).getVideoTracks()[0];sync();return {success:true}};
+  self.removeVideoMiddleware=async()=>{if(self.videoTrack!==self.rawVideoTrack)self.videoTrack?.stop();self.videoTrack=self.rawVideoTrack;sync();return {success:true}};
+  self.disable=()=>{self.videoEnabled=false;self.videoTrack?.stop();self.rawVideoTrack?.stop();sync()};
+  return {self}
+ });
+ const bg=useBackground(m),[,refresh]=useState(0),a=m.self;
+ useEffect(()=>{const sync=()=>refresh(n=>n+1);a.on("videoUpdate",sync);return()=>{a.off("videoUpdate",sync);a.disable()}},[a]);
+ return <div className="dark bg-black text-white p-3"><button onClick={()=>a.enable()}>Enable synthetic camera</button><button onClick={()=>a.disable()}>Disable synthetic camera</button><BackgroundPicker bg={bg}/><output data-engine>{bg.effectEngine??"none"}</output><output data-state>{bg.choice}</output><div style={{position:"relative",width:400,height:225}}>{a.videoEnabled&&<Feed track={a.videoTrack}/>}</div><output data-raw>{a.rawVideoTrack?.getSettings().width??0}</output></div>
+}
 function Feed({track}){
  const ref=useRef(null)
  useEffect(()=>{ref.current.srcObject=new MediaStream([track])},[track])
  return <video className="absolute inset-0 size-full object-cover" ref={ref} muted autoPlay playsInline/>
 }
 function Review(){
- const [view,choose]=useState("Speaker"),[host,role]=useState(true),[full,expand]=useState(false)
+ const [view,choose]=useState("Speaker"),[host,role]=useState(true),[full,expand]=useState(false),[presentationMode,setPresentationMode]=useState("float")
  const [open,show]=useState(false),[board,set]=useState(null),[page,go]=useState(1)
  const [message,say]=useState(""),[blur,soft]=useState(false),[busy,wait]=useState(false)
  const [m]=useState(()=>{
@@ -117,7 +135,7 @@ function Review(){
  <div className="flex flex-wrap gap-1">{["Speaker","Gallery","Adaptive","Present"].map(v=><button key={v} className={"rounded-full px-3 py-2 "+(v===view?"bg-white text-black":"bg-white/10")} onClick={()=>choose(v)}>{v}</button>)}</div>
  <button onClick={()=>role(!host)}>{host?"Host":"Attendee"} · 20 ↓</button></header>}
  <div ref={ref} className="min-h-0 flex-1">
- {view==="Present"?<div className="flex size-full max-sm:flex-col"><div className="grid min-h-0 min-w-0 flex-1 place-items-center"><div className="flex aspect-video w-full max-h-full flex-col justify-center bg-amber-50 p-[5%] text-amber-950"><small>ICAHCR 2027 / 01</small><h1 className="text-[4vw] font-semibold">AI in clinical research</h1></div></div><PresentationDivider vertical={innerWidth<640}/><CameraStrip {...props}/></div>
+ {view==="Present"?<div data-presentation-layout={presentationMode} className="relative flex size-full gap-2 max-sm:flex-col"><div data-present-frame className="relative min-h-0 min-w-0 flex-1 overflow-hidden"><PresentationViewport identity="simulation" actions={<PresentationCameraPicker mode={presentationMode} change={setPresentationMode}/>} ownActions={<button className="rounded-full bg-red-700 px-3 py-2" onClick={()=>choose("Speaker")}>Stop</button>}><div className="flex h-full w-full flex-col justify-center bg-amber-50 p-[5%] text-amber-950"><small>ICAHCR 2027 / 01</small><h1 className="text-[4vw] font-semibold">AI in clinical research</h1></div></PresentationViewport></div><PresentationCameraRail mode={presentationMode} compact={compact}><CameraStrip {...props} people={people.slice(0,1)}/></PresentationCameraRail></div>
  :view==="Speaker"?<CameraFocus {...props} primary={people[0]}/>
  :<CameraGallery {...props} width={width} height={height} compact={compact} featured={view==="Adaptive"?"2":null} people={view==="Adaptive"?people.slice(0,6):people.slice((n-1)*cap,n*cap)} page={view==="Gallery"?{current:n,count,total:20,onChange:go}:undefined}/>}
  </div>
@@ -136,4 +154,4 @@ function Demo(){
  {mode==="pdf"&&<VaultPdf bytes={bytes} name="Sample study.pdf" close={close}/>}
  </div>
 }
-createRoot(document.getElementById("app")).render(location.search==="?review"?<Review/>:location.search==="?test-stage"?<TestStage/>:location.search==="?speaker"?<RecordTalk/>:<Demo/>);
+createRoot(document.getElementById("app")).render(location.search==="?effects"?<EffectTest/>:location.search==="?review"?<Review/>:location.search==="?test-stage"?<TestStage/>:location.search==="?speaker"?<RecordTalk/>:<Demo/>);

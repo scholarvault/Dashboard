@@ -62,9 +62,9 @@ function CameraCard<T extends Member>({ person, self, tile, className = "" }: { 
 }
 
 /** People beside a presentation: your camera comes first, then the SDK's selected cameras. */
-export function CameraStrip<T extends Member>({ people, self, tile }: LayoutProps<T>) {
+export function CameraStrip<T extends Member>({ people, self, tile,featured }: LayoutProps<T>&{featured?:string}) {
   if (!people.length) return null;
-  const ordered = [...people].sort((a,b) => Number(b.id === self) - Number(a.id === self));
+  const ordered = [...people].sort((a,b) => Number(b.id===featured)-Number(a.id===featured)||Number(b.id === self) - Number(a.id === self));
   return (
     <div data-camera-strip role="region" aria-label="On stage" tabIndex={0}
       className="flex min-h-0 min-w-0 shrink-0 gap-1.5 overflow-auto overscroll-contain [scrollbar-width:thin] max-sm:snap-x max-sm:px-1 max-sm:pb-1 sm:w-[clamp(9rem,20vw,15rem)] sm:flex-col">

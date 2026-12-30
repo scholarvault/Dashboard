@@ -1,4 +1,5 @@
 import {portrait} from "../Portrait";
+import {appleMobile} from "./LocalSupport";
 import type {OpticalFlowEffect} from "./OpticalFlow";
 
 // Feed the very same composited frames to the SDK, never the source frame.
@@ -24,7 +25,7 @@ export async function createLocalPortrait(raw:MediaStreamTrack,choice:"soft-blur
    if(!photo?.startsWith("data:image/"))throw Error("missing image");
    const picture=new Image();picture.src=photo;await picture.decode();image=await createImageBitmap(picture);
   }
-  model=await portrait();
+  model=await portrait({liveDesktop:!appleMobile()});
   const background=choice==="upload"?image!:choice;
   const draw=()=>{
    if(raw.readyState!=="live"||!raw.enabled||raw.muted||input.readyState<2||!input.videoWidth||!input.videoHeight)return null;
@@ -37,16 +38,23 @@ export async function createLocalPortrait(raw:MediaStreamTrack,choice:"soft-blur
    const ctx=canvas.getContext("2d");
    if(!ctx)throw Error("canvas");
    const clock=WorkerTimers??window;
+   // The old fixed 50 ms delay was added on top of inference and compositing.
+   // Keep the tested Apple timing; on desktop budget the work inside a 30 fps interval.
+   const mobile=appleMobile(),interval=mobile?50:1000/30;
+   let lastFrame=-1;
    const tick=()=>{
     if(closed||fault||target!==canvas)return;
+    const begin=performance.now();
     try{
-     const frame=draw();
+     const frame=raw.muted||!raw.enabled||raw.readyState!=="live"?null:
+       !mobile&&lastFrame===input.currentTime?undefined:draw();
+     lastFrame=input.currentTime;
      if(frame){
       if(canvas.width!==frame.width||canvas.height!==frame.height){canvas.width=frame.width;canvas.height=frame.height}
       ctx.drawImage(frame,0,0);
-     }else blank();
+     }else if(frame===null)blank();
     }catch{fault=true;blank();onFault();return}
-    const id=clock.setTimeout(tick,50);
+    const id=clock.setTimeout(tick,mobile?interval:Math.max(8,interval-(performance.now()-begin)));
     stopTimer=()=>clock.clearTimeout(id);
    };
    tick();

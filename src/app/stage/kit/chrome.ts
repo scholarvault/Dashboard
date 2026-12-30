@@ -77,6 +77,7 @@ export function useStageChromeVisibility(
   },[phone,busy,immersive]);
   return {
     activity: arm,
+    reveal: () => { if (hidden.current) show(false); arm(); },
     toggle: () => {
       if (!options.current.phone || options.current.busy) return;
       show(!hidden.current);

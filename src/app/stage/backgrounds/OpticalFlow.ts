@@ -13,6 +13,12 @@ type Middleware = (args: { canvas: HTMLCanvasElement; WorkerTimers?: Timers }) =
 export type OpticalFlowEffect = { middleware: Middleware; photoPreview: HTMLCanvasElement | null; dispose(): void; failed(): boolean };
 
 const weightsBaseUrl = () => new URL("/stage-effects/longpipe/v0.0.5/", location.origin).href;
+/** Limit expensive GPU readback/compositing; the raw camera retains its own resolution. */
+export function effectOutputSize(width:number,height:number){
+  if(!width||!height)return {w:1280,h:720};
+  const scale=Math.min(1,1280/Math.max(width,height),720/Math.min(width,height));
+  return {w:Math.max(2,2*Math.floor(width*scale/2)),h:Math.max(2,2*Math.floor(height*scale/2))};
+}
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 function timeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -23,7 +29,7 @@ function timeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 export async function createOpticalFlowEffect(
   raw: MediaStreamTrack, choice: EffectChoice, photo: string | null,
-  onFailure: () => void, preset: "medium" | "xs" = "medium",
+  onFailure: () => void, preset: "medium" | "xs" = "xs", onLightweight?:()=>void,
 ): Promise<OpticalFlowEffect> {
   if (!raw || raw.readyState !== "live" || !("gpu" in navigator)) throw new Error("optical-flow-unavailable");
   const clone = raw.clone();
@@ -35,6 +41,8 @@ export async function createOpticalFlowEffect(
   let timer: number | null = null, timerApi: Timers | null = null;
   let alive = true, ready = false, attached = false, fault = false;
   let lastTime = -1, lastFrameAt = performance.now();
+  let fallback:OpticalFlowEffect|null=null, switching=false, watching=0, frames=0, windowAt=0, slowWindows=0;
+  const watchFrame=()=>{if(!alive||switching)return;frames++;watching=video.requestVideoFrameCallback(watchFrame)};
   let photoBitmap: ImageBitmap | null = null, mirroredPhoto: ImageBitmap | null = null;
   let photoPreview: HTMLCanvasElement | null = null;
   const blank = () => {
@@ -43,7 +51,7 @@ export async function createOpticalFlowEffect(
   };
   const dispose = () => {
     if (!alive) return;
-    alive = false; ready = false; blank();
+    alive = false; ready = false; blank();fallback?.dispose();fallback=null;if(watching)video.cancelVideoFrameCallback(watching);
     if (timer !== null) timerApi ? timerApi.clearTimeout(timer) : window.clearTimeout(timer);
     timer = null;
     video.pause(); video.srcObject = null;
@@ -71,12 +79,12 @@ export async function createOpticalFlowEffect(
       mirroredPhoto=await createImageBitmap(flipped);
     }
     const settings = raw.getSettings();
-    const dimensions = settings.width && settings.height ? {w:settings.width,h:settings.height} : undefined;
+    const dimensions = effectOutputSize(settings.width??0,settings.height??0);
     pipeline = new EffectsPipeline(input, {
       background, preset, audio:"drop", reframe: false,
       weightsBaseUrl: weightsBaseUrl(),
-      ...(dimensions ? {outputResolution:dimensions} : {}),
-      onError: fail,
+      outputResolution:dimensions,
+      onError:()=>{if(!switching&&!fallback)fail()},
     });
     const info = await timeout(pipeline.ready, 30000);
     if (fault || !alive || info.backend !== "webgpu") throw new Error("optical-flow-backend");
@@ -101,9 +109,28 @@ export async function createOpticalFlowEffect(
     }
     ready = true;
     lastFrameAt = performance.now();
+    const switchToLightweight=async(target:HTMLCanvasElement,WorkerTimers?:Timers)=>{
+      if(switching||!alive||fault||choice==="upload")return;
+      switching=true;blank();if(watching)video.cancelVideoFrameCallback(watching);
+      // Keep this same attached guarded canvas. Never remove middleware or forward
+      // an unprocessed camera while changing effects.
+      pipeline?.destroy();pipeline=null;video.pause();video.srcObject=null;clone.stop();
+      try{
+        const next=await (await import("./LocalPortrait")).createLocalPortrait(raw,choice,null,fail);
+        if(!alive||fault){next.dispose();return}
+        fallback=next;await next.middleware({canvas:target,WorkerTimers});
+        if(alive&&!fault)onLightweight?.();
+      }catch{fail()}
+    };
     const middleware: Middleware = async ({canvas: target, WorkerTimers}) => {
       if (!alive || !ready || fault) throw new Error("optical-flow-stopped");
       canvas = target; attached = true; timerApi = WorkerTimers ?? null;
+      if(fallback){await fallback.middleware({canvas:target,WorkerTimers});return}
+      if(switching){blank();return}
+      if(typeof video.requestVideoFrameCallback==="function"){
+        if(watching)video.cancelVideoFrameCallback(watching);
+        frames=0;windowAt=performance.now();slowWindows=0;watching=video.requestVideoFrameCallback(watchFrame);
+      }
       if (video.videoWidth && video.videoHeight) { target.width=video.videoWidth; target.height=video.videoHeight; }
       const ctx = target.getContext("2d");
       if (!ctx) { fail(); throw new Error("optical-flow-canvas"); }
@@ -111,12 +138,23 @@ export async function createOpticalFlowEffect(
       const schedule = (cb: () => void) => timerApi ? timerApi.setTimeout(cb, 33) : window.setTimeout(cb, 33);
       const tick = () => {
         if (!alive || fault || !ready) { blank(); return; }
-        if (raw.readyState !== "live" || !raw.enabled) { blank(); lastFrameAt = performance.now(); timer = schedule(tick); return; }
+        if (raw.readyState !== "live" || !raw.enabled || raw.muted) { blank(); lastFrameAt = performance.now();windowAt=lastFrameAt;frames=0;slowWindows=0; timer = schedule(tick); return; }
+        const now=performance.now();
+        if(watching&&now-windowAt>=4000){
+          const fps=frames*1000/(now-windowAt);
+          const sourceFps=raw.getSettings().frameRate??24;
+          slowWindows=!document.hidden&&sourceFps>=18&&fps<Math.min(14,sourceFps*.65)?slowWindows+1:0;
+          frames=0;windowAt=now;
+          if(slowWindows>=2&&choice!=="upload"){void switchToLightweight(target,WorkerTimers);return}
+        }
         if (video.readyState >= 2 && video.currentTime !== lastTime) {
           lastTime = video.currentTime; lastFrameAt = performance.now();
           if (video.videoWidth && video.videoHeight && (target.width!==video.videoWidth || target.height!==video.videoHeight)) { target.width=video.videoWidth; target.height=video.videoHeight; }
           try { ctx.drawImage(video,0,0,target.width,target.height); } catch { fail(); return; }
-        } else if (performance.now() - lastFrameAt > 3000) { fail(); return; }
+        } else if (performance.now() - lastFrameAt > 3000) {
+          if(choice!=="upload"&&!document.hidden){void switchToLightweight(target,WorkerTimers);return}
+          fail(); return;
+        }
         timer = schedule(tick);
       };
       blank(); tick();
