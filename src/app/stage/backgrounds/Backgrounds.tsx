@@ -13,12 +13,13 @@
  * finished video goes out, as with any camera.
  *
  * Needs supported WebGL and WebAssembly (isSupported): current Chrome, Edge, Firefox and
- * Safari 17+ on a Mac. The installed SDK rejects iOS; the picker says so.
+ * Safari 17+ on a Mac. On iOS use local MediaPipe matting through the meeting canvas.
  */
 import { useEffect, useRef, useState } from "react";
 import type { useRealtimeKitClient } from "@cloudflare/realtimekit-react";
 import { Ban, ImagePlus, Loader2, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {canUseLocalPortrait,appleMobile} from "./LocalSupport";
 import { deviceHints } from "../media-quality";
 import type { OpticalFlowEffect } from "./OpticalFlow";
 
@@ -159,7 +160,7 @@ export function useBackground(meeting: Meeting | undefined) {
   const [supported, setSupported] = useState<boolean | null>(null);
   const [edgeProfile, setEdgeProfile] = useState<"enhanced"|"balanced"|null>(null);
   const [motionQuality,setMotionQuality]=useState(false);
-  const [effectEngine,setEffectEngine]=useState<"optical-flow"|"cloudflare"|null>(null);
+  const [effectEngine,setEffectEngine]=useState<"optical-flow"|"cloudflare"|"local"|null>(null);
   const [photoPreview,setPhotoPreview]=useState<HTMLCanvasElement|null>(null);
   const session = useRef<Session | null>(null);
 
@@ -184,16 +185,17 @@ export function useBackground(meeting: Meeting | undefined) {
         }
         if (!s.live) return;
         if (next === "none") {await restoreCapture(s);setMotionQuality(false);return;}
-        const { default: VB } = await loadLib();
-        if (!VB.isSupported()) throw new Error("unsupported");
+        const local=canUseLocalPortrait();
+        const VB=local?null:(await loadLib()).default;
+        if (!local && !VB?.isSupported()) throw new Error("unsupported");
         if (!rawId(s.meeting)) return;
         const hints = deviceHints(), aspect = cameraAspect(s.meeting);
         const webkit = /Safari/i.test(navigator.userAgent) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(navigator.userAgent);
-        const opticalCandidate = !hints.mobile && "gpu" in navigator && !!s.meeting.self.rawVideoTrack;
+        const opticalCandidate = local || !hints.mobile && "gpu" in navigator && !!s.meeting.self.rawVideoTrack;
         let reducedCapture=false;
         // The GPU compositor retains the actual camera resolution. The 720p budget is
         // only for the old inference pipeline, not the new optical-flow path.
-        if (opticalCandidate) { if(s.budget) await restoreCapture(s); } else reducedCapture=await lightenCapture(s);
+        if (opticalCandidate&&!local) { if(s.budget) await restoreCapture(s); } else reducedCapture=await lightenCapture(s);
         if (!s.live || !rawId(s.meeting)) return;
         const primary = backgroundQuality(webkit ? "canvas2dCpu" : "webgl2", hints, aspect);
         const profiles = [primary];
@@ -207,9 +209,10 @@ export function useBackground(meeting: Meeting | undefined) {
           let optical: OpticalFlowEffect | null = null;
           try {
             const track = s.meeting.self.rawVideoTrack;
-            const { createOpticalFlowEffect } = await import("./OpticalFlow");
+            const createEffect = local ? (await import("./LocalPortrait")).createLocalPortrait
+              : (await import("./OpticalFlow")).createOpticalFlowEffect;
             await s.meeting.self.setVideoMiddlewareGlobalConfig({disablePerFrameCanvasRendering:true});
-            optical = await createOpticalFlowEffect(track, next, s.photo, () => {
+            optical = await createEffect(track, next, s.photo, () => {
               if (!s.live || s.optical !== optical) return;
               s.failedTrack = rawId(s.meeting); setChoice("none"); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);
               setError("The enhanced effect stopped. The video is blanked; choose None or reapply the effect to retry.");
@@ -234,7 +237,7 @@ export function useBackground(meeting: Meeting | undefined) {
             optical?.dispose();
           }
         }
-        if (!applied && !VB.isSupported()) throw new Error("unsupported");
+        if (!applied && !VB?.isSupported()) throw new Error(local?"local-effect":"unsupported");
         if (!applied && opticalCandidate) reducedCapture=await lightenCapture(s);
         for (const q of applied ? [] : profiles) {
           if (!s.live || !rawId(s.meeting)) return;
@@ -243,7 +246,7 @@ export function useBackground(meeting: Meeting | undefined) {
             if (!s.transformer || s.profileKey!==key) {
               s.transformer?.destruct(); s.transformer = null; s.profileKey=null;
               await s.meeting.self.setVideoMiddlewareGlobalConfig({ disablePerFrameCanvasRendering: true });
-              s.transformer = await VB.init({ meeting: s.meeting, segmentationConfig: q.segmentationConfig, postProcessingConfig: q.postProcessingConfig });
+              s.transformer = await VB!.init({ meeting: s.meeting, segmentationConfig: q.segmentationConfig, postProcessingConfig: q.postProcessingConfig });
               s.profileKey=key; s.enhanced = q.enhanced;
             }
             appliedRawId=rawId(s.meeting);
@@ -272,7 +275,7 @@ export function useBackground(meeting: Meeting | undefined) {
         }
         if (!applied) throw new Error("effect");
         s.applied = next; s.track = appliedRawId; s.failedTrack = null;
-        if (s.live) { setChoice(next); setEffectEngine(s.optical ? "optical-flow" : "cloudflare");setPhotoPreview(s.optical?.photoPreview??null); setEdgeProfile(s.enhanced ? "enhanced" : "balanced");setMotionQuality(reducedCapture); }
+        if (s.live) { setChoice(next); setEffectEngine(local?"local":s.optical ? "optical-flow" : "cloudflare");setPhotoPreview(s.optical?.photoPreview??null); setEdgeProfile(s.enhanced ? "enhanced" : "balanced");setMotionQuality(reducedCapture); }
       } catch (e) {
         if (!s.live) return;
         s.failedTrack = rawId(s.meeting);
@@ -297,7 +300,8 @@ export function useBackground(meeting: Meeting | undefined) {
     const s: Session = { meeting, live: true, desired: saved, photo, middleware: null, optical: null, transformer: null, profileKey: null, enhanced: false, applied: "none", track: null, queue: Promise.resolve(), running: false, failedTrack: null, budget: null };
     session.current = s;
     setUpload(photo); setEdgeProfile(null);setEffectEngine(null);setPhotoPreview(null);setMotionQuality(false); setChoice("none"); setDesired(saved); setBusy(false); setError(""); setSupported(null);
-    void loadLib().then(({default: VB}) => { if (s.live) { const ok = VB.isSupported() && typeof WebAssembly !== "undefined"; setSupported(ok); if (ok && saved !== "none") void enqueue(s, true); } }).catch(() => { if (s.live) setSupported(false); });
+    if(canUseLocalPortrait()){setSupported(true);if(saved!=="none")void enqueue(s,true)}
+    else void loadLib().then(({default: VB}) => { if (s.live) { const ok = VB.isSupported() && typeof WebAssembly !== "undefined"; setSupported(ok); if (ok && saved !== "none") void enqueue(s, true); } }).catch(() => { if (s.live) setSupported(false); });
     let timer: ReturnType<typeof setTimeout>;
     const sync = () => {
       clearTimeout(timer);
@@ -354,11 +358,11 @@ const TILES: { id: Exclude<BgChoice, "upload">; label: string }[] = [
 export function BackgroundPicker({ bg, className }: { bg: BackgroundState; className?: string }) {
   const file = useRef<HTMLInputElement>(null);
   if (bg.supported === false) {
-    const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const apple=appleMobile();
     return <section className={cn("space-y-2 text-sm", className)} aria-live="polite">
       <h3 className="flex items-center gap-2 font-semibold"><Sparkles className="size-4"/>{apple ? "Portrait blur" : "Camera effects unavailable"}</h3>
       <p className="text-xs leading-relaxed text-ink-2">{apple
-        ? "In-app backgrounds are unavailable on iPhone and iPad. Turn on your front camera. Swipe down from the top right to open Control Centre. If video controls appear for this call, tap them and choose Portrait. Check your preview before joining."
+        ? "This browser lacks the video processing support needed for backgrounds. Turn on your front camera. Swipe down from the top right to open Control Centre. If video controls appear for this call, tap them and choose Portrait. Check your preview before joining."
         : "This browser does not support in-app backgrounds. Try a different browser or your device’s camera effects."}</p>
       {apple && <p className="text-xs text-ink-2">If Portrait is missing, this call cannot use blur. Switch off the camera for privacy.</p>}
     </section>;
@@ -417,7 +421,7 @@ export function BackgroundPicker({ bg, className }: { bg: BackgroundState; class
         ) : bg.error ? (
           <span className="text-bad">{bg.error}</span>
         ) : (
-          bg.pending ? "Camera off or effect pending. Turn the camera on to check the live preview." : bg.choice === "upload" && bg.photoPreview ? "Your mirrored self-view keeps photo text readable. The photo stays on this device." : bg.choice === "upload" && bg.effectEngine === "cloudflare" ? "This browser shows the photo as other participants see it. Separate mirrored photo previews require supported WebGPU." : bg.choice !== "none" && bg.effectEngine === "optical-flow" ? "Enhanced optical-flow blur is active. Camera effects stay on your device." : bg.choice !== "none" && bg.motionQuality ? "Smoother effects mode (up to 720p). Normal camera quality returns when effects are off." : bg.choice !== "none" && bg.edgeProfile === "enhanced" ? "Enhanced desktop background effects are active. Your photo stays on this device." : "Done on this device. Your photo isn't uploaded anywhere."
+          bg.effectEngine==="local" && !bg.pending ? "Live background effect applied on this device." : bg.pending ? "Camera off or effect pending. Turn the camera on to check the live preview." : bg.choice === "upload" && bg.photoPreview ? "Your mirrored self-view keeps photo text readable. The photo stays on this device." : bg.choice === "upload" && bg.effectEngine === "cloudflare" ? "This browser shows the photo as other participants see it. Separate mirrored photo previews require supported WebGPU." : bg.choice !== "none" && bg.effectEngine === "optical-flow" ? "Enhanced optical-flow blur is active. Camera effects stay on your device." : bg.choice !== "none" && bg.motionQuality ? "Smoother effects mode (up to 720p). Normal camera quality returns when effects are off." : bg.choice !== "none" && bg.edgeProfile === "enhanced" ? "Enhanced desktop background effects are active. Your photo stays on this device." : "Done on this device. Your photo isn't uploaded anywhere."
         )}
       </p>
     </div>

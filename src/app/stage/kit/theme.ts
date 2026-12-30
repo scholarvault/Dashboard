@@ -104,7 +104,7 @@ export const STAGE_PATCHES: Record<string, string> = {
   // Use the green room's avatar from MeetingComposer: amber initials on a faint amber disc.
   // The grid slots the avatar into the tile, so ::slotted reaches it; the self preview renders it inside.
   "rtk-tooltip": "@media(hover:none) and (pointer:coarse){#tooltip{display:none!important}}",
-  "rtk-participant-tile": ":host(.sv-fit-camera) video{object-fit:contain!important}::slotted(rtk-avatar),rtk-avatar{background-color:color-mix(in srgb,var(--sv-stage-accent,#e0a145) 15%,transparent);color:var(--sv-stage-accent,#e0a145)}",
+  "rtk-participant-tile": ":host(.sv-fit-camera) video{object-fit:cover!important}::slotted(rtk-avatar),rtk-avatar{background-color:color-mix(in srgb,var(--sv-stage-accent,#e0a145) 15%,transparent);color:var(--sv-stage-accent,#e0a145)}",
   // Phones: no device caret beside mic and camera (each button drops from 68 px to 40 px, so the
   // dock fits); choosing a microphone or camera is in Settings, under More. As Meet does on phones.
   "rtk-controlbar-button": ":host([variant=horizontal]){width:100%;height:44px;min-height:44px;background:transparent!important;border-radius:12px}:host([variant=horizontal]) button{padding:0 12px;gap:10px;font-weight:500;background:transparent!important}:host([variant=horizontal]) .label{font-size:14px;font-weight:500}:host([variant=horizontal]) #icon{width:20px;height:20px}:host([variant=horizontal].active) button{color:var(--sv-stage-accent,#e0a145)!important}:host([variant=horizontal]) button:active{background:var(--sv-stage-control,#23211d)!important}",

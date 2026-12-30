@@ -12,7 +12,7 @@ type SafariVideo=HTMLVideoElement&{webkitSupportsPresentationMode?:(mode:string)
 const standalone=()=>window.matchMedia?.('(display-mode: standalone)').matches||(navigator as Navigator&{standalone?:boolean}).standalone===true;
 export function preferNativeVideoPip(){if(typeof navigator==='undefined')return false;return /iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)||(/Safari/i.test(navigator.userAgent)&&!/Chromium|Chrome|Edg|OPR|Firefox/i.test(navigator.userAgent));}
 function nativeWebKit(v:SafariVideo){return typeof v.webkitSetPresentationMode==='function'&&typeof v.webkitSupportsPresentationMode==='function';}
-export function canFloatVideo(){if(typeof document==='undefined')return false;const v=document.createElement('video') as SafariVideo;return Boolean((document.pictureInPictureEnabled&&typeof v.requestPictureInPicture==='function')||nativeWebKit(v));}
+export function canFloatVideo(){if(typeof document==='undefined')return false;const v=document.createElement('video') as SafariVideo;return Boolean((document.pictureInPictureEnabled!==false&&typeof v.requestPictureInPicture==='function')||nativeWebKit(v));}
 const live=(track?:MediaStreamTrack|null):track is MediaStreamTrack=>Boolean(track&&track.kind==='video'&&track.readyState==='live'&&track.enabled&&!track.muted);
 /** Prefer the currently shown presentation, then a remote active speaker/camera, then self. */
 export function selectFloatTrack(meeting:MeetingLike,preferred?:MediaStreamTrack|null){
@@ -44,29 +44,32 @@ function tell(reason:'unsupported'|'no-video'|'waiting'|'denied'){
   const description=reason==='unsupported'?'This browser does not expose a supported floating video window.':reason==='no-video'?'There is no live camera or presentation to float. Wait for a participant to turn video on or share a presentation.':reason==='waiting'?'The video is still getting ready. Tap Float the call again in a moment.':standalone()&&preferNativeVideoPip()?'iOS did not open a floating window. Open Participants to keep video in view here, or try joining in Safari.':'Your browser did not open a floating video window. If available, try its video controls or open the call in Safari on iPhone.';
   toast.info(reason==='no-video'?'No live video to float':reason==='waiting'?'Video is getting ready':reason==='unsupported'?'Floating video unavailable':'Floating window did not open',{description});
 }
-function ensureMirror(){if(mirror)return mirror;const v=document.createElement('video') as SafariVideo;v.playsInline=true;v.muted=true;v.autoplay=true;v.setAttribute('playsinline','');v.setAttribute('autopictureinpicture','');v.autoPictureInPicture=true;v.setAttribute('aria-hidden','true');v.dataset.stagePipSource='standby';
-  // Standby is not display:none. Safari normally uses the actual visible tile instead.
-  Object.assign(v.style,{position:'fixed',width:'2px',height:'2px',opacity:'1',pointerEvents:'none',bottom:'0',left:'0',zIndex:'0',objectFit:'contain'});document.body.append(v);mirror=v;return v;}
-let annotated:{video:SafariVideo;hadAttr:boolean;oldValue?:boolean}|null=null;
-function annotate(v:SafariVideo|null){
-  if(annotated?.video===v)return;
-  if(annotated){const {video,hadAttr,oldValue}=annotated;if(!hadAttr)video.removeAttribute('autopictureinpicture');if(oldValue!==undefined)video.autoPictureInPicture=oldValue;annotated=null;}
-  if(!v||!preferNativeVideoPip())return;
-  annotated={video:v,hadAttr:v.hasAttribute('autopictureinpicture'),oldValue:v.autoPictureInPicture};v.setAttribute('autopictureinpicture','');if('autoPictureInPicture' in v)v.autoPictureInPicture=true;
+function leftPlayer(){
+  if(current===mirror){clearCheck();current=null;}
 }
-function releaseMirror(){if(!mirror)return;mirror.pause();mirror.srcObject=null;mirror.remove();mirror=null;}
-function prepare(meeting:MeetingLike){
+function ensureMirror(){if(mirror)return mirror;const v=document.createElement('video') as SafariVideo;v.playsInline=true;v.muted=true;v.autoplay=true;v.setAttribute('playsinline','');v.setAttribute('autopictureinpicture','');v.autoPictureInPicture=true;v.setAttribute('aria-hidden','true');v.dataset.stagePipSource='standby';
+  // Keep the inline player attached even when a gallery tile unmounts.
+  Object.assign(v.style,{position:'fixed',width:'2px',height:'2px',opacity:'1',pointerEvents:'none',bottom:'0',left:'0',zIndex:'0',objectFit:'contain'});v.addEventListener('leavepictureinpicture',leftPlayer);document.body.append(v);mirror=v;return v;}
+function releaseMirror(){if(!mirror)return;mirror.removeEventListener('leavepictureinpicture',leftPlayer);mirror.pause();mirror.srcObject=null;mirror.remove();mirror=null;}
+function prepare(meeting:MeetingLike,preferred?:SafariVideo|null){
   if(owner&&owner!==meeting)return null;owner=meeting;
   const videos=stageVideos(),main=document.querySelector('[data-present-frame] rtk-screenshare-view');
   const mainVideo=main?.shadowRoot?.querySelector('video')??null;
-  const selected=selectFloatTrack(meeting,mainVideo?trackOf(mainVideo):null);
-  if(!selected){annotate(null);if(mirror?.srcObject)mirror.srcObject=null;return null;}
+  // Keep a single player mounted across tile remounts and speaker changes.
+  // iOS may temporarily mute a camera when the call goes into the background.
+  const attached=mirror?.srcObject instanceof MediaStream?mirror.srcObject.getVideoTracks()[0]:null;
+  const floating=mirror&&(pipActive(mirror)||(current===mirror&&failedTimer!==undefined));
+  const held=attached?.readyState==='live'&&attached.enabled&&
+    [meeting.self,...meeting.participants.joined.toArray()].some(p=>
+      (p.videoEnabled&&p.videoTrack===attached)||(p.screenShareEnabled&&p.screenShareTracks?.video===attached));
+  if(!preferred&&document.hidden&&held&&mirror)return mirror;
+  const selected=selectFloatTrack(meeting,preferred?trackOf(preferred):mainVideo?trackOf(mainVideo):floating?attached:null);
+  if(!selected){if(mirror?.srcObject)mirror.srcObject=null;return null;}
   const actual=videos.find(x=>trackOf(x)?.id===selected.id&&ready(x));
   // Keep the existing PiP mirror alive only if the browser is actually using it.
-  if(actual&&!(mirror&&pipActive(mirror))){annotate(actual);releaseMirror();return actual;}
-  annotate(actual??null);
-  const v=ensureMirror();if(trackOf(v)?.id!==selected.id)v.srcObject=new MediaStream([selected]);if(v.paused)void v.play().catch(()=>{});
-  return ready(v)?v:actual??null;
+  if(actual&&!preferNativeVideoPip()&&!floating){releaseMirror();return actual;}
+  const v=ensureMirror();if(attached!==selected)v.srcObject=new MediaStream([selected]);if(v.paused)void v.play().catch(()=>{});
+  return ready(v)?v:preferNativeVideoPip()?null:actual??null;
 }
 const tryLegacy=new WeakSet<SafariVideo>();
 function verify(v:SafariVideo){clearCheck();failedTimer=window.setTimeout(()=>{failedTimer=undefined;if(pipActive(v)){current=v;return;}tryLegacy.add(v);current=null;tell('denied');},1500);}
@@ -78,13 +81,13 @@ export function floatVideo(meeting:MeetingLike,visible?:SafariVideo|null):boolea
   if(current&&pipActive(current)){
     try{if(current.webkitPresentationMode==='picture-in-picture')current.webkitSetPresentationMode?.('inline');else void document.exitPictureInPicture().catch(()=>tell('denied'));clearCheck();current=null;return true;}catch{tell('denied');return false;}
   }
-  const v=visible&&ready(visible)?visible:prepare(meeting);
+  const v=preferNativeVideoPip()?prepare(meeting,visible):visible&&ready(visible)?visible:prepare(meeting);
   if(!v){tell(selectFloatTrack(meeting)?'waiting':'no-video');return false;}
   try{
     if(tryLegacy.delete(v)&&nativeWebKit(v)&&v.webkitSupportsPresentationMode?.('picture-in-picture')){
       v.webkitSetPresentationMode!('picture-in-picture');current=v;verify(v);return true;
     }
-    if(document.pictureInPictureEnabled&&typeof v.requestPictureInPicture==='function'){
+    if(document.pictureInPictureEnabled!==false&&typeof v.requestPictureInPicture==='function'){
       try {
         current=v;
         const request=v.requestPictureInPicture();
@@ -109,7 +112,10 @@ export function useAutoFloat(meeting:MeetingLike|null,on:boolean,prewarm=true){
     const schedule=()=>{if(queued!==undefined)window.clearTimeout(queued);queued=window.setTimeout(feed,180);};
     const events:[Emitter|undefined,string[]][]=[[meeting.self,['screenShareUpdate','videoUpdate']],[meeting.participants,['activeSpeaker','viewModeChanged','pageChanged']],[meeting.participants.joined,['participantJoined','participantLeft','screenShareUpdate','videoUpdate']],[meeting.participants.active,['participantsUpdate','screenShareUpdate','videoUpdate']]];
     for(const [emitter,names] of events)for(const name of names)emitter?.on?.(name,schedule);
-    if(prewarm)feed();const timer=window.setInterval(feed,2500);document.addEventListener('visibilitychange',feed);
-    return()=>{window.clearInterval(timer);if(queued!==undefined)window.clearTimeout(queued);document.removeEventListener('visibilitychange',feed);for(const [emitter,names] of events)for(const name of names)emitter?.removeListener?.(name,schedule);if(owner!==meeting)return;clearCheck();if(current&&pipActive(current)){try{if(current.webkitPresentationMode==='picture-in-picture')current.webkitSetPresentationMode?.('inline');else void document.exitPictureInPicture().catch(()=>{});}catch{/* browser owns window */}}current=null;annotate(null);releaseMirror();owner=null;};
+    if(prewarm)feed();
+    const resume=()=>{if(!document.hidden)feed()};
+    window.addEventListener('pageshow',resume);
+    const timer=window.setInterval(feed,2500);document.addEventListener('visibilitychange',feed);
+    return()=>{window.removeEventListener('pageshow',resume);window.clearInterval(timer);if(queued!==undefined)window.clearTimeout(queued);document.removeEventListener('visibilitychange',feed);for(const [emitter,names] of events)for(const name of names)emitter?.removeListener?.(name,schedule);if(owner!==meeting)return;clearCheck();if(current&&pipActive(current)){try{if(current.webkitPresentationMode==='picture-in-picture')current.webkitSetPresentationMode?.('inline');else void document.exitPictureInPicture().catch(()=>{});}catch{/* browser owns window */}}current=null;releaseMirror();owner=null;};
   },[meeting,on,prewarm]);
 }

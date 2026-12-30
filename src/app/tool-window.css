@@ -13,3 +13,8 @@
 .sv-tool main{background:var(--sunken,#f4f3f0);padding:20px;min-height:0;overflow:auto;overscroll-behavior:contain;flex:1}
 .sv-tool [role=alert]{padding:8px 16px;background:var(--bad-wash,#ffeded);color:var(--bad,#b22)}
 @media(max-width:640px){.sv-tool{width:100vw;height:100dvh;border:0;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow:auto}.sv-tool main{padding:10px;min-height:220px}.sv-tool nav,.sv-tool footer,.sv-tool header{padding:8px;gap:5px}.sv-tool button{padding:6px 9px;min-height:42px}}
+
+/* Keep the meeting visible without sampling and blurring every camera frame. */
+.sv-tool[data-workshop]::backdrop{background:#07080970;backdrop-filter:none;-webkit-backdrop-filter:none}
+.sv-tool[data-workshop]{width:min(760px,74vw);margin:auto 12px auto auto;box-shadow:0 4px 24px #0003}
+@media(max-width:640px){.sv-tool[data-workshop]{width:100%;height:78dvh;margin:auto 0 0;min-height:0;border-radius:20px 20px 0 0;padding-top:0}}

@@ -19,7 +19,9 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Columns2, LayoutGrid, MicOff, MonitorUp, Pin, PinOff, Presentation, ScreenShareOff, UserRound } from "lucide-react";
+import "./stage-polish.css";
+import {PresentationDivider} from "./PresentationDivider";
+import { Mic, Columns2, LayoutGrid, MicOff, MonitorUp, Pin, PinOff, Presentation, ScreenShareOff, UserRound } from "lucide-react";
 import { roleOf, TimerPill, type StageTimer } from "./host/HostPanel";
 import { askToStop } from "./host/stop-share";
 import { CameraStrip, CameraGallery, CameraFocus, galleryCapacity, useCompactStage, useStageSize } from "./CameraLayout";
@@ -37,7 +39,7 @@ type Peer = Meeting["self"] | ReturnType<Meeting["participants"]["joined"]["toAr
 
 export type View = "auto" | "side" | "speaker" | "gallery";
 export const VIEWS: { id: View; label: string; line: string; icon: React.ElementType }[] = [
-  { id: "auto", label: "Auto", line: "Adapts to presentations and active speakers", icon: Presentation },
+  { id: "auto", label: "Adaptive", line: "Adapts to presentations and active speakers", icon: Presentation },
   { id: "side", label: "Side by side", line: "Two people or presentations, equally sized", icon: Columns2 },
   { id: "speaker", label: "Speaker", line: "Whoever is talking, large", icon: UserRound },
   { id: "gallery", label: "Gallery", line: "Everyone the same size", icon: LayoutGrid },
@@ -124,15 +126,37 @@ function useStageRoster(meeting: Meeting) {
   return { people, shares, speaker, selfOnStage, total };
 }
 
+function MicState({meeting,peer}:{meeting:Meeting;peer:Peer}){
+ const [talking,update]=useState(false);
+ const enabled=peer.audioEnabled;
+ useEffect(()=>{
+   update(false);
+   if(!enabled)return;
+   let idle=0;
+   const active=({peerId}:{peerId:string})=>{
+     window.clearTimeout(idle);
+     update(peerId===peer.id);
+     if(peerId===peer.id)idle=window.setTimeout(()=>update(false),1200);
+   };
+   meeting.participants.on("activeSpeaker",active);
+   return()=>{window.clearTimeout(idle);meeting.participants.removeListener("activeSpeaker",active)};
+ },[meeting,peer.id,enabled]);
+ return <span className="sv-mic" role="img" aria-label={!enabled?"Muted":talking?"Speaking":"Microphone on"}>
+  {enabled?<Mic size={15} color={talking?"#59efaa":"#c3c5c9"}/>:<MicOff size={15} color="#ff7777"/>}
+ </span>;
+}
+
 /** One person's tile, as the kit's grids draw it. */
 function Tile({ p, meeting, unmirrorSelf = false, photoPreview }: { p: Peer; meeting: Meeting; unmirrorSelf?: boolean; photoPreview?: HTMLCanvasElement|null }) {
   const localPreview=p.id===meeting.self.id?photoPreview:null;
   return (
+    <>
     <RtkParticipantTile participant={p} meeting={meeting} nameTagPosition="bottom-left" className={cn("sv-fit-camera !h-full !w-full",localPreview && "sv-photo-preview",unmirrorSelf && p.id === meeting.self.id && !localPreview && "sv-unmirror-camera")}>
       <RtkAvatar participant={p} size="sm" />
       <PhotoSelfPreview canvas={localPreview}/>
-      <RtkAudioVisualizer participant={p} className="absolute bottom-1 right-1 z-10" size="sm" />
     </RtkParticipantTile>
+    <MicState meeting={meeting} peer={p}/>
+    </>
   );
 }
 
@@ -307,7 +331,7 @@ export function Stage({ meeting, view, control, title, timer, unmirrorSelf = fal
   const stopOwn=()=>void (doc.status==="presenting"?stopDocPresentation(meeting):meeting.self.disableScreenShare()).catch(()=>{});
   const { ref: frame, width, height } = useStageSize();
   const { people, shares, speaker, selfOnStage, total } = useStageRoster(meeting);
-  const capacity = galleryCapacity(width, height, compact);
+  const capacity = Math.min(view==="gallery"?20:12,galleryCapacity(width, height, compact));
   const [picked, setPicked] = useState<string | null>(null);
   const newest = shares[0]?.id ?? null;
   const pinned = shares.find((s) => s.id === control.pinned) ? control.pinned : null;
@@ -368,6 +392,7 @@ export function Stage({ meeting, view, control, title, timer, unmirrorSelf = fal
           <ShareStack shares={waiting} meeting={meeting} onPick={pick} control={control} />
         </div>
         {pairedSpeaker && <div className="flex min-h-0 min-w-0 flex-1"><CameraGallery people={[pairedSpeaker]} self={meeting.self.id} tile={tile} width={width} height={height} compact={compact}/></div>}
+        {!pairedSpeaker&&people.length>0&&<PresentationDivider vertical={width<640}/>}
         <PeopleRail people={pairedSpeaker ? people.filter(p=>p.id!==pairedSpeaker.id) : people} meeting={meeting} unmirrorSelf={unmirrorSelf} photoPreview={photoPreview} />
       </div>
     );

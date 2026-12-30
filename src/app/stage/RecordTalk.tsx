@@ -7,11 +7,11 @@ import type {portrait} from "./Portrait";
 
 type Corner="top-left"|"top-right"|"bottom-left"|"bottom-right";
 type Position={x:number;y:number};
-const PIP_WIDTH=.24,PIP_HEIGHT=.24,PIP_MARGIN=.018,PIP_TOP=.125;
+const PIP_MARGIN=.018,PIP_TOP=.125;
 const SPLIT_MIN=.25,SPLIT_MAX=.89;
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
-function cornerPosition(corner:Corner):Position{
- return {x:corner.endsWith("left")?PIP_MARGIN:1-PIP_MARGIN-PIP_WIDTH,y:corner.startsWith("top")?PIP_TOP:1-PIP_MARGIN-PIP_HEIGHT};
+function cornerPosition(corner:Corner,pipWidth:number,pipHeight:number):Position{
+ return {x:corner.endsWith("left")?PIP_MARGIN:1-PIP_MARGIN-pipWidth,y:corner.startsWith("top")?PIP_TOP:1-PIP_MARGIN-pipHeight};
 }
 function stagePoint(e:ReactPointerEvent<HTMLElement>):Position{
  const rect=e.currentTarget.closest(".record-stage")!.getBoundingClientRect();
@@ -76,9 +76,23 @@ export function RecordTalk(){
  const [slides,setSlides]=useState<Source|null>(null),[layout,choose]=useState("Side by side");
  const [splitRatio,setSplitRatio]=useState(.75),[corner,setCorner]=useState<Corner>("bottom-right");
  const [dragPosition,setDragPosition]=useState<Position|null>(null),pipOffset=useRef<Position|null>(null);
- const pipPosition=dragPosition??cornerPosition(corner);
- const composition=useRef({layout,splitRatio,pipPosition});
- useEffect(()=>{composition.current={layout,splitRatio,pipPosition}},[layout,splitRatio,pipPosition.x,pipPosition.y]);
+ // Size the hit target and the recorded picture from the same camera aspect.
+ const [cameraAspect,setAspect]=useState(16/9);
+ const pipHeight=cameraAspect<1?.32:.24;
+ const pipWidth=Math.min(.24,pipHeight*cameraAspect*9/16);
+ const pipPosition=dragPosition??cornerPosition(corner,pipWidth,pipHeight);
+ const divider=useRef<HTMLDivElement>(null),hideTimer=useRef<number>(0);
+ const revealDivider=()=>{
+   window.clearTimeout(hideTimer.current);
+   divider.current?.classList.add("show-grip");
+   hideTimer.current=window.setTimeout(()=>divider.current?.classList.remove("show-grip"),1500);
+ };
+ useEffect(()=>{
+   if(layout==="Side by side"&&divider.current)revealDivider();
+   return()=>window.clearTimeout(hideTimer.current);
+ },[layout,media,screen,slides?.deck]);
+ const composition=useRef({layout,splitRatio,pipPosition,pipWidth,pipHeight});
+ useEffect(()=>{composition.current={layout,splitRatio,pipPosition,pipWidth,pipHeight}},[layout,splitRatio,pipPosition.x,pipPosition.y,pipWidth,pipHeight]);
  const resizeSplit=(ratio:number)=>{
   if(ratio>SPLIT_MAX+.015){choose("Corner camera");return}
   setSplitRatio(clamp(ratio,SPLIT_MIN,SPLIT_MAX));choose("Side by side");
@@ -87,12 +101,12 @@ export function RecordTalk(){
  const movePip=(e:ReactPointerEvent<HTMLElement>)=>{
   if(!e.currentTarget.hasPointerCapture(e.pointerId)||!pipOffset.current)return;
   const point=stagePoint(e),offset=pipOffset.current;
-  setDragPosition({x:clamp(point.x-offset.x,PIP_MARGIN,1-PIP_MARGIN-PIP_WIDTH),y:clamp(point.y-offset.y,PIP_TOP,1-PIP_MARGIN-PIP_HEIGHT)});
+  setDragPosition({x:clamp(point.x-offset.x,PIP_MARGIN,1-PIP_MARGIN-pipWidth),y:clamp(point.y-offset.y,PIP_TOP,1-PIP_MARGIN-pipHeight)});
  };
  const snapPip=(e:ReactPointerEvent<HTMLElement>)=>{
   if(!pipOffset.current)return;
   const point=stagePoint(e),offset=pipOffset.current;
-  const x=point.x-offset.x+PIP_WIDTH/2,y=point.y-offset.y+PIP_HEIGHT/2;
+  const x=point.x-offset.x+pipWidth/2,y=point.y-offset.y+pipHeight/2;
   setCorner((y<.5?"top":"bottom")+"-"+(x<.5?"left":"right") as Corner);
   pipOffset.current=null;setDragPosition(null);
  };
@@ -169,7 +183,7 @@ export function RecordTalk(){
    function paint(){
     ctx.fillStyle="#101216";ctx.fillRect(0,0,width,height);
     const source=screen?display.current:slides?.image;
-    const {layout,splitRatio,pipPosition}=composition.current;
+    const {layout,splitRatio,pipPosition,pipWidth,pipHeight}=composition.current;
     const split=presenting&&layout==="Side by side"&&!!media&&!cameraOff&&!fault;
     const gap=width*.012;
     if(source)fit(ctx,source,0,0,split?width*splitRatio-gap/2:width,height);
@@ -183,7 +197,7 @@ export function RecordTalk(){
       const face=bg?effect.current!.draw(v,bg):v;
       if(!presenting)fitCamera(ctx,face,0,0,width,height,mirrorCamera);
       else if(split)fitCamera(ctx,face,width*splitRatio+gap/2,0,width*(1-splitRatio)-gap/2,height,mirrorCamera);
-      else fitCamera(ctx,face,width*pipPosition.x,height*pipPosition.y,width*PIP_WIDTH,height*PIP_HEIGHT,mirrorCamera);
+      else fitCamera(ctx,face,width*pipPosition.x,height*pipPosition.y,width*pipWidth,height*pipHeight,mirrorCamera);
      }catch{failed(true);warn("Camera hidden because the background stopped. Choose Original to restore the camera.")}
     }
     // Composite into the captured pixels, not a DOM overlay. This is the
@@ -244,13 +258,13 @@ export function RecordTalk(){
   </header>
   <div className={"record-work"+(panelOpen&&!small?" with-panel":"")}>
    <div className="record-content" inert={small&&panelOpen}>
-    <video ref={camera} muted autoPlay playsInline className="pointer-events-none fixed size-px opacity-0"/>
+    <video ref={camera} onResize={e=>{const v=e.currentTarget;if(v.videoWidth&&v.videoHeight)setAspect(v.videoWidth/v.videoHeight)}} muted autoPlay playsInline className="pointer-events-none fixed size-px opacity-0"/>
     <video ref={display} muted autoPlay playsInline className="pointer-events-none fixed size-px opacity-0"/>
     <input ref={input} type="file" className="sr-only" tabIndex={-1} aria-label="Presentation file" multiple accept=".pdf,.pptx,.ppsx,.docx,image/*" disabled={dockDisabled} onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value="";if(files.length)void upload(files)}}/>
     <div className="record-topline"><div className="record-phase" role="status"><i className={recordState.active?"recording":ready||recordState.hasTake?"ready":""}/><strong>{phase}</strong>{recordState.active&&<span className="record-clock" aria-label="Elapsed recording time">{Math.floor(recordState.time/60)}:{String(recordState.time%60).padStart(2,"0")}</span>}</div><span className="record-format">{height===2160?"4K":height+"p"} · 30 fps</span></div>
     <div className="record-middle">
      <div className="record-stage-group">
-      <div className="record-stage">
+      <div className="record-stage" onPointerDown={revealDivider} onPointerMove={revealDivider} onPointerUp={revealDivider}>
        <canvas className={"record-canvas"+(recordState.hasTake?" hidden-canvas":"")} width={width} height={height} ref={stage} aria-label="Recording preview"/>
        {!media&&!presenting&&!recordState.hasTake&&<div className="record-empty">
         <div className="record-empty-icon"><ScanFace/></div><h2>Set up your stage</h2><p>Enable your camera and mic to see your preview.</p>
@@ -258,15 +272,15 @@ export function RecordTalk(){
        </div>}
        {!recordState.hasTake&&!recordState.working&&presenting&&media&&!cameraOff&&!fault&&layout!=="Slides only"&&<>
         {layout==="Corner camera"&&<div className="record-camera-drag" role="button" tabIndex={0} aria-label={"Move corner camera, "+corner.replace("-"," ")+". Use arrow keys or drag."}
-         style={{left:pipPosition.x*100+"%",top:pipPosition.y*100+"%",width:PIP_WIDTH*100+"%",height:PIP_HEIGHT*100+"%"}}
+         style={{left:pipPosition.x*100+"%",top:pipPosition.y*100+"%",width:pipWidth*100+"%",height:pipHeight*100+"%"}}
          onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.currentTarget.focus({preventScroll:true});const point=stagePoint(e);pipOffset.current={x:point.x-pipPosition.x,y:point.y-pipPosition.y};e.currentTarget.setPointerCapture(e.pointerId)}}
          onPointerMove={movePip} onPointerUp={snapPip} onPointerCancel={cancelPip} onLostPointerCapture={cancelPip}
          onKeyDown={e=>{const vertical=corner.startsWith("top")?"top":"bottom",horizontal=corner.endsWith("left")?"left":"right";
           if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Enter"," "].includes(e.key))return;e.preventDefault();
           if(e.key==="Enter"||e.key===" "){const corners:Corner[]=["top-left","top-right","bottom-right","bottom-left"];setCorner(corners[(corners.indexOf(corner)+1)%4]);return}
           setCorner(((e.key==="ArrowUp"?"top":e.key==="ArrowDown"?"bottom":vertical)+"-"+(e.key==="ArrowLeft"?"left":e.key==="ArrowRight"?"right":horizontal)) as Corner);
-         }}><span aria-hidden="true" className="record-camera-grip">⠿</span></div>}
-        <div className={"record-split-drag"+(layout==="Corner camera"?" is-corner":"")} role="slider" tabIndex={0} aria-label="Slide and camera size" aria-valuemin={25} aria-valuemax={100} aria-valuenow={layout==="Corner camera"?100:Math.round(splitRatio*100)} aria-valuetext={layout==="Corner camera"?"Corner camera":Math.round(splitRatio*100)+" percent slide width"}
+         }}/>}
+        <div ref={divider} className={"record-split-drag"+(layout==="Corner camera"?" is-corner":"")} role="slider" tabIndex={0} aria-label="Slide and camera size" aria-valuemin={25} aria-valuemax={100} aria-valuenow={layout==="Corner camera"?100:Math.round(splitRatio*100)} aria-valuetext={layout==="Corner camera"?"Corner camera":Math.round(splitRatio*100)+" percent slide width"}
          style={{left:(layout==="Corner camera"?97:splitRatio*100)+"%"}}
          onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.currentTarget.focus({preventScroll:true});e.currentTarget.setPointerCapture(e.pointerId)}}
          onPointerMove={moveSplit} onPointerUp={moveSplit}

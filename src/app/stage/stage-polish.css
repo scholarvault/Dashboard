@@ -1,0 +1,24 @@
+[data-stage-shell] [data-stage-actions]{display:flex;align-items:center;justify-content:center;max-width:100%;gap:clamp(1px,.7vw,10px);padding:4px 0}
+[data-stage-actions] :is(button,rtk-mic-toggle,rtk-camera-toggle,rtk-screen-share-toggle){transition:transform .16s ease,color .16s ease}
+[data-stage-actions] :is(button,rtk-mic-toggle,rtk-camera-toggle,rtk-screen-share-toggle):active{transform:scale(.89)}
+[data-stage-shell] [data-stage-dock]{background:linear-gradient(transparent,#0009);color:white}
+[data-stage-actions] button[aria-pressed=true]{color:#82dca9}
+[data-camera-strip] [data-camera-label],[data-stage-immersive=true] [data-camera-label]{display:none}
+[data-stage-immersive=true] [data-camera-gallery]:has([data-camera-card]:only-child){padding:0}
+[data-stage-immersive=true] [data-camera-card]:only-child{border-radius:0}
+[data-camera-frame] .sv-mic{position:absolute;top:8px;left:8px;width:26px;height:26px;display:grid;place-items:center;pointer-events:none;background:#0b1018bd;border-radius:50%;z-index:5}
+.sv-resize{position:relative;touch-action:none;flex:0 0 0;z-index:6;cursor:ew-resize;align-self:stretch;opacity:0;transition:opacity .2s}
+.sv-resize:is(.visible-grip,:active,:focus-visible){opacity:1}
+.sv-resize:before,.sv-resize:after{position:absolute;content:"";top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:44%}
+.sv-resize:after{width:5px;height:33px;border-radius:9px;background:#fffd;box-shadow:0 0 0 5px #101015ba;pointer-events:none}
+.sv-resize+[data-camera-strip]{width:var(--rail-size,clamp(9rem,20vw,15rem))}
+.sv-resize+[data-camera-strip] [data-camera-card]:only-child{height:100%}
+@media(max-width:639px){
+ .sv-resize{cursor:ns-resize}
+ .sv-resize:before{width:44%;height:42px}
+ .sv-resize:after{width:33px;height:5px}
+ .sv-resize+[data-camera-strip]{height:var(--rail-size,clamp(6rem,19dvh,9rem));width:100%;padding:0 4px;justify-content:safe center}
+ .sv-resize+[data-camera-strip] [data-camera-card]{height:100%;width:auto;aspect-ratio:1}
+ [data-stage-actions] button{min-height:42px}
+}
+@media(prefers-reduced-motion:reduce){.sv-resize,[data-stage-actions] *{transition:none!important}}

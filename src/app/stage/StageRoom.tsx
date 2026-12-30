@@ -21,6 +21,7 @@ import { keepStageAwake } from "./wake-lock";
  * the role is the Worker's decision (identity.ts, worker/stage.ts).
  * Leaving, being removed or turned away each end on a short card.
  */
+import {useMiniCall} from "./MiniCall";
 import { canFloatVideo, floatVideo, useAutoFloat, preferNativeVideoPip } from "./video-pip";
 import { cameraQuality } from "./media-quality";
 import { useStageAudio, audioIssueText } from "./remote-audio";
@@ -736,7 +737,10 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
   const panel = sidebar.open || (hostOpen && canHost);
   const openDeviceSettings=()=>{setAudioAccessOpen(false);window.setTimeout(()=>tell({activeSettings:true}),250);};
   const openSettings=()=>{setMore(false);setAudioAccessOpen(true);};
+  const mini=useMiniCall(meeting,()=>shell.current?.querySelector<HTMLButtonElement>('button[aria-label="Leave call"]')?.click());
+  useEffect(()=>{if(mini.failed)toast.info("Select Float the call again to try the browser player.")},[mini.failed]);
   const togglePip = () => {
+    if(mini.available){void mini.toggle();return}
     if (!pip) { floatVideo(meeting as never); return; }
     const p = meeting.participants.pip;
     try {
@@ -788,7 +792,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
   const onStageTap = (e: React.MouseEvent) => {
     if (!phone || e.nativeEvent.composedPath().some(node => node instanceof Element &&
       node.matches("button,a,input,textarea,select,[contenteditable],[role=button],[role=menuitem],[data-stage-interactive]"))) return;
-    if(immersive) setImmersive(false); else visibility.toggle();
+    visibility.toggle();
   };
   const expanded=phone&&immersive&&!busy;
 
@@ -856,7 +860,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
         </div>}
       </div>
 
-      {/* The dock: glass, so the video shows through. What you use every minute stays in it, in
+      {/* Floating actions share the recorder’s unboxed style. What you use every minute stays in it, in
           groups (your media · presenting · the room · you · hosting); the rest is in the ⋯ menu.
           No overflow scrolling: it would clip the device menus, which open upwards.
           Buttons are 44px (40px on phones), not the kit's 56px. */}
@@ -869,8 +873,9 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
         <div className={cn("w-full max-w-full sm:hidden", signals.island && "mb-1")}>
           <LiveIsland island={signals.island} onOpen={openSlot} onDismiss={signals.dismiss} />
         </div>
-        {presenting && <PresentingBar meeting={meeting} popOut={pip||videoPip?togglePip:undefined} onPresentFile={() => setPresentFile(true)} />}
-        <div data-dock-glass className="flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.07] px-1.5 py-1 shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl backdrop-saturate-150 max-[360px]:gap-0.5 max-[360px]:px-1 sm:gap-1 sm:px-1.5 sm:py-1.5">
+        {presenting && <PresentingBar meeting={meeting} popOut={mini.available||pip||videoPip?togglePip:undefined} onPresentFile={() => setPresentFile(true)} />}
+        {mini.panel}
+        <div data-stage-actions>
           <RtkMicToggle size="sm" hideDeviceSelectionMenu />
           <DeviceCaret meeting={meeting} kind="mic" container={shell} />
           <RtkCameraToggle size="sm" hideDeviceSelectionMenu />
@@ -920,12 +925,12 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
                   {full.on ? <Minimize /> : <Maximize />} {full.on ? "Exit full screen" : "Full screen"}
                 </MenuItem>
               )}
-              {videoPip && !pip && (
+              {videoPip && !pip && !mini.available && (
                 <MenuItem onClick={() => floatVideo(meeting as never)}>
                   <PictureInPicture2 /> Float the call
                 </MenuItem>
               )}
-              {pip && (
+              {(mini.available||pip) && (
                 <MenuItem onClick={togglePip}>
                   <PictureInPicture2 /> Pop out the call
                 </MenuItem>
@@ -997,7 +1002,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
             </span>
             <StageAction onClick={audioPlayback.retry}><Volume2 className="size-5"/>Reconnect audio</StageAction>
             <StageAction onClick={openSettings}><Settings2 className="size-5"/>Settings</StageAction>
-            {(pip||videoPip)&&<StageAction onClick={togglePip}><PictureInPicture2 className="size-5"/>Float the call</StageAction>}
+            {(mini.available||pip||videoPip)&&<StageAction onClick={togglePip}><PictureInPicture2 className="size-5"/>Float the call</StageAction>}
             {full.can&&<StageAction onClick={full.toggle} active={full.on}>{full.on?<Minimize className="size-5"/>:<Maximize className="size-5"/>}{full.on?"Exit full screen":"Full screen"}</StageAction>}
             <StageAction onClick={()=>{setMore(false);setImmersive(true)}}><Maximize className="size-5"/>Immersive view</StageAction>
             {camera&&<StageAction onClick={()=>setPickBg(true)}><ImageIcon className="size-5"/>Background and blur</StageAction>}

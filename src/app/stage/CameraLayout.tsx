@@ -38,7 +38,7 @@ export function useCompactStage() {
 export function galleryCapacity(width: number, height: number, compact: boolean) {
   if (compact || width < 720 || height < 400) return 6;
   if (width < 1120 || height < 580) return 9;
-  return 12;
+  return width>=1220 && height>=640 ? 20 : 12;
 }
 function columnsFor(n: number, width: number, height: number, compact: boolean) {
   if (n < 2) return 1;
@@ -46,15 +46,15 @@ function columnsFor(n: number, width: number, height: number, compact: boolean) 
   if (compact) return Math.min(n, 3);
   if (n <= 4) return 2;
   if (n <= 9 || width < 1024) return 3;
-  return 4;
+  return n>16?5:4;
 }
 
-/** A separate name footer never sits over the person's face or beneath the call controls. */
+/** Keep labels separate from the SDK and hide them on small presentation cameras. */
 function CameraCard<T extends Member>({ person, self, tile, className = "" }: { person: T; self: string; tile: (person: T) => ReactNode; className?: string }) {
   return (
-    <figure data-camera-card data-self={person.id === self ? "true" : undefined} className={"flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-white/[.06] bg-[var(--sv-stage-tile,#000)] " + className}>
+    <figure data-camera-card data-self={person.id === self ? "true" : undefined} className={"relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-white/[.06] bg-[var(--sv-stage-tile,#000)] " + className}>
       <div data-camera-frame className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--sv-stage-surface,#000)]">{tile(person)}</div>
-      <figcaption data-camera-label className="shrink-0 truncate px-2 py-1.5 text-center text-xs font-medium text-white/90" title={person.name}>
+      <figcaption data-camera-label className="pointer-events-none absolute bottom-0 inset-x-0 truncate bg-gradient-to-t from-black/80 to-transparent px-3 pb-2 pt-5 text-xs font-medium text-white" title={person.name}>
         {person.id === self ? "You" : person.name}
       </figcaption>
     </figure>

@@ -60,7 +60,7 @@ export function useStageChromeVisibility(
   function arm() {
     clear();
     const o = options.current;
-    if (!o.phone || o.busy || o.immersive || hidden.current) return;
+    if (!o.phone || o.busy || hidden.current) return;
     timer.current = window.setTimeout(() => {
       const focus = document.activeElement;
       if (focus?.matches(":focus-visible") &&
@@ -71,14 +71,14 @@ export function useStageChromeVisibility(
     },5000);
   }
   useLayoutEffect(() => {
-    show(phone && immersive && !busy);
+    show(false);
     arm();
     return clear;
   },[phone,busy,immersive]);
   return {
     activity: arm,
     toggle: () => {
-      if (!options.current.phone || options.current.busy || options.current.immersive) return;
+      if (!options.current.phone || options.current.busy) return;
       show(!hidden.current);
       if (hidden.current) clear(); else arm();
     },

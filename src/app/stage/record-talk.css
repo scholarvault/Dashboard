@@ -172,6 +172,9 @@ body:has(.record-room) [data-cookie-strip]{bottom:calc(86px + env(safe-area-inse
 .record-split-drag:focus-visible .record-divider-grip{outline:2px solid white;outline-offset:3px}
 .record-camera-drag{cursor:grab;z-index:2;border:1px solid transparent;border-radius:5px}
 .record-camera-drag:active{cursor:grabbing}
-.record-camera-drag:hover,.record-camera-drag:focus-visible,.record-camera-drag:active{border-color:#ffffffbd}
-.record-camera-grip{position:absolute;left:3px;bottom:3px;background:#101216c9;color:#fff;border:1px solid #ffffff40;border-radius:4px;width:20px;height:20px;display:grid;place-items:center;font-size:16px;line-height:1;pointer-events:none}
-@media(pointer:coarse){.record-split-drag{width:44px}.record-divider-grip{width:21px;height:39px}.record-camera-grip{width:24px;height:24px}}
+.record-camera-drag:focus-visible{outline:2px solid white;outline-offset:2px}
+@media(pointer:coarse){.record-split-drag{width:44px}.record-divider-grip{width:21px;height:39px}}
+.record-split-drag{opacity:0;transition:opacity .2s ease}
+.record-split-drag:is(.show-grip,:active,:focus-visible){opacity:1}
+.record-camera-drag{z-index:4}
+@media(prefers-reduced-motion:reduce){.record-split-drag{transition:none}}

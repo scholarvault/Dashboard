@@ -10,6 +10,8 @@ type Input={round:string;note?:string;vote?:number};
 const actions="sv-workshop-input";
 export function Workshop({meeting,stage,host,open,close}:Props){
  const board=stage.board;
+ const [ending,setEnding]=useState(false);
+ useEffect(()=>setEnding(false),[open,board?.round]);
  const [prompt,question]=useState("What should we investigate next?");
  const [text,edit]=useState("");
  const [status,notify]=useState("");
@@ -54,11 +56,13 @@ export function Workshop({meeting,stage,host,open,close}:Props){
  async function change(next:Board|null){
    if(!host||pending)return;
    wait(true);
+   try{
    await queue.current;
    const current=latest.current.board;
    if(next&&current&&next.round===current.round)next={...next,notes:current.notes};
    latest.current={...latest.current,board:next};
-   await stage.put("board",next);wait(false);
+   await stage.put("board",next);
+   }catch{notify("The board could not sync. Please try again.")}finally{wait(false);setEnding(false)}
  }
  async function submit(input:Input){
    if(pending)return;
@@ -75,7 +79,7 @@ export function Workshop({meeting,stage,host,open,close}:Props){
    const r=e.currentTarget.getBoundingClientRect();
    return Math.round(Math.max(0,Math.min(1000,(e.clientX-r.left)*1000/r.width)))+","+Math.round(Math.max(0,Math.min(300,(e.clientY-r.top)*300/r.height)));
  };
- return <ToolWindow title={board?.prompt||"Run a workshop"} caption={board?"Shared board · "+board.phase:"Host controls · Closed to participants"} close={close}>
+ return <ToolWindow workshop title={board?.prompt||"Run a workshop"} caption={board?"Shared board · "+board.phase:"Host controls · Closed to participants"} close={close}>
  {!board?<main><div className="mx-auto mt-8 grid max-w-md gap-4 rounded-2xl bg-surface p-6">
    <Lightbulb className="text-brand"/><h3 className="text-xl font-semibold">Start with a question</h3>
    <input aria-label="Workshop question" maxLength={100} value={prompt} onChange={e=>question(e.target.value)}/>
@@ -109,7 +113,11 @@ export function Workshop({meeting,stage,host,open,close}:Props){
    {board.phase==="collect"&&board.notes.length<16&&<><input placeholder="Share one idea with everyone" aria-label="Idea" className="min-w-0 flex-1" value={text} maxLength={120} onChange={e=>edit(e.target.value)}/>
    <button className="primary" disabled={!text.trim()||pending||status.startsWith("Idea sent")} onClick={()=>void submit({round:board.round,note:text})}>Post idea</button></>}
    <small role="status">{status||board.notes.length+" / 16 ideas"}</small>
-   {host&&<button disabled={pending} onClick={()=>{if(confirm("Clear this board for everyone?"))void change(null)}}>End board</button>}
+   {host&&(ending?<div role="group" aria-label="Clear the board for everyone?" className="flex flex-wrap items-center gap-2">
+    <span>Clear the board for everyone?</span>
+    <button disabled={pending} onClick={()=>setEnding(false)}>Cancel</button>
+    <button disabled={pending} className="primary" onClick={()=>void change(null)}>{pending?"Closing…":"Confirm end"}</button>
+   </div>:<button disabled={pending} onClick={()=>setEnding(true)}>End board</button>)}
  </footer></>}
  {stage.error&&<p role="alert">{stage.error}</p>}
  </ToolWindow>

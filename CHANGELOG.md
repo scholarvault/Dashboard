@@ -2,6 +2,10 @@
 
 ## Unreleased · Recording, workshops and Vault PDFs
 
+- Keep native floating video attached across Stage layout changes. Add microphone, camera, return and leave controls in supported desktop mini windows.
+- Smooth background blur in Recording Studio and add local processing for compatible iPhones in Virtual Stage. Use floating stage controls and confirm workshop closure without blocking video processing.
+- Match the corner camera to the actual video shape, remove the placement grip and fade the resize divider after use.
+
 - Compose slides or a shared screen with a camera, microphone and optional background in the private Virtual Stage studio. Provide a standalone recorder for invited speakers, accessible without joining a meeting. Preview, save or share the local video. Compatible browsers can write longer takes to a file.
 - Let hosts enable speaker slide creation, open a shared ideas board, sketch, start a vote and lock results. Existing on-stage permissions remain required to share slides.
 - Add PDF highlights, pen marks, added text, supported form fields and page controls to private Vault uploads. Download an edited PDF or save it as a separate file.

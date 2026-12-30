@@ -1,3 +1,4 @@
+import {createBackdrop} from "./soft-focus";
 import {ImageSegmenter} from "@mediapipe/tasks-vision";
 import wasmLoaderPath from "sv-vision/vision_wasm_internal.js?url";
 import wasmBinaryPath from "sv-vision/vision_wasm_internal.wasm?url";
@@ -12,9 +13,9 @@ export async function portrait(){
  });
  const layer=(w:number,h:number)=>{const c=document.createElement("canvas");c.width=w;c.height=h;return c.getContext("2d")!};
  const input=layer(256,256),mask=layer(256,256),pixels=mask.createImageData(256,256);
- const frame=layer(1,1),soft=layer(32,24);
+ const frame=layer(1,1),backdrop=createBackdrop();
  let last=-Infinity;
- return {close:()=>model.close(),draw(v:HTMLVideoElement,bg:ImageBitmap|"blur"){
+ return {close:()=>model.close(),draw(v:HTMLVideoElement,bg:ImageBitmap|"blur"|"soft-blur"){
    const now=performance.now();
    if(now-last>70){
     input.drawImage(v,0,0,256,256);
@@ -33,7 +34,7 @@ export async function portrait(){
    frame.globalCompositeOperation="destination-in";
    frame.drawImage(mask.canvas,0,0,w,h);
    frame.globalCompositeOperation="destination-over";
-   if(bg==="blur"){soft.drawImage(v,0,0,32,24);frame.drawImage(soft.canvas,0,0,w,h)}
+   if(typeof bg==="string"){frame.drawImage(backdrop(v,bg==="soft-blur"),0,0,w,h)}
    else {const scale=Math.max(w/bg.width,h/bg.height);frame.drawImage(bg,(w-bg.width*scale)/2,(h-bg.height*scale)/2,bg.width*scale,bg.height*scale)}
    frame.globalCompositeOperation="source-over";
    return frame.canvas;
