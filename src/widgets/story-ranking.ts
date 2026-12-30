@@ -92,7 +92,21 @@ export function rankStories(stories:Story[],options:Ranking):Story[] {
 }
 /** The daily set is a reading allowance (not an artificial news deadline). */
 export function dailyStories(edition:Story[],read:string[],completed:string[]):Story[] {
-  return edition.filter(s=>!read.includes(s.id)).slice(0,Math.max(0,3-new Set(completed).size));
+  const limit=Math.max(0,3-new Set(completed).size);
+  const picked:Story[]=[];
+  const seen=new Set<string>();
+  const deferred:Story[]=[];
+  for(const s of edition){
+    if(picked.length===limit)break;
+    if(read.includes(s.id)||completed.includes(s.id))continue;
+    const title=s.title.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+    const key=title.length>=36?s.category+":"+title:s.id;
+    if(seen.has(key))continue;
+    seen.add(key);
+    if(picked.filter(p=>p.source===s.source&&p.category===s.category).length>=2)deferred.push(s);
+    else picked.push(s);
+  }
+  return [...picked,...deferred].slice(0,limit);
 }
 export function mergeStoryCollections(...groups:Story[][]):Story[] {
   const unique=new Map<string,Story>();

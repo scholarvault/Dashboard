@@ -1,3 +1,4 @@
+import { PanelVideo } from "./PanelVideo";
 import { keepStageAwake } from "./wake-lock";
 /**
  * The Virtual Stage room, at /meet/$room.
@@ -586,8 +587,7 @@ function useLeaveGuard() {
  * "enterpictureinpicture" media-session action; RealtimeKit's PiP doesn't register it, so we
  * do, and hand it to the SDK's PiP. Browsers without automatic PiP reject the action name:
  * the PiP button still works there. Automatic PiP is desktop only for now: Android Chrome has
- * it behind a flag (the Pop out button works there), and iPhone browsers have no PiP for a call
- * at all (RealtimeKit's PiP needs Chrome's engine; iOS keeps PiP for playing videos). This
+ * it behind a flag (the Pop out button works there), and iPhone uses the native video path when available. This
  * handler is already what Android will look for when it ships.
  */
 function useAutoPip(meeting: NonNullable<Meeting>, supported: boolean) {
@@ -832,7 +832,10 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
           </div>
         </div>
         {panel && <div data-stage-panel className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--sv-stage-surface)] sm:my-2 sm:mr-3 sm:w-[360px] sm:shrink-0 sm:rounded-2xl max-sm:absolute max-sm:inset-x-0 max-sm:bottom-[var(--sv-stage-bottom,72px)] max-sm:top-[var(--sv-stage-top,64px)] max-sm:z-30">
+          {phone&&<PanelVideo meeting={meeting as never}/>}
+          <div className="flex min-h-0 flex-1 flex-col">
           {sidebar.open ? sidebar.name==="participants" ? <ParticipantsPanel key={peopleTab??"default"} meeting={meeting} room={room} inBreakout={inBreakout} post={me.post} stage={stage} originalParticipant={originalParticipant} initialTab={peopleTab} onClose={()=>tell({activeSidebar:false,sidebar:undefined} as Partial<States>)} onSelfRenamed={onSelfRenamed} /> : <RtkSidebar view="sidebar" className="h-full w-full min-w-0" /> : hostOpen && canHost ? <HostPanel meeting={meeting} room={room} breakoutPresets={breakoutPresets} inBreakout={inBreakout} devGuest={me.devGuest} post={me.post} stage={stage} onClose={() => setHostOpen(false)} onPeople={()=>openPeople(waiting.length>0)} onEnd={onEnd} /> : null}
+          </div>
         </div>}
       </div>
 
@@ -849,7 +852,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
         <div className={cn("w-full max-w-full sm:hidden", signals.island && "mb-1")}>
           <LiveIsland island={signals.island} onOpen={openSlot} onDismiss={signals.dismiss} />
         </div>
-        {presenting && <PresentingBar meeting={meeting} pip={pip} onPresentFile={() => setPresentFile(true)} />}
+        {presenting && <PresentingBar meeting={meeting} popOut={pip||videoPip?togglePip:undefined} onPresentFile={() => setPresentFile(true)} />}
         <div data-dock-glass className="flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.07] px-1.5 py-1 shadow-[0_12px_40px_-12px_rgb(0_0_0/0.7)] backdrop-blur-xl backdrop-saturate-150 max-[360px]:gap-0.5 max-[360px]:px-1 sm:gap-1 sm:px-1.5 sm:py-1.5">
           <RtkMicToggle size="sm" hideDeviceSelectionMenu />
           <DeviceCaret meeting={meeting} kind="mic" container={shell} />

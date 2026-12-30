@@ -65,7 +65,7 @@
     padding-left:max(0px,env(safe-area-inset-left));
     padding-right:max(0px,env(safe-area-inset-right));
   }
-  .sv-stage-skin [data-stage-panel] > rtk-sidebar {
+  .sv-stage-skin [data-stage-panel] rtk-sidebar {
     width:100%; max-width:none; margin:0; border:0; border-radius:0;
     position:relative; inset:auto; min-width:0; min-height:0;
   }

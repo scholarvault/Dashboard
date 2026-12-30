@@ -21,3 +21,15 @@ assert.equal(await summarizeStoryCandidate(candidate,"fixture",reply({intro:"Val
 assert.equal(await summarizeStoryCandidate(candidate,"fixture",reply({intro:"Visit https://evil.example",points:["One","Two"]})),null);
 assert.equal(await summarizeStoryCandidate(candidate,"fixture",async()=>new Response("error",{status:429})),null);
 console.log("Story summary fixture passed: optional, bounded structured metadata, preprint caution, no verbatim source prose or link injection, no retry on provider failure.");
+import {processingProfile,selectDrafts} from '../worker/stories-summary.ts';
+const base={...candidate,intro:'A study',title:'Understanding how a particular research discovery was made'};
+for(const [category,profile] of Object.entries({Research:'research',Integrity:'integrity',Funding:'funding',AI:'ai',Startups:'venture'}))
+  assert.equal(processingProfile({...base,category}),profile);
+assert.equal(processingProfile(candidate),'preprint');
+const pool=new Map(Array.from({length:10},(_,i)=>[String(i),{...base,title:base.title+' '+i}]));
+pool.set('repeat',{...base,title:base.title+' 0!'});
+pool.set('grant',{...base,category:'Funding',region:'India',source:'Grant office'});
+pool.set('thin',{...base,evidence:'too short'});
+const selection=selectDrafts([...pool.keys()].map(id=>({id})),pool).map(x=>x.id);
+assert.equal(selection.length,6);
+assert(selection.includes('grant')&&!selection.includes('thin')&&!selection.includes('repeat'));

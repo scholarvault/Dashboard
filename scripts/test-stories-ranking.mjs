@@ -55,3 +55,10 @@ test("published records take precedence over legacy curated IDs without duplicat
 });
 
 test('biologist sees biology and applied AI biology ahead of unrelated local AI news',()=>{const options={...base,fields:['Biologist'],interests:[],followed:[]};const stories=[piece('local-ai','Indonesia','AI',['AI']),piece('bio','Global','Research',['Biology']),piece('applied-bio','India','AI',['AI','Life sciences']),piece('bio-2','United States','Research',['Biotechnology'])];assert.deepEqual(rankStories(stories,options).slice(0,3).map(s=>s.id).sort(),['applied-bio','bio','bio-2']);});
+test('daily digest avoids repeated long headlines and balances sources',()=>{
+ const a={...piece('a','Global'),title:'A detailed analysis of coastal changes over thirty years'};
+ const b={...a,id:'b',title:a.title+'!'};
+ const c=piece('c','India'),d=piece('d','India'),e={...piece('e','India'),source:'Another journal'};
+ assert.deepEqual(dailyStories([a,b,c,d,e],[],[]).map(x=>x.id),['a','c','e']);
+ assert.deepEqual(dailyStories([a,b,c,d],[],[]).map(x=>x.id),['a','c','d']);
+});

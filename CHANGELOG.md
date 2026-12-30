@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · Virtual Stage and Research Stories
+
+- Keep live video visible in phone panels and check whether a native floating video request actually opens.
+- Give six story types separate editorial guidance. Spread the existing enrichment budget across regions and sources, and reduce repeated headlines in daily reading.
+
 ## Unreleased · Organizer Website Studio
 
 - Download a Markdown or JSON conference brief, review changes by field and preview three design presets with section-specific reference notes.

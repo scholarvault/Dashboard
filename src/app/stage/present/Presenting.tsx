@@ -88,7 +88,7 @@ const AUDIO_LABEL: Record<ShareAudioState, string> = {
   on: "Shared audio track on",
 };
 
-export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meeting; pip: boolean; onPresentFile?: () => void }) {
+export function PresentingBar({ meeting, popOut, onPresentFile }: { meeting: Meeting; popOut?: () => void; onPresentFile?: () => void }) {
   const shared = useShared();
   // A file presented from a phone (doc-present.ts) rather than a shared screen.
   const doc = useDocShow();
@@ -99,16 +99,6 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
   const [switching, setSwitching] = useState(false);
   const audioLabel = AUDIO_LABEL[audio.status];
   const guidance = audio.status === "none" ? "To include sound, share again and select audio in the picker." : audio.status === "not-sent" ? "Audio is not being sent. Try sharing again with audio selected." : audio.status === "source-muted" ? "Open the original shared tab or window and resume playback." : audio.status === "off" ? "Use the speaker control to unmute shared audio." : "For media playback, open the original shared tab or window and press play.";
-  const popOut = () => {
-    const p = meeting.participants.pip;
-    try {
-      if (!p.initComplete) p.init();
-      if (p.isActive) p.disable();
-      else p.enable();
-    } catch {
-      /* no floating window here */
-    }
-  };
   // The browser's picker again; the new choice replaces the old one without stopping.
   const shareOther = async () => {
     setSwitching(true);
@@ -162,7 +152,7 @@ export function PresentingBar({ meeting, pip, onPresentFile }: { meeting: Meetin
             <RefreshCw className={cn("size-4", switching && "animate-spin")} />
           </button>
         )}
-        {pip && (
+        {popOut && (
           <button type="button" aria-label="Pop out" onClick={popOut} className={iconBtn} title="Pop out: keep the call in a small window while you work in the shared tab">
             <PictureInPicture2 className="size-4" />
           </button>

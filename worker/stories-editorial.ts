@@ -4,7 +4,7 @@
 import type { Context, Hono } from 'hono';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { discoverStories, STORY_SOURCES, type StoryCandidate } from './stories-ingest';
-import { summarizeStoryCandidate } from './stories-summary';
+import { summarizeStoryCandidate, selectDrafts } from './stories-summary';
 // Existing Worker uses Hono<{Bindings: Env; Variables: Vars}>; following the local mount pattern.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type C=Context<any>;
@@ -87,14 +87,7 @@ export async function runStoryDiscovery(db:SupabaseClient,options:{summaryKey?:s
   // supplied a key. Conflict-ignored rows are never charged or changed. A concurrent editor wins CAS.
   let enriched=0;
   if(options.summaryKey){
-    const eligible=newRows.filter(row=>Boolean(candidatesById.get(row.id)?.evidence));
-    const selected:typeof newRows=[];
-    // A small daily budget should not be consumed entirely by one prolific US/global feed.
-    for(const region of ['India','Indonesia','Asia','United States','Global']){
-      const row=eligible.find(r=>candidatesById.get(r.id)?.region===region);
-      if(row)selected.push(row);
-    }
-    for(const row of eligible){if(selected.length>=6)break;if(!selected.some(r=>r.id===row.id))selected.push(row);}
+    const selected=selectDrafts(newRows,candidatesById);
     for(const row of selected){
       const candidate=candidatesById.get(row.id);if(!candidate)continue;
       try{const summary=await summarizeStoryCandidate(candidate,options.summaryKey);if(!summary)continue;const patch=normalizeEditorial(summary,true);const saved=await db.from(TABLE).update(patch).eq('id',row.id).eq('status','pending').eq('updated_at',row.updated_at).select('id').maybeSingle();if(!saved.error&&saved.data)enriched++;}catch{/* fallback draft remains reviewable */}
