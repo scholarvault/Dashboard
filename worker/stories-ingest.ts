@@ -209,14 +209,27 @@ function parseCrossref(raw:string,src:Source,now:number):StoryCandidate[]{
   }
   return out.sort((a,b)=>b.publishedAt.localeCompare(a.publishedAt)).slice(0,MAX_RESULTS);
 }
-async function limitedBody(r:Response):Promise<string>{
-  if(Number(r.headers.get("content-length")??0)>MAX_BYTES){await r.body?.cancel();throw Error("Source size limit");}
+async function limitedBody(r:Response,mathFeed=false):Promise<string>{
+  if(!mathFeed&&Number(r.headers.get("content-length")??0)>MAX_BYTES){await r.body?.cancel();throw Error("Source size limit");}
   const reader=r.body?.getReader();
   if(!reader)throw Error("Empty source response");
   const decoder=new TextDecoder(); let size=0,raw="";
   try{
     for(;;){
       const {value,done}=await reader.read();if(done)break;
+      // Some daily mathematics feeds exceed 2 MB. Read a bounded sample of
+      // complete RSS items without retaining descriptions or increasing the cap.
+      if(mathFeed){
+        raw+=decoder.decode(value.subarray(0,MAX_BYTES-size),{stream:true});
+        size+=value.byteLength;
+        if(size>=MAX_BYTES){
+          await reader.cancel();
+          const end=raw.lastIndexOf("</item>");
+          if(end<0||!/<channel\b/i.test(raw)||/<!DOCTYPE|<!ENTITY/i.test(raw))throw Error("Source size limit");
+          return raw.slice(0,end+7)+"</channel></rss>";
+        }
+        continue;
+      }
       size+=value.byteLength;
       if(size>MAX_BYTES){await reader.cancel();throw Error("Source size limit");}
       raw+=decoder.decode(value,{stream:true});
@@ -247,7 +260,7 @@ async function fetchSource(src:Source,fetcher:typeof fetch,now:number){
     if(!r.headers.get("content-type")?.toLowerCase().includes(src.format==="rss"?"xml":"json")){
       await r.body?.cancel();throw Error("Unexpected source content type");
     }
-    const raw=await limitedBody(r);
+    const raw=await limitedBody(r,src.id==="arxiv-math");
     const candidates=src.format==="epmc"?parseEpmc(raw,src,now):src.format==="grants"?parseGrants(raw,src,now):src.format==="crossref"?parseCrossref(raw,src,now):parseRss(raw,src,now);
     return {candidates,health:{sourceId:src.id,status:"ok",checkedAt:new Date(now).toISOString(),count:candidates.length} as StorySourceHealth};
   }catch(e){

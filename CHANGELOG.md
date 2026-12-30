@@ -2,6 +2,7 @@
 
 ## Unreleased · Virtual Stage and Research Stories
 
+- Review up to six recent stories together and approve, publish or schedule three per day. Read complete entries from oversized arXiv mathematics feeds within the existing size cap.
 - Keep live video visible in phone panels and check whether a native floating video request actually opens.
 - Give six story types separate editorial guidance. Spread the existing enrichment budget across regions and sources, and reduce repeated headlines in daily reading.
 

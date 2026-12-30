@@ -102,3 +102,10 @@ test("multidisciplinary research tags derive from high-confidence title signals,
   assert.ok(candidates.find(c=>c.url.endsWith("/clinical")).topics.includes("Medicine"));
   assert.deepEqual(candidates.find(c=>c.url.endsWith("/unsure")).topics,["Research"]);
 });
+
+test("oversized math feeds accept complete entries only within the byte cap",async()=>{
+  const data="<rss><channel>"+item("Complete","https://arxiv.org/abs/2612.12345")+"<item><title>"+"x".repeat(2100000);
+  const result=await discoverStories(["arxiv-math"],async()=>new Response(data,{headers:{"content-type":"application/rss+xml","content-length":String(data.length)}}));
+  assert.equal(result.health[0].status,"ok");
+  assert.deepEqual(result.candidates.map(x=>x.title),["Complete"]);
+});

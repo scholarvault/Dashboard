@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/hairline/input";
 import { Textarea } from "@/components/hairline/textarea";
+import {shortlist,reviewBatch,type Decision} from "./daily-review";
 import { cn } from "@/lib/utils";
 
 type StoryStatus = "draft" | "pending" | "approved" | "scheduled" | "published" | "archived";
@@ -146,6 +147,7 @@ function AdminDesk({ userId }: { userId: string }) {
         </div>
         {q.data?.nextOffset!=null&&<p className="mt-2 text-[11px] text-ink-3">Counts are for loaded records. Load older stories in the queue to review earlier editions.</p>}
       </section>
+      {q.data&&!q.isError&&<DailyReview items={items} api={api} refresh={()=>q.refetch()} edit={setEditing}/>}
       <section className="min-w-0 overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-4"><div className="min-w-0"><div className="flex items-center gap-2 text-ink"><Globe2 className="size-4 text-brand" /><h3 className="text-sm font-semibold">Source health</h3></div><p className="mt-1 text-[11px] text-ink-3">Last checked: {q.isError ? "Unavailable" : dateTime(checked)} · {q.isSuccess ? sources.length + " configured · " + healthy + " healthy · " + unhealthy + " need attention" : q.isError ? "Service unavailable" : "Checking sources"}</p></div><span className="text-[11px] text-ink-3">Discovery does not publish</span></div>
         {q.isLoading ? <p role="status" className="p-4 text-xs text-ink-3">Reading source records.</p> : q.isError ? <p className="p-4 text-xs text-ink-3">Source information unavailable.</p> : !sources.length ? <p className="p-4 text-xs text-ink-3">No source health records yet.</p> :
@@ -301,4 +303,60 @@ function SourceSuggestions({api,userId}:{api:Api;userId:string}){
  async function review(id:string,status:"approved"|"declined"){if(busy)return;setBusy(id);setError("");try{await api("/source-suggestions/"+id,"PATCH",{status});await q.refetch()}catch(e){setError(messageOf(e))}finally{setBusy(null)}}
  return <section className="min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-card"><button type="button" aria-expanded={open} className="flex w-full items-center justify-between gap-3 text-left" onClick={()=>setOpen(v=>!v)}><div><h3 className="text-sm font-semibold">Suggested sources</h3><p className="mt-1 text-xs text-ink-3">{q.isLoading?"Checking suggestions":q.isError?"Suggestions unavailable":items.filter(s=>s.status==="pending").length+" awaiting review"}</p></div><span className="text-xs font-medium">{open?"Hide":"Review"}</span></button>
  {open&&<div className="mt-3 space-y-3 border-t border-line pt-3"><p className="text-xs text-ink-2">Review links for credibility. Approval saves a source for manual editorial use; a new automated feed requires a verified adapter. No suggestion is fetched or published automatically.</p>{error&&<p role="alert" className="text-xs text-bad">{error}</p>}{!items.length&&!q.isError&&<p className="text-xs text-ink-3">No suggestions yet.</p>}{items.map(s=><div key={s.id} className="space-y-2 rounded-xl border border-line p-3"><p className="break-all text-xs font-medium">{safeLink(s.url)?<a href={safeLink(s.url)!} target="_blank" rel="noreferrer" className="underline underline-offset-2">{s.url}</a>:s.url}</p><p className="break-words text-xs text-ink-2">{s.reason}</p>{s.status==="pending"?<div className="flex flex-wrap gap-2"><Button size="sm" disabled={busy!==null} onClick={()=>void review(s.id,"approved")}>Approve source</Button><Button size="sm" variant="outline" disabled={busy!==null} onClick={()=>void review(s.id,"declined")}>Decline</Button></div>:<p className="text-xs text-ink-3">{s.status==="approved"?"Approved for manual use":"Declined"}</p>}</div>)}</div>}</section>
+}
+
+function DailyReview({items,api,refresh,edit}:{items:EditorialStory[];api:Api;refresh:()=>Promise<unknown>;edit:(item:EditorialStory)=>void}){
+  const [selected,setSelected]=useState<Record<string,string>>({});
+  const [mode,setMode]=useState<Decision>("approve");
+  const [start,setStart]=useState("");
+  const [notice,setNotice]=useState("");
+  const [busy,setBusy]=useState(false);
+  const lock=useRef(false);
+  const list=useMemo(()=>shortlist(items,Date.now()),[items]);
+  const picked=list.filter(x=>selected[x.id]===x.updatedAt);
+  async function run(){
+    if(lock.current||!picked.length)return;
+    lock.current=true;setBusy(true);setNotice("");
+    try{
+      const result=await reviewBatch(picked,mode,start,async(item,action,scheduledFor)=>{
+        const response=await api<{item:EditorialStory}>("/"+encodeURIComponent(item.id)+"/action","POST",{action,expectedUpdatedAt:item.updatedAt,...(scheduledFor?{scheduledFor}:{})});
+        return response.item;
+      });
+      setSelected({});
+      setNotice(result.done+" "+({approve:"approved",publish:"published",schedule:"scheduled"}[mode])+"."+(result.failed.length?" Check these stories before retrying. Some may already be approved. "+result.failed.join(" · "):""));
+      await refresh();
+    }catch(e){setNotice(messageOf(e));}
+    finally{lock.current=false;setBusy(false);}
+  }
+  return <section className="min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-card">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-semibold">Daily selection</h3>
+      <span className="text-xs text-ink-3">{picked.length} of {list.length} selected</span>
+    </div>
+    <p className="my-2 text-xs leading-relaxed text-ink-2">Up to six recent stories from the loaded queue. Review the sources and summaries before selecting. Integrity notices stay in individual review.</p>
+    {list.length>0&&<fieldset disabled={busy} className="min-w-0">
+      <div className="grid gap-2 lg:grid-cols-2">{list.map(item=><article key={item.id} className="min-w-0 rounded-xl border border-line bg-paper p-3 text-xs">
+        <div className="flex items-center justify-between gap-2 text-ink-3"><span>{item.category} · {item.region}</span><StatusPill status={item.status}/></div>
+        <h4 className="my-2 text-sm font-medium [overflow-wrap:anywhere]">{item.title}</h4>
+        <p className="leading-relaxed text-ink-2">{item.intro}</p>
+        <ul className="my-2 list-disc space-y-1 pl-4 text-ink-2">{item.points.map((point,i)=><li key={i}>{point}</li>)}</ul>
+        <a className="text-brand underline" href={item.url} target="_blank" rel="noreferrer">{item.source} ↗</a> · {dateTime(item.sourcePublishedAt||item.createdAt)}
+        <div className="mt-2 flex items-center justify-between border-t border-line">
+          <label className="flex min-h-11 cursor-pointer items-center gap-2"><input type="checkbox" className="size-4 accent-brand" checked={selected[item.id]===item.updatedAt} onChange={e=>setSelected({...selected,[item.id]:e.target.checked?item.updatedAt:""})}/>Reviewed</label>
+          <button type="button" onClick={()=>edit(item)}>Open editor ↗</button>
+        </div>
+      </article>)}</div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" className="min-h-10 text-xs underline" onClick={()=>setSelected(picked.length===list.length?{}:Object.fromEntries(list.map(x=>[x.id,x.updatedAt])))}>{picked.length===list.length?"Clear selection":"Select all shown"}</button>
+        <select className={selectClass} aria-label="Publication action" value={mode} onChange={e=>setMode(e.target.value as Decision)}>
+          <option value="approve">Approve only</option><option value="schedule">Approve and schedule</option><option value="publish">Approve and publish now</option>
+        </select>
+        {mode==="schedule"&&<label className="text-xs">First release · local time<input type="datetime-local" className={selectClass} value={start} onChange={e=>setStart(e.target.value)}/></label>}
+        <Button size="sm" loading={busy} disabled={!picked.length||busy} onClick={()=>void run()}>{mode==="publish"?"Publish now":mode==="schedule"?"Schedule":"Approve"} · {picked.length}</Button>
+      </div>
+      {mode==="schedule"&&<p className="mt-2 text-xs text-ink-2">Three per day in reading order, starting at the selected time. Scheduled releases run every 15 minutes.</p>}
+    </fieldset>}
+    {!list.length&&<p className="text-xs">No eligible stories from the past seven days.</p>}
+    {notice&&<p role="status" className="mt-2 text-xs">{notice}</p>}
+  </section>;
 }
