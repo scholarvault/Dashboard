@@ -1,0 +1,157 @@
+/* Recording Studio. Hairline-style controls on an OLED stage; no capture content in the dock. */
+.record-room{color-scheme:dark;background:#000;color:#f4f4f5;min-height:100dvh;max-width:none;padding:max(16px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:18px;font-family:inherit}
+.record-room *, .record-room *::before,.record-room *::after{box-sizing:border-box}
+.record-room button,.record-room select,.record-room a{font:inherit}
+.record-room button,.record-room a{touch-action:manipulation}
+.record-room button:disabled{cursor:default;opacity:.4}
+.record-room button:focus-visible,.record-room a:focus-visible,.record-room select:focus-visible,.record-room input:focus-visible,.record-room label:focus-within{outline:2px solid #dedee4;outline-offset:3px}
+.record-room [hidden]{display:none!important}
+.record-header,.record-work{width:100%;max-width:1680px;margin-inline:auto}
+.record-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0}
+.record-brand{display:flex;align-items:center;gap:10px;min-width:0}
+.record-brand p{font-size:11px;line-height:1.3;color:#a1a1aa;margin:0;font-weight:500}
+.record-brand h1{font-size:18px;line-height:1.2;font-weight:650;letter-spacing:-.025em;margin:4px 0 0}
+.record-private{display:flex;align-items:center;gap:6px;border:1px solid #21402b;background:#07160d;color:#9adeb2;border-radius:99px;padding:7px 10px;font-size:11px;white-space:nowrap;flex-shrink:0}
+.record-private svg{width:14px;height:14px}
+.record-work{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;flex:1;min-height:0}
+.record-work.with-panel{grid-template-columns:minmax(0,1fr) 306px}
+.record-content{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;position:relative}
+.record-topline{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#a1a1aa;font-size:12px;min-height:21px}
+.record-phase{display:flex;align-items:center;gap:8px;min-width:0}
+.record-phase i{width:7px;height:7px;display:inline-block;border-radius:50%;background:#8c8c90;flex-shrink:0}
+.record-phase i.ready{background:#80d7a5}
+.record-phase i.recording{background:#ff6262}
+.record-phase strong{font-size:13px;color:#e4e4e7;font-weight:600}
+.record-clock,.record-format{font-variant-numeric:tabular-nums;white-space:nowrap}
+.record-middle{min-height:0;flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center}
+.record-stage-group{width:100%;display:flex;flex-direction:column;gap:10px;min-width:0}
+.record-stage{width:100%;aspect-ratio:16/9;position:relative;isolation:isolate;overflow:hidden;border:1px solid #303034;border-radius:16px;background:#000;margin-inline:auto}
+.record-canvas{display:block;width:100%;height:100%;object-fit:contain}
+.record-canvas.hidden-canvas{visibility:hidden}
+.record-playback{position:absolute;inset:0;background:#000}
+.record-playback-video{width:100%;height:100%;display:block;object-fit:contain;background:#000}
+.record-recflag{position:absolute;top:12px;left:12px;display:flex;gap:7px;align-items:center;padding:6px 9px;font:600 11px/1.3 ui-monospace,monospace;color:#fff;background:#131313d9;border-radius:7px;border:1px solid #ffffff24;z-index:2}
+.record-recflag i{width:8px;height:8px;border-radius:50%;background:#ff5757}
+.record-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:radial-gradient(ellipse at 50% 45%,#17171a 0,#000 70%);text-align:center;padding:12px}
+.record-empty-icon{width:46px;height:46px;display:grid;place-items:center;background:#121214;border:1px solid #343438;border-radius:15px;color:#d4d4d8}
+.record-empty-icon svg{width:26px;height:26px}
+.record-empty h2{font-size:21px;letter-spacing:-.03em;font-weight:650;margin:0}
+.record-empty p{font-size:13px;line-height:1.4;color:#a1a1aa;margin:0}
+.record-save{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#f4f4f5;color:#151515;border:1px solid #f4f4f5;border-radius:10px;padding:10px 15px;min-height:42px;font-size:13px!important;font-weight:650!important;cursor:pointer;text-decoration:none;white-space:nowrap}
+.record-save svg{width:17px;height:17px}
+.record-sourcebar{display:flex;align-items:center;gap:9px;justify-content:space-between;min-height:36px}
+.record-source{min-width:0;flex:1;display:flex;align-items:center;gap:7px;font-size:12px;color:#a1a1aa;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.record-source svg{flex-shrink:0;width:16px;height:16px}
+.record-pager{display:flex;align-items:center;gap:7px;white-space:nowrap;font-size:12px;line-height:1.3;font-variant-numeric:tabular-nums;color:#a1a1aa}
+.record-pager .record-plain-action{width:34px;height:36px;min-height:36px;padding:0}
+.record-end-source{min-height:36px;color:#c9c9ce;white-space:nowrap;font-size:12px!important;padding:0 6px;border-radius:6px}
+.record-end-source:hover{color:#fff}
+.record-notices{font-size:12px;color:#efbf85;line-height:1.5;text-align:center}
+.record-notices:empty,.record-notices:not(:has(p)){display:none}
+.record-notices p{margin:4px 0}
+.record-review-slot{width:100%}
+.record-review{display:flex;flex-direction:column;gap:8px}
+.record-review-actions{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:9px}
+.record-review .record-help{text-align:center}
+.record-dock-wrap{display:flex;align-items:center;justify-content:center;flex-shrink:0;padding-top:22px}
+.record-dock{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;box-shadow:none;max-width:100%;padding:4px 2px}
+.record-dock-button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:69px;min-height:55px;border:0;background:transparent!important;color:#f4f4f5;font-size:11px!important;font-weight:600!important;white-space:nowrap;border-radius:9px;cursor:pointer;padding:4px 5px}
+.record-dock-button svg{width:23px;height:23px;stroke-width:1.75}
+.record-dock-button:hover:not(:disabled){color:#fff}
+.record-dock-button.is-off,.record-dock-button.is-recording{color:#ff6262}
+.record-dock-button.is-sharing{color:#80d7a5}
+.record-dock-record{min-width:78px}
+.record-dock-record:disabled{opacity:1;color:#6c6c72}
+.record-dock-slot{display:flex}
+.record-hint{position:absolute;right:0;bottom:calc(100% + 2px);color:#bdbdc4;font-size:11px;line-height:1.2;pointer-events:none;white-space:nowrap}
+.record-inspector{min-width:0;align-self:start;background:#0d0d0e;border:1px solid #28282c;border-radius:16px;overflow:auto;color:#f4f4f5}
+.record-panel-title{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;border-bottom:1px solid #28282b}
+.record-panel-title h2{font-size:15px;font-weight:650;margin:0}
+.record-icon-action{display:grid;place-items:center;width:36px;height:36px;cursor:pointer;border:1px solid #303034;border-radius:10px}
+.record-icon-action svg{width:17px;height:17px}
+.record-panel-body{padding:15px;display:flex;flex-direction:column;gap:18px}
+.record-setting-section{display:flex;flex-direction:column;gap:9px;min-width:0}
+.record-setting-section h3{font-size:13px;margin:0;font-weight:650}
+.record-action-row{display:flex;gap:7px}
+.record-action-row .record-plain-action{flex:1}
+.record-plain-action{display:inline-flex;justify-content:center;align-items:center;gap:7px;border:1px solid #343438;border-radius:10px;background:#171719;padding:9px 10px;min-height:42px;color:#e4e4e7;font-size:12px!important;font-weight:550!important;cursor:pointer;white-space:nowrap}
+.record-plain-action:hover:not(:disabled){border-color:#77777f}
+.record-plain-action svg{width:15px;height:15px;flex-shrink:0}
+.record-help{font-size:11px;line-height:1.5;color:#a1a1aa;margin:0;white-space:normal}
+.record-muted{font-size:11px;color:#d0d0d5;font-variant-numeric:tabular-nums;margin:0}
+.record-layout-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.record-layout-option{min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;padding:6px;border-radius:9px;border:1px solid #2d2d30;background:#121214;color:#c4c4c9;font-size:10px!important;font-weight:500!important;cursor:pointer}
+.record-layout-option[aria-pressed=true]{border-color:#dedee2;color:#fff;background:#202023}
+.record-layout-thumb{display:block;width:100%;aspect-ratio:16/10;border:1px solid #48484d;border-radius:5px;background:#78787c;position:relative;overflow:hidden}
+.record-layout-thumb:after{content:"";position:absolute;right:5%;bottom:7%;width:29%;aspect-ratio:1;border-radius:3px;border:1px solid #a0a2a5;background:#28282d}
+.record-layout-thumb.layout-0:after{top:0;right:0;height:100%;width:32%;border-radius:0}
+.record-layout-thumb.layout-2:after{display:none}
+.record-bg-options{display:flex;gap:2px;padding:3px;background:#161618;border:1px solid #28282c;border-radius:10px}
+.record-bg-options button,.record-bg-photo{flex:1;min-width:0;font-size:11px!important;min-height:36px;padding:7px 4px;color:#b6b6bd;border-radius:7px;text-align:center;cursor:pointer}
+.record-bg-options button[aria-pressed=true],.record-bg-photo[data-selected=true]{background:#323236;color:#fff}
+.record-bg-photo{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:4px}
+.record-bg-photo svg{width:13px;height:13px}
+.record-bg-photo input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.record-bg-photo:has(input:disabled){opacity:.4;cursor:default}
+.record-recording-settings{border-top:1px solid #29292d;padding-top:15px}
+.record-field{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#d4d4da;font-size:12px}
+.record-field select{max-width:146px;border:1px solid #343438;background:#1b1b1e;color:#e4e4e7;border-radius:8px;padding:7px;font-size:12px}
+.record-meterline{display:flex;align-items:center;gap:8px}
+.record-meter{display:flex;flex:1;gap:3px;height:9px}
+.record-meter i{flex:1;background:#2e2e32;border-radius:2px}
+.record-meter i.on{background:#7bd4a2}
+.record-meter i.on:nth-child(n+10){background:#e5be75}
+.record-storage-settings{display:flex;flex-direction:column;gap:9px}
+.record-check{display:flex;align-items:flex-start;gap:9px;color:#e1e1e6;font-size:12px;line-height:1.4;cursor:pointer}
+.record-check input{width:16px;height:16px;margin:1px 0 0;accent-color:#eee}
+.record-check .record-help{display:block}
+.record-shade{display:none}
+@media(min-width:900px){
+ .record-room{padding-inline:28px;height:auto;min-height:100dvh}
+ .record-work{align-items:start}
+ .record-content{min-height:calc(100dvh - 92px)}
+ .record-stage{width:min(100%,calc((100dvh - 230px)*16/9))}
+ .record-stage-group:has(.record-review-slot:not([hidden])) .record-stage{width:min(100%,calc((100dvh - 310px)*16/9))}
+ .record-inspector{max-height:calc(100dvh - 100px)}
+}
+@media(max-width:899px){
+ .record-room{height:100dvh;min-height:100dvh;padding-bottom:calc(90px + env(safe-area-inset-bottom));gap:14px;overflow:auto}
+ .record-brand img{width:37px!important;height:37px!important}.record-brand h1{font-size:16px}.record-brand p{font-size:10px}
+ .record-private{font-size:10px;padding:6px 9px}.record-desktop-text{display:none}
+ .record-work,.record-work.with-panel{display:flex;flex-direction:column;min-height:0;flex:1;gap:0}
+ .record-content{flex:1;min-height:0;gap:7px}
+ .record-topline{font-size:10px}.record-phase strong{font-size:12px}
+ .record-middle{justify-content:center;flex:1;min-height:0}
+ .record-stage{border-radius:12px;max-width:100%}
+ .record-stage-group{gap:7px}
+ .record-empty{gap:7px}.record-empty-icon{width:36px;height:36px;border-radius:11px}.record-empty-icon svg{width:20px;height:20px}.record-empty h2{font-size:16px}.record-empty p{font-size:11px}.record-empty .record-save{min-height:35px;font-size:12px!important;padding:7px 11px}
+ .record-recflag{top:7px;left:7px;padding:5px 6px;font-size:9px}
+ .record-sourcebar{gap:5px;flex-wrap:wrap}.record-source{font-size:11px;min-width:0;flex:1 1 100px}.record-source svg{width:14px;height:14px}
+ .record-pager{font-size:10px;gap:5px}.record-pager .record-plain-action{min-height:36px;width:34px}.record-end-source{font-size:11px!important}
+ .record-review-actions{gap:6px}.record-review-actions .record-plain-action,.record-review-actions .record-save{font-size:11px!important;min-height:40px;padding:8px 9px}
+ .record-help{font-size:11px}
+ .record-dock-wrap{position:fixed;bottom:calc(12px + env(safe-area-inset-bottom));left:9px;right:9px;z-index:20;padding:0;background:transparent}
+ .record-dock{max-width:460px;width:100%;gap:4px;justify-content:space-between;padding:4px 2px}
+ .record-dock-button{min-width:42px;flex:1;min-height:54px;font-size:10px!important;padding:4px 2px;gap:5px}.record-dock-button svg{width:23px;height:23px}
+ .record-dock-slot{flex:1;min-width:42px}.record-dock-record{min-width:42px}
+ .record-hint{right:6px;bottom:calc(100% + 6px)}
+ .record-shade{display:block;position:fixed;inset:0;background:#0009;z-index:24;border:0}
+ .record-inspector{position:fixed;z-index:25;inset:auto 0 0;border-radius:23px 23px 0 0;max-height:80dvh;overflow:auto;overscroll-behavior:contain;background:#101012;padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -12px 55px #000b}
+ .record-panel-title{position:sticky;top:0;background:#101012;z-index:1;padding:12px 16px}
+ .record-panel-body{padding:16px;gap:17px}
+ .record-layout-thumb{aspect-ratio:16/7}
+ .record-panel-title .record-icon-action{width:44px;height:44px}
+}
+@media(max-width:899px) and (max-height:620px){.record-room{height:auto}.record-work{min-height:300px}.record-middle{justify-content:flex-start}.record-stage{max-width:min(100%,calc((100dvh - 170px)*16/9))}.record-content{min-height:300px}.record-dock-wrap{background:#000}}
+@media(max-width:350px){.record-dock{gap:1px}.record-dock-button,.record-dock-slot{min-width:38px}.record-dock-button{font-size:9px!important}.record-dock-button svg{width:20px;height:20px}}
+@media(prefers-reduced-motion:reduce){.record-room *{animation:none!important;transition:none!important}}
+
+
+.record-logo{width:42px;height:42px;flex-shrink:0;object-fit:cover;border-radius:11px}
+body:has(.record-room) [data-cookie-strip]{bottom:calc(86px + env(safe-area-inset-bottom))!important}
+
+
+.record-indicator{width:23px;height:23px;border:2px solid currentColor;border-radius:50%;display:grid;place-items:center;flex-shrink:0}
+.record-indicator::after{content:"";width:13px;height:13px;border-radius:50%;background:currentColor}
+.record-dock-record.is-recording .record-indicator::after{border-radius:2px}
+@media(max-width:899px){body:has(.record-room) [data-cookie-strip]:not(.z-50){top:calc(102px + env(safe-area-inset-top));bottom:auto!important}}

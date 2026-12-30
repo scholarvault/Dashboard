@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from "react";
+import {createPortal} from "react-dom";
 import {Circle,Download,Share2,Square,Trash2} from "lucide-react";
 import {Button} from "@/components/ui/button";
 
@@ -6,7 +7,9 @@ const STUDIO_4K_MIME="video/mp4;codecs=vp9,opus";
 export function studioSupports4K(){return typeof MediaRecorder!=="undefined"&&MediaRecorder.isTypeSupported(STUDIO_4K_MIME)}
 
 type Camera={videoEnabled:boolean;audioEnabled:boolean;videoTrack?:MediaStreamTrack|null;audioTrack?:MediaStreamTrack|null};
-export function Rehearsal({self,onBusy,studio=false,blocked=false}:{studio?:boolean;blocked?:boolean;self:Camera;onBusy:(value:boolean)=>void}){
+export type StudioRecordingState={active:boolean;working:boolean;hasTake:boolean;time:number};
+type StudioSlots={dock:HTMLElement|null;settings:HTMLElement|null;playback:HTMLElement|null;review:HTMLElement|null;notice:HTMLElement|null};
+export function Rehearsal({self,onBusy,studio=false,blocked=false,studioSlots,onStudioState}:{studio?:boolean;blocked?:boolean;self:Camera;onBusy:(value:boolean)=>void;studioSlots?:StudioSlots;onStudioState?:(state:StudioRecordingState)=>void}){
  const picker=(window as Window&{showSaveFilePicker?:(options:{suggestedName:string})=>Promise<FileSystemFileHandle>}).showSaveFilePicker;
  const [temporary,allowTemporary]=useState(()=>studio&&typeof FileSystemFileHandle!=="undefined"&&"createWritable" in FileSystemFileHandle.prototype&&!!navigator.storage?.getDirectory);
  const temp=useRef<{folder:FileSystemDirectoryHandle;name:string}|null>(null);
@@ -25,6 +28,7 @@ export function Rehearsal({self,onBusy,studio=false,blocked=false}:{studio?:bool
  const [discard,ask]=useState(false);
  const [previewIssue,setPreviewIssue]=useState("");
  const hasTake=!!take;
+ useEffect(()=>{onStudioState?.({active,working,hasTake,time})},[active,working,hasTake,time,onStudioState]);
  useEffect(()=>{
    if(!active&&!working&&(!hasTake||disk))return;
    const protect=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true};
@@ -120,6 +124,28 @@ export function Rehearsal({self,onBusy,studio=false,blocked=false}:{studio?:bool
        else if(!(e instanceof DOMException&&e.name==="AbortError"))warn("Could not start recording. Check device access or choose a different destination.");
      }
    }
+ }
+ if(studio&&studioSlots){
+   const slots=studioSlots,available=typeof MediaRecorder!=="undefined";
+   return <>
+    {slots.dock&&createPortal(<button type="button" className={"record-dock-button record-dock-record"+(active?" is-recording":"")} disabled={!available||working||hasTake||(!active&&blocked)} onClick={active?stop:start} aria-label={active?"Stop and preview":"Start recording"} title={active?"Stop and preview":"Start recording"} aria-pressed={active}><span className="record-indicator" aria-hidden="true"/><span>{working?"Wait":active?"Stop":"Record"}</span></button>,slots.dock)}
+    {slots.settings&&createPortal(<div className="record-storage-settings">
+      {width>0&&<p className="record-muted">{width} × {height}{settings?.frameRate?" · "+Math.round(settings.frameRate)+" fps":""}</p>}
+      {picker&&!active&&!take&&<label className="record-check"><input type="checkbox" checked={disk} disabled={working} onChange={e=>toDisk(e.target.checked)}/><span>Save directly to a file<span className="record-help">Recommended for longer talks.</span></span></label>}
+      <p className="record-help">{disk?(take?"Recording saved to the file you chose.":"Choose a new file and keep this page open until saving finishes."):take?"Save your take before leaving this screen.":temporary?"Record to temporary device storage. Keep this tab open and save the video when you finish.":"Recording stays in memory. Limit: 160 MB or 15 minutes."}</p>
+      {!disk&&!temporary&&!take&&width>0&&<p className="record-help">Estimated time at this quality: {Math.min(900,Math.floor(1280000000/(bitrate+128000)))} seconds. Actual time varies by encoder.</p>}
+     </div>,slots.settings)}
+    {slots.playback&&take&&createPortal(<video className="record-playback-video" src={take.url} controls playsInline onLoadedMetadata={e=>{const v=e.currentTarget;if(!v.videoWidth||!v.videoHeight)setPreviewIssue("The preview could not decode the video. Save the original before retaking.")}} onError={()=>setPreviewIssue("This browser could not play the recording. Save the original before retaking; check it in a local video player.")}/>,slots.playback)}
+    {slots.review&&take&&createPortal(<div className="record-review">
+      <div className="record-review-actions">
+       <button type="button" className="record-plain-action" onClick={()=>{if(discard){setTake(null);clearTemporary()}ask(!discard)}}><Trash2/>{discard?"Confirm discard":"Retake"}</button>
+       {navigator.canShare?.({files:[take.file]})&&<button type="button" className="record-plain-action" onClick={()=>void navigator.share({files:[take.file]}).catch(e=>{if(e.name!=="AbortError")warn("Save the file and share it from your device.")})}><Share2/>Share file</button>}
+       <a className="record-save" href={take.url} download={take.file.name}><Download/>{disk?"Save another copy":"Save video"}</a>
+      </div>
+      <p className="record-help">{(take.file.size/1e6).toFixed(1)} MB · {take.file.name.split(".").pop()?.toUpperCase()} · {take.file.size>18000000?"Large file. Save it, upload to your Drive and send your organizer a private link.":"Save and attach to email, or share through your device."}</p>
+     </div>,slots.review)}
+    {slots.notice&&createPortal(<>{!available&&<p role="alert">Local recording is unavailable in this browser.</p>}{previewIssue&&<p role="alert">{previewIssue}</p>}{error&&<p role="alert">{error}</p>}{working&&<p role="status">{active?"Preparing the recording.":"Preparing or saving your video. Keep this page open."}</p>}</>,slots.notice)}
+   </>;
  }
  if(typeof MediaRecorder==="undefined")return <p className="text-xs text-ink-2">Local recording is unavailable in this browser.</p>;
  return <section className={studio?"rounded-2xl border border-white/15 bg-white/5 p-4 [&_.text-ink-2]:text-white/70 [&_button]:text-white [&_button]:bg-white/10 [&_a]:bg-amber-200 [&_a]:text-black":"rounded-2xl border border-line bg-surface p-4"}>

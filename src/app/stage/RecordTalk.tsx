@@ -1,14 +1,29 @@
 import {useEffect,useRef,useState} from "react";
-import {Video,Mic,MonitorUp,Images,ChevronLeft,ChevronRight,LockKeyhole,ScanFace,Upload,PanelsTopLeft} from "lucide-react";
-import {Button} from "@/components/ui/button";
-import {Rehearsal,studioSupports4K} from "./Rehearsal";
+import {Video,VideoOff,Mic,MicOff,MonitorUp,Images,ChevronLeft,ChevronRight,LockKeyhole,ScanFace,Upload,SlidersHorizontal,X,FileText} from "lucide-react";
+import {Rehearsal,studioSupports4K,type StudioRecordingState} from "./Rehearsal";
+import "./record-talk.css";
 import {canShareScreen,openLocalDeck,renderPage,type Deck} from "./present/doc-present";
 import type {portrait} from "./Portrait";
 
 type Background="blur"|ImageBitmap|null;
 type Source={deck:Deck;page:number;image:HTMLCanvasElement;title:string};
-const control="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/20 px-3 text-sm font-medium hover:bg-white/10 disabled:opacity-40 [&_svg]:size-4 aria-pressed:border-amber-300 aria-pressed:bg-amber-300/10 aria-pressed:text-amber-200";
-const card="space-y-3 rounded-2xl border border-white/10 bg-white/[.04] p-4";
+const control="record-plain-action";
+function InputMeter({stream,enabled,muted}:{stream:MediaStream|null;enabled:boolean;muted:boolean}){
+ const [level,setLevel]=useState(0);
+ useEffect(()=>{
+  if(!stream||!enabled||muted){setLevel(0);return}
+  let ctx:AudioContext|undefined,timer:ReturnType<typeof setInterval>|undefined,source:MediaStreamAudioSourceNode|undefined;
+  try{
+   ctx=new AudioContext();const analyser=ctx.createAnalyser();analyser.fftSize=256;
+   source=ctx.createMediaStreamSource(stream);source.connect(analyser);
+   const values=new Uint8Array(analyser.fftSize);
+   void ctx.resume().catch(()=>{});
+   timer=setInterval(()=>{analyser.getByteTimeDomainData(values);let sum=0;for(const v of values)sum+=((v-128)/128)**2;setLevel(Math.min(12,Math.round(Math.sqrt(sum/values.length)*36)))},125);
+  }catch{setLevel(0)}
+  return()=>{if(timer)clearInterval(timer);source?.disconnect();void ctx?.close().catch(()=>{})};
+ },[stream,enabled,muted]);
+ return <div className="record-meterline"><div className="record-meter" aria-hidden="true">{Array.from({length:12},(_,i)=><i key={i} className={i<level?"on":""}/>)}</div><span className="record-help">{!stream?"Mic not enabled":muted?"Muted":"Mic input"}</span></div>
+}
 function fit(ctx:CanvasRenderingContext2D,src:HTMLVideoElement|HTMLCanvasElement,x:number,y:number,w:number,h:number){
  const sw=src instanceof HTMLVideoElement?src.videoWidth:src.width,sh=src instanceof HTMLVideoElement?src.videoHeight:src.height;
  if(!sw||!sh)return;
@@ -23,6 +38,33 @@ export function RecordTalk(){
  const [busy,setBusy]=useState(false),[pending,loading]=useState(false),[error,warn]=useState("");
  const [bg,change]=useState<Background>(null),[fault,failed]=useState(false),[muted,mute]=useState(false);
  const effect=useRef<Awaited<ReturnType<typeof portrait>>|null>(null),alive=useRef(true);
+ const [cameraOff,setCameraOff]=useState(false);
+ const [small,setSmall]=useState(()=>!window.matchMedia("(min-width: 900px)").matches);
+ const [panelOpen,setPanelOpen]=useState(()=>window.matchMedia("(min-width: 900px)").matches);
+ const [recordState,setRecordState]=useState<StudioRecordingState>({active:false,working:false,hasTake:false,time:0});
+ const [dockSlot,setDockSlot]=useState<HTMLDivElement|null>(null),[settingsSlot,setSettingsSlot]=useState<HTMLDivElement|null>(null);
+ const [playbackSlot,setPlaybackSlot]=useState<HTMLDivElement|null>(null),[reviewSlot,setReviewSlot]=useState<HTMLDivElement|null>(null),[noticeSlot,setNoticeSlot]=useState<HTMLDivElement|null>(null);
+ const input=useRef<HTMLInputElement>(null),settingsButton=useRef<HTMLButtonElement>(null),closeButton=useRef<HTMLButtonElement>(null),panel=useRef<HTMLElement>(null);
+ useEffect(()=>{
+  const mq=window.matchMedia("(min-width: 900px)");
+  const changed=()=>{setSmall(!mq.matches);setPanelOpen(mq.matches)};
+  mq.addEventListener("change",changed);return()=>mq.removeEventListener("change",changed)
+ },[]);
+ useEffect(()=>{
+  if(!panelOpen||!small)return;
+  closeButton.current?.focus();
+  const key=(e:KeyboardEvent)=>{
+   if(e.key==="Escape"){setPanelOpen(false);settingsButton.current?.focus();return}
+   if(e.key!=="Tab")return;
+   const items=Array.from(panel.current?.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled), input:not(:disabled), a[href]")??[]).filter(el=>el.getClientRects().length);
+   const first=items[0],last=items[items.length-1];
+   if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}
+   if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}
+  };
+  document.addEventListener("keydown",key);return()=>document.removeEventListener("keydown",key)
+ },[panelOpen,small]);
+ const closePanel=()=>{setPanelOpen(false);settingsButton.current?.focus()};
+
  const width=height*16/9,deck=slides?.deck,presenting=!!(screen||slides),ultraAvailable=studioSupports4K();
  useEffect(()=>{if(!presenting&&!busy)choose("Side by side")},[presenting,busy]);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;effect.current?.close()}},[]);
@@ -61,7 +103,7 @@ export function RecordTalk(){
      ctx.fillStyle="#e2e8f0";ctx.textAlign="center";ctx.font="500 "+Math.round(width/36)+"px sans-serif";
      ctx.fillText("Presentation paused",width/2,height/2);
     }
-    if(!media||!v||v.readyState<2||fault||((presenting||busy)&&layout==="Slides only"))return;
+    if(!media||cameraOff||!v||v.readyState<2||fault||((presenting||busy)&&layout==="Slides only"))return;
     try{
      const face=bg?effect.current!.draw(v,bg):v;
      if(!presenting)fit(ctx,face,0,0,width,height);
@@ -70,7 +112,7 @@ export function RecordTalk(){
     }catch{failed(true);warn("Camera hidden because the background stopped. Choose Original to restore the camera.")}
    }
    paint();const id=setInterval(paint,1000/30);return()=>clearInterval(id);
- },[media,slides,screen,layout,width,height,presenting,bg,fault,busy]);
+ },[media,slides,screen,layout,width,height,presenting,bg,fault,busy,cameraOff]);
  async function task(work:()=>Promise<void>,message:string){
    loading(true);warn("");
    try{await work()}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))warn(message)}
@@ -79,7 +121,7 @@ export function RecordTalk(){
  const open=()=>task(async()=>{
    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:30,max:30}},audio:{echoCancellation:true}});
    if(!alive.current){stream.getTracks().forEach(t=>t.stop());return}
-   mute(false);setMedia(stream);
+   mute(false);setCameraOff(false);setMedia(stream);
  },"Allow camera and microphone access, then try again.");
  const share=()=>task(async()=>{
    const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
@@ -107,71 +149,85 @@ export function RecordTalk(){
    if(!alive.current){if(next!=="blur")next.close();return}
    change(next);failed(false);
  },"Background unavailable. Check your connection or choose a smaller photo. Your existing view is unchanged.");
- const fileButton=(photo=false)=><label className={control+" relative overflow-hidden focus-within:ring-2"}>
-   {photo?<Upload/>:<Images/>}{photo?"Photo":"Present file"}
-   <input type="file" aria-label={photo?"Background photo":"Presentation file"} className="absolute inset-0 size-full cursor-pointer opacity-0" multiple={!photo}
-   accept={photo?"image/*":".pdf,.pptx,.ppsx,.docx,image/*"} disabled={pending||(photo&&busy)} onChange={e=>{
-    const files=Array.from(e.target.files??[]);e.target.value="";
-    if(files.length)void (photo?background(files[0]):upload(files));
-   }}/>
- </label>;
- return <main className="min-h-dvh bg-[#101113] px-3 pt-[max(16px,env(safe-area-inset-top))] pb-[max(60px,env(safe-area-inset-bottom))] text-white sm:px-7">
-  <div className="mx-auto max-w-[1500px]">
-   <header className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-    <div className="flex items-center gap-3"><span className="rounded-xl bg-amber-200 p-2 text-black"><Video/></span>
-     <div><p className="text-xs text-white/60">ScholarVault · Virtual Stage</p><h1 className="text-lg font-semibold">Recording studio</h1></div></div>
-    <span className="flex items-center gap-2 text-xs text-white/70"><LockKeyhole size={14}/>Private · Saved on your device</span>
-   </header>
-   <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-    <div className="min-w-0 space-y-3 lg:sticky lg:top-4">
-     <video ref={camera} muted autoPlay playsInline className="pointer-events-none fixed size-px opacity-0"/>
-     <video ref={display} muted autoPlay playsInline className="pointer-events-none fixed size-px opacity-0"/>
-     <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-black">
-      <canvas className="block w-full" width={width} height={height} ref={stage} aria-label="Recording preview"/>
-      {!media&&!presenting&&<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-radial from-slate-700/60 to-black">
-       <ScanFace size={32}/><strong>Set up your stage</strong>
-       <Button className="rounded-full !bg-amber-200 !text-black" disabled={pending} onClick={open}>Enable camera and mic</Button>
-      </div>}
-     </div>
-     <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="min-w-0 flex-1 truncate text-sm text-white/75">{screen?"Sharing screen":slides?.title||"Camera preview"}</span>
-      {slides&&!screen&&<div className="flex items-center gap-3 text-sm tabular-nums">
-       <button className={control} aria-label="Previous slide" disabled={pending||!slides.page} onClick={()=>go(slides.page-1)}><ChevronLeft/></button>
-       {slides.page+1} / {slides.deck.count}
-       <button className={control} aria-label="Next slide" disabled={pending||slides.page>=slides.deck.count-1} onClick={()=>go(slides.page+1)}><ChevronRight/></button>
-      </div>}
-      {presenting&&<button className={control} disabled={pending} onClick={()=>screen?setScreen(null):setSlides(null)}>{screen?"Stop sharing":"Close file"}</button>}
-     </div>
-     {media?<div className="flex flex-wrap gap-2">
-      <button className={control} aria-pressed={muted} onClick={()=>{media.getAudioTracks()[0].enabled=muted;mute(!muted)}}><Mic/>{muted?"Unmute":"Mute"}</button>
-      <button className={control} disabled={busy||pending} onClick={()=>setMedia(null)}><Video/>Close camera</button>
-      <select aria-label="Video resolution" className="ml-auto rounded-xl border border-white/20 bg-[#1c1d20] px-2 text-sm" disabled={busy} value={height} onChange={e=>size(+e.target.value)}>
-       <option value={720}>720p · Smaller</option><option value={1080}>1080p · Full HD</option><option value={2160} disabled={!ultraAvailable}>{ultraAvailable?"2160p · 4K":"2160p · 4K unavailable"}</option>
-      </select>
-     </div>:presenting&&<Button disabled={pending} onClick={open}>Enable camera and mic</Button>}
-     {media&&height===2160&&<p className="text-xs text-white/65">4K uses VP9 MP4. For the widest player compatibility, choose Full HD.</p>}
-     {pending&&<p role="status" className="text-sm text-amber-200">Preparing your stage…</p>}
-     {error&&<p role="alert" className="text-sm text-amber-200">{error}</p>}
-     {out&&<Rehearsal studio self={{videoEnabled:!!media&&!fault,audioEnabled:!!media,videoTrack:out,audioTrack:media?.getAudioTracks()[0]}} blocked={pending||fault||!media||muted} onBusy={setBusy}/>}
-    </div>
-    <aside className="min-w-0 space-y-3">
-     <section className={card}>
-      <h2 className="flex items-center gap-2 font-semibold"><PanelsTopLeft size={18}/>Presentation</h2>
-      <div className="grid gap-2">{fileButton()}
-      {canShareScreen()&&!screen&&<button className={control} disabled={pending} onClick={share}><MonitorUp/>Share screen</button>}</div>
-      <p className="text-xs leading-relaxed text-white/65">PDF, PowerPoint (.pptx), Word (.docx) or images. {canShareScreen()?"Share a separate window to avoid recording this preview. Only microphone audio is captured.":"On this device, present a file. Use a desktop browser for screen sharing."}</p>
-      {(presenting||busy)&&<div className="grid gap-2">{["Side by side","Corner camera","Slides only"].map(l=><button key={l} className={control} aria-pressed={layout===l} onClick={()=>choose(l)}>{l}</button>)}</div>}
-     </section>
-     <section className={card}>
-      <h2 className="font-semibold">Virtual background</h2>
-      <div className="grid grid-cols-3 gap-1">
-       <button className={control} aria-pressed={!bg} disabled={pending} onClick={()=>{failed(false);change(null);warn("")}}>Original</button>
-       <button className={control} aria-pressed={bg==="blur"} disabled={pending||busy} onClick={()=>background()}>Blur</button>{fileButton(true)}
+ const ready=!!media&&!!out&&!pending&&!fault&&!muted&&(!cameraOff||presenting);
+ const phase=recordState.active?"Recording":recordState.working?"Preparing video":recordState.hasTake?"Preview ready":ready?"Ready to record":media?"Check your stage":"Camera setup";
+ const toggleMic=()=>{if(!media){void open();return}const track=media.getAudioTracks()[0];if(track){track.enabled=muted;mute(!muted)}};
+ const toggleCamera=()=>{if(!media){void open();return}if(busy&&!presenting)return;const track=media.getVideoTracks()[0];if(track){track.enabled=cameraOff;setCameraOff(!cameraOff)}};
+ const dockDisabled=pending||recordState.hasTake||recordState.working;
+ const selectFile=()=>input.current?.click();
+ return <main className="record-room">
+  <header className="record-header">
+   <div className="record-brand"><img className="record-logo" src="/icons/favicon-180.png" alt="ScholarVault" width={42} height={42}/><div><p>ScholarVault · Virtual Stage</p><h1>Recording Studio</h1></div></div>
+   <span className="record-private"><LockKeyhole/><span>Private<span className="record-desktop-text"> · Saved on your device</span></span></span>
+  </header>
+  <div className={"record-work"+(panelOpen&&!small?" with-panel":"")}>
+   <div className="record-content" inert={small&&panelOpen}>
+    <video ref={camera} muted autoPlay playsInline className="pointer-events-none fixed size-px opacity-0"/>
+    <video ref={display} muted autoPlay playsInline className="pointer-events-none fixed size-px opacity-0"/>
+    <input ref={input} type="file" className="sr-only" tabIndex={-1} aria-label="Presentation file" multiple accept=".pdf,.pptx,.ppsx,.docx,image/*" disabled={dockDisabled} onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value="";if(files.length)void upload(files)}}/>
+    <div className="record-topline"><div className="record-phase" role="status"><i className={recordState.active?"recording":ready||recordState.hasTake?"ready":""}/><strong>{phase}</strong>{recordState.active&&<span className="record-clock" aria-label="Elapsed recording time">{Math.floor(recordState.time/60)}:{String(recordState.time%60).padStart(2,"0")}</span>}</div><span className="record-format">{height===2160?"4K":height+"p"} · 30 fps</span></div>
+    <div className="record-middle">
+     <div className="record-stage-group">
+      <div className="record-stage">
+       <canvas className={"record-canvas"+(recordState.hasTake?" hidden-canvas":"")} width={width} height={height} ref={stage} aria-label="Recording preview"/>
+       {!media&&!presenting&&!recordState.hasTake&&<div className="record-empty">
+        <div className="record-empty-icon"><ScanFace/></div><h2>Set up your stage</h2><p>Enable your camera and mic to see your preview.</p>
+        <button className="record-save" disabled={pending} onClick={()=>void open()}>Enable camera and mic</button>
+       </div>}
+       {recordState.active&&<div className="record-recflag"><i/>REC <span>{Math.floor(recordState.time/60)}:{String(recordState.time%60).padStart(2,"0")}</span></div>}
+       <div ref={setPlaybackSlot} className="record-playback" hidden={!recordState.hasTake}/>
       </div>
-      <p className="text-xs leading-relaxed text-white/65">{bg&&bg!=="blur"?"Photo selected. ":""}Check your outline before recording. Background effects run on this device.</p>
-     </section>
-    </aside>
+      {!recordState.hasTake&&(presenting||media)&&<div className="record-sourcebar">
+       <span className="record-source"><FileText/>{screen?"Sharing screen":slides?.title||"Camera preview"}</span>
+       {slides&&!screen&&<div className="record-pager">
+        <button className={control} aria-label="Previous slide" disabled={pending||!slides.page} onClick={()=>void go(slides.page-1)}><ChevronLeft/></button>
+        <span>{slides.page+1} / {slides.deck.count}</span>
+        <button className={control} aria-label="Next slide" disabled={pending||slides.page>=slides.deck.count-1} onClick={()=>void go(slides.page+1)}><ChevronRight/></button>
+       </div>}
+       {presenting&&<button className="record-end-source" disabled={pending} onClick={()=>screen?setScreen(null):setSlides(null)}>{screen?"Stop sharing":"Close file"}</button>}
+      </div>}
+      <div ref={setReviewSlot} className="record-review-slot" hidden={!recordState.hasTake}/>
+      <div className="record-notices" aria-live="polite">{pending&&<p role="status">Preparing your stage.</p>}{error&&<p role="alert">{error}</p>}<div ref={setNoticeSlot}/></div>
+     </div>
+    </div>
+    <div className="record-dock-wrap">
+     <nav className="record-dock" aria-label="Floating stage controls">
+      {ready&&!recordState.active&&!recordState.working&&!recordState.hasTake&&<span className="record-hint">Start recording now ↓</span>}
+      <button type="button" className={"record-dock-button"+(!media||muted?" is-off":"")} aria-label={media?(muted?"Unmute microphone":"Mute microphone"):"Enable microphone"} aria-pressed={!!media&&!muted} disabled={dockDisabled} onClick={toggleMic}>{media&&!muted?<Mic/>:<MicOff/>}<span>Mic</span></button>
+      <button type="button" className={"record-dock-button"+(!media||cameraOff?" is-off":"")} aria-label={media?(cameraOff?"Enable camera":"Turn off camera"):"Enable camera"} aria-pressed={!!media&&!cameraOff} disabled={dockDisabled||(busy&&!presenting)} onClick={toggleCamera}>{media&&!cameraOff?<Video/>:<VideoOff/>}<span>Camera</span></button>
+      <button type="button" className="record-dock-button" aria-label="Present file" disabled={dockDisabled} onClick={selectFile}><Images/><span>Slides</span></button>
+      {canShareScreen()&&<button type="button" className={"record-dock-button"+(screen?" is-sharing":"")} aria-pressed={!!screen} aria-label={screen?"Stop sharing":"Share screen"} disabled={dockDisabled} onClick={()=>screen?setScreen(null):void share()}><MonitorUp/><span>{screen?"Stop share":"Share"}</span></button>}
+      <button type="button" ref={settingsButton} className="record-dock-button" aria-expanded={panelOpen} aria-controls="record-studio-settings" onClick={()=>setPanelOpen(v=>!v)}><SlidersHorizontal/><span>Studio</span></button>
+      <div ref={setDockSlot} className="record-dock-slot"/>
+     </nav>
+    </div>
    </div>
+   {panelOpen&&small&&<button className="record-shade" tabIndex={-1} aria-label="Close studio settings" onClick={closePanel}/>}
+   <aside ref={panel} id="record-studio-settings" className="record-inspector" hidden={!panelOpen} aria-label="Studio settings" role={small&&panelOpen?"dialog":undefined} aria-modal={small&&panelOpen?true:undefined}>
+    <div className="record-panel-title"><h2>Studio settings</h2><button ref={closeButton} type="button" className="record-icon-action" aria-label="Close studio settings" onClick={closePanel}><X/></button></div>
+    <div className="record-panel-body">
+     <section className="record-setting-section">
+      <h3>Presentation</h3><div className="record-action-row"><button className={control} disabled={dockDisabled} onClick={selectFile}><Images/>Present file</button>{canShareScreen()&&<button className={control} disabled={dockDisabled} onClick={()=>screen?setScreen(null):void share()}><MonitorUp/>{screen?"Stop sharing":"Share screen"}</button>}</div>
+      <p className="record-help">PDF, PowerPoint, Word or images. {canShareScreen()?"Share a separate window to avoid recording this preview. Only microphone audio is captured.":"On this device, present a file. Use a desktop browser for screen sharing."}</p>
+     </section>
+     <section className="record-setting-section"><h3>Scene layout</h3><div className="record-layout-options">{["Side by side","Corner camera","Slides only"].map((l,i)=><button key={l} className="record-layout-option" aria-pressed={layout===l} disabled={!presenting&&!busy||recordState.hasTake} onClick={()=>choose(l)}><span aria-hidden className={"record-layout-thumb layout-"+i}/>{l}</button>)}</div><p className="record-help">{presenting?"Choose how your slides and camera appear.":"Present a file or screen to choose a layout."}</p></section>
+     <section className="record-setting-section"><h3>Virtual background</h3><div className="record-bg-options">
+      <button aria-pressed={!bg} disabled={pending||recordState.hasTake} onClick={()=>{failed(false);change(null);warn("")}}>Original</button>
+      <button aria-pressed={bg==="blur"} disabled={pending||busy||recordState.hasTake} onClick={()=>void background()}>Blur</button>
+      <label className="record-bg-photo" data-selected={!!bg&&bg!=="blur"}><Upload/>Photo<input type="file" aria-label="Background photo" accept="image/*" disabled={pending||busy||recordState.hasTake} onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void background(file)}}/></label></div>
+      <p className="record-help">{bg&&bg!=="blur"?"Photo selected. ":""}Check your outline before recording. Effects run on this device.</p>
+     </section>
+     <section className="record-setting-section record-recording-settings"><h3>Recording</h3>
+      <label className="record-field"><span>Output quality</span><select aria-label="Video resolution" disabled={busy||recordState.hasTake} value={height} onChange={e=>size(+e.target.value)}>
+       <option value={720}>HD · 720p</option><option value={1080}>Full HD · 1080p</option><option value={2160} disabled={!ultraAvailable}>{ultraAvailable?"4K · 2160p":"4K unavailable"}</option>
+      </select></label>
+      {height===2160&&<p className="record-help">4K uses VP9 MP4. For the widest player compatibility, choose Full HD.</p>}
+      <InputMeter stream={media} enabled={panelOpen} muted={muted}/>
+      <div ref={setSettingsSlot}/>
+     </section>
+    </div>
+   </aside>
   </div>
+  {out&&<Rehearsal studio self={{videoEnabled:!!media&&!fault&&(!cameraOff||presenting),audioEnabled:!!media,videoTrack:out,audioTrack:media?.getAudioTracks()[0]}} blocked={!ready} onBusy={setBusy} studioSlots={{dock:dockSlot,settings:settingsSlot,playback:playbackSlot,review:reviewSlot,notice:noticeSlot}} onStudioState={setRecordState}/>}
  </main>
 }
