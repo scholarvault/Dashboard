@@ -146,7 +146,7 @@ GitHub Actions builds; Cloudflare only receives the finished Worker (`.github/wo
 
 ```
 work on preview ──► GitHub: typecheck + lint ║ build + publish preview
-                       └─► https://preview-dashboard.thescholarvault.workers.dev   (test here)
+                       └─► https://preview.app.scholarvault.in   (test here)
 merge preview → main ──► GitHub: typecheck + lint ──► deploy
                        └─► https://dashboard.thescholarvault.workers.dev           (live)
 ```
@@ -179,3 +179,10 @@ GitHub needs one secret, `CLOUDFLARE_API_TOKEN` (Cloudflare → My Profile → A
 ---
 
 <p align="center"><sub>© 2026 ScholarVault. All rights reserved. What changed, release by release: <a href="CHANGELOG.md">CHANGELOG.md</a></sub></p>
+
+
+### Preview routing
+
+The Cloudflare Worker `scholarvault-preview-router` (source in `scripts/preview-router.mjs`) handles only `preview.app.scholarvault.in/*`. It forwards to the GitHub preview alias `preview-dashboard.thescholarvault.workers.dev`. Keep the underlying dashboard custom domain for DNS and TLS. Each preview push updates the alias automatically. Pull requests have separate aliases. The router is deployed independently and has no secrets or schedules.
+
+To check a release, compare the index script URL on both preview hosts. Removing the preview router route restores the underlying dashboard deployment, which serves the live build. Preview versions share Worker resources, so avoid real customer transactions during tests.

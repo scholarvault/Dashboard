@@ -3443,6 +3443,14 @@ app.onError((err, c) => {
 export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: Boolean(env.SENTRY_DSN), environment: env.SENTRY_ENVIRONMENT ?? "production", tracesSampleRate: 0.1 }), {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // Only this exact version alias may map to our fixed preview origin.
+    // No forwarded value can select the production host or its credentials.
+    if (url.hostname === "preview-dashboard.thescholarvault.workers.dev" &&
+        request.headers.get("X-ScholarVault-Preview") === "preview.app.scholarvault.in") {
+      url.hostname = "preview.app.scholarvault.in";
+      request = new Request(url.href, request);
+      request.headers.delete("X-ScholarVault-Preview");
+    }
     const path = url.pathname;
     if (url.hostname==="pay.scholarvault.in" && path==="/") return directPay(request);
     if (isRetiredQuickPayAdmin(url)) return retiredQuickPayAdmin(request);
