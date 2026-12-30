@@ -1,3 +1,4 @@
+import {manageSite} from '../../conference-site';
 import {designOf,type MailDesign} from "../../../src/lib/conferenceMail";
 /**
  * Real-data routes for the organizer area (designed UI on real data, 12 Dec 2026). Owned by the organizer rework.
@@ -378,6 +379,11 @@ export function mountOrganizerReal(app: Hono<any>, platformAccess?: { isPlatform
   });
 
   /* ── conference settings: the edition's own fields ─────── */
+  app.on(["GET","POST"], "/real/organizer/:slug/website", async c=>{
+    const a=await access(c,c.req.param("slug"));
+    if ("error" in a) return c.json({error:a.error},a.status);
+    return manageSite(c.req.raw,dbOf(c),a.edition,String(c.get("userId")));
+  });
   app.get("/real/organizer/:slug/settings", async (c) => {
     const a = await access(c, c.req.param("slug"));
     if ("error" in a) return c.json({ error: a.error }, a.status);

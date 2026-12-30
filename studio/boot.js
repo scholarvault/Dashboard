@@ -1,7 +1,7 @@
 function navigate(){
  const hash=location.hash.slice(1).split('/')
- editing=config.embedded||hash[0]==='studio'
- const requested=(editing?hash[1]:hash[0])||(config.embedded?'index':'')||location.pathname.split('/').pop().replace(/\.html$/,'')||'index'
+ editing=!liveSite&&(config.embedded||hash[0]==='studio')
+ const requested=(editing?hash[1]:hash[0])||(config.embedded||liveSite?'index':'')||location.pathname.split('/').pop().replace(/\.html$/,'')||'index'
  route=Object.hasOwn(titles,requested)?requested:(location.protocol==='file:'||location.href.startsWith('about:')||location.protocol==='blob:'?'index':'404')
  document.body.classList.toggle('editing',editing)
  if(!editing){art.style.maxWidth='';q('examples').checked=false}
@@ -31,7 +31,7 @@ document.addEventListener('click',ev=>{
  if(location.hash==='#'+hash)navigate();else location.hash=hash
 })
 window.addEventListener('hashchange',navigate)
-window.addEventListener('storage',ev=>{if(ev.key===reportKey)receipts();if(ev.key===key){draft={...defaults,...seed,...read()};feed=null;badge=null;loadControls();render()}})
+window.addEventListener('storage',ev=>{if(liveSite)return;if(ev.key===reportKey)receipts();if(ev.key===key){draft={...defaults,...seed,...read()};feed=null;badge=null;loadControls();render()}})
 async function refresh(){
  q('sync').textContent='Checking published edition…'
  try{
@@ -54,6 +54,19 @@ if(config.embedded){
  q('view').onclick=()=>{document.body.classList.toggle('focusSite');q('view').textContent=document.body.classList.contains('focusSite')?'Show controls':'Hide controls'}
 }
 loadControls()
+if(liveSite){
+ applyDesign(config.siteDesign)
+ for(const k of controls)draft[k]=q(k).type==='checkbox'?q(k).checked:q(k).value
+ for(const el of document.querySelectorAll('aside,#studioBar,#choice,#jump')){el.hidden=true;el.inert=true}
+ if(!config.simulation)fetch(api+'trust-badge',{credentials:'omit'}).then(r=>r.ok?r.json():null).then(data=>{
+  badge=assessment(data)
+  const section=q('section-trust-charter')
+  if(badge&&section){
+   const placeholder=section.querySelector('.badge-pending')
+   if(placeholder)placeholder.outerHTML=badgeView()
+  }
+ }).catch(()=>{})
+}
 if(deviceHistory){
  q('versions').querySelector('small').textContent='Keep the latest five designs on this device. Dates, prices and speakers come from Organizer when you reopen.'
  for(const version of deviceHistory){
@@ -61,7 +74,7 @@ if(deviceHistory){
   snapshots.push(version)
   q('checkpoints').add(new Option(new Date(version.saved).toLocaleString()))
  }
- if(snapshots.length){
+ if(snapshots.length&&!config.sharedDesign){
   q('revert').disabled=false
   applyDesign(snapshots[0].design)
   for(const k of controls)draft[k]=q(k).type==='checkbox'?q(k).checked:q(k).value
@@ -69,6 +82,11 @@ if(deviceHistory){
  addEventListener('message',ev=>{
   if(ev.source===parent&&ev.data?.type==='studio:saved')q('versionNote').textContent=ev.data.ok?'Saved on this device.':'Device storage unavailable. Download the design before closing.'
  })
+}
+if(config.sharedDesign){
+ applyDesign(config.sharedDesign)
+ for(const k of controls)draft[k]=q(k).type==='checkbox'?q(k).checked:q(k).value
+ q('revert').disabled=!snapshots.length
 }
 navigate()
 if(config.followPublished===true)refresh()
@@ -79,4 +97,18 @@ q('visit').onchange=()=>{
  if(route!=='index'){location.hash='studio/index';addEventListener('hashchange',jump,{once:true})}
  else jump()
  function jump(){q(id)?.scrollIntoView({block:'start'});q('visit').value=''}
+}
+
+if(config.embedded&&config.parentOrigin&&parent!==window){
+ addEventListener('message',event=>{
+  if(event.origin!==config.parentOrigin||event.source!==parent)return
+  const port=event.ports[0]
+  if(!port)return
+  if(event.data.type==='studio:collect')port.postMessage(designData())
+  if(event.data.type==='studio:restore'&&event.data.design?.editionSlug===slug){
+   applyDesign(event.data.design)
+   persist();render();syncZone()
+   port.postMessage(true)
+  }
+ })
 }

@@ -1,7 +1,8 @@
 const editionId=config.slug||(!config.embedded&&new URLSearchParams(location.search).get('edition'))||'icahcr-2027'
 const slug=/^[a-z0-9]+(-[a-z0-9]+)*$/.test(editionId)&&editionId.length<=96?editionId:'local-draft'
 const clinical=slug==='icahcr-2027',key='scholarvault:studio:'+slug+':v1'
-const api='https://app.scholarvault.in/api/conferences/'+slug+'/'
+const liveSite=config.publicSite===true
+const api=(liveSite?location.origin:'https://app.scholarvault.in')+'/api/conferences/'+slug+'/'
 const target={
  'submit-paper':['guest/submissions','Abstracts'],
  register:['guest/registrations','Registrations'],
@@ -25,6 +26,18 @@ function intake(kind){
  else if(reg)fields+=institution+country+input('phone','Phone with calling code','tel','required minlength="7" maxlength="30"')+input('city','City (optional)','text','')+options('category_id','Registration category',e.fees.map(f=>({...f,name:f.name+' · '+f.currency+' '+f.amount})))+input('submission_reference','Paper reference (optional)','text','')+input('coupon_code','Concession code (optional)','text','')
  else if(application)fields+=institution+country+input('bio','Short biography · at least 40 characters','area','required minlength="40"')+input('expertise','Expertise','text','required minlength="10"')+input('profile_url','Public profile (optional)','url','')+input('proposed_contribution',source==='speaker'?'Proposed talk':'Review interests','area',source==='speaker'?'required minlength="20"':'required')+input('profile_consent','I consent to sharing my professional profile for this application.','checkbox','required value="true"')
  else if(['contact','interest','award_nomination'].includes(source))fields+=input('institution','Institution (optional)','text','')+input('message',source==='contact'?'Your question':source==='interest'?'Area of interest':'Nominee and supporting evidence','area')
+ if(liveSite&&!config.simulation){
+  if(reg||abstract){
+   const open=reg?feed.open?.registration&&e.fees.length:feed.open?.abstracts&&e.tracks.length
+   const starts=reg?e.registrationOpens:e.submissionOpens
+   const ends=reg?e.registrationCloses:e.submissionCloses
+   const action=reg?'register':'submit'
+   if(!open||feed.status==='completed'||Date.parse(starts)>Date.now()||Date.parse(ends)<Date.now())return para(reg?'Registration is currently closed.':'Abstract submissions are currently closed.')
+   return '<div class="panel">'+para(reg?'Review the selected edition and fees on ScholarVault before paying.':'Submit as a guest or sign in to keep your paper in your account.')+'<a class="button" href="/c/'+slug+'/'+action+'">'+(reg?'Continue to registration':'Start submission')+' →</a> <a class="outline" href="/c/'+slug+'/guest/access">Access an existing record</a></div>'
+  }
+  if(feed.status==='completed'&&kind!=='contact')return para('This edition has ended.')
+  return '<form class="panel" data-kind="'+kind+'">'+fields+'<button class="button" type="submit">'+(kind==='newsletter'?'Subscribe':kind==='brochure'?'Get brochure':application?'Submit application':'Send request')+'</button><output aria-live="polite"></output></form>'
+ }
  const closed=reg&&!e.fees.length||!!feed&&((reg&&(!feed.open?.registration||Date.parse(e.registrationOpens)>Date.now()))||(abstract&&(!feed.open?.abstracts||Date.parse(e.submissionOpens)>Date.now())))
  return '<form class="panel" data-kind="'+kind+'"><small>Preview → Organizer / '+destination+'</small>'+para('Use sample data only. This checks the form locally. No upload, payment or message will be sent.')+fields+'<button class="button" '+(closed?'disabled':'')+'>'+(closed?'Not open':'Check '+destination.toLowerCase()+' delivery')+'</button><output aria-live="polite"></output></form>'
 }
@@ -101,6 +114,15 @@ document.addEventListener('submit',async ev=>{
  form.ariaBusy='true'
  try{
  const req=prepare(form)
+ if(liveSite&&!config.simulation){
+  const kind=form.dataset.kind
+  if(!['applications','leads'].includes(target[kind]?.[0]))throw Error('Continue on ScholarVault.')
+  const result=await deliver(kind,req.request,request=>fetch(request))
+  output.textContent=result.duplicate?'We already have this application.':'Received by the conference team.'
+  form.querySelector('button.button').disabled=true
+  if(kind==='brochure')location.hash='brochure-doc'
+  return
+ }
  // Preview transport deliberately records only routing metadata, never the submitted payload.
  const {receipt}=await deliver(form.dataset.kind,req.request,previewReceiver)
  output.textContent='Local check passed. '+receipt+'. Nothing was sent.'
@@ -108,7 +130,7 @@ document.addEventListener('submit',async ev=>{
  }catch(err){output.textContent=err.message}finally{form.ariaBusy="false"}
 })
 function badgeView(){
- if(!badge)return para('No public assessment is available for this edition. No badge or score has been issued in this preview.')
+ if(!badge)return '<p class="badge-pending">No public assessment is available for this edition.</p>'
  return '<a class="panel badgeCard" target="_blank" rel="noopener" href="https://app.scholarvault.in/verify/conference-trust/'+slug+'"><b>'+esc(badge.label)+'</b> · '+esc(badge.score)+'/100 · '+esc(date(badge.assessedAt))+' · View evidence ↗</a>'
 }
 function assessment(b){

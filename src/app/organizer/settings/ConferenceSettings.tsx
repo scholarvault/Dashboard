@@ -187,6 +187,38 @@ export function ConferenceSettings() {
 function Panel({ c, ops }: { c: Conference; ops: Ops }) {
   const [saved, setSaved] = useState(() => (ops.real && ops.data ? fromReal(c, ops.data) : fromConference(c)));
   const [draft, setDraft] = useState(saved);
+  const [beforeImport,rememberImport]=useState<Draft|null>(null);
+  function importSettings(input:Record<string,string>|null){
+    if(input===null){if(beforeImport)setDraft(beforeImport);rememberImport(null);return}
+    const next:Draft={...draft};
+    for(const k of ['short','name'] as const)if(typeof input[k]==='string'&&input[k].trim())next[k]=input[k].trim();
+    if(input.mode)next.mode=input.mode==='Hybrid'?'hybrid':input.mode==='In person'?'in-person':'online';
+    for(const k of ['starts','ends'] as const)if(/^\d{4}-\d\d-\d\d$/.test(input[k]))next[k]=input[k];
+    for(const [key,id,label] of [['submissionCloses','abstracts','Abstract deadline'],['registrationCloses','registration','Registration deadline']]){
+      if(!/^\d{4}-\d\d-\d\d$/.test(input[key]))continue;
+      const item={id,label,at:input[key]};
+      next.dates=next.dates.some(x=>x.id===id)?next.dates.map(x=>x.id===id?{...x,at:item.at}:x):[...next.dates,item];
+    }
+    if(input.submissionOpens)next.submissionOpen=input.submissionOpens+'T00:00';
+    if(input.registrationOpens)next.registrationOpen=input.registrationOpens+'T00:00';
+    if(input.tracks){
+      next.tracks=[...draft.tracks];
+      for(const value of input.tracks.split('\n').map(s=>s.trim()).filter(Boolean)){
+        if(next.tracks.length<12&&!next.tracks.some(x=>x.value.toLowerCase()===value.toLowerCase()))next.tracks.push({id:crypto.randomUUID(),value});
+      }
+    }
+    if(input.fees){
+      next.fees=draft.fees.map(x=>({...x}));
+      for(const line of input.fees.split('\n')){
+        const [label,currency,raw]=line.split('|').map(s=>s.trim());
+        if(!label||!['INR','USD','MYR'].includes(currency)||!/^\d{1,7}(\.\d{1,2})?$/.test(raw))continue;
+        const fee=next.fees.find(f=>f.currency===currency&&f.label.trim().toLowerCase()===label.toLowerCase());
+        if(fee)fee.amount=Number(raw);
+        else next.fees.push({id:'fee-'+crypto.randomUUID(),label,currency:currency as Currency,amount:Number(raw)});
+      }
+    }
+    rememberImport(draft);setDraft(next);
+  }
   const [group, setGroup] = useState<GroupId>("basics");
   const [opened, setOpened] = useState(false); // phones: a group's panel is showing
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
@@ -240,7 +272,7 @@ function Panel({ c, ops }: { c: Conference; ops: Ops }) {
                   <p className="text-xs text-ink-3">{g.line}</p>
                 </div>
               </div>
-              {group === "studio" && <><StudioLaunch slug={String(ops.data?.edition.slug??"")} edition={ops.data?.edition && {...ops.data.edition, previewEnd:draft.ends, submission_opens_at:draft.submissionOpen,registration_opens_at:draft.registrationOpen,submission_closes_at:draft.dates.find(k=>k.id==="abstracts")?.at??ops.data.edition.submission_closes_at,registration_closes_at:draft.dates.find(k=>k.id==="registration")?.at??ops.data.edition.registration_closes_at}} fees={draft.fees.flatMap(f=>f.amount==null?[]:[{name:f.label,currency:f.currency,amount:f.amount,is_active:true}])} name={draft.name} short={draft.short} tracks={draft.tracks.map(t=>t.value)} date={draft.starts} mode={MODE_LABEL[draft.mode]} /><StudioDefaults/></>}
+              {group === "studio" && <><StudioLaunch stage={importSettings} pending={changes>0} slug={String(ops.data?.edition.slug??"")} edition={ops.data?.edition && {...ops.data.edition, previewEnd:draft.ends, submission_opens_at:draft.submissionOpen,registration_opens_at:draft.registrationOpen,submission_closes_at:draft.dates.find(k=>k.id==="abstracts")?.at??ops.data.edition.submission_closes_at,registration_closes_at:draft.dates.find(k=>k.id==="registration")?.at??ops.data.edition.registration_closes_at}} fees={draft.fees.flatMap(f=>f.amount==null?[]:[{name:f.label,currency:f.currency,amount:f.amount,is_active:true}])} name={draft.name} short={draft.short} tracks={draft.tracks.map(t=>t.value)} date={draft.starts} mode={MODE_LABEL[draft.mode]} /><StudioDefaults/></>}
               {group === "mail" && <EmailDesign value={draft.mail} tag={draft.short} change={mail=>set({mail})}/>}
               {group === "basics" && <Basics d={draft} set={set} />}
               {group === "dates" && <Dates d={draft} set={set} />}

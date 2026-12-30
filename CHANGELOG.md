@@ -2,6 +2,10 @@
 
 ## Unreleased · Organizer Website Studio
 
+- Download a Markdown or JSON conference brief, review changes by field and preview three design presets with section-specific reference notes.
+- Prepare edition-specific shared drafts, publication history, rollback and offline controls for activation after the database migration. Live websites use approved public profiles, current deadlines, event fees and the existing ScholarVault submission and checkout flows.
+- Add an ICAHCR 2027 test website with simulated forms. The preview uses no private edition records.
+
 - Use the same editor for new series and returning editions. Arrange home sections, edit introductions and images, and reuse a design without copying the prior roster or prices. Organizer keeps five design checkpoints per account and edition on this device.
 - Preserve MYR in the fee editor and include the last day and available India-time deadlines in the website preview.
 

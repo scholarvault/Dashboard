@@ -2,16 +2,16 @@
 
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const titles={'index':'Home',about:'About', 'call-for-papers':'Call for Papers','submit-paper':'Submit abstract',speakers:'Speakers','speaker-form':'Propose a talk','speaker-posters':'Speaker posters',committee:'Committee','committee-form':'Join the committee',agenda:'Agenda',register:'Register',awards:'Awards',blog:'Blog',contact:'Contact',announcement:'Announcements',badge:'Conference badge',brochure:'Brochure','brochure-doc':'Print brochure','call-for-papers-doc':'Print call for papers',downloads:'Downloads','interest-form':'Express interest',media:'Media kit',poster:'Conference poster',privacy:'Privacy',refund:'Refund policy',shipping:'Delivery',terms:'Terms','404':'Page not found'}
-const defaults={profiles:true,passesOn:true,laser:"both",respond:true,depth:true,world:true,trackMode:'rail',audience:'stack',veil:'off',cell:6,radius:105,highlight:'auto',buttonStyle:'shine',entrance:'zoom',startTime:'',ends:'',endTime:'',abstractTime:'',registrationTime:'',coverage:'full',zoom:108,intensity:82,photo:'',focusX:50,focusY:50,strength:85,run:!matchMedia('(prefers-reduced-motion: reduce)').matches,navigation:'float',phoneMenu:'drawer',story:'journey',name:'AI in Healthcare & Clinical Research',tagline:'Responsible AI: From Research Evidence to Clinical Impact',layout:'split',texture:'9',accent:'#006958',density:38,dark:false,speed:0.65,
+const defaults={preset:'academic',profiles:true,passesOn:true,laser:"both",respond:true,depth:true,world:true,trackMode:'rail',audience:'stack',veil:'off',cell:6,radius:105,highlight:'auto',buttonStyle:'shine',entrance:'zoom',startTime:'',ends:'',endTime:'',abstractTime:'',registrationTime:'',coverage:'full',zoom:108,intensity:82,photo:'',focusX:50,focusY:50,strength:85,run:!matchMedia('(prefers-reduced-motion: reduce)').matches,navigation:'float',phoneMenu:'drawer',story:'journey',name:'AI in Healthcare & Clinical Research',tagline:'Responsible AI: From Research Evidence to Clinical Impact',layout:'split',texture:'9',accent:'#006958',density:38,dark:false,speed:0.65,
  tracks:['Clinical AI validation, diagnostics and medical imaging','Generative AI in clinical workflows and drug research','Privacy, ethics, reproducibility and patient safety','Digital health, public health and equitable healthcare'].join('\n'),
  starts:'',submissionOpens:'',registrationOpens:'',submissionCloses:'',registrationCloses:'',speakers:'',committee:'',fees:'',announcement:'',programme:'',mode:'Virtual'}
 const shortName=()=>String(draft.short||slug).trim()
 if(!clinical)Object.assign(defaults,{name:slug.replaceAll('-',' '),tagline:'Research, practice and new perspectives',tracks:'',texture:'3'})
 defaults.short=clinical?'ICAHCR 2027':slug.replaceAll('-',' ').toUpperCase()
 defaults.subtitle=clinical?'ScholarVault · 2nd edition':'ScholarVault'
-const read=()=>{try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
+const read=()=>{if(liveSite||config.embedded)return {};try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
 const {deviceHistory,...seed}=config
-let draft={...defaults,...seed,...read()},feed=null,source='Local draft',route='index',editing=false
+let draft={...defaults,...seed,...read()},feed=liveSite?config.record:null,source='Local draft',route='index',editing=false
 const fields={short:'Short name and year',subtitle:'Organizer and edition',mode:'Format',starts:'Conference date',startTime:'Start time · IST',ends:'Conference end date',endTime:'End time · IST',submissionOpens:'Abstracts open',registrationOpens:'Registration opens',submissionCloses:'Abstract deadline',abstractTime:'Abstract cutoff · IST',registrationCloses:'Registration deadline',registrationTime:'Registration cutoff · IST',announcement:'Announcement',tracks:'Tracks · one per line',speakers:'Speakers · name | institution | talk | photo URL',committee:'Committee · name | institution | role',fees:'Passes · name | currency | amount',programme:'Agenda · time | session'}
 q('edition').innerHTML='<b>'+esc(slug)+' · Edition</b><small id="sync"></small><details><summary>Organizer preview data</summary><small>Only on this browser. Enter public details only. Dates in the planning brief stay private until entered here.</small>'+Object.entries(fields).map(([k,label])=>'<label for="'+k+'">'+label+'</label>'+(k.endsWith('Time')?'<input type="time" id="'+k+'">':/starts|ends|Opens|Closes/.test(k)?'<input type="date" id="'+k+'">':'<textarea rows="2" id="'+k+'"></textarea>')).join('')+'<button id="pull">Refresh public feed</button><button id="reset">Restore edition defaults</button></details><details><summary>Organizer inbox · local checks</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="checks" aria-live="polite"></pre></details><label for="pages">Preview page</label><select id="pages">'+Object.entries(titles).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select>'
 const controls=Object.keys(defaults)
@@ -53,22 +53,29 @@ function render(){
   if(!e.speakers.length)e.speakers=['Medical imaging','Patient safety','Digital health'].map((topic,i)=>({name:'Sample speaker '+(i+1),role:'Preview only',topic}))
   if(!e.fees.length)e.fees=['Student','Faculty','Delegate'].map(name=>({name,currency:'Sample pass',amount:'· Preview only'}))
  }
+ const content=draft.content||{},hero=content.hero||{},pageText=content.pages?.[route]||{}
  const block=(id,tag,title,body)=>{
+  tag=content.labels?.[id]||tag
   const patch=sectionData(id)
   const custom=patch.image?'<img class="editorial-photo" alt="'+esc(patch.alt)+'" src="'+esc(patch.image)+'">':''
-  if(patch.copy&&id!=='voices')body=body.startsWith('<p>')?para(patch.copy)+body.slice(body.indexOf('</p>')+4):para(patch.copy)+body
+  if(patch.copy){
+   if(id==='voices')body=para(patch.copy)
+   else if(id==='faq')body=patch.copy.split(/\n\s*\n/).map(item=>{const [question,...answer]=item.split('\n');return '<details><summary>'+esc(question)+'</summary>'+para(answer.join(' '))+'</details>'}).join('')
+   else if(['open-data','about-theme','partners','institutions','past-record','recognition','publication'].includes(id)&&body.startsWith('<p>'))body=para(patch.copy)+body.slice(body.indexOf('</p>')+4)
+   else body=para(patch.copy)+body
+  }
   title=patch.title||title
   body=custom+body
   return '<div class="block" id="section-'+id+'"><small>'+esc(tag)+'</small><h2>'+esc(title)+'</h2>'+body+'</div>'}
  const people=(kind,role)=>e[kind].length?cards(e[kind].map(p=>[p.designation||p.role.replaceAll('_',' '),p.name,[p.institution,p.topic].filter(Boolean).join(' · '),p.photo]),kind==='speakers'&&draft.profiles?'portraits':''):para('Confirmed '+role+' will appear here once announced.')
- const passes=e.fees.length?cards(e.fees.map(f=>[f.currency,f.name,f.currency==='Sample pass'?'Preview only':[f.currency,f.amount].join(' ')]),draft.passesOn?'badges':''):para('Registration fees, eligibility and grant terms are pending. No payment is being collected.')
+ const passes=config.simulation?para('Sample pass for testing only. Fees are not confirmed.'):e.fees.length?cards(e.fees.map(f=>[f.currency,f.name,f.currency==='Sample pass'?'Preview only':[f.currency,f.amount].join(' ')]),draft.passesOn?'badges':''):para('Registration fees, eligibility and grant terms are pending. No payment is being collected.')
  const programme=!clinical&&!e.programme&&!draft.programme?para("The programme will appear here when sessions are confirmed."):(e.programme||draft.programme)?cards(lines(e.programme||draft.programme).map(v=>v.split('|'))):cards([['Proposed · Panel','A clinical case review','Clinicians discuss what evidence would change a decision.'],['Proposed · Research','Peer-reviewed presentations','Authors present methods, results and limitations.'],['Proposed · Discussion','From model to practice','Who monitors performance after deployment?']])
  const trackCards=cards(e.tracks.map((t,i)=>['Track '+String(i+1).padStart(2,'0'),t]))
  const history='<a class="outline" href="https://aihealth.scholarvault.in/" target="_blank" rel="noopener">Explore ICAHCR 2026 ↗</a>'
  const actions=chips('submit-paper','register','interest-form')
  const B={
  'open-data':['Open scholarly data','Make research easier to verify',para('Include ORCID identifiers where possible. Cite source publications by DOI and use persistent links for public code and protocols.')],
- 'about-theme':['About ICAHCR',draft.tagline,para('What changes when an AI model leaves a benchmark and enters a clinic? The second edition brings clinicians, researchers and engineers together to examine evidence across patient populations, settings and workflows.')+chips('about','call-for-papers')],
+ 'about-theme':['About ICAHCR',hero.theme||draft.tagline,para('What changes when an AI model leaves a benchmark and enters a clinic? The second edition brings clinicians, researchers and engineers together to examine evidence across patient populations, settings and workflows.')+chips('about','call-for-papers')],
  tracks:['Call for papers','Research tracks',trackCards+chips('call-for-papers','submit-paper')],
  'why-submit':['Who should attend','Bring a clinical question',cards([['Clinicians','Assess clinical utility','Examine false positives, missed cases and patient outcomes.'],['Researchers','Test generalisability','Compare cohorts, datasets and external validation.'],['Health systems','Plan deployment','Discuss consent, equity and post-deployment monitoring.']])],
  institutions:['Prior edition','Institutions represented in 2026',para('Previous contributions included researchers affiliated with MAHSA University, Sunway University, Manipal and Narayana Health. These affiliations apply to prior contributors only.')+history],
@@ -90,7 +97,7 @@ function render(){
  }
  if(!clinical){
   for(const id of ['institutions','past-record','voices','sdg-alignment'])delete B[id]
-  B['about-theme']=['About '+shortName(),draft.tagline,para(config.description||heading)+chips('about','call-for-papers')]
+  B['about-theme']=['About '+shortName(),hero.theme||draft.tagline,para(config.description||heading)+chips('about','call-for-papers')]
   B['why-submit']=['Who should attend','Take part in the programme',cards([['Researchers','Share a study','Discuss methods, evidence and limitations.'],['Students','Present a first paper','Meet peers working on related questions.'],['Practitioners','Bring a case study','Show how research translates into practice.']])]
   B.partners=['Partnerships','Propose a session',para('Contact the organizers about a workshop or panel.')+chips('contact')]
   B.faq[2]=faq.slice(2).map(([a,b])=>'<details><summary>'+esc(a)+'</summary>'+para(b)+'</details>').join('')
@@ -101,7 +108,10 @@ function render(){
  const coverImage=clinical?q('brain').innerHTML:q('stock-library').innerHTML
  q('subpage').replaceChildren();q('sections').innerHTML=show(...ordered.filter(id=>!sectionData(id).hidden))
  if(q('section-about-theme')&&!sectionData('about-theme').image)q('section-about-theme').innerHTML='<div>'+q('section-about-theme').innerHTML+'</div>'+(sectionData('about-theme').image?'':coverImage)
- q('label').textContent=(clinical?'2nd International Conference':draft.subtitle)+'  /  '+shortName()
+ syncContent()
+ q('heroQuoteText').hidden=!hero.quote
+ q('heroQuoteText').textContent=hero.quote||''
+ q('label').textContent=hero.eyebrow||(clinical?'2nd International Conference':draft.subtitle)+'  /  '+shortName()
  q('meta').textContent=[day,e.mode,e.tracks.length+' tracks'].join('   ·   ')
  showHighlight(e)
  q('schedule').innerHTML='<small>Programme</small><b>'+esc(shortName())+'</b><span>'+esc(day)+'</span>'+link('agenda','View agenda')
@@ -113,13 +123,13 @@ function render(){
 
  q('theme').onclick=()=>{q('dark').checked=!q('dark').checked;update()}
  const groups=[['Conference','index','about','agenda','speakers','committee','awards'],['Participate','submit-paper','register','interest-form','speaker-form','committee-form'],['Resources','downloads','brochure','call-for-papers','call-for-papers-doc','brochure-doc','poster'],['News','announcement','blog','media','speaker-posters','badge','contact'],['Policies','privacy','terms','refund','shipping']]
- q('links').innerHTML=brand+'<div class="map">'+groups.map(([a,...ids])=>'<div><small>'+a+'</small>'+ids.map(k=>link(k,titles[k],'')).join('')+'</div>').join('')+'</div>ScholarVault · Local review copy · No registrations or payments'
+ q('links').innerHTML=brand+'<div class="map">'+groups.map(([a,...ids])=>'<div><small>'+a+'</small>'+ids.map(k=>link(k,titles[k],'')).join('')+'</div>').join('')+'</div>ScholarVault'+(liveSite?'':' · Local review copy · No registrations or payments')
  const print='<button class="button" id="print">Print or save PDF</button>'
  const guidance=para('State your objective, study design, data source, evaluation method, results and limitations. Describe ethical oversight where applicable. Omit identifiable patient information and disclose relevant use of AI.')+trackCards
  const pages={
  about:()=>show('about-theme','why-submit','past-record','voices','institutions','partners','sdg-alignment'),
  'call-for-papers':()=>guidance+actions+show('dates','publication','faq'),
- 'submit-paper':()=>para('Select a research track and prepare a de-identified abstract. This local preview cannot create a paper or issue a reference.')+form(route)+show('dates'),
+ 'submit-paper':()=>(liveSite?'':para('Select a research track and prepare a de-identified abstract. This local preview cannot create a paper or issue a reference.'))+form(route)+show('dates'),
  speakers:()=>people('speakers','speakers')+chips('speaker-form','speaker-posters'),
  committee:()=>people('committee','committee members')+chips('committee-form'),
  agenda:()=>para(day+' · '+e.mode)+programme+show('dates'),
@@ -134,7 +144,7 @@ function render(){
  'call-for-papers-doc':()=>print+para(heading)+guidance+show('dates','publication'),
  downloads:()=>chips('brochure-doc','call-for-papers-doc','poster','speaker-posters')+show('publication','faq'),
  media:()=>para(shortName()+' · '+heading+' · '+draft.tagline)+chips('poster','speaker-posters','brochure-doc')+show('partners')+intake('media'),
- poster:()=>'<div class="poster-sheet"><small>'+esc(shortName())+' · Draft</small><h3>'+esc(heading)+'</h3>'+para(draft.tagline)+'<b>'+esc(day+' · '+e.mode)+'</b></div>'+print,
+ poster:()=>'<div class="poster-sheet"><small>'+esc(shortName())+''+(liveSite?'':' · Draft')+'</small><h3>'+esc(heading)+'</h3>'+para(draft.tagline)+'<b>'+esc(day+' · '+e.mode)+'</b></div>'+print,
  'speaker-posters':()=>people('speakers','speakers')+(e.speakers.length?print:'')+chips('speakers'),
  privacy:()=>para('Local preview forms do not transmit or retain your answers. Design settings and sample organizer fields are saved in this browser. Do not enter patient data or confidential details. The live privacy notice must be approved before intake opens.'),
  refund:()=>para('There is no active checkout in this preview. Cancellation dates, refund eligibility, processing fees and timelines await organizer approval.')+chips('contact'),
@@ -142,18 +152,32 @@ function render(){
  terms:()=>para('Draft for review. Authors must have permission from all contributors, protect participant privacy and disclose conflicts. Final registration terms are pending.')+chips('refund','privacy'),
  '404':()=>para('This page could not be found.')+chips('index','contact')
  }
+ if(config.simulation)q('links').insertAdjacentHTML('afterbegin','<p>Test site · Synthetic data only. Nothing will be sent or charged.</p>')
+ if(liveSite){
+  pages.privacy=()=>para('Your details are shared with the conference team to process your request.')+'<a href="https://www.scholarvault.in/privacy">Privacy policy</a>'
+  pages.refund=()=>para('Check cancellation and refund terms with the organizer before paying.')+chips('contact')
+  pages.terms=()=>para('Submit only work you have permission to share. Acceptance and registration are separate decisions.')+chips('contact','refund')
+  pages.shipping=()=>para('Contact the organizers about attendance and access arrangements.')+chips('contact')
+ }
  q('home').hidden=route!=='index';q('subpage').hidden=route==='index'
  if(route==='index')q('subpage').replaceChildren()
  if(route!=='index'){
  q('sections').replaceChildren()
- q('subpage').innerHTML=link('index','← '+shortName(),'crumb')+'<small>'+esc(shortName())+' · '+esc(e.mode)+'</small><h2>'+titles[route]+'</h2>'+(pages[route]?pages[route]():form(route))
+ const copy=pageText.body?'<div class="page-prose">'+pageText.body.split(/\n\s*\n/).map(para).join('')+'</div>':''
+ let body=pages[route]?pages[route]():form(route)
+ if(copy){
+  if(['privacy','refund','terms','shipping','blog','404'].includes(route))body=chips('contact')
+  else if(['about','call-for-papers','agenda','awards','submit-paper','media','brochure-doc','call-for-papers-doc'].includes(route)&&body.startsWith('<p>'))body=body.slice(body.indexOf('</p>')+4)
+  if(route==='agenda')body=show('dates')
+ }
+ q('subpage').innerHTML=link('index','← '+shortName(),'crumb')+'<small>'+esc(shortName())+' · '+esc(e.mode)+'</small><h2>'+esc(pageText.title||titles[route])+'</h2>'+copy+body+(pageText.closing?'<div class="page-prose">'+para(pageText.closing)+'</div>':'')
  if(q('print'))q('print').onclick=()=>window.print()
  }
  contactFields();receipts();decorate()
- document.title=titles[route]+' · '+shortName()+' | Local preview'
+ document.title=(pageText.title||titles[route])+' · '+shortName()+(liveSite?'':' | Local preview')
  q('pages').value=route
  update()
- if(feed)document.querySelector('h1').textContent=heading
+ if(feed)document.querySelector('h1').textContent=hero.headline||heading
 }
 
 // A paper passes through the scanner, receives a seal and becomes a credential.
@@ -180,8 +204,8 @@ let dismissed=''
 function notice(text){
  const bar=q('notice')
  try{dismissed=sessionStorage.getItem(key+':notice')||dismissed}catch{}
- bar.hidden=dismissed===text
- bar.innerHTML='<span><b>Local preview</b> · '+esc(text)+link('submit-paper','Submit abstract →','')+'</span><button type="button" aria-label="Dismiss announcement">×</button>'
+ bar.hidden=dismissed===text||!!(liveSite&&!feed.announcement)
+ bar.innerHTML='<span>'+(liveSite?'':'<b>Local preview</b> · ')+esc(text)+(liveSite&&!feed.open?.abstracts?'':link('submit-paper','Submit abstract →',''))+'</span><button type="button" aria-label="Dismiss announcement">×</button>'
  bar.querySelector('button').onclick=()=>{
   dismissed=text
   try{sessionStorage.setItem(key+':notice',text)}catch{}
@@ -204,6 +228,19 @@ function decorate(){
   }
  }
  const blocks=[...art.querySelectorAll('.block')]
+ art.dataset.preset=draft.preset
+ for(const b of q('designs').querySelectorAll('[data-preset]'))b.setAttribute('aria-pressed',String(b.dataset.preset===draft.preset))
+ for(const block of blocks){
+  const style=sectionData(block.id.slice(8)).treatment
+  if(!effects.includes(style))continue
+  block.dataset.treatment=style
+  if(style==='laser')block.insertAdjacentHTML('afterbegin','<div class="laser-floor" aria-hidden="true"><i></i><i></i><i></i></div>')
+  if(style==='spotlight')block.onpointermove=ev=>{
+   if(!animated()||!draft.respond)return
+   const r=block.getBoundingClientRect()
+   block.style.setProperty('--spot',(ev.clientX-r.left)+'px '+(ev.clientY-r.top)+'px')
+  }
+ }
  art.dataset.phone=q('phoneMenu').value
  const images=[[/diagnos|clinical imaging|radiolog|validation/i,'lab'],[/generative|algorithm|machine learning/i,'code'],[/privacy|security|data protection/i,'models'],[/digital health|global|public health/i,'venture']]
  for(const card of art.querySelectorAll('.cards>div')){
@@ -622,7 +659,7 @@ function cleanSections(raw){
  const result={}
  if(raw&&typeof raw==='object')for(const [id,item] of Object.entries(raw)){
   if(!/^[a-z-]+$/.test(id)||!item)continue
-  result[id]={hidden:item.hidden===true,title:String(item.title||'').slice(0,110),copy:String(item.copy||'').slice(0,1400),alt:String(item.alt||'').slice(0,180),image:photoPattern.test(item.image)?item.image:''}
+  result[id]={reference:safeReference(item.reference||''),notes:String(item.notes||'').slice(0,500),treatment:effects.includes(item.treatment)?item.treatment:'',hidden:item.hidden===true,title:String(item.title||'').slice(0,110),copy:String(item.copy||'').slice(0,1400),alt:String(item.alt||'').slice(0,180),image:photoPattern.test(item.image)?item.image:''}
  }
  return result
 }
@@ -649,10 +686,14 @@ function buildSections(B){
 }
 function syncZone(){
  const id=q('zone').value,item=sectionData(id),row=catalog[id]
+ q('inspiration').value=item.reference||''
+ q('inspirationNote').value=item.notes||''
+ q('treatment').value=item.treatment||''
+ showReference()
  q('zoneTitle').placeholder=row[1]
  q('zoneTitle').value=item.title||''
  q('zoneCopy').placeholder=row[2].startsWith('<p>')?row[2].split('</p>')[0].slice(3):'Optional introduction'
- q('zoneCopy').disabled=id==='voices'
+ q('zoneCopy').disabled=false
  q('zoneCopy').value=item.copy||''
  q('zoneAlt').value=item.alt||''
  q('visibleZone').checked=!item.hidden
@@ -729,4 +770,327 @@ q('fork').onclick=()=>{
   const url=new URL(location.href);url.searchParams.set('edition',next);url.hash='studio/index'
   location.assign(url)
  }catch{note.textContent='Storage unavailable. Download your design instead.'}
+}
+
+const heroFields={headline:['headline',160],theme:['conferenceTheme',240],quote:['heroQuote',360],eyebrow:['eyebrow',110]}
+const contentPages=Object.keys(titles).filter(id=>id!=='index')
+function normalContent(raw){
+ const content={hero:{},pages:{},labels:{}}
+ const get=(v,n)=>typeof v==='string'?v.slice(0,n):''
+ for(const [k,[,n]] of Object.entries(heroFields))content.hero[k]=get(raw?.hero?.[k],n)
+ for(const k of contentPages)content.pages[k]={title:get(raw?.pages?.[k]?.title,160),body:get(raw?.pages?.[k]?.body,6000),closing:get(raw?.pages?.[k]?.closing,1600)}
+ for(const [k,v] of Object.entries(raw?.labels||{}))if(/^[a-z-]+$/.test(k))content.labels[k]=get(v,90)
+ return content
+}
+const pagePicker=q('copyPage')
+pagePicker.replaceChildren(...contentPages.map(k=>new Option(titles[k],k)))
+function syncContent(){
+ const c=draft.content||{},id=pagePicker.value
+ for(const [key,[field]] of Object.entries(heroFields))if(document.activeElement!==q(field))q(field).value=c.hero?.[key]||''
+ q('headline').placeholder=draft.name
+ q('conferenceTheme').placeholder=draft.tagline
+ q('pageHeading').placeholder=titles[id]
+ if(document.activeElement!==q('pageHeading'))q('pageHeading').value=c.pages?.[id]?.title||''
+ if(document.activeElement!==q('pageEnd'))q('pageEnd').value=c.pages?.[id]?.closing||''
+ if(document.activeElement!==q('pageBody'))q('pageBody').value=c.pages?.[id]?.body||''
+}
+function editText(group,key,val){
+ const c=normalContent(draft.content)
+ if(group==='hero')c.hero[key]=val
+ else c.pages[pagePicker.value][key]=val
+ draft.content=c;persist();render()
+}
+pagePicker.onchange=syncContent
+q('pageView').onclick=()=>{location.hash='studio/'+pagePicker.value}
+for(const [key,[field]] of Object.entries(heroFields))q(field).oninput=e=>editText('hero',key,e.target.value)
+q('pageHeading').oninput=e=>editText('pages','title',e.target.value)
+q('pageEnd').oninput=e=>editText('pages','closing',e.target.value)
+q('pageBody').oninput=e=>editText('pages','body',e.target.value)
+function currentCopy(empty){
+ const c=normalContent(empty?null:draft.content)
+ const sections=Object.fromEntries(ordered.map(id=>{
+  const {title,copy,reference,notes,treatment}=empty?{}:sectionData(id)
+  return [id,{label:c.labels[id]||'',title:title||'',body:copy||'',reference:reference||'',notes:notes||'',treatment:treatment||''}]
+ }))
+ const values=keys=>Object.fromEntries(keys.map(k=>[k,empty?'':draft[k]||'']))
+ return {conference:values(['name','short','mode']),dates:values(dateFields),fees:empty?[]:parseFees(draft.fees),hero:c.hero,sections,pages:c.pages,tracks:empty?[]:lines(draft.tracks)}
+}
+function flattenCopy(data,prefix='',bag=new Map()){
+ if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Use the template field names.')
+ for(const [k,v] of Object.entries(data)){
+  if(!/^[a-zA-Z0-9-]+$/.test(k))throw Error('Unknown field. Use a fresh template.')
+  const path=prefix?prefix+'.'+k:k
+  if(typeof v==='string'||path==='tracks'||path==='fees')bag.set(path,v)
+  else if(path.split('.').length<3)flattenCopy(v,path,bag)
+  else throw Error('Invalid field '+path)
+ }
+ return bag
+}
+function saveCopy(empty,md=false){
+ const data=currentCopy(empty)
+ const raw=md?briefMarkdown(data):JSON.stringify(empty?{instructions:briefInstructions,questions:briefQuestions,...data}:data,null,2)
+ const a=document.createElement('a')
+ a.download=slug+(empty?'-template':'-copy')+(md?'.md':'.json')
+ a.href=URL.createObjectURL(new Blob([raw],{type:'text/plain;charset=utf-8'}));a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+q('sampleJson').onclick=()=>saveCopy(true)
+q('sampleMd').onclick=()=>saveCopy(true,true)
+q('exportCopy').onclick=()=>saveCopy(false)
+function readCopy(text){
+ text=text.trim().replace(/^```(?:json|markdown|md)?\s*\n/i,'').replace(/\n```$/,'')
+ if(text.length>350000)throw Error('Use a file under 350 KB.')
+ if(text.startsWith('{')){
+  const data=JSON.parse(text)
+  delete data.instructions;delete data.questions
+  return flattenCopy(data)
+ }
+ text=text.replace(/<!--[\s\S]*?-->/g,'').trim()
+ const out=new Map(),parts=text.split(/^##\s+([^\n]+)$/gm)
+ if(parts.length<3||parts[0].trim())throw Error('Use JSON or start with a template heading such as ## hero.theme')
+ for(let i=1;i<parts.length;i+=2){
+  const path=parts[i].trim()
+  if(out.has(path))throw Error('Repeated heading '+path)
+  out.set(path,path==='fees'?parseFees(parts[i+1]):path==='tracks'?lines(parts[i+1]).map(t=>t.replace(/^[-*]\s+/,'')):parts[i+1].trim())
+ }
+ return out
+}
+let changeList=[],beforeCopy=null
+const noteCopy=msg=>q('contentNote').textContent=msg
+function clearReview(){changeList=[];q('diff').replaceChildren();q('acceptCopy').hidden=true}
+function reviewCopy(raw){
+ clearReview()
+ try{
+  const current=flattenCopy(currentCopy(false)),changes=readCopy(raw)
+  for(const [path,input] of changes){
+   if(!current.has(path))throw Error('Unknown field “'+path+'”. Use this edition’s template.')
+   if(path==='fees'){
+    if(!Array.isArray(input)||input.length>50)throw Error('Provide a list of up to 50 passes.')
+    const seen=new Set()
+    for(const row of input){
+     if(!row||typeof row.name!=='string'||!row.name.trim()||row.name.length>120||/[|\n\r]/.test(row.name)||!['INR','USD','MYR'].includes(row.currency)||!/^\d{1,7}(\.\d{1,2})?$/.test(String(row.amount)))throw Error('Each pass needs a name, INR, USD or MYR and a non-negative amount in major units.')
+     const fee={name:row.name.trim(),currency:row.currency,amount:Number(row.amount)}
+     const id=feeKey(fee)
+     if(seen.has(id))throw Error('Repeated pass and currency. Use a distinct category.')
+     seen.add(id)
+     const existing=current.get(path).filter(f=>feeKey(f)===id)
+     if(existing.length>1)throw Error('Multiple passes share that name. Edit them in Organizer.')
+     if(existing.length&&Number(existing[0].amount)===fee.amount)continue
+     changeList.push({path,fee,old:existing.length?fee.currency+' '+existing[0].amount:'',value:fee.name+' · '+fee.currency+' '+fee.amount})
+    }
+    continue
+   }
+   if(path==='tracks'){
+    if(!Array.isArray(input)||input.some(v=>typeof v!=='string'||v.length>180||/[\n\r]/.test(v)))throw Error('Tracks must be a list of short names.')
+    const known=new Set(current.get(path).map(x=>x.toLowerCase()))
+    for(const label of input.map(v=>v.trim()))if(label&&!known.has(label.toLowerCase())){
+     known.add(label.toLowerCase());changeList.push({path,value:label,old:''})
+    }
+    continue
+   }
+   const [group,id,field]=path.split('.')
+   if(group==='dates'&&input.trim()&&!validDay(input.trim()))throw Error(path+' needs YYYY-MM-DD.')
+   if(path==='conference.mode'&&input.trim()&&!['Online','Virtual','Hybrid','In person'].includes(input.trim()))throw Error('Mode must be Online, Virtual, In person or Hybrid.')
+   if(field==='reference'&&input.trim()&&!safeReference(input.trim()))throw Error('Use an HTTP or HTTPS reference link.')
+   if(field==='treatment'&&input.trim()&&!effects.includes(input.trim()))throw Error('Unknown section treatment.')
+   const max=field==='reference'?2000:field==='notes'?500:field==='closing'?1600:group==='conference'?200:group==='hero'?heroFields[id][1]:group==='pages'?(field==='body'?6000:160):field==='body'?1400:field==='title'?110:90
+   const value=input.trim()
+   if(value.length>max)throw Error(path+' allows '+max+' characters.')
+   if(value&&value!==current.get(path))changeList.push({path,value,old:current.get(path)})
+  }
+  for(const item of changeList){
+   const label=document.createElement('label'),box=document.createElement('input')
+   box.type='checkbox';box.checked=true;item.box=box
+   label.append(box,' '+(item.path==='tracks'?'Add track':item.path))
+   if(item.old){const old=document.createElement('del');old.textContent=item.old;label.append(old)}
+   const preview=document.createElement('span');preview.textContent=item.value;label.append(preview)
+   q('diff').append(label)
+  }
+  q('acceptCopy').hidden=!changeList.length
+  noteCopy(changeList.length?changeList.length+' proposed changes. Review before applying.':'No new content found.')
+ }catch(err){clearReview();noteCopy(err.message)}
+}
+q('reviewCopy').onclick=()=>reviewCopy(q('pasteCopy').value)
+q('trackReview').onclick=()=>reviewCopy(JSON.stringify({tracks:lines(q('newTracks').value)}))
+q('pasteCopy').oninput=q('newTracks').oninput=clearReview
+q('importFile').onchange=async ev=>{
+ const file=ev.target.files[0];ev.target.value='';clearReview()
+ if(!file)return
+ if(file.size>350000)return noteCopy('Use a file under 350 KB.')
+ try{reviewCopy(await file.text())}catch{noteCopy('Could not read the file.')}
+}
+function notifySettings(settings){
+ if(config.parentOrigin&&parent!==window)parent.postMessage({type:'studio:settings',slug,settings},config.parentOrigin)
+}
+q('acceptCopy').onclick=()=>{
+ const selected=changeList.filter(x=>x.box.checked)
+ if(!selected.length)return noteCopy('Select a change first.')
+ const c=normalContent(draft.content),tracks=lines(draft.tracks),sections={...draft.sections},fees=parseFees(draft.fees),settings={}
+ const existing=flattenCopy(currentCopy(false))
+ for(const {path,value,old,fee} of selected){
+  const [group,id,key]=path.split('.')
+  if(group==='fees'){
+   const prior=fees.find(f=>feeKey(f)===feeKey(fee))
+   if((prior?prior.currency+' '+prior.amount:'')!==old)return noteCopy('A fee changed. Review again.')
+   if(prior)prior.amount=fee.amount
+   else fees.push(fee)
+  }else if(group==='tracks'){
+   if(!tracks.some(t=>t.toLowerCase()===value.toLowerCase()))tracks.push(value)
+  }else if(existing.get(path)!==old)return noteCopy('Your text changed. Review again before applying.')
+  else if(group==='dates'||group==='conference')settings[id]=value
+  else if(group==='hero')c.hero[id]=value
+  else if(group==='pages')c.pages[id][key]=value
+  else if(key==='label')c.labels[id]=value
+  else sections[id]={...sections[id],[key==='body'?'copy':key]:value}
+ }
+ const added=selected.some(x=>x.path==='tracks')
+ if(selected.some(x=>x.path==='fees'))settings.fees=fees.map(f=>[f.name,f.currency,f.amount].join('|')).join('\n')
+ if(added)settings.tracks=tracks.join('\n')
+ const merged={...draft,...settings}
+ for(const [a,b] of [['starts','ends'],['submissionOpens','submissionCloses'],['registrationOpens','registrationCloses'],['submissionCloses','ends']]){
+  if((settings[a]||settings[b])&&merged[a]&&merged[b]&&merged[a]>merged[b])return noteCopy(a+' must be on or before '+b+'.')
+ }
+ if(added&&tracks.length>12)return noteCopy('Choose up to 12 tracks including existing ones.')
+ beforeCopy={content:draft.content,sections:draft.sections,...Object.fromEntries(Object.keys(settings).map(k=>[k,draft[k]]))}
+ draft.content=c;draft.sections=sections
+ for(const [k,v] of Object.entries(settings))q(k).value=v
+ if(Object.keys(settings).length){feed=null;badge=null;source='Imported draft';notifySettings(settings)}
+ clearReview();persist();render();syncZone()
+ q('undoCopy').hidden=false
+ noteCopy('Applied '+selected.length+' changes locally.'+(Object.keys(settings).length?' Review conference settings before saving.':''))
+}
+q('undoCopy').onclick=()=>{
+ if(!beforeCopy)return
+ Object.assign(draft,beforeCopy);loadControls();beforeCopy=null
+ q('undoCopy').hidden=true;clearReview();persist();render();syncZone();notifySettings(null);noteCopy('Import undone.')
+}
+
+const dateFields=['submissionOpens','submissionCloses','registrationOpens','registrationCloses','starts','ends']
+const validDay=s=>/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s
+const feeKey=f=>f.name.trim().toLowerCase()+'|'+f.currency
+const parseFees=s=>lines(s).map(row=>{
+ const [name,currency,amount,...extra]=row.split('|').map(x=>x.trim())
+ if(extra.length||!name||!currency||!amount)throw Error('Use one pass per line as Name | INR | 2500.')
+ return {name,currency,amount}
+})
+const briefInstructions=[
+ 'You are helping an organizer prepare a ScholarVault conference website. Ask for missing facts in one short list. Return the completed template with matching field names, as a single file. Leave unknown items blank. Never guess dates, prices, policies, affiliations, speakers, accreditation, indexing, awards or verification claims.',
+ 'Use only organizer-approved facts. Write original plain text in the requested language. No HTML, scripts, invented quotations or private contact lists. Blank fields keep existing values. Live names, fees, dates and badges come from Organizer.',
+ 'Dates use YYYY-MM-DD in India time. Use Online, Hybrid or In person for mode. Tracks are unique titles, maximum 12 in total. Prices use whole currency units with up to two decimals. Never convert currencies. Use a separate item per pass and currency. A matching name and currency updates a price.',
+ 'Hero headline is the site headline. Theme is the central research question or theme. Quote is an approved quotation with attribution or an original tagline. Eyebrow is a short edition label.',
+ 'For each home section write label (90 characters), title (110) and body (1400). Reference is an optional HTTP or HTTPS URL. Notes describe what to borrow. Leave treatment blank or use spotlight, reveal, laser or editorial. For FAQ, use a question on one line, answer below, and a blank line between entries.',
+ 'On each page give a title (160 characters), body (6000) above the live information or form and closing (1600) below it. Use blank lines between paragraphs. Keep essential policies in the appropriate policy pages. Do not repeat dynamic lists.'
+]
+const briefQuestions={
+ conference:'What are the full title, short name including the year, and delivery mode?',
+ dates:'When do submissions and registration open and close? What are the first and last event days?',
+ fees:'Which pass types and amounts have been approved? JSON format [{"name":"Student","currency":"INR","amount":2500}]. Markdown format Student | INR | 2500. Example only, remove unless confirmed.',
+ tracks:'List research tracks, one per line in Markdown or an array of strings in JSON.',
+ about:'What gap does the event address? Who convenes it? What should delegates learn?',
+ 'call-for-papers':'Which work is in scope? Explain review criteria, ethics, AI disclosure, author requirements and the difference between acceptance and publication.',
+ 'submit-paper':'Above the form, how should authors prepare the abstract, file, keywords and coauthor details? Below it, explain confirmation, tracking, revisions and support. Verify word limits first.',
+ speakers:'Above the confirmed roster, introduce the speaker programme. Below, explain what speakers cover and how to propose a talk. Never name unconfirmed participants.',
+ committee:'What are the review and governance responsibilities? Explain conflicts and eligibility.',
+ agenda:'Provide approved session titles, times and time zone, breaks, participation and access instructions. Avoid private joining links.',
+ register:'Who qualifies for each pass? Explain inclusions, tax, fees, payment confirmation and how delegates access the event. Do not invent amounts.',
+ refund:'Ask about cancellation deadlines and time zone, refund percentages, processing fees, taxes, substitutions, no-shows, postponement or organizer cancellation, request channel, evidence required, processing times and return method. Use only approved terms.',
+ shipping:'Which materials are digital or physical? How and when are they delivered? Include charges, corrections and delayed delivery support.',
+ terms:'What conditions apply to authorship, conduct, presentation, copyright, recording consent, changes and disputes?',
+ privacy:'Which details are collected, why, by whom, for how long and how can the participant exercise their choices?',
+ awards:'What awards are approved? Who is eligible? How are nominations and decisions handled?',
+ blog:'Provide an approved editorial update or research story with source attribution.',
+ contact:'Which organizer channel should visitors use and when can they expect a response?',
+ announcement:'Explain where important changes are posted. The active banner comes from Organizer.',
+ badge:'Explain the scope of verification. Leave all evidence and scores to the current assessment.',
+ brochure:'Why request the brochure? What information does it contain?',
+ 'brochure-doc':'Write a printable programme overview and key delegate instructions.',
+ 'call-for-papers-doc':'Write a printable call with research scope, review and submission instructions.',
+ 'speaker-form':'What topics are welcome and what details and permissions should speakers provide?',
+ 'committee-form':'What expertise, duties and availability should applicants describe?',
+ 'interest-form':'What updates can visitors request and how may they opt out?',
+ downloads:'Which resources are available and who should use each?',
+ media:'Provide the approved public description and media usage rules.',
+ poster:'Write a short invitation and a clear call to action.',
+ 'speaker-posters':'How may confirmed speaker cards be shared and credited?',
+ '404':'How should someone return to the event or find support?'
+}
+function briefMarkdown(data){
+ return '<!--\n'+briefInstructions.join('\n')+'\n-->\n\n'+[...flattenCopy(data).keys()].map(key=>{
+  const [group,id,field]=key.split('.')
+  const hint=group==='pages'?(field==='title'?briefQuestions[id]:''):!field?briefQuestions[group]:''
+  return '## '+key+'\n'+(hint?'<!-- '+hint+' -->\n':'')+'\n'
+ }).join('\n')
+}
+const effects=['spotlight','reveal','laser','editorial']
+function safeReference(s){
+ try{
+  const url=new URL(s)
+  return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&s.length<=2000?url.href:''
+ }catch{return ''}
+}
+function showReference(){
+ const text=q('inspiration').value.trim(),url=safeReference(text)
+ q('referenceLink').hidden=!url
+ if(url)q('referenceLink').href=url
+ else q('referenceLink').removeAttribute('href')
+ q('referenceState').textContent=text&&!url?'Use an HTTP or HTTPS address.':url?'Reference saved privately. External code is never loaded.':''
+}
+q('inspiration').onchange=ev=>{const url=safeReference(ev.target.value.trim());if(url||!ev.target.value.trim())patchZone({reference:url});showReference()}
+q('inspirationNote').onchange=ev=>patchZone({notes:ev.target.value})
+q('treatment').onchange=ev=>patchZone({treatment:ev.target.value})
+q('matchEffect').onclick=()=>{
+ const hint=q('inspirationNote').value+' '+q('inspiration').value
+ const choice=[[/laser|beam/i,'laser'],[/spotlight|light|glow/i,'spotlight'],[/reveal|fade|scroll/i,'reveal'],[/editorial|rule|linework/i,'editorial']].find(([rx])=>rx.test(hint))
+ if(!choice){q('referenceState').textContent='No matching preset. Keep this as a design reference or choose an available treatment.';return}
+ q('treatment').value=choice[1];patchZone({treatment:choice[1]})
+ q('referenceState').textContent='Previewing '+choice[1]+' based on keywords. The linked page was not imported.'
+}
+
+const presets={
+ academic:{layout:'split',texture:'9',accent:'#006958',dark:false,navigation:'float',trackMode:'rail',audience:'stack',entrance:'zoom',buttonStyle:'shine',story:'journey',coverage:'full'},
+ journal:{layout:'editorial',texture:'1',accent:'#993a25',dark:false,navigation:'line',trackMode:'grid',audience:'grid',entrance:'still',buttonStyle:'plain',story:'soft',coverage:'side'},
+ summit:{layout:'poster',texture:'3',accent:'#b8f858',dark:true,navigation:'classic',trackMode:'accordion',audience:'feature',entrance:'expand',buttonStyle:'fill',story:'journey',coverage:'full'}
+}
+let customStyle
+q('designs').onclick=e=>{
+ const button=e.target.closest('[data-preset]')
+ if(!button)return
+ const preset=button.dataset.preset
+ customStyle??=Object.fromEntries(['preset',...Object.keys(presets.academic)].map(k=>[k,draft[k]]))
+ Object.assign(draft,presets[preset],{preset})
+ loadControls();persist();render()
+ q('undoStyle').hidden=false
+ q('styleNote').textContent={academic:'Split cover · pinned tracks · stacked audience',journal:'Serif typography · programme columns · soft reveals',summit:'Full cover · expanding photographs · interactive panels'}[preset]
+}
+q('undoStyle').onclick=()=>{
+ Object.assign(draft,customStyle);customStyle=null;loadControls();persist();render()
+ q('undoStyle').hidden=true;q('styleNote').textContent='Your previous design is restored.'
+}
+
+const partChoices={tracks:['trackMode',['rail','Pinned gallery'],['accordion','Expanding images'],['grid','Grid']],'why-submit':['audience',['stack','Stack'],['feature','Showcase'],['grid','Grid']],people:['profiles',[true,'Profiles'],[false,'Simple cards']],pricing:['passesOn',[true,'Lanyards'],[false,'Simple cards']]}
+function partOptions(){
+ const id=q('part').value,[field,...choices]=partChoices[id]
+ q('partOptions').replaceChildren(...choices.map(([value,label])=>{
+  const b=document.createElement('button')
+  b.textContent=label;b.setAttribute('aria-pressed',String(draft[field]===value))
+  b.onclick=()=>{
+   draft[field]=value
+   if(field==='profiles'||field==='passesOn')q('examples').checked=true
+   loadControls();persist();render();partOptions()
+   const locate=()=>q('section-'+id)?.scrollIntoView({block:'center'})
+   if(route==='index')locate()
+   else{addEventListener('hashchange',locate,{once:true});location.hash='studio/index'}
+  }
+  return b
+ }))
+}
+q('part').onchange=partOptions
+for(const id of ['pickWhole','pickPart'])q(id).onclick=()=>{
+ const part=id==='pickPart'
+ q('parts').hidden=!part
+ q('designs').querySelector('.design-list').hidden=part
+ q('pickWhole').setAttribute('aria-pressed',String(!part))
+ q('pickPart').setAttribute('aria-pressed',String(part))
+ q('styleNote').textContent=part?'Change only this section. Empty rosters and passes use labeled samples.':'Use your own text and images in all three designs.'
+ partOptions()
 }

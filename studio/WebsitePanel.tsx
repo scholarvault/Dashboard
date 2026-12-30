@@ -1,7 +1,7 @@
 import {deviceVersions} from './versions';
 import {useAccountScope} from '../src/app/api';
 import {useEffect,useState,useRef} from "react";
-import {useOrgQuery} from "../src/app/real/organizer";
+import {useOrgQuery,useOrgApi} from "../src/app/real/organizer";
 import {assemble} from "./assembly.mjs";
 import shell from "./shell.html?raw";
 import site from "./site.js?raw";
@@ -11,7 +11,7 @@ import boot from "./boot.js?raw";
 import lab from "./hero-lab.html?raw";
 type Person={photo?:string;status:string;source:string;name:string;institution?:string;topic?:string;designation?:string};
 type Model={speakers:Person[];committee:Person[];sessions:{title:string;at:string}[]};
-type Props={slug?:string;name:string;short:string;tracks:string[];date:string;mode:string;edition?:Record<string,unknown>;fees?:{name:string;currency:string;amount:number;is_active:boolean}[]};
+type Props={pending?:boolean;stage?:(input:Record<string,string>|null)=>void;slug?:string;name:string;short:string;tracks:string[];date:string;mode:string;edition?:Record<string,unknown>;fees?:{name:string;currency:string;amount:number;is_active:boolean}[]};
 const text=(s:string='')=>(s||'').replace(/[|\r\n]/g,' ').trim();
 const members=(a:Person[]=[])=>a.filter(p=>p.status==='confirmed'&&p.source==='site').map(p=>[p.name,p.institution,p.topic||p.designation,p.photo?.startsWith('https://')?p.photo:''].map(text).join('|')).join('\n');
 // Settings local date-times already use India time. Offset timestamps need conversion.
@@ -22,6 +22,15 @@ function localParts(raw:unknown){
  const iso=/T.*(?:Z|[+-]\d\d:?\d\d)$/i.test(value)?new Date(ms+19800000).toISOString():value;
  return {day:iso.slice(0,10),time:iso.includes('T')?iso.slice(11,16):''};
 }
+type SiteHistory={revision:number;published?:number;history:Array<{revision:number;created_at:string;action:string}>;design?:Record<string,unknown>};
+function editorRequest(frame:Window|null|undefined,design?:Record<string,unknown>){
+ return new Promise<Record<string,unknown>>((resolve,reject)=>{
+  const channel=new MessageChannel();
+  const timer=setTimeout(()=>{channel.port1.close();reject(Error('Open the full editor and try again.'))},5000);
+  channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data)};
+  frame?.postMessage({type:design?'studio:restore':'studio:collect',design},'*',[channel.port2]);
+ });
+}
 export default function WebsitePanel(props:Props){
  const {name,short,tracks,date,mode,slug,edition,fees}=props;
  const modal=useRef<HTMLDialogElement>(null);
@@ -31,21 +40,52 @@ export default function WebsitePanel(props:Props){
  const account=useAccountScope();
  const scope=match&&account!=='signed-out'?JSON.stringify([account,slug]):'';
  const frame=useRef<HTMLIFrameElement>(null);
+ const api=useOrgApi();
+ const path='/real/organizer/'+slug+'/website';
+ const [cloud,setCloud]=useState<SiteHistory|null>(null);
+ const [busy,setBusy]=useState(false);
+ async function change(action:'draft'|'publish'|'offline'|'restore',revision?:number){
+  if(!cloud||busy)return;
+  if(action==='publish'&&!confirm('Publish this design at /events/'+slug+' using saved Organizer information? Only the design changes.'))return;
+  if(action==='offline'&&!confirm('Take this website offline? Conference records and registration remain unchanged.'))return;
+  setBusy(true);setMessage('');
+  try{
+   if(action==='restore'){
+    const prior=await api<SiteHistory>(path+'?revision='+revision);
+    if(!prior.design)throw Error('Could not load this version.');
+    await editorRequest(frame.current?.contentWindow,prior.design);
+    setMessage('Version '+revision+' loaded for review. Publish to replace the live design.');
+   }else{
+    const design=await editorRequest(frame.current?.contentWindow);
+    const result=await api<{revision:number}>(path,{method:'POST',body:JSON.stringify({action,revision:cloud.revision,design})});
+    setCloud({...cloud,revision:result.revision,published:action==='draft'?cloud.published:action==='publish'?result.revision:undefined,
+     history:[{revision:result.revision,action,created_at:new Date().toISOString()},...cloud.history].slice(0,15)});
+    setMessage(action==='draft'?'Shared draft saved.':action==='publish'?'Website published.':'Website offline.');
+   }
+  }catch(err){setMessage(err instanceof Error?err.message:'Please try again.')}
+  finally{setBusy(false)}
+ }
  const activeScope=useRef(scope);
  activeScope.current=scope;
  useEffect(()=>{
   function receive(event:MessageEvent){
    const source=frame.current?.contentWindow;
-   if(!scope||!source||event.source!==source||event.origin!=='null'||event.data?.type!=='studio:checkpoint'||event.data.design?.editionSlug!==slug)return;
+   if(!source||event.source!==source||event.origin!=='null')return;
+   if(event.data?.type==='studio:settings'&&event.data.slug===(slug||'local-draft')){
+    props.stage?.(event.data.settings);
+    setMessage(event.data.settings?'Review your imported details in Conference settings and save before publishing.':'Last settings import undone.');
+    return;
+   }
+   if(!scope||event.data?.type!=='studio:checkpoint'||event.data.design?.editionSlug!==slug)return;
    const reply=(ok:boolean)=>{if(frame.current?.contentWindow===source)source.postMessage({type:'studio:saved',ok},'*')};
    void deviceVersions(scope,{saved:Date.now(),design:event.data.design}).then(()=>reply(true),()=>reply(false));
   }
   window.addEventListener('message',receive);
   return ()=>window.removeEventListener('message',receive);
- },[scope,slug]);
+ },[scope,slug,props.stage]);
  const data=useOrgQuery<Model>('org-people',match?s=>'/real/organizer/'+s+'/people':null);
  async function open(full:boolean,download=false){
-  setMessage('');
+  setMessage('');setCloud(null);
   if(!full)setHtml(lab.replace('/*CONFIG*/{}',()=>JSON.stringify({name,short,tracks,date,mode}).replaceAll('<','\\u003c')));
   else{
    const seed:Record<string,unknown>={embedded:true,slug:match?slug:'local-draft',short:short||name,name,mode,starts:date?.slice(0,10),tracks:tracks.join('\n'),description:String(edition?.description||'')};
@@ -70,8 +110,16 @@ export default function WebsitePanel(props:Props){
     const r=await fetch('/conference-contact.js');
     if(!r.ok||!r.headers.get('content-type')?.includes('javascript'))throw Error();
     const contact=await r.text();
+    if(!download)seed.parentOrigin=window.location.origin;
     if(scope&&!download){
-     try{seed.deviceHistory=await deviceVersions(scope);seed.parentOrigin=window.location.origin}
+     if(edition&&data.slug===slug){
+      try{
+       const remote=await api<SiteHistory>(path);
+       if(!Array.isArray(remote.history))throw Error();
+       setCloud(remote);seed.sharedDesign=remote.design;
+      }catch{setMessage('Shared storage unavailable. You can still edit and download a local design.')}
+     }
+     try{seed.deviceHistory=await deviceVersions(scope)}
      catch{setMessage('Device history is unavailable. Download a design file before closing.')}
     }
     if(activeScope.current!==scope)return;
@@ -99,8 +147,21 @@ export default function WebsitePanel(props:Props){
   {message&&<p role="alert">{message}</p>}
   {match&&data.error&&<p role="alert">The Organizer roster is unavailable. This preview has no confirmed appointments.</p>}
   <dialog ref={modal} onClose={()=>setHtml('')} aria-label="Conference website design" className="m-auto h-[96dvh] w-[97vw] max-w-none overflow-hidden rounded-xl bg-surface backdrop:bg-black/50">
-   <div className="flex h-11 items-center justify-between px-4"><b>Website Studio · Local</b><button onClick={()=>modal.current?.close()}>Close ×</button></div>
-   {html&&<iframe ref={frame} title="Edition preview" sandbox="allow-scripts allow-forms allow-downloads allow-modals" className="w-full h-[calc(100%-44px)]" srcDoc={html}/>}
+   <div className="flex h-14 items-center gap-3 overflow-x-auto whitespace-nowrap border-b border-line px-4 text-sm">
+    <b>Website Studio</b>
+    {cloud&&<>
+     <button disabled={busy} onClick={()=>change('draft')}>Save shared draft</button>
+     <select disabled={busy} aria-label="Review a version" value="" onChange={e=>void change('restore',Number(e.target.value))}>
+      <option value="" disabled>Versions</option>
+      {cloud.history.map(r=><option key={r.revision} value={r.revision}>v{r.revision} · {r.action} · {new Date(r.created_at).toLocaleString()}</option>)}
+     </select>
+     <button className="rounded-xl bg-ink px-3 py-2 text-surface" disabled={busy||props.pending} onClick={()=>change('publish')}>{props.pending?'Save settings first':'Publish'}</button>
+     {cloud.published&&<><a href={'/events/'+slug} target="_blank" rel="noopener">View live ↗</a><button disabled={busy} onClick={()=>change('offline')}>Take offline</button></>}
+    </>}
+    <button disabled={busy} className="ml-auto" onClick={()=>modal.current?.close()}>Close ×</button>
+   </div>
+   {message&&<div className="absolute bottom-3 left-3 z-50 max-w-xs rounded-xl bg-ink p-3 text-sm text-surface" role="status">{message} <button aria-label="Dismiss" onClick={()=>setMessage('')}>×</button></div>}
+   {html&&<iframe ref={frame} title="Edition preview" sandbox="allow-scripts allow-forms allow-downloads allow-modals" className="w-full h-[calc(100%-56px)]" srcDoc={html}/>}
   </dialog>
  </section>
 }

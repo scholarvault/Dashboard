@@ -5,7 +5,7 @@ import {assemble} from './assembly.mjs'
 function page(){
  return assemble({shell:get('shell.html'),css:get('site.css'),site:get('site.js'),boot:get('boot.js'),intake:get('intake.js'),contact:get('../public/conference-contact.js')},{})
 }
-const port=5381
+const port=Number(process.env.STUDIO_PORT||5381)
 createServer((req,res)=>{
  if(!['localhost:'+port,'127.0.0.1:'+port].includes(req.headers.host)||req.method!=='GET'){res.writeHead(403);return res.end()}
  const path=req.url.split('?')[0]

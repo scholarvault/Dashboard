@@ -1,3 +1,4 @@
+import {serveSite,domainTarget,showcase} from './conference-site';
 import { report, firecrawlBalance } from "./usage-report";
 import { handleDedicatedQuickPay, isDedicatedQuickPay } from "./quickpay-dedicated";
 import { isRetiredQuickPayAdmin, retiredQuickPayAdmin } from "./quickpay-admin-retired";
@@ -3470,6 +3471,26 @@ export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN, enabled: 
     }
     const { CLERK_PRODUCTION_SECRET_KEY: liveKey, ...base } = env;
     const asset = !path.startsWith("/api/") && base.ASSETS;
+    const domain=domainTarget(url);
+    if(domain?.kind==='missing')return new Response('Not found',{status:404});
+    if(domain?.kind==='app')return Response.redirect('https://'+APP_HOST+path,302);
+    if(domain?.kind==='api')return app.fetch(request,base,ctx);
+    const sitePath=domain?.kind==='site'?['/',domain.slug]:path.match(/^\/events\/([a-z0-9][a-z0-9-]{0,95})\/?$/);
+    if(asset&&sitePath&&['GET','HEAD'].includes(request.method)){
+      if(['preview.app.scholarvault.in','preview-dashboard.thescholarvault.workers.dev'].includes(url.hostname)&&sitePath[1]==='icahcr-2027'){
+        const template=await asset.fetch(new Request(url.origin+'/studio-runtime.txt'));
+        if(!template.ok)return new Response('Preview unavailable',{status:503});
+        return new Response(request.method==='HEAD'?null:showcase(await template.text()),{headers:{
+          'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow',
+          'Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; connect-src 'none'; form-action 'none'; frame-ancestors 'none'"
+        }});
+      }
+      const dbUrl=base.SUPABASE_URL??base.NEXT_PUBLIC_SUPABASE_URL;
+      if(!dbUrl||!base.SUPABASE_SERVICE_ROLE_KEY)return new Response('Unavailable',{status:503});
+      const db=createClient(dbUrl,base.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+      const slug=sitePath[1];
+      return serveSite(request,slug,db,asset,async()=>app.fetch(new Request(url.origin+'/api/public/conference/'+slug+'?website=1'),base,ctx));
+    }
     const redirect = publicLink(request);
     if (redirect) return redirect;
     if (asset && ["GET","HEAD"].includes(request.method) && /^\/(?:install|docs(?:\/(?:changelog|scvs|abstract-submission|conference-finder|submissions|research-vault|academic-impact|ai-resume-maker|conferences|venue|map|ask|cite|integrity|polish|studio|papers|certificates|vault|cv|numbers|ask-ai|usage|gold-plan|scholarvault-credits|getting-started|registrations|organizer|reviewer|profile|billing|referral-program|examples|reference))?)\/?$/.test(path)) return asset.fetch(request);
