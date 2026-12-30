@@ -155,3 +155,7 @@ body:has(.record-room) [data-cookie-strip]{bottom:calc(86px + env(safe-area-inse
 .record-indicator::after{content:"";width:13px;height:13px;border-radius:50%;background:currentColor}
 .record-dock-record.is-recording .record-indicator::after{border-radius:2px}
 @media(max-width:899px){body:has(.record-room) [data-cookie-strip]:not(.z-50){top:calc(102px + env(safe-area-inset-top));bottom:auto!important}}
+.record-input-label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#e4e4e7}
+.record-text-input{width:100%;min-height:40px;border:1px solid #343438;background:#18181b;color:#f4f4f5;border-radius:9px;padding:8px 10px;font-size:13px}
+.record-text-input::placeholder{color:#919199}.record-text-input:disabled{opacity:.5}
+.record-input-label:focus-within{outline:none}

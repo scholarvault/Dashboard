@@ -30,6 +30,34 @@ function fit(ctx:CanvasRenderingContext2D,src:HTMLVideoElement|HTMLCanvasElement
  const s=Math.min(w/sw,h/sh);
  ctx.drawImage(src,x+(w-sw*s)/2,y+(h-sh*s)/2,sw*s,sh*s);
 }
+// Mirror only the camera tile. Keep presentation text and the brand unflipped.
+function fitCamera(ctx:CanvasRenderingContext2D,src:HTMLVideoElement|HTMLCanvasElement,x:number,y:number,w:number,h:number,mirror:boolean){
+ if(!mirror){fit(ctx,src,x,y,w,h);return}
+ ctx.save();
+ try{ctx.translate(x+w,y);ctx.scale(-1,1);fit(ctx,src,0,0,w,h)}finally{ctx.restore()}
+}
+// Render this small overlay once per output size or event name, rather than
+// measuring text and scaling a logo on every 30 fps frame.
+function makeWatermark(width:number,conference:string,logo?:HTMLImageElement){
+ const unit=width/1920,brandSize=Math.round(29*unit),eventSize=Math.round(21*unit),icon=Math.round(38*unit);
+ const gap=Math.round(9*unit),pad=Math.round(7*unit),event=conference.trim().replace(/\s+/g," ");
+ const c=document.createElement("canvas"),measure=c.getContext("2d")!;
+ measure.font="600 "+brandSize+"px sans-serif";const brandWidth=measure.measureText("ScholarVault").width;
+ measure.font="500 "+eventSize+"px sans-serif";const maxEvent=Math.min(width*.35,measure.measureText(event).width);
+ let display=event;
+ if(measure.measureText(display).width>maxEvent){while(display.length>1&&measure.measureText(display+"…").width>maxEvent)display=display.slice(0,-1);display+="…"}
+ const textWidth=Math.ceil(Math.max(brandWidth,maxEvent));
+ c.width=icon+gap+textWidth+pad*2;c.height=Math.max(icon,brandSize+(event?eventSize+gap:0))+pad*2;
+ const ctx=c.getContext("2d")!;
+ ctx.globalAlpha=.8;ctx.shadowColor="rgba(0,0,0,.9)";ctx.shadowBlur=Math.max(2,3*unit);ctx.shadowOffsetY=1*unit;
+ if(logo?.naturalWidth){ctx.save();ctx.beginPath();if(typeof ctx.roundRect==="function")ctx.roundRect(pad,pad,icon,icon,Math.round(icon*.2));else ctx.rect(pad,pad,icon,icon);ctx.clip();ctx.drawImage(logo,pad,pad,icon,icon);ctx.restore()}
+ const x=pad+icon+gap;
+ ctx.textBaseline="top";ctx.fillStyle="#fff";ctx.strokeStyle="rgba(0,0,0,.7)";ctx.lineWidth=Math.max(1,1.4*unit);ctx.lineJoin="round";ctx.font="600 "+brandSize+"px sans-serif";
+ const brandY=pad+(event?0:Math.max(0,(icon-brandSize)/2));
+ ctx.strokeText("ScholarVault",x,brandY);ctx.fillText("ScholarVault",x,brandY);
+ if(event){ctx.font="500 "+eventSize+"px sans-serif";ctx.strokeText(display,x,pad+brandSize+gap);ctx.fillText(display,x,pad+brandSize+gap)}
+ return c;
+}
 export function RecordTalk(){
  const camera=useRef<HTMLVideoElement>(null),display=useRef<HTMLVideoElement>(null),stage=useRef<HTMLCanvasElement>(null);
  const [media,setMedia]=useState<MediaStream|null>(null),[screen,setScreen]=useState<MediaStream|null>(null);
@@ -38,7 +66,8 @@ export function RecordTalk(){
  const [busy,setBusy]=useState(false),[pending,loading]=useState(false),[error,warn]=useState("");
  const [bg,change]=useState<Background>(null),[fault,failed]=useState(false),[muted,mute]=useState(false);
  const effect=useRef<Awaited<ReturnType<typeof portrait>>|null>(null),alive=useRef(true);
- const [cameraOff,setCameraOff]=useState(false);
+ const [cameraOff,setCameraOff]=useState(false),[mirrorCamera,setMirrorCamera]=useState(false),[conferenceName,setConferenceName]=useState("");
+ const watermark=useRef<HTMLCanvasElement|null>(null);
  const [small,setSmall]=useState(()=>!window.matchMedia("(min-width: 900px)").matches);
  const [panelOpen,setPanelOpen]=useState(()=>window.matchMedia("(min-width: 900px)").matches);
  const [recordState,setRecordState]=useState<StudioRecordingState>({active:false,working:false,hasTake:false,time:0});
@@ -66,6 +95,15 @@ export function RecordTalk(){
  const closePanel=()=>{setPanelOpen(false);settingsButton.current?.focus()};
 
  const width=height*16/9,deck=slides?.deck,presenting=!!(screen||slides),ultraAvailable=studioSupports4K();
+ useEffect(()=>{
+   let cancelled=false;
+   const logo=new Image();
+   const render=()=>{if(!cancelled)watermark.current=makeWatermark(width,conferenceName,logo)};
+   // Same-origin, official mark. Always fall back to the text wordmark.
+   watermark.current=makeWatermark(width,conferenceName);
+   logo.onload=render;logo.onerror=render;logo.src="/icons/favicon-180.png";
+   return()=>{cancelled=true;logo.onload=null;logo.onerror=null};
+ },[width,conferenceName]);
  useEffect(()=>{if(!presenting&&!busy)choose("Side by side")},[presenting,busy]);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;effect.current?.close()}},[]);
  useEffect(()=>()=>deck?.destroy?.(),[deck]);
@@ -103,16 +141,23 @@ export function RecordTalk(){
      ctx.fillStyle="#e2e8f0";ctx.textAlign="center";ctx.font="500 "+Math.round(width/36)+"px sans-serif";
      ctx.fillText("Presentation paused",width/2,height/2);
     }
-    if(!media||cameraOff||!v||v.readyState<2||fault||((presenting||busy)&&layout==="Slides only"))return;
-    try{
-     const face=bg?effect.current!.draw(v,bg):v;
-     if(!presenting)fit(ctx,face,0,0,width,height);
-     else if(split)fit(ctx,face,width*.76,0,width*.23,height);
-     else fit(ctx,face,width*.766,height*.63,width*.22,height*.34);
-    }catch{failed(true);warn("Camera hidden because the background stopped. Choose Original to restore the camera.")}
+    if(media&&!cameraOff&&v&&v.readyState>=2&&!fault&&!((presenting||busy)&&layout==="Slides only")){
+     try{
+      const face=bg?effect.current!.draw(v,bg):v;
+      if(!presenting)fitCamera(ctx,face,0,0,width,height,mirrorCamera);
+      else if(split)fitCamera(ctx,face,width*.76,0,width*.23,height,mirrorCamera);
+      else fitCamera(ctx,face,width*.766,height*.63,width*.22,height*.34,mirrorCamera);
+     }catch{failed(true);warn("Camera hidden because the background stopped. Choose Original to restore the camera.")}
+    }
+    // Composite into the captured pixels, not a DOM overlay. This is the
+    // same canvas that MediaRecorder records and the user previews.
+    if((media||presenting)&&watermark.current){
+     const inset=Math.round(width*.015),mark=watermark.current;
+     ctx.drawImage(mark,width-mark.width-inset,inset);
+    }
    }
    paint();const id=setInterval(paint,1000/30);return()=>clearInterval(id);
- },[media,slides,screen,layout,width,height,presenting,bg,fault,busy,cameraOff]);
+ },[media,slides,screen,layout,width,height,presenting,bg,fault,busy,cameraOff,mirrorCamera]);
  async function task(work:()=>Promise<void>,message:string){
    loading(true);warn("");
    try{await work()}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))warn(message)}
@@ -177,8 +222,8 @@ export function RecordTalk(){
        {recordState.active&&<div className="record-recflag"><i/>REC <span>{Math.floor(recordState.time/60)}:{String(recordState.time%60).padStart(2,"0")}</span></div>}
        <div ref={setPlaybackSlot} className="record-playback" hidden={!recordState.hasTake}/>
       </div>
-      {!recordState.hasTake&&(presenting||media)&&<div className="record-sourcebar">
-       <span className="record-source"><FileText/>{screen?"Sharing screen":slides?.title||"Camera preview"}</span>
+      {!recordState.hasTake&&presenting&&<div className="record-sourcebar">
+       <span className="record-source"><FileText/>{screen?"Sharing screen":slides?.title??"Presentation"}</span>
        {slides&&!screen&&<div className="record-pager">
         <button className={control} aria-label="Previous slide" disabled={pending||!slides.page} onClick={()=>void go(slides.page-1)}><ChevronLeft/></button>
         <span>{slides.page+1} / {slides.deck.count}</span>
@@ -216,6 +261,13 @@ export function RecordTalk(){
       <button aria-pressed={bg==="blur"} disabled={pending||busy||recordState.hasTake} onClick={()=>void background()}>Blur</button>
       <label className="record-bg-photo" data-selected={!!bg&&bg!=="blur"}><Upload/>Photo<input type="file" aria-label="Background photo" accept="image/*" disabled={pending||busy||recordState.hasTake} onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void background(file)}}/></label></div>
       <p className="record-help">{bg&&bg!=="blur"?"Photo selected. ":""}Check your outline before recording. Effects run on this device.</p>
+     </section>
+     <section className="record-setting-section"><h3>Camera</h3>
+      <label className="record-check"><input type="checkbox" checked={mirrorCamera} disabled={busy||recordState.hasTake} onChange={e=>setMirrorCamera(e.target.checked)}/><span>Mirror camera<span className="record-help">Flips the camera in preview and saved video. Slides and screen stay unchanged.</span></span></label>
+     </section>
+     <section className="record-setting-section"><h3>Recording branding</h3>
+      <label className="record-input-label">Conference name · optional<input className="record-text-input" type="text" maxLength={80} placeholder="e.g. Research Symposium 2027" disabled={busy||recordState.hasTake} value={conferenceName} onChange={e=>setConferenceName(e.target.value)}/></label>
+      <p className="record-help">The ScholarVault watermark appears in the upper-right of your saved video. Add a conference name only if applicable.</p>
      </section>
      <section className="record-setting-section record-recording-settings"><h3>Recording</h3>
       <label className="record-field"><span>Output quality</span><select aria-label="Video resolution" disabled={busy||recordState.hasTake} value={height} onChange={e=>size(+e.target.value)}>
