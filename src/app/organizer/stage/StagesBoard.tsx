@@ -22,7 +22,16 @@ type F = "all" | "live" | "upcoming" | "done";
 
 export function StagesPage() {
   const [demo] = useDemo();
-  return demo ? <SampleStages /> : <RealStages />;
+  return <div className="grid gap-4">
+    <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface p-4">
+      <div className="min-w-0 flex-1 basis-60"><h2 className="font-semibold">Speaker recordings</h2>
+        <p className="mt-1 text-xs text-ink-2">Share this recorder before the event. Speakers save their video and send it to you separately. The link gives no meeting access.</p>
+      </div>
+      <Button size="sm" variant="outline" render={<a href="/record-talk" target="_blank" rel="noopener"/>}>Try recorder ↗</Button>
+      <Button size="sm" onClick={async()=>{try{await navigator.clipboard.writeText(location.origin+"/record-talk");toast.success("Recorder link copied")}catch{toast.error("Open the recorder and copy its address.")}}}><Copy/>Copy recorder link</Button>
+    </section>
+    {demo?<SampleStages/>:<RealStages/>}
+  </div>;
 }
 
 function Stat({ k, v, s, Icon }: { k: string; v: string; s: string; Icon: typeof Radio }) {

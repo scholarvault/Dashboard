@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased · Recording, workshops and Vault PDFs
+
+- Provide a standalone recorder for invited speakers, accessible without joining a meeting. Preview, save or share the local video. Compatible browsers can write longer takes to a file.
+- Let hosts enable speaker slide creation, open a shared ideas board, sketch, start a vote and lock results. Existing on-stage permissions remain required to share slides.
+- Add PDF highlights, pen marks, added text, supported form fields and page controls to private Vault uploads. Download an edited PDF or save it as a separate file.
+
 ## Unreleased · Virtual Stage and Research Stories
 
 - Review up to six recent stories together and approve, publish or schedule three per day. Read complete entries from oversized arXiv mathematics feeds within the existing size cap.

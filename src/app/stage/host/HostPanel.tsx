@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 import { BreakoutPanel } from "./BreakoutPanel";
 import type { BreakoutPresets,BreakoutRole } from "./breakout-actions";
 import { RecordingPanel } from "./RecordingPanel";
-import { acceptPolicyMessage, isPolicyKey, mergePolicy, policyValues, validPolicyValue, type RoomPolicy } from "./room-policy";
+import { acceptPolicyMessage, isPolicyKey, mergePolicy, policyValues, validPolicyValue, type RoomPolicy, type Board } from "./room-policy";
 import { setAttendeePublicChat } from "./chat-authority";
 
 type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
@@ -173,7 +173,7 @@ export function useStageStore(meeting: Meeting | undefined) {
   });
   const data=active?policyValues(active.policy):{};
   const hands=Object.values(active?.hands??{}).map(v=>v as Hand).sort((a,b)=>a.at-b.at);
-  return {ready:!!active?.store,put,del,error:active?.error??"",timer:(data.timer as StageTimer)??null,locked:data.locked===true,chatOff:data.chat==="hosts",reactOff:data.react==="off",handsOff:data.hands==="off",hands,pinShare:(data.pinShare as PinnedShare|null)??null};
+  return {ready:!!active?.store,put,del,error:active?.error??"",timer:(data.timer as StageTimer)??null,locked:data.locked===true,chatOff:data.chat==="hosts",reactOff:data.react==="off",handsOff:data.hands==="off",hands,board:(data.board as Board|null)??null,slides:data.slides===true,pinShare:(data.pinShare as PinnedShare|null)??null};
 }
 export type StageStore = ReturnType<typeof useStageStore>;
 
@@ -305,6 +305,13 @@ export function HostPanel({ meeting, room, post, stage, onClose,onPeople,onEnd,i
       {/* relative: hidden screen-reader text (Hold to confirm) is positioned inside this scroller, not against the page. */}
       <div className="relative min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
         {stage.error && <p role="alert" className="rounded-xl border border-bad/30 bg-bad/10 p-3 text-xs text-bad">{stage.error}</p>}
+        <section className="rounded-xl border border-line p-3">
+          <label className="flex items-center justify-between gap-2 text-sm font-medium">Speaker slide builder
+            <Switch disabled={!ready} checked={stage.slides} onCheckedChange={value=>void put("slides",value)}/>
+          </label>
+          <p className="mt-1 text-xs text-ink-2">Let on-stage presenters create and show new slides. Existing file and screen sharing permissions still apply.</p>
+          <p className="mt-2 text-xs text-ink-2">Open More → Workshop to collect ideas, run a vote or lock the board.</p>
+        </section>
         {/* Timer */}
         <section className="space-y-2">
           <Label>Timer</Label>

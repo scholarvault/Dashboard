@@ -14,3 +14,12 @@ assert.deepEqual(acceptPolicyMessage({},{...snapshot,peerId:guest.id},lookup),{}
 assert.deepEqual(acceptPolicyMessage({},{...snapshot,payload:{json:"not-json"}},lookup),{});
 const changed=mergePolicy(p,"locked",false,now+1000,host.id);assert.equal(policyValues(acceptPolicyMessage(changed,snapshot,lookup)).locked,false);
 console.log("PASS authenticated host policy, spoofed guest rejection, stale update rejection, late-join snapshot and malformed payload guards");
+
+const board={owner:host.id,round:"demo",phase:"collect",prompt:"Questions?",notes:[],ink:[]};
+for(const [key,value] of [["slides",true],["board",board]]){
+ assert.deepEqual(acceptPolicyMessage({},event(guest.id,key,value),lookup),{});
+ assert.deepEqual(policyValues(acceptPolicyMessage({},event(host.id,key,value),lookup))[key],value);
+}
+assert(!validPolicyValue("board",{...board,phase:"other"}));
+assert(!validPolicyValue("board",{...board,notes:[{text:"a".repeat(121),votes:0}]}));
+assert(!validPolicyValue("slides","true"));

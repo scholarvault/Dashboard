@@ -1,0 +1,109 @@
+import {useEffect,useRef,useState} from "react";
+import {Circle,Download,Share2,Square,Trash2} from "lucide-react";
+import {Button} from "@/components/ui/button";
+
+type Camera={videoEnabled:boolean;audioEnabled:boolean;videoTrack?:MediaStreamTrack|null;audioTrack?:MediaStreamTrack|null};
+export function Rehearsal({self,onBusy}:{self:Camera;onBusy:(value:boolean)=>void}){
+ const picker=(window as Window&{showSaveFilePicker?:(options:{suggestedName:string})=>Promise<FileSystemFileHandle>}).showSaveFilePicker;
+ const [disk,toDisk]=useState(false),[working,setWorking]=useState(false);
+ const settings=self.videoTrack?.getSettings();
+ const width=settings?.width??0,height=settings?.height??0;
+ const bitrate=Math.min(42000000,Math.max(3000000,width*height*4));
+ const rec=useRef<MediaRecorder|null>(null);
+ const [active,startActive]=useState(false),[time,clock]=useState(0);
+ const [take,setTake]=useState<{file:File;url:string}|null>(null);
+ const [error,warn]=useState("");
+ const [discard,ask]=useState(false);
+ const hasTake=!!take;
+ useEffect(()=>{
+   if(!active&&!working&&(!hasTake||disk))return;
+   const protect=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true};
+   window.addEventListener("beforeunload",protect);
+   return()=>window.removeEventListener("beforeunload",protect);
+ },[active,working,hasTake,disk]);
+ const alive=useRef(true);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;const r=rec.current;if(r&&r.state!=="inactive")r.stop();};},[]);
+ useEffect(()=>()=>{if(take)URL.revokeObjectURL(take.url)},[take]);
+ useEffect(()=>{
+   if(!active)return;
+   const start=Date.now();
+   const timer=setInterval(()=>{
+     const elapsed=Math.floor((Date.now()-start)/1000);clock(elapsed);
+     if((!disk&&elapsed>=900)||!self.videoEnabled||!self.audioEnabled)stop();
+   },500);
+   return ()=>clearInterval(timer);
+ },[active,self.videoEnabled,self.audioEnabled,disk]);
+ function stop(){const r=rec.current;if(r&&r.state!=="inactive")r.stop()}
+ async function start(){
+   if(working||rec.current)return;
+   warn("");
+   const v=self.videoTrack,a=self.audioTrack;
+   if(!self.videoEnabled||!self.audioEnabled||!v||!a||[v,a].some(t=>!t.enabled||t.readyState!=="live"||t.muted)){
+     warn("Turn on your camera and microphone in the green room first.");return;
+   }
+   setWorking(true);onBusy(true);
+   let writer:FileSystemWritableFileStream|undefined;
+   try{
+     const mimeType=["video/mp4","video/webm;codecs=vp8,opus","video/webm"].find(t=>MediaRecorder.isTypeSupported(t));
+     const recorder=new MediaRecorder(new MediaStream([v,a]),{...(mimeType?{mimeType}:{}),videoBitsPerSecond:bitrate,audioBitsPerSecond:128000});
+     const name="ScholarVault-talk-"+Date.now()+((mimeType||recorder.mimeType).includes("mp4")?".mp4":".webm");
+     const handle=disk&&picker?await picker.call(window,{suggestedName:name}):null;
+     if(handle)writer=await handle.createWritable();
+     if(!alive.current){await writer?.abort();return}
+     const chunks:Blob[]=[];let bytes=0,failed=false,writes=Promise.resolve();
+     const end=()=>{if(recorder.state!=="inactive")recorder.stop()};
+     recorder.ondataavailable=e=>{
+       if(!e.data.size||failed)return;
+       bytes+=e.data.size;
+       if(writer){
+         writes=writes.then(async()=>{if(!failed)await writer!.write(e.data)}).catch(()=>{failed=true;end()});
+       }else{
+         chunks.push(e.data);
+         if(bytes>=160000000){warn("Recording stopped at the device memory limit.");end()}
+       }
+     };
+     recorder.onerror=()=>{if(alive.current)warn("Recording interrupted. Check the take before sharing.")};
+     recorder.onstop=async()=>{
+       for(const t of [v,a])t.removeEventListener("ended",end);
+       if(alive.current){setWorking(true);startActive(false)}
+       try{
+         await writes;
+         if(failed||!bytes)throw Error();
+         await writer?.close();
+         const type=(chunks[0]?.type||recorder.mimeType).split(";")[0];
+         const file=handle?await handle.getFile():new File(chunks,name,{type});
+         if(alive.current)setTake({file,url:URL.createObjectURL(file)});
+       }catch{
+         await writer?.abort().catch(()=>{});
+         if(alive.current)warn("Could not finish saving. Check the destination and available space.");
+       }finally{
+         rec.current=null;
+         if(alive.current){setWorking(false);onBusy(false)}
+       }
+     };
+     recorder.start(1000);rec.current=recorder;
+     for(const t of [v,a])t.addEventListener("ended",end);
+     setWorking(false);startActive(true);clock(0);
+   }catch(e){
+     await writer?.abort().catch(()=>{});
+     if(alive.current){
+       setWorking(false);onBusy(false);
+       if(!(e instanceof DOMException&&e.name==="AbortError"))warn("Could not start recording. Check device access or choose a different destination.");
+     }
+   }
+ }
+ if(typeof MediaRecorder==="undefined")return <p className="text-xs text-ink-2">Local recording is unavailable in this browser.</p>;
+ return <section className="rounded-2xl border border-line bg-surface p-4">
+   <div className="flex items-center justify-between gap-2"><b className="text-sm">Record a talk</b><span className="text-xs text-ink-2">{active?"● "+Math.floor(time/60)+":"+String(time%60).padStart(2,"0"):"On this device"}</span></div>
+   {width>0&&<p className="mt-2 font-mono text-xs text-ink-2">{width} × {height} {settings?.frameRate?" · "+Math.round(settings.frameRate)+" fps":""}</p>}
+   {picker&&!active&&!take&&<label className="mt-2 flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" checked={disk} disabled={working} onChange={e=>toDisk(e.target.checked)}/>Record directly to a file · longer talks</label>}
+   <p className="my-2 text-xs leading-relaxed text-ink-2">{disk?(take?"Recording saved to the file you chose.":"Choose a new file and keep this page open until saving finishes.") :take?"Save before joining. Your take disappears when you leave this screen.":"Only your camera and mic. Up to 15 minutes or about 160 MB. Higher resolutions reach the size limit sooner. Nothing uploads automatically."}</p>
+   {!disk&&!take&&width>0&&<small className="mb-3 block text-ink-2">Estimated time at this quality · {Math.min(900,Math.floor(1280000000/(bitrate+128000)))} seconds. Actual time varies by encoder.</small>}
+   {take?<><video className="mb-3 aspect-video w-full rounded-xl bg-black" src={take.url} controls playsInline/>
+   <div className="flex flex-wrap gap-2"><Button size="sm" render={<a href={take.url} download={take.file.name}/> }><Download/>{disk?"Save another copy":"Save video"}</Button>
+   {navigator.canShare?.({files:[take.file]})&&<Button size="sm" variant="outline" onClick={()=>void navigator.share({files:[take.file]}).catch(e=>{if(e.name!=="AbortError")warn("Save the file and share it from your device.")})}><Share2/>Share file</Button>}
+   <Button size="sm" variant="ghost" onClick={()=>{if(discard)setTake(null);ask(!discard)}}><Trash2/>{discard?"Confirm discard":"Retake"}</Button></div></>:
+   <Button size="sm" variant="outline" disabled={working} onClick={active?stop:start}>{working?"Please wait…":active?<><Square/>Stop and preview</>:<><Circle className="text-bad"/>Record privately</>}</Button>}
+   {error&&<p role="alert" className="mt-2 text-xs text-bad">{error}</p>}
+ </section>;
+}

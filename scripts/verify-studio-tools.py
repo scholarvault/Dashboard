@@ -1,0 +1,77 @@
+# Run node scripts/stage-preview.mjs first. Synthetic camera and microphone only.
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+import tempfile,sys
+url="http://127.0.0.1:"+ (sys.argv[1] if len(sys.argv)>1 else "5383")+"/record-talk"
+with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
+ b=pw.chromium.launch(channel="chrome",args=["--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"])
+ p=b.new_page(viewport={"width":1280,"height":840})
+ p.set_default_timeout(7500)
+ errors=[]
+ p.on("pageerror",lambda e:(errors.append(str(e)),print(str(e)[:140])))
+ p.on("dialog",lambda d:d.accept())
+ def click(text):p.get_by_text(text,exact=True).first.click()
+ def download(text):
+  with p.expect_download() as d:click(text)
+  f=Path(tmp)/d.value.suggested_filename
+  d.value.save_as(f)
+  assert f.stat().st_size>500
+  return f
+ p.add_init_script("""window.showSaveFilePicker=async({suggestedName})=>{
+   const folder=await navigator.storage.getDirectory()
+   return folder.getFileHandle(suggestedName,{create:true})
+ }""")
+ p.goto(url)
+ click("Enable camera and mic")
+ p.wait_for_function("document.querySelector('video')?.videoWidth>0")
+ click("Record privately")
+ p.wait_for_timeout(2300)
+ click("Stop and preview")
+ p.wait_for_function("document.querySelector('video[controls]')?.videoWidth>0")
+ print("Resolution live and saved",p.locator("video").evaluate_all("vs=>vs.map(x=>[x.videoWidth,x.videoHeight])"))
+ p.locator("video[controls]").evaluate("v=>v.play()")
+ p.wait_for_function("document.querySelector('video[controls]').currentTime>0")
+ print(download("Save video").suffix)
+ click("Retake");click("Confirm discard")
+ p.get_by_role("checkbox").check()
+ click("Record privately")
+ p.wait_for_timeout(1800)
+ click("Stop and preview")
+ p.wait_for_function("document.querySelector('video[controls]')?.videoWidth>0")
+ print("File stream playback ready")
+ click("Close camera")
+ click("Slides")
+ p.get_by_label("Slide title").fill("Clinical AI")
+ p.get_by_label("Slide text").fill("Study design")
+ click("Duplicate")
+ p.get_by_label("Slide title").fill("Evaluation")
+ assert download("PDF").read_bytes().startswith(b"%PDF")
+ click("Present")
+ p.wait_for_function("window.shown>500")
+ click("Workshop");click("Open board for everyone")
+ p.get_by_label("Idea",exact=True).fill("Independent validation")
+ click("Post idea");click("Start voting");click("Vote · 0")
+ click("Lock results")
+ p.get_by_text("1 votes",exact=True).wait_for()
+ click("End board");p.get_by_label("Close",exact=True).click()
+ click("PDF editor")
+ p.locator("canvas").last.wait_for()
+ click("Add text");p.get_by_label("Text to place").fill("Revision 1")
+ p.locator("canvas").last.click(position={"x":80,"y":180})
+ p.get_by_label("Next page").click()
+ p.locator("canvas").last.wait_for()
+ click("Remove page")
+ file=download("Download copy")
+ assert file.read_bytes().startswith(b"%PDF")
+ import pymupdf as fitz
+ with fitz.open(file) as doc:
+  assert len(doc)==1 and "Clinical validation" in doc[0].get_text() and doc[0].get_images()
+ p.keyboard.press("Escape")
+ p.set_viewport_size({"width":390,"height":844})
+ for part in ["slides","workshop","pdf"]:
+  p.goto(url+"?tool="+part+"#"+part)
+  p.locator("dialog").wait_for()
+  assert p.locator("dialog").evaluate("d=>d.scrollWidth<=d.clientWidth+1"),part
+ assert not errors,errors
+ print("PASS recording playback, file, retake, deck PDF and simulated share, workshop, saved PDF marks, phone widths")
+ b.close()

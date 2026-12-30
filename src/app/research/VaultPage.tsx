@@ -22,7 +22,7 @@
  * on: vault_folders, vault_documents and the research-vault bucket, as
  * production's /api/vault reads them.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense,lazy,useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Archive, ArrowUpRight, BookMarked, Library, Trash2, Check, Database, FileSpreadsheet, FileText, FolderLock, Lock, Radar, Send, ShieldCheck, Upload, X } from "lucide-react";
@@ -43,6 +43,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useGetBytes, useTokenGetter } from "@/app/api";
 import { uploadToVault, useRealVault, type RealVault } from "@/app/real/researcher";
 
+const VaultPdf=lazy(()=>import("./VaultPdf"));
 type Shelf = "drafts" | "sent" | "refs" | "data" | "checks";
 const SHELF: Record<Shelf, { label: string; icon: typeof FileText; note: string }> = {
   drafts: { label: "Drafts", icon: FileText, note: "Work in progress. Only you can see it." },
@@ -354,7 +355,7 @@ export function VaultPage() {
             <AnimatePresence mode="wait">
               {current && (
                 <motion.div key={current.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }} className="rounded-2xl border border-line bg-surface shadow-card">
-                  <Detail v={current} waiting={waiting} onRemove={() => (setAdded((a) => a.filter((x) => x.id !== current.id)), setOpen(null))} />
+                  <Detail key={current.id} v={current} waiting={waiting} onRemove={() => (setAdded((a) => a.filter((x) => x.id !== current.id)), setOpen(null))} />
                 </motion.div>
               )}
             </AnimatePresence>
@@ -379,7 +380,7 @@ function FileSheet({ v, waiting, onClose, onRemove }: { v: VFile | null; waiting
   return (
     <Sheet open={Boolean(v)} onOpenChange={(o) => !o && onClose()}>
       <SheetPopup side={narrow ? "bottom" : "right"} className={cn(narrow ? "max-h-[92dvh] rounded-t-2xl" : "max-w-md")}>
-        <div className="overflow-y-auto">{shown && <Detail v={shown} waiting={waiting} onRemove={onRemove} />}</div>
+        <div className="overflow-y-auto">{shown && <Detail key={shown.id} v={shown} waiting={waiting} onRemove={onRemove} />}</div>
       </SheetPopup>
     </Sheet>
   );
@@ -388,6 +389,23 @@ function FileSheet({ v, waiting, onClose, onRemove }: { v: VFile | null; waiting
 /* ── One file ─────────────────────────────────────────────── */
 
 function Detail({ v, waiting, onRemove }: { v: VFile; waiting: boolean; onRemove: () => void }) {
+  const [pdf,setPdf]=useState<ArrayBuffer|null>(null);
+  const [opening,setOpening]=useState(false);
+  const token=useTokenGetter(),cache=useQueryClient();
+  async function openPdf(){
+    setOpening(true);
+    try{
+      if(v.remote)setPdf(await getBytes("/real/researcher/vault/"+v.remote+"/file"));
+      else if(v.url?.startsWith("blob:"))setPdf(await (await fetch(v.url)).arrayBuffer());
+    }catch{toast.error("Could not open the PDF. Try downloading it again.")}
+    finally{setOpening(false)}
+  }
+  async function savePdf(file:File){
+    if(file.size>52428800)throw Error("Over 50 MB. Download a copy instead.");
+    await uploadToVault(file,await token());
+    await cache.invalidateQueries({queryKey:["real-researcher","vault"]});
+    toast.success("Edited copy saved to your Vault");
+  }
   const getBytes = useGetBytes();
   const [demo] = useDemo();
   /** A Vault file of yours, from the private bucket, saved under its own name. */
@@ -496,6 +514,8 @@ function Detail({ v, waiting, onRemove }: { v: VFile; waiting: boolean; onRemove
               <Radar /> Open the report
             </Button>
           )}
+          {(/\.pdf$/i.test(v.name)&&(v.remote||v.url?.startsWith("blob:")))&&<Button size="sm" variant="outline" disabled={opening} onClick={()=>void openPdf()}>{opening?"Opening…":"Edit PDF"}</Button>}
+          {pdf&&<Suspense fallback={<span>Opening editor…</span>}><VaultPdf bytes={pdf} name={v.name} close={()=>setPdf(null)} save={v.remote&&!demo?savePdf:undefined}/></Suspense>}
           {v.remote ? (
             <Button size="sm" variant="ghost" onClick={() => void download()}>
               Download

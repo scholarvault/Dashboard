@@ -5,7 +5,7 @@
  * than reviving unverified stale state. Native waiting/chat moderation still
  * enforces its own permissions at the provider.
  */
-export const POLICY_KEYS = ["timer","locked","chat","react","hands","pinShare"] as const;
+export const POLICY_KEYS = ["timer","locked","chat","react","hands","pinShare","slides","board"] as const;
 export type PolicyKey = typeof POLICY_KEYS[number];
 export type PolicyValue = unknown;
 export type PolicyEntry = { value: PolicyValue; stamp: number; actor: string };
@@ -15,7 +15,16 @@ export const isPolicyKey=isKey;
 type Peer={id:string;presetName?:string;customParticipantId?:string;name?:string;userId?:string};
 export function hostPeer(peer:Peer|undefined):boolean{return !!peer&&peer.presetName==="sv_stage_host";}
 function record(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==="object"&&!Array.isArray(v);}
+export type Board={round:string;owner:string;phase:"collect"|"vote"|"locked";prompt:string;notes:{text:string;votes:number}[];ink:string[]};
 export function validPolicyValue(key:PolicyKey,value:unknown):boolean {
+ if(key==="board"){
+   if(value===null)return true;
+   return record(value)&&typeof value.round==="string"&&value.round.length<=64&&typeof value.owner==="string"&&value.owner.length<=128
+     &&["collect","vote","locked"].includes(String(value.phase))&&typeof value.prompt==="string"&&value.prompt.length<=100
+     &&Array.isArray(value.notes)&&value.notes.length<=16&&value.notes.every(n=>record(n)&&typeof n.text==="string"&&n.text.length<=120&&Number.isSafeInteger(n.votes)&&Number(n.votes)>=0)
+     &&Array.isArray(value.ink)&&value.ink.length<=10&&value.ink.every(line=>typeof line==="string"&&line.length<=320&&/^[0-9, ]+$/.test(line));
+ }
+ if(key==="slides")return typeof value==="boolean";
  if(key==="locked")return typeof value==="boolean";
  if(key==="chat")return value==="everyone"||value==="hosts";
  if(key==="react"||key==="hands")return value==="on"||value==="off";

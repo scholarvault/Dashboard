@@ -53,6 +53,7 @@
     "longpipe": "0.0.29",
     "lucide-react": "^1.87.0",
     "motion": "^15.0.1",
+    "pdf-lib": "1.17.1",
     "pdfjs-dist": "^6.5.438",
     "pptxviewjs": "^1.2.0",
     "react": "^19.3.1",

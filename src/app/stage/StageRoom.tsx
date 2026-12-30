@@ -1,3 +1,4 @@
+import { Rehearsal } from "./Rehearsal";
 import { PanelVideo } from "./PanelVideo";
 import { keepStageAwake } from "./wake-lock";
 /**
@@ -27,7 +28,9 @@ import { useMutedReminder, MutedReminderHint, type MutedReminder } from "./muted
 import { stageReturn, withStageWorkspace } from "./return-workspace";
 import { Toaster, toast } from "@/components/hairline/toast-stack";
 import { FestiveLoading } from "@/components/fx/festival-looks";
-import { useEffect, useRef, useState } from "react";
+import { lazy,Suspense,useEffect, useRef, useState } from "react";
+import { Workshop } from "./Workshop";
+const Slides=lazy(()=>import("./Slides").then(m=>({default:m.Slides})));
 import { useParams } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import { Copy, Crown, DoorOpen, Ellipsis, EllipsisVertical, FileUp, Hourglass, ImageIcon, LayoutGrid, LogIn, Maximize, Mic, Minimize, PictureInPicture2, Presentation, Radio, RotateCw, Settings2, ShieldCheck, Users, Volume2, VolumeX } from "lucide-react";
@@ -83,7 +86,7 @@ import { useMeetingCues } from "./sound/cues";
 import { useStopRequests } from "./host/stop-share";
 import { canShareScreen as deviceSharesScreen } from "./present/doc-present";
 import { PresentFileButton, PresentFileSheet, useCanPresent } from "./present/DocPresent";
-import { useDocShow, useDocSession } from "./present/doc-present";
+import { presentFiles,useDocShow, useDocSession } from "./present/doc-present";
 import { LiveIsland, PHONE_NOTIFICATIONS, pickSlots, SmartSlots, useDockSignals, usePhone, usePresentDockRetention, useRecentSlot, type Slot } from "./dock/SmartDock";
 
 /**
@@ -448,6 +451,7 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice, re
   const [settingsOpen,setSettingsOpen]=useState(false);
   const settingsRoot=useRef<HTMLElement>(null);
   const openDeviceSettings=()=>{setSettingsOpen(false);window.setTimeout(()=>settingsRoot.current?.dispatchEvent(new CustomEvent("rtkStateUpdate",{detail:{activeSettings:true},bubbles:true,composed:true})),250);};
+  const [recording,setRecording]=useState(false);
   const camera = role !== "audience";
   const localPhoto=bg.choice==="upload"&&mirrorSelf ? bg.photoPreview : null;
   return (
@@ -505,7 +509,8 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice, re
           )}
         </ul>
         {notice && <p className="rounded-xl bg-brand-wash px-3 py-2 text-xs text-brand-ink" aria-live="polite">{notice}</p>}
-        <Button className="mt-2 w-full rounded-full bg-bad text-white hover:bg-bad/90" disabled={joining} onClick={onJoin}>
+        {meeting&&camera&&<Rehearsal self={meeting.self} onBusy={setRecording}/>}
+        <Button className="mt-2 w-full rounded-full bg-bad text-white hover:bg-bad/90" disabled={joining||recording} onClick={onJoin}>
           {role === "audience" ? <DoorOpen /> : <LogIn />} {joining ? "Joining…" : role === "audience" ? "Ask to join" : "Go on stage"}
         </Button>
       </div>
@@ -673,6 +678,17 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
   const chrome = useStageChrome(shell);
   const canHost = useCanHost(meeting);
   const stage = useStageStore(meeting);
+  const [workshop,openWorkshop]=useState(false);
+  const [slides,openSlides]=useState(false);
+  const manage=canHost&&meeting.self.presetName==="sv_stage_host";
+  const allowDeck=canPresent&&(manage||stage.slides);
+  const canSend=useRef(allowDeck);
+  useEffect(()=>{canSend.current=allowDeck;return()=>{canSend.current=false}},[allowDeck,meeting]);
+  const round=stage.board?.round;
+  useEffect(()=>{
+    if(!round){openWorkshop(false);return;}
+    if(!manage)toast.info("Workshop is open",{description:"Open More → Workshop to join."});
+  },[round,manage]);
   const { timer } = stage;
   useEffect(()=>{if(stage.error)toast.error("Room control not completed",{description:stage.error});},[stage.error]);
   const reactions = useReactions(meeting);
@@ -766,7 +782,7 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
   // away after a few quiet seconds or on a tap on the video, and come back on the next tap.
   const [immersive,setImmersive]=useState(false);
   const [leaveOpen,setLeaveOpen]=useState(false);
-  const busy = panel || more || pickBg || presentFile || leaveOpen || audioAccessOpen || presenting;
+  const busy = workshop || slides || panel || more || pickBg || presentFile || leaveOpen || audioAccessOpen || presenting;
   const visibility = useStageChromeVisibility(shell,chrome,phone,busy,immersive);
   const onStageTap = (e: React.MouseEvent) => {
     if (!phone || e.nativeEvent.composedPath().some(node => node instanceof Element &&
@@ -938,6 +954,8 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
                   </MenuRadioGroup>
                 </MenuSubPopup>
               </MenuSub>
+              {(manage||stage.board)&&<MenuItem onClick={()=>openWorkshop(true)}><LayoutGrid/>Workshop{stage.board?" · "+stage.board.phase:""}</MenuItem>}
+              {allowDeck&&<MenuItem onClick={()=>openSlides(true)}><Presentation/>Create slides</MenuItem>}
               {canPresent&&<MenuItem onClick={()=>setPresentFile(true)}><FileUp/>Present a file</MenuItem>}
               <MenuItem onClick={audioPlayback.retry}><Volume2/>Reconnect audio</MenuItem>
               <MenuItem onClick={openSettings}>
@@ -969,6 +987,8 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
             {chatAllowed && <RtkChatToggle variant="horizontal" />}
             <StageAction active={sidebar.name==="participants"} onClick={()=>{remember("people");side("participants")}}><Users className="size-5"/>Participants{canHost&&waiting.length>0&&<span className="ml-auto rounded-full bg-bad px-2 py-0.5 text-xs font-semibold text-white">{waiting.length} waiting</span>}</StageAction>
             {canShareScreen&&!doc.busy&&doc.status!=="presenting"&&<RtkScreenShareToggle variant="horizontal" />}
+            {(manage||stage.board)&&<StageAction onClick={()=>openWorkshop(true)}><LayoutGrid className="size-5"/>Workshop{stage.board?" · "+stage.board.phase:""}</StageAction>}
+            {allowDeck&&<StageAction onClick={()=>openSlides(true)}><Presentation className="size-5"/>Create slides</StageAction>}
             {canPresent&&<StageAction onClick={()=>setPresentFile(true)}><FileUp className="size-5"/>Present a file</StageAction>}
             <RtkStageToggle variant="horizontal" />
             <span className="contents" onClickCapture={() => remember("polls")}>
@@ -986,6 +1006,8 @@ function Live({ meeting, title, room, inBreakout,breakoutPresets, sidebar, me, b
         </DrawerPopup>
       </Drawer>
 
+      <Workshop key={meeting.self.id} meeting={meeting} stage={stage} host={manage} open={workshop} close={()=>openWorkshop(false)}/>
+      {slides&&<Suspense fallback={<p role="status">Opening slides…</p>}><Slides allowed={allowDeck} send={async f=>canSend.current&&presentFiles(meeting,[f])} close={()=>openSlides(false)}/></Suspense>}
       <PresentFileSheet meeting={meeting} open={presentFile} onOpenChange={setPresentFile} container={shell.current} />
 
       <Drawer open={audioAccessOpen} onOpenChange={setAudioAccessOpen}>
