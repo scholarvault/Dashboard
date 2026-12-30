@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {Video,Mic,MonitorUp,Images,ChevronLeft,ChevronRight,LockKeyhole,ScanFace,Upload,PanelsTopLeft} from "lucide-react";
 import {Button} from "@/components/ui/button";
-import {Rehearsal} from "./Rehearsal";
+import {Rehearsal,studioSupports4K} from "./Rehearsal";
 import {canShareScreen,openLocalDeck,renderPage,type Deck} from "./present/doc-present";
 import type {portrait} from "./Portrait";
 
@@ -23,7 +23,7 @@ export function RecordTalk(){
  const [busy,setBusy]=useState(false),[pending,loading]=useState(false),[error,warn]=useState("");
  const [bg,change]=useState<Background>(null),[fault,failed]=useState(false),[muted,mute]=useState(false);
  const effect=useRef<Awaited<ReturnType<typeof portrait>>|null>(null),alive=useRef(true);
- const width=height*16/9,deck=slides?.deck,presenting=!!(screen||slides);
+ const width=height*16/9,deck=slides?.deck,presenting=!!(screen||slides),ultraAvailable=studioSupports4K();
  useEffect(()=>{if(!presenting&&!busy)choose("Side by side")},[presenting,busy]);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;effect.current?.close()}},[]);
  useEffect(()=>()=>deck?.destroy?.(),[deck]);
@@ -146,9 +146,10 @@ export function RecordTalk(){
       <button className={control} aria-pressed={muted} onClick={()=>{media.getAudioTracks()[0].enabled=muted;mute(!muted)}}><Mic/>{muted?"Unmute":"Mute"}</button>
       <button className={control} disabled={busy||pending} onClick={()=>setMedia(null)}><Video/>Close camera</button>
       <select aria-label="Video resolution" className="ml-auto rounded-xl border border-white/20 bg-[#1c1d20] px-2 text-sm" disabled={busy} value={height} onChange={e=>size(+e.target.value)}>
-       <option value={720}>720p · Smaller</option><option value={1080}>1080p · Full HD</option><option value={2160}>2160p · 4K</option>
+       <option value={720}>720p · Smaller</option><option value={1080}>1080p · Full HD</option><option value={2160} disabled={!ultraAvailable}>{ultraAvailable?"2160p · 4K":"2160p · 4K unavailable"}</option>
       </select>
      </div>:presenting&&<Button disabled={pending} onClick={open}>Enable camera and mic</Button>}
+     {media&&height===2160&&<p className="text-xs text-white/65">4K uses VP9 MP4. For the widest player compatibility, choose Full HD.</p>}
      {pending&&<p role="status" className="text-sm text-amber-200">Preparing your stage…</p>}
      {error&&<p role="alert" className="text-sm text-amber-200">{error}</p>}
      {out&&<Rehearsal studio self={{videoEnabled:!!media&&!fault,audioEnabled:!!media,videoTrack:out,audioTrack:media?.getAudioTracks()[0]}} blocked={pending||fault||!media||muted} onBusy={setBusy}/>}
