@@ -1,10 +1,22 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from "react";
 import {Video,VideoOff,Mic,MicOff,MonitorUp,Images,ChevronLeft,ChevronRight,LockKeyhole,ScanFace,Upload,SlidersHorizontal,X,FileText} from "lucide-react";
 import {Rehearsal,studioSupports4K,type StudioRecordingState} from "./Rehearsal";
 import "./record-talk.css";
 import {canShareScreen,openLocalDeck,renderPage,type Deck} from "./present/doc-present";
 import type {portrait} from "./Portrait";
 
+type Corner="top-left"|"top-right"|"bottom-left"|"bottom-right";
+type Position={x:number;y:number};
+const PIP_WIDTH=.24,PIP_HEIGHT=.24,PIP_MARGIN=.018,PIP_TOP=.125;
+const SPLIT_MIN=.25,SPLIT_MAX=.89;
+const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
+function cornerPosition(corner:Corner):Position{
+ return {x:corner.endsWith("left")?PIP_MARGIN:1-PIP_MARGIN-PIP_WIDTH,y:corner.startsWith("top")?PIP_TOP:1-PIP_MARGIN-PIP_HEIGHT};
+}
+function stagePoint(e:ReactPointerEvent<HTMLElement>):Position{
+ const rect=e.currentTarget.closest(".record-stage")!.getBoundingClientRect();
+ return {x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height};
+}
 type Background="blur"|ImageBitmap|null;
 type Source={deck:Deck;page:number;image:HTMLCanvasElement;title:string};
 const control="record-plain-action";
@@ -62,6 +74,29 @@ export function RecordTalk(){
  const camera=useRef<HTMLVideoElement>(null),display=useRef<HTMLVideoElement>(null),stage=useRef<HTMLCanvasElement>(null);
  const [media,setMedia]=useState<MediaStream|null>(null),[screen,setScreen]=useState<MediaStream|null>(null);
  const [slides,setSlides]=useState<Source|null>(null),[layout,choose]=useState("Side by side");
+ const [splitRatio,setSplitRatio]=useState(.75),[corner,setCorner]=useState<Corner>("bottom-right");
+ const [dragPosition,setDragPosition]=useState<Position|null>(null),pipOffset=useRef<Position|null>(null);
+ const pipPosition=dragPosition??cornerPosition(corner);
+ const composition=useRef({layout,splitRatio,pipPosition});
+ useEffect(()=>{composition.current={layout,splitRatio,pipPosition}},[layout,splitRatio,pipPosition.x,pipPosition.y]);
+ const resizeSplit=(ratio:number)=>{
+  if(ratio>SPLIT_MAX+.015){choose("Corner camera");return}
+  setSplitRatio(clamp(ratio,SPLIT_MIN,SPLIT_MAX));choose("Side by side");
+ };
+ const moveSplit=(e:ReactPointerEvent<HTMLElement>)=>{if(e.currentTarget.hasPointerCapture(e.pointerId))resizeSplit(stagePoint(e).x)};
+ const movePip=(e:ReactPointerEvent<HTMLElement>)=>{
+  if(!e.currentTarget.hasPointerCapture(e.pointerId)||!pipOffset.current)return;
+  const point=stagePoint(e),offset=pipOffset.current;
+  setDragPosition({x:clamp(point.x-offset.x,PIP_MARGIN,1-PIP_MARGIN-PIP_WIDTH),y:clamp(point.y-offset.y,PIP_TOP,1-PIP_MARGIN-PIP_HEIGHT)});
+ };
+ const snapPip=(e:ReactPointerEvent<HTMLElement>)=>{
+  if(!pipOffset.current)return;
+  const point=stagePoint(e),offset=pipOffset.current;
+  const x=point.x-offset.x+PIP_WIDTH/2,y=point.y-offset.y+PIP_HEIGHT/2;
+  setCorner((y<.5?"top":"bottom")+"-"+(x<.5?"left":"right") as Corner);
+  pipOffset.current=null;setDragPosition(null);
+ };
+ const cancelPip=()=>{pipOffset.current=null;setDragPosition(null)};
  const [height,size]=useState(1080),[out,output]=useState<MediaStreamTrack|null>(null);
  const [busy,setBusy]=useState(false),[pending,loading]=useState(false),[error,warn]=useState("");
  const [bg,change]=useState<Background>(null),[fault,failed]=useState(false),[muted,mute]=useState(false);
@@ -134,8 +169,10 @@ export function RecordTalk(){
    function paint(){
     ctx.fillStyle="#101216";ctx.fillRect(0,0,width,height);
     const source=screen?display.current:slides?.image;
-    const split=presenting&&layout==="Side by side";
-    if(source)fit(ctx,source,0,0,split?width*.75:width,height);
+    const {layout,splitRatio,pipPosition}=composition.current;
+    const split=presenting&&layout==="Side by side"&&!!media&&!cameraOff&&!fault;
+    const gap=width*.012;
+    if(source)fit(ctx,source,0,0,split?width*splitRatio-gap/2:width,height);
     const v=camera.current;
     if(layout==="Slides only"&&!presenting&&busy){
      ctx.fillStyle="#e2e8f0";ctx.textAlign="center";ctx.font="500 "+Math.round(width/36)+"px sans-serif";
@@ -145,8 +182,8 @@ export function RecordTalk(){
      try{
       const face=bg?effect.current!.draw(v,bg):v;
       if(!presenting)fitCamera(ctx,face,0,0,width,height,mirrorCamera);
-      else if(split)fitCamera(ctx,face,width*.76,0,width*.23,height,mirrorCamera);
-      else fitCamera(ctx,face,width*.766,height*.63,width*.22,height*.34,mirrorCamera);
+      else if(split)fitCamera(ctx,face,width*splitRatio+gap/2,0,width*(1-splitRatio)-gap/2,height,mirrorCamera);
+      else fitCamera(ctx,face,width*pipPosition.x,height*pipPosition.y,width*PIP_WIDTH,height*PIP_HEIGHT,mirrorCamera);
      }catch{failed(true);warn("Camera hidden because the background stopped. Choose Original to restore the camera.")}
     }
     // Composite into the captured pixels, not a DOM overlay. This is the
@@ -157,7 +194,7 @@ export function RecordTalk(){
     }
    }
    paint();const id=setInterval(paint,1000/30);return()=>clearInterval(id);
- },[media,slides,screen,layout,width,height,presenting,bg,fault,busy,cameraOff,mirrorCamera]);
+ },[media,slides,screen,width,height,presenting,bg,fault,busy,cameraOff,mirrorCamera]);
  async function task(work:()=>Promise<void>,message:string){
    loading(true);warn("");
    try{await work()}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))warn(message)}
@@ -219,6 +256,25 @@ export function RecordTalk(){
         <div className="record-empty-icon"><ScanFace/></div><h2>Set up your stage</h2><p>Enable your camera and mic to see your preview.</p>
         <button className="record-save" disabled={pending} onClick={()=>void open()}>Enable camera and mic</button>
        </div>}
+       {!recordState.hasTake&&!recordState.working&&presenting&&media&&!cameraOff&&!fault&&layout!=="Slides only"&&<>
+        {layout==="Corner camera"&&<div className="record-camera-drag" role="button" tabIndex={0} aria-label={"Move corner camera, "+corner.replace("-"," ")+". Use arrow keys or drag."}
+         style={{left:pipPosition.x*100+"%",top:pipPosition.y*100+"%",width:PIP_WIDTH*100+"%",height:PIP_HEIGHT*100+"%"}}
+         onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.currentTarget.focus({preventScroll:true});const point=stagePoint(e);pipOffset.current={x:point.x-pipPosition.x,y:point.y-pipPosition.y};e.currentTarget.setPointerCapture(e.pointerId)}}
+         onPointerMove={movePip} onPointerUp={snapPip} onPointerCancel={cancelPip} onLostPointerCapture={cancelPip}
+         onKeyDown={e=>{const vertical=corner.startsWith("top")?"top":"bottom",horizontal=corner.endsWith("left")?"left":"right";
+          if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Enter"," "].includes(e.key))return;e.preventDefault();
+          if(e.key==="Enter"||e.key===" "){const corners:Corner[]=["top-left","top-right","bottom-right","bottom-left"];setCorner(corners[(corners.indexOf(corner)+1)%4]);return}
+          setCorner(((e.key==="ArrowUp"?"top":e.key==="ArrowDown"?"bottom":vertical)+"-"+(e.key==="ArrowLeft"?"left":e.key==="ArrowRight"?"right":horizontal)) as Corner);
+         }}><span aria-hidden="true" className="record-camera-grip">⠿</span></div>}
+        <div className={"record-split-drag"+(layout==="Corner camera"?" is-corner":"")} role="slider" tabIndex={0} aria-label="Slide and camera size" aria-valuemin={25} aria-valuemax={100} aria-valuenow={layout==="Corner camera"?100:Math.round(splitRatio*100)} aria-valuetext={layout==="Corner camera"?"Corner camera":Math.round(splitRatio*100)+" percent slide width"}
+         style={{left:(layout==="Corner camera"?97:splitRatio*100)+"%"}}
+         onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.currentTarget.focus({preventScroll:true});e.currentTarget.setPointerCapture(e.pointerId)}}
+         onPointerMove={moveSplit} onPointerUp={moveSplit}
+         onKeyDown={e=>{if(!["ArrowLeft","ArrowRight","Home","End","PageUp","PageDown"].includes(e.key))return;e.preventDefault();
+          const n=layout==="Corner camera"?.90:splitRatio;
+          resizeSplit(e.key==="Home"?SPLIT_MIN:e.key==="End"?1:e.key==="ArrowLeft"||e.key==="PageDown"?n-(e.key==="PageDown"?.15:.05):n+(e.key==="PageUp"?.15:.05));
+         }}><span aria-hidden="true" className="record-divider-grip"><i/><i/></span></div>
+       </>}
        {recordState.active&&<div className="record-recflag"><i/>REC <span>{Math.floor(recordState.time/60)}:{String(recordState.time%60).padStart(2,"0")}</span></div>}
        <div ref={setPlaybackSlot} className="record-playback" hidden={!recordState.hasTake}/>
       </div>
@@ -255,7 +311,7 @@ export function RecordTalk(){
       <h3>Presentation</h3><div className="record-action-row"><button className={control} disabled={dockDisabled} onClick={selectFile}><Images/>Present file</button>{canShareScreen()&&<button className={control} disabled={dockDisabled} onClick={()=>screen?setScreen(null):void share()}><MonitorUp/>{screen?"Stop sharing":"Share screen"}</button>}</div>
       <p className="record-help">PDF, PowerPoint, Word or images. {canShareScreen()?"Share a separate window to avoid recording this preview. Only microphone audio is captured.":"On this device, present a file. Use a desktop browser for screen sharing."}</p>
      </section>
-     <section className="record-setting-section"><h3>Scene layout</h3><div className="record-layout-options">{["Side by side","Corner camera","Slides only"].map((l,i)=><button key={l} className="record-layout-option" aria-pressed={layout===l} disabled={!presenting&&!busy||recordState.hasTake} onClick={()=>choose(l)}><span aria-hidden className={"record-layout-thumb layout-"+i}/>{l}</button>)}</div><p className="record-help">{presenting?"Choose how your slides and camera appear.":"Present a file or screen to choose a layout."}</p></section>
+     <section className="record-setting-section"><h3>Scene layout</h3><div className="record-layout-options">{["Side by side","Corner camera","Slides only"].map((l,i)=><button key={l} className="record-layout-option" aria-pressed={layout===l} disabled={!presenting&&!busy||recordState.hasTake} onClick={()=>choose(l)}><span aria-hidden className={"record-layout-thumb layout-"+i}/>{l}</button>)}</div><p className="record-help">{presenting?"Drag the stage divider to resize or move all the way right for corner camera. Drag the camera to any corner.":"Present a file or screen to choose a layout."}</p></section>
      <section className="record-setting-section"><h3>Virtual background</h3><div className="record-bg-options">
       <button aria-pressed={!bg} disabled={pending||recordState.hasTake} onClick={()=>{failed(false);change(null);warn("")}}>Original</button>
       <button aria-pressed={bg==="blur"} disabled={pending||busy||recordState.hasTake} onClick={()=>void background()}>Blur</button>

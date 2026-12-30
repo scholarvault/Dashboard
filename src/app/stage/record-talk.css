@@ -159,3 +159,19 @@ body:has(.record-room) [data-cookie-strip]{bottom:calc(86px + env(safe-area-inse
 .record-text-input{width:100%;min-height:40px;border:1px solid #343438;background:#18181b;color:#f4f4f5;border-radius:9px;padding:8px 10px;font-size:13px}
 .record-text-input::placeholder{color:#919199}.record-text-input:disabled{opacity:.5}
 .record-input-label:focus-within{outline:none}
+
+/* Interactive stage controls are DOM-only: captured canvas contains only the scene. */
+.record-split-drag,.record-camera-drag{position:absolute;z-index:3;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
+.record-split-drag{top:12%;bottom:4%;width:44px;transform:translateX(-50%);cursor:ew-resize;display:grid;place-items:center}
+.record-split-drag.is-corner{top:34%;bottom:34%;transform:translateX(-72%)}
+.record-split-drag::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#fff2;pointer-events:none}
+.record-split-drag.is-corner::before{display:none}
+.record-divider-grip{display:flex;align-items:center;justify-content:center;gap:3px;height:34px;width:16px;border:1px solid #ffffff40;border-radius:9px;background:#101216c9;box-shadow:0 1px 4px #0008;pointer-events:none}
+.record-divider-grip i{width:2px;height:14px;border-radius:2px;background:#eee}
+.record-split-drag:hover .record-divider-grip,.record-split-drag:focus-visible .record-divider-grip{border-color:#fff;background:#25272b}
+.record-split-drag:focus-visible .record-divider-grip{outline:2px solid white;outline-offset:3px}
+.record-camera-drag{cursor:grab;z-index:2;border:1px solid transparent;border-radius:5px}
+.record-camera-drag:active{cursor:grabbing}
+.record-camera-drag:hover,.record-camera-drag:focus-visible,.record-camera-drag:active{border-color:#ffffffbd}
+.record-camera-grip{position:absolute;left:3px;bottom:3px;background:#101216c9;color:#fff;border:1px solid #ffffff40;border-radius:4px;width:20px;height:20px;display:grid;place-items:center;font-size:16px;line-height:1;pointer-events:none}
+@media(pointer:coarse){.record-split-drag{width:44px}.record-divider-grip{width:21px;height:39px}.record-camera-grip{width:24px;height:24px}}
