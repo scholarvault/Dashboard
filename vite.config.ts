@@ -8,6 +8,9 @@ import { defineConfig } from "vite";
 
 // One Vite project, two outputs: the React app (static assets) and the
 // Worker in worker/index.ts (the /api routes). `vite dev` runs both in workerd.
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+const visionWasm=join(dirname(createRequire(new URL('./src/index.js',import.meta.url)).resolve('@mediapipe/tasks-vision')), 'wasm');
 export default defineConfig({
   plugins: [react(), tailwindcss(), cloudflare(),{
     name:'conference-site-runtime',
@@ -25,6 +28,6 @@ export default defineConfig({
   // (CLERK_SECRET_KEY, SUPABASE_SERVICE_ROLE_KEY, …) stay in the Worker.
   envPrefix: ["VITE_", "NEXT_PUBLIC_"],
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: { "sv-vision":visionWasm, "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
 });

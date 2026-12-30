@@ -21,7 +21,7 @@ type Meeting = NonNullable<ReturnType<typeof useRealtimeKitClient>[0]>;
 export type DocKind = "pdf" | "pptx" | "docx" | "image";
 
 /** A file, as numbered pages that can each be drawn onto a canvas. */
-type Deck = {
+export type Deck = {
   count: number;
   dimensions: (i: number) => Promise<{width:number;height:number}>;
   /** Draws page i (0-based) to fit inside w by h on ctx, centred. */
@@ -252,9 +252,15 @@ export async function stopDocPresentation(meeting:Meeting){
   invalidate(meeting);
   if(s&&meeting.self.screenShareEnabled)await meeting.self.disableScreenShare().catch(()=>{});
 }
-async function renderPage(deck:Deck,i:number){
+export async function openLocalDeck(files:File[]):Promise<Deck>{
+  const kind=files[0] && kindOf(files[0]);
+  if(!kind || kind==='old'||files.length>30||files.reduce((n,f)=>n+f.size,0)>100*1024*1024||
+    (files.length>1&&!files.every(f=>kindOf(f)==='image')))throw Error('Unsupported presentation');
+  return kind==='pdf'?readPdf(files[0]):kind==='pptx'?readPptx(files[0]):kind==='docx'?readDocx(files[0]):readImages(files);
+}
+export async function renderPage(deck:Deck,i:number,strict=false){
   let d:{width:number;height:number};try{d=await deck.dimensions(i);}catch{d={width:W,height:H};}const {width,height}=streamSize(d.width,d.height),c=canvas(width,height),g=c.getContext('2d')!;
-  try{await deck.draw(i,g,width,height);}catch{g.fillStyle=ground();g.fillRect(0,0,width,height);g.fillStyle='#eee';g.font='500 30px system-ui';g.textAlign='center';g.fillText(`Page ${i+1} couldn't be shown`,width/2,height/2,Math.max(1,width-30));}
+  try{await deck.draw(i,g,width,height);}catch(e){if(strict)throw e;g.fillStyle=ground();g.fillRect(0,0,width,height);g.fillStyle='#eee';g.font='500 30px system-ui';g.textAlign='center';g.fillText(`Page ${i+1} couldn't be shown`,width/2,height/2,Math.max(1,width-30));}
   return c;
 }
 function publishFrame(s:Session,c:HTMLCanvasElement){
@@ -287,7 +293,7 @@ export async function presentFiles(meeting:Meeting,files:File[]):Promise<boolean
   const current=()=>token===generation&&permitted(meeting);
   set({busy:true,status:session?'presenting':'loading',error:''});
   try{
-    next=kind==='pdf'?await readPdf(files[0]):kind==='pptx'?await readPptx(files[0]):kind==='docx'?await readDocx(files[0]):await readImages(files);
+    next=await openLocalDeck(files);
     if(!next.count)throw new Error('empty');if(!current())return false;
     first=await renderPage(next,0);if(!current())return false;
     const name=images&&files.length>1?`${files.length} photos`:files[0].name;

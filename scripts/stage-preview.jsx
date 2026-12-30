@@ -22,4 +22,4 @@ function Demo(){
  {mode==="pdf"&&<VaultPdf bytes={bytes} name="Sample study.pdf" close={close}/>}
  </div>
 }
-createRoot(document.getElementById("app")).render(<Demo/>);
+createRoot(document.getElementById("app")).render(location.search==="?speaker"?<RecordTalk/>:<Demo/>);

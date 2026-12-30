@@ -510,6 +510,7 @@ function GreenRoom({ meeting, title, name, role, joining, onJoin, bg, notice, re
         </ul>
         {notice && <p className="rounded-xl bg-brand-wash px-3 py-2 text-xs text-brand-ink" aria-live="polite">{notice}</p>}
         {meeting&&camera&&<Rehearsal self={meeting.self} onBusy={setRecording}/>}
+        {role!=="audience"&&!recording&&<a className="text-sm font-medium underline" href="/record-talk" target="_blank" rel="noopener">Record a presentation in the private studio ↗</a>}
         <Button className="mt-2 w-full rounded-full bg-bad text-white hover:bg-bad/90" disabled={joining||recording} onClick={onJoin}>
           {role === "audience" ? <DoorOpen /> : <LogIn />} {joining ? "Joining…" : role === "audience" ? "Ask to join" : "Go on stage"}
         </Button>

@@ -1,0 +1,41 @@
+import {ImageSegmenter} from "@mediapipe/tasks-vision";
+import wasmLoaderPath from "sv-vision/vision_wasm_internal.js?url";
+import wasmBinaryPath from "sv-vision/vision_wasm_internal.wasm?url";
+
+// Download model weights only. Frames never leave the browser.
+export async function portrait(){
+ const response=await fetch("https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite",{integrity:"sha256-GRrJUprlBu4L7vprLJRaFy2rnQfR6AKikKTkA4ImZYs=",referrerPolicy:"no-referrer"});
+ if(!response.ok)throw Error();
+ const model=await ImageSegmenter.createFromOptions({wasmLoaderPath,wasmBinaryPath},{
+   baseOptions:{modelAssetBuffer:new Uint8Array(await response.arrayBuffer())},runningMode:"IMAGE",
+   outputConfidenceMasks:true,outputCategoryMask:false
+ });
+ const layer=(w:number,h:number)=>{const c=document.createElement("canvas");c.width=w;c.height=h;return c.getContext("2d")!};
+ const input=layer(256,256),mask=layer(256,256),pixels=mask.createImageData(256,256);
+ const frame=layer(1,1),soft=layer(32,24);
+ let last=-Infinity;
+ return {close:()=>model.close(),draw(v:HTMLVideoElement,bg:ImageBitmap|"blur"){
+   const now=performance.now();
+   if(now-last>70){
+    input.drawImage(v,0,0,256,256);
+    model.segment(input.canvas,r=>{
+     const data=r.confidenceMasks?.[0]?.getAsFloat32Array();
+     if(!data||data.length!==65536)throw Error();
+     for(let i=0;i<data.length;i++)pixels.data[4*i+3]=(data[i]-.22)*460;
+     mask.putImageData(pixels,0,0);
+    });
+    last=now;
+   }
+   const ratio=v.videoWidth/v.videoHeight,w=Math.round(Math.min(1280,960*ratio)),h=Math.round(w/ratio);
+   if(frame.canvas.width!==w||frame.canvas.height!==h){frame.canvas.width=w;frame.canvas.height=h}
+   frame.clearRect(0,0,w,h);
+   frame.drawImage(v,0,0,w,h);
+   frame.globalCompositeOperation="destination-in";
+   frame.drawImage(mask.canvas,0,0,w,h);
+   frame.globalCompositeOperation="destination-over";
+   if(bg==="blur"){soft.drawImage(v,0,0,32,24);frame.drawImage(soft.canvas,0,0,w,h)}
+   else {const scale=Math.max(w/bg.width,h/bg.height);frame.drawImage(bg,(w-bg.width*scale)/2,(h-bg.height*scale)/2,bg.width*scale,bg.height*scale)}
+   frame.globalCompositeOperation="source-over";
+   return frame.canvas;
+ }};
+}
