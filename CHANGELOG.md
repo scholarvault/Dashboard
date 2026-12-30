@@ -2,6 +2,8 @@
 
 ## Unreleased · Conference publishing
 
+- Draw mobile menu chevrons in CSS to prevent emoji arrows on iPhones.
+
 - Let platform admins connect a dedicated conference address at publish time when domain provisioning is configured. Preserve the address across drafts, offline periods and restored versions.
 
 ## Unreleased · Recording, workshops and Vault PDFs

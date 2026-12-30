@@ -24,6 +24,8 @@ with sync_playwright() as p:
   a.locator('#menu .toggle').click()
   a.wait_for_selector('#chapters')
   assert a.locator('article').get_attribute('data-phone')==mode
+  if mode!='grid':
+   assert a.locator('#menu .pills a:not(.active)').first.evaluate('''el=>getComputedStyle(el,"::after").content==='""' && getComputedStyle(el,"::after").borderRightStyle==="solid"''')
   a.keyboard.press('Escape')
   assert not a.locator('#chapters').is_visible()
  a.goto(url+'#index')

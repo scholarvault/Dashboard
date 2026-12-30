@@ -147,7 +147,7 @@ article.night{--paper:color-mix(in srgb,var(--accent) 5%,#090b11);--mist:color-m
  article[data-phone=drawer]:not([data-story=none]) #menu.open .pills{animation:slideMenu .32s var(--ease)}
  article[data-phone=list] #menu.open .pills{border-radius:12px;max-height:58dvh}
  article:not([data-phone=grid]) #menu.open .pills a:not(.phone-submit){display:flex;justify-content:space-between;align-items:center;font-size:15px;padding:12px 16px;font-weight:500}
- article:not([data-phone=grid]) #menu.open .pills a:not(.phone-submit)::after{content:'↗';opacity:.55}
+ article:not([data-phone=grid]) #menu.open .pills a:not(.active):not(.phone-submit)::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg);margin-right:3px;opacity:.62;flex:none}
  article:not([data-phone=grid]) #menu.open .pills .active:not(.phone-submit){background:var(--mist);color:var(--sea);box-shadow:none}
  article:not([data-phone=grid]) #menu.open .pills .active:not(.phone-submit)::after{content:'●';color:var(--accent);opacity:1;font-size:11px}
  article[data-phone=drawer] #menu .toggle{padding:0}

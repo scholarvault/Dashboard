@@ -71,7 +71,7 @@ function render(){
  const passes=config.simulation?para('Sample pass for testing only. Fees are not confirmed.'):e.fees.length?cards(e.fees.map(f=>[f.currency,f.name,f.currency==='Sample pass'?'Preview only':[f.currency,f.amount].join(' ')]),draft.passesOn?'badges':''):para('Registration fees, eligibility and grant terms are pending. No payment is being collected.')
  const programme=!clinical&&!e.programme&&!draft.programme?para("The programme will appear here when sessions are confirmed."):(e.programme||draft.programme)?cards(lines(e.programme||draft.programme).map(v=>v.split('|'))):cards([['Proposed · Panel','A clinical case review','Clinicians discuss what evidence would change a decision.'],['Proposed · Research','Peer-reviewed presentations','Authors present methods, results and limitations.'],['Proposed · Discussion','From model to practice','Who monitors performance after deployment?']])
  const trackCards=cards(e.tracks.map((t,i)=>['Track '+String(i+1).padStart(2,'0'),t]))
- const history='<a class="outline" href="https://aihealth.scholarvault.in/" target="_blank" rel="noopener">Explore ICAHCR 2026 ↗</a>'
+ const history='<a class="outline" href="https://aihealth.scholarvault.in/" target="_blank" rel="noopener">Explore ICAHCR 2026 ↗︎</a>'
  const actions=chips('submit-paper','register','interest-form')
  const B={
  'open-data':['Open scholarly data','Make research easier to verify',para('Include ORCID identifiers where possible. Cite source publications by DOI and use persistent links for public code and protocols.')],
@@ -256,7 +256,7 @@ function decorate(){
  art.dataset.story=animated()?q('story').value:'none'
  const menu=q('menu'),toggle=menu.querySelector('.toggle')
  menu.querySelector('.pills').id='chapters'
- menu.querySelector('.pills').insertAdjacentHTML('beforeend',link('submit-paper','Submit abstract ↗','phone-submit'))
+ menu.querySelector('.pills').insertAdjacentHTML('beforeend',link('submit-paper','Submit abstract','phone-submit'))
  menu.onfocusout=e=>{if(menu.classList.contains('open')&&e.relatedTarget&&!menu.contains(e.relatedTarget))openMenu(false)}
  toggle.setAttribute('aria-controls','chapters');setToggle(toggle,false)
  toggle.onclick=()=>openMenu(!menu.classList.contains('open'))
