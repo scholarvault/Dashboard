@@ -2,6 +2,7 @@
 
 ## Unreleased · Recording, workshops and Vault PDFs
 
+- Reset the floating player after each exit and use the playing camera tile for solo iPhone calls where available.
 - Keep native floating video attached across Stage layout changes. Add microphone, camera, return and leave controls in supported desktop mini windows.
 - Smooth background blur in Recording Studio and add local processing for compatible iPhones in Virtual Stage. Use floating stage controls and confirm workshop closure without blocking video processing.
 - Match the corner camera to the actual video shape, remove the placement grip and fade the resize divider after use.

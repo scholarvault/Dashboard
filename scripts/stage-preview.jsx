@@ -72,7 +72,7 @@ function Review(){
     events.dispatchEvent(new Event(kind+"Update"))
    }
   }
-  return {...meeting,self}
+  return location.hash==="#native"?{...meeting,self,participants:{...meeting.participants,joined:{...meeting.participants.joined,toArray:()=>[]}}}:{...meeting,self}
  })
  const a=m.self
  const [,refresh]=useState(0)

@@ -23,8 +23,34 @@ with sync_playwright() as pw:
  assert p.evaluate('saved===document.pictureInPictureElement && saved.srcObject.active')
  click('Float')
  p.wait_for_function('!document.pictureInPictureElement')
+ for i in range(3):
+  p.wait_for_function('document.querySelector("video[data-stage-pip-source]")?.videoWidth>0')
+  click('Float')
+  p.wait_for_function('!!document.pictureInPictureElement')
+  p.evaluate('window.saved=document.pictureInPictureElement;window.framesBefore=saved.getVideoPlaybackQuality().totalVideoFrames')
+  p.wait_for_function('saved.getVideoPlaybackQuality().totalVideoFrames>framesBefore+3')
+  p.evaluate('document.exitPictureInPicture()')
+  p.wait_for_function('!document.pictureInPictureElement')
  click('Camera')
- p.wait_for_function('!saved.srcObject')
+ p.wait_for_function('!document.querySelector("video[data-stage-pip-source]")?.srcObject')
+ # Exercise the solo SDK tile path, including browser-initiated exit.
+ p.evaluate("""()=>{
+ const shell=document.createElement('div');shell.setAttribute('data-stage-usable','');
+ const tile=document.createElement('rtk-participant-tile');
+ tile.attachShadow({mode:'open'});shell.append(tile);document.body.append(shell);
+ window.solo=document.createElement('video');solo.muted=true;solo.playsInline=true;
+ tile.shadowRoot.append(solo);
+ }""")
+ click('Camera')
+ p.wait_for_function('document.querySelector("[data-camera-frame] video")?.videoWidth>0')
+ p.evaluate("solo.srcObject=document.querySelector('[data-camera-frame] video').srcObject;solo.play()")
+ p.wait_for_function('solo.videoWidth>0')
+ for i in range(2):
+  click('Float')
+  p.wait_for_function('solo.getRootNode().pictureInPictureElement===solo')
+  p.evaluate('document.exitPictureInPicture()')
+  p.wait_for_function('!document.pictureInPictureElement')
+ click('Camera')
  assert not errors,errors
  print('PASS native video PiP, layout changes, second tab, exit and camera cleanup')
  browser.close()

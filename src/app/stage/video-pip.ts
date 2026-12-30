@@ -44,13 +44,60 @@ function tell(reason:'unsupported'|'no-video'|'waiting'|'denied'){
   const description=reason==='unsupported'?'This browser does not expose a supported floating video window.':reason==='no-video'?'There is no live camera or presentation to float. Wait for a participant to turn video on or share a presentation.':reason==='waiting'?'The video is still getting ready. Tap Float the call again in a moment.':standalone()&&preferNativeVideoPip()?'iOS did not open a floating window. Open Participants to keep video in view here, or try joining in Safari.':'Your browser did not open a floating video window. If available, try its video controls or open the call in Safari on iPhone.';
   toast.info(reason==='no-video'?'No live video to float':reason==='waiting'?'Video is getting ready':reason==='unsupported'?'Floating video unavailable':'Floating window did not open',{description});
 }
-function leftPlayer(){
-  if(current===mirror){clearCheck();current=null;}
+let attempt=0;
+let alternate=false;
+let detach=()=>{};
+function resetPlayer(){
+  ++attempt;
+  clearCheck();
+  detach();
+  detach=()=>{};
+  current=null;
+}
+function observePlayer(v:SafariVideo){
+  resetPlayer();
+  current=v;
+  const id=attempt;
+  const entered=()=>{if(id===attempt)clearCheck()};
+  const left=()=>{
+    if(id!==attempt)return;
+    resetPlayer();
+    if(v===mirror){
+      releaseMirror();
+      const meeting=owner;
+      window.setTimeout(()=>{if(meeting&&owner===meeting&&!document.hidden&&!current)prepare(meeting)},0);
+    }
+  };
+  const changed=()=>{if(v.webkitPresentationMode==="picture-in-picture")entered();else left()};
+  v.addEventListener("enterpictureinpicture",entered);
+  v.addEventListener("leavepictureinpicture",left);
+  v.addEventListener("webkitpresentationmodechanged",changed);
+  detach=()=>{
+    v.removeEventListener("enterpictureinpicture",entered);
+    v.removeEventListener("leavepictureinpicture",left);
+    v.removeEventListener("webkitpresentationmodechanged",changed);
+  };
+  const denied=()=>{
+    if(id!==attempt||pipActive(v))return;
+    alternate=!alternate;
+    resetPlayer();
+    if(owner&&!document.hidden)prepare(owner);
+    if(!document.hidden)tell("denied");
+  };
+  // Only the legacy method lacks a promise. Never report a failure merely
+  // because the page was suspended during the transition to the Home Screen.
+  const legacy=()=>{if(id===attempt&&!pipActive(v))failedTimer=window.setTimeout(()=>{
+    if(id!==attempt)return;
+    if(pipActive(v))entered();
+    else if(document.hidden)resetPlayer();
+    else denied();
+  },4000)};
+  return {entered,denied,legacy};
 }
 function ensureMirror(){if(mirror)return mirror;const v=document.createElement('video') as SafariVideo;v.playsInline=true;v.muted=true;v.autoplay=true;v.setAttribute('playsinline','');v.setAttribute('autopictureinpicture','');v.autoPictureInPicture=true;v.setAttribute('aria-hidden','true');v.dataset.stagePipSource='standby';
   // Keep the inline player attached even when a gallery tile unmounts.
-  Object.assign(v.style,{position:'fixed',width:'2px',height:'2px',opacity:'1',pointerEvents:'none',bottom:'0',left:'0',zIndex:'0',objectFit:'contain'});v.addEventListener('leavepictureinpicture',leftPlayer);document.body.append(v);mirror=v;return v;}
-function releaseMirror(){if(!mirror)return;mirror.removeEventListener('leavepictureinpicture',leftPlayer);mirror.pause();mirror.srcObject=null;mirror.remove();mirror=null;}
+  Object.assign(v.style,{position:'fixed',width:'2px',height:'2px',opacity:'1',pointerEvents:'none',bottom:'0',left:'0',zIndex:'0',objectFit:'contain'});document.body.append(v);mirror=v;return v;}
+function releaseMirror(){if(!mirror)return;mirror.pause();mirror.srcObject=null;mirror.remove();mirror=null;}
 function prepare(meeting:MeetingLike,preferred?:SafariVideo|null){
   if(owner&&owner!==meeting)return null;owner=meeting;
   const videos=stageVideos(),main=document.querySelector('[data-present-frame] rtk-screenshare-view');
@@ -62,47 +109,53 @@ function prepare(meeting:MeetingLike,preferred?:SafariVideo|null){
   const held=attached?.readyState==='live'&&attached.enabled&&
     [meeting.self,...meeting.participants.joined.toArray()].some(p=>
       (p.videoEnabled&&p.videoTrack===attached)||(p.screenShareEnabled&&p.screenShareTracks?.video===attached));
-  if(!preferred&&document.hidden&&held&&mirror)return mirror;
+  if(!preferred&&document.hidden&&held&&mirror&&!selectFloatTrack(meeting))return mirror;
   const selected=selectFloatTrack(meeting,preferred?trackOf(preferred):mainVideo?trackOf(mainVideo):floating?attached:null);
   if(!selected){if(mirror?.srcObject)mirror.srcObject=null;return null;}
   const actual=videos.find(x=>trackOf(x)?.id===selected.id&&ready(x));
   // Keep the existing PiP mirror alive only if the browser is actually using it.
+  if(actual&&!actual.paused&&preferNativeVideoPip()&&!floating&&!alternate&&meeting.participants.joined.toArray().length===0){
+    if(mirror)releaseMirror();
+    return actual;
+  }
   if(actual&&!preferNativeVideoPip()&&!floating){releaseMirror();return actual;}
   const v=ensureMirror();if(attached!==selected)v.srcObject=new MediaStream([selected]);if(v.paused)void v.play().catch(()=>{});
   return ready(v)?v:preferNativeVideoPip()?null:actual??null;
 }
-const tryLegacy=new WeakSet<SafariVideo>();
-function verify(v:SafariVideo){clearCheck();failedTimer=window.setTimeout(()=>{failedTimer=undefined;if(pipActive(v)){current=v;return;}tryLegacy.add(v);current=null;tell('denied');},1500);}
-/** Native PiP is initiated synchronously from the user gesture; true means request submitted,
- * not necessarily accepted. Real API outcomes are checked and explained. */
+/** Keep the request inside the tap handler so WebKit retains user activation. */
 export function floatVideo(meeting:MeetingLike,visible?:SafariVideo|null):boolean{
   if(!canFloatVideo()){tell('unsupported');return false;}
-  if(current&&failedTimer!==undefined&&!pipActive(current))return true;
   if(current&&pipActive(current)){
-    try{if(current.webkitPresentationMode==='picture-in-picture')current.webkitSetPresentationMode?.('inline');else void document.exitPictureInPicture().catch(()=>tell('denied'));clearCheck();current=null;return true;}catch{tell('denied');return false;}
+    try{
+      if(current.webkitPresentationMode==='picture-in-picture')current.webkitSetPresentationMode?.('inline');
+      else void document.exitPictureInPicture().catch(()=>tell('denied'));
+      return true;
+    }catch{resetPlayer();tell('denied');return false;}
   }
-  const v=preferNativeVideoPip()?prepare(meeting,visible):visible&&ready(visible)?visible:prepare(meeting);
+  const v=visible&&ready(visible)&&!visible.paused?visible:prepare(meeting,visible);
   if(!v){tell(selectFloatTrack(meeting)?'waiting':'no-video');return false;}
+  if(v.paused){void v.play().catch(()=>{});tell("waiting");return false;}
+  const state=observePlayer(v);
   try{
-    if(tryLegacy.delete(v)&&nativeWebKit(v)&&v.webkitSupportsPresentationMode?.('picture-in-picture')){
-      v.webkitSetPresentationMode!('picture-in-picture');current=v;verify(v);return true;
+    const legacy=nativeWebKit(v)&&v.webkitSupportsPresentationMode?.('picture-in-picture');
+    if(alternate&&legacy){
+      v.webkitSetPresentationMode!('picture-in-picture');
+      state.legacy();
+      return true;
     }
     if(document.pictureInPictureEnabled!==false&&typeof v.requestPictureInPicture==='function'){
-      try {
-        current=v;
-        const request=v.requestPictureInPicture();
-        verify(v);
-        void request.catch(()=>{
-          if(owner!==meeting||current!==v||failedTimer===undefined)return;
-          clearCheck();
-          if(!pipActive(v)){tryLegacy.add(v);current=null;tell('denied');}
-        });
+      try{
+        void v.requestPictureInPicture().then(state.entered,state.denied);
         return true;
-      } catch {current=null;} // WebKit may still allow its synchronous legacy API.
+      }catch{if(!legacy)throw Error("Unavailable")}
     }
-    if(nativeWebKit(v)&&v.webkitSupportsPresentationMode?.('picture-in-picture')){v.webkitSetPresentationMode!('picture-in-picture');current=v;verify(v);return true;}
-  }catch{tell('denied');return false;}
-  tell('denied');return false;
+    if(legacy){
+      v.webkitSetPresentationMode!('picture-in-picture');
+      state.legacy();
+      return true;
+    }
+  }catch{state.denied();return false;}
+  state.denied();return false;
 }
 /** Keep a ready video track without duplicating call audio or stopping the SDK-owned tracks. */
 export function useAutoFloat(meeting:MeetingLike|null,on:boolean,prewarm=true){
@@ -113,9 +166,9 @@ export function useAutoFloat(meeting:MeetingLike|null,on:boolean,prewarm=true){
     const events:[Emitter|undefined,string[]][]=[[meeting.self,['screenShareUpdate','videoUpdate']],[meeting.participants,['activeSpeaker','viewModeChanged','pageChanged']],[meeting.participants.joined,['participantJoined','participantLeft','screenShareUpdate','videoUpdate']],[meeting.participants.active,['participantsUpdate','screenShareUpdate','videoUpdate']]];
     for(const [emitter,names] of events)for(const name of names)emitter?.on?.(name,schedule);
     if(prewarm)feed();
-    const resume=()=>{if(!document.hidden)feed()};
+    const resume=()=>{if(!document.hidden&&current&&!pipActive(current))resetPlayer();feed()};
     window.addEventListener('pageshow',resume);
-    const timer=window.setInterval(feed,2500);document.addEventListener('visibilitychange',feed);
-    return()=>{window.removeEventListener('pageshow',resume);window.clearInterval(timer);if(queued!==undefined)window.clearTimeout(queued);document.removeEventListener('visibilitychange',feed);for(const [emitter,names] of events)for(const name of names)emitter?.removeListener?.(name,schedule);if(owner!==meeting)return;clearCheck();if(current&&pipActive(current)){try{if(current.webkitPresentationMode==='picture-in-picture')current.webkitSetPresentationMode?.('inline');else void document.exitPictureInPicture().catch(()=>{});}catch{/* browser owns window */}}current=null;releaseMirror();owner=null;};
+    const timer=window.setInterval(feed,2500);document.addEventListener('visibilitychange',resume);
+    return()=>{window.removeEventListener('pageshow',resume);window.clearInterval(timer);if(queued!==undefined)window.clearTimeout(queued);document.removeEventListener('visibilitychange',resume);for(const [emitter,names] of events)for(const name of names)emitter?.removeListener?.(name,schedule);if(owner!==meeting)return;clearCheck();if(current&&pipActive(current)){try{if(current.webkitPresentationMode==='picture-in-picture')current.webkitSetPresentationMode?.('inline');else void document.exitPictureInPicture().catch(()=>{});}catch{/* browser owns window */}}resetPlayer();alternate=false;releaseMirror();owner=null;};
   },[meeting,on,prewarm]);
 }
