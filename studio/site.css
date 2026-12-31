@@ -349,3 +349,15 @@ body.hosted{overscroll-behavior-y:contain}
  body.hosted #tiles button{font-size:12px}
  body.hosted aside :is(details,#pages,#layout,#tiles){scroll-margin-top:0}
 }
+
+body.hosted aside textarea,body.hosted #edition textarea{
+ display:block;width:100%;margin:6px 0 12px;resize:vertical;border:1px solid #dadcd8;border-radius:12px;
+ background:#fff;color:#20211e;padding:11px 12px;font:400 16px/1.5 Inter,Arial,sans-serif
+}
+body.hosted aside :is(input,textarea,select):focus-visible{outline:2px solid #12695b;outline-offset:2px}
+@media(max-width:800px){
+ body.hosted aside label:has(textarea){display:block;width:100%;margin-top:12px}
+ body.hosted aside :is(input,select){font-size:16px}
+ body.hosted aside summary{min-height:44px;padding-block:11px}
+ body.hosted aside input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
+}
