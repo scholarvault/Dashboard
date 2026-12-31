@@ -129,12 +129,13 @@ function fromConference(c: Conference): Draft {
 /** Pairs of built-in dates that are out of order, as "A is after B". */
 function dateIssues(d: Draft): Record<string, string> {
   const out: Record<string, string> = {};
+  for (const k of d.dates) if (!k.at) out[k.id] = "Choose a date";
   const known = ORDER.map((id) => d.dates.find((k) => k.id === id)).filter(Boolean) as KeyDate[];
   for (let i = 1; i < known.length; i++) {
     const prev = known[i - 1];
     if (known[i].at < prev.at) out[known[i].id] = `Comes before "${prev.label}"`;
   }
-  if (d.ends < d.starts) out.ends = "Ends before it starts";
+  if (d.ends && d.starts && d.ends < d.starts) out.ends = "Ends before it starts";
   return out;
 }
 
@@ -144,7 +145,7 @@ type GroupId = "studio" | "mail" | "basics" | "dates" | "tracks" | "fees" | "tea
 type Group = { id: GroupId; label: string; icon: ReactNode; line: string; summary: (d: Draft) => string; warn?: (d: Draft) => boolean };
 
 const GROUPS: Group[] = [
-  {id:"studio",label:"Website Studio",icon:<Mail/>,line:"Design a website draft, plan the programme and preview forms.",summary:()=>"Local drafts"},
+  {id:"studio",label:"Website Studio",icon:<Mail/>,line:"Design a website draft, plan the programme and preview forms.",summary:()=>"Pages, images and design"},
   {id:"mail",label:"Email design",icon:<Mail/>,line:"Logo, colour and closing line for conference notifications.",summary:d=>d.mail.logo?"Custom logo":"ScholarVault"},
   { id: "basics", label: "Basics", icon: <Settings2 />, line: "Name, format, place and the days it runs.", summary: (d) => `${MODE_LABEL[d.mode]}${d.city ? ` · ${d.city}` : ""}` },
   { id: "dates", label: "Key dates", icon: <CalendarDays />, line: "Deadlines authors and delegates plan around.", summary: (d) => `${d.dates.length} dates`, warn: (d) => Object.keys(dateIssues(d)).length > 0 },
@@ -163,7 +164,7 @@ export function ConferenceSettings() {
   const refresh = useRefreshOrg();
   if (!c) return <p className="text-sm text-ink-3">Open a conference to see its settings.</p>;
   if (real && q.slug && q.isLoading) return <div className="h-64 animate-pulse rounded-2xl border border-line bg-surface" aria-busy="true" />;
-  if (real && q.error) return <p className="rounded-xl bg-bad-wash p-4 text-[13px] text-bad">{(q.error as Error).message}</p>;
+  if (real && !q.data && q.error) return <p className="rounded-xl bg-bad-wash p-4 text-[13px] text-bad">{(q.error as Error).message}</p>;
   const ops: Ops = {
     real: real && Boolean(q.slug),
     data: q.data,
@@ -181,7 +182,7 @@ export function ConferenceSettings() {
       refresh("org-settings");
     },
   };
-  return <Panel key={`${c.id}:${q.dataUpdatedAt}`} c={c} ops={ops} />;
+  return <Panel key={c.id} c={c} ops={ops} />;
 }
 
 function Panel({ c, ops }: { c: Conference; ops: Ops }) {
@@ -275,7 +276,7 @@ function Panel({ c, ops }: { c: Conference; ops: Ops }) {
               {group === "studio" && <><StudioLaunch stage={importSettings} pending={changes>0} slug={String(ops.data?.edition.slug??"")} edition={ops.data?.edition && {...ops.data.edition, previewEnd:draft.ends, submission_opens_at:draft.submissionOpen,registration_opens_at:draft.registrationOpen,submission_closes_at:draft.dates.find(k=>k.id==="abstracts")?.at??ops.data.edition.submission_closes_at,registration_closes_at:draft.dates.find(k=>k.id==="registration")?.at??ops.data.edition.registration_closes_at}} fees={draft.fees.flatMap(f=>f.amount==null?[]:[{name:f.label,currency:f.currency,amount:f.amount,is_active:true}])} name={draft.name} short={draft.short} tracks={draft.tracks.map(t=>t.value)} date={draft.starts} mode={MODE_LABEL[draft.mode]} /><StudioDefaults/></>}
               {group === "mail" && <EmailDesign value={draft.mail} tag={draft.short} change={mail=>set({mail})}/>}
               {group === "basics" && <Basics d={draft} set={set} />}
-              {group === "dates" && <Dates d={draft} set={set} />}
+              {group === "dates" && <Dates real={ops.real} d={draft} set={set} />}
               {group === "tracks" && <Tracks d={draft} set={set} />}
               {group === "fees" && <Fees d={draft} set={set} goDates={() => setGroup("dates")} />}
               {group === "team" && <Team c={c} ops={ops} />}
@@ -322,7 +323,7 @@ function Header({ c, d }: { c: Conference; d: Draft }) {
       <div className="min-w-0 flex-1">
         <p className="truncate text-[15px] font-semibold text-ink">{d.name || "Untitled conference"}</p>
         <p className="truncate text-xs text-ink-3">
-          {d.short} · {MODE_LABEL[d.mode]} · {d.starts === d.ends ? longDate(d.starts) : `${shortDate(d.starts)} – ${longDate(d.ends)}`}
+          {d.short} · {MODE_LABEL[d.mode]} · {!d.starts || !d.ends || d.starts === d.ends ? longDate(d.starts) : `${shortDate(d.starts)} – ${longDate(d.ends)}`}
         </p>
       </div>
       <span className="hidden shrink-0 rounded-full bg-sunken px-2.5 py-1 text-[11px] font-medium text-ink-2 sm:inline">{PHASE_LABEL[c.phase]}</span>
@@ -377,8 +378,8 @@ function Basics({ d, set }: { d: Draft; set: (p: Partial<Draft>) => void }) {
         />
       </Card>
       <Card className="grid gap-3 sm:grid-cols-2">
-        <DatePicker label="First day" value={d.starts} onValueChange={(v) => v && set({ starts: v })} />
-        <DatePicker label="Last day" value={d.ends} min={d.starts} onValueChange={(v) => v && set({ ends: v })} error={issues.ends} />
+        <DatePicker label="First day" value={d.starts || null} onValueChange={(v) => v && set({ starts: v })} />
+        <DatePicker label="Last day" value={d.ends || null} min={d.starts || undefined} onValueChange={(v) => v && set({ ends: v })} error={issues.ends} />
       </Card>
     </>
   );
@@ -386,7 +387,7 @@ function Basics({ d, set }: { d: Draft; set: (p: Partial<Draft>) => void }) {
 
 /* ── key dates ──────────────────────────────────────────── */
 
-function Dates({ d, set }: { d: Draft; set: (p: Partial<Draft>) => void }) {
+function Dates({ real, d, set }: { real: boolean; d: Draft; set: (p: Partial<Draft>) => void }) {
   const issues = dateIssues(d);
   const sorted = [...d.dates].sort((a, b) => a.at.localeCompare(b.at));
   const change = (id: string, patch: Partial<KeyDate>) => set({ dates: d.dates.map((k) => (k.id === id ? { ...k, ...patch } : k)) });
@@ -399,11 +400,11 @@ function Dates({ d, set }: { d: Draft; set: (p: Partial<Draft>) => void }) {
     <>
       <Card className="grid gap-3 sm:grid-cols-2">
         {(["submissionOpen","registrationOpen"] as const).map(key=><label key={key} className="grid min-w-0 gap-2 text-sm">{key==="submissionOpen"?"Abstract submissions open":"Registration opens"} · IST
-          <input type="datetime-local" className="min-w-0 w-full rounded-lg border border-line bg-sunken p-2 text-base" value={d[key]} onChange={e=>set({[key]:e.target.value})}/>
+          <input type="datetime-local" className="min-w-0 w-full max-w-full appearance-none rounded-lg border border-line bg-sunken p-2 text-base" value={d[key]} onChange={e=>set({[key]:e.target.value})}/>
         </label>)}
         <p className="text-xs text-ink-3 sm:col-span-2">Leave blank for no opening restriction. Closing dates are managed below.</p>
       </Card>
-      <Rail dates={sorted} issues={issues} />
+      <Rail dates={sorted.filter(k=>k.at)} issues={issues} />
       <Card className="p-0">
         <ul className="divide-y divide-line">
           <AnimatePresence initial={false}>
@@ -423,14 +424,14 @@ function Dates({ d, set }: { d: Draft; set: (p: Partial<Draft>) => void }) {
                         ) : n < 0 ? `${-n} days ago` : n === 0 ? "Today" : `In ${n} days`}
                       </p>
                     </div>
-                    <DatePicker label={<span className="sr-only">{k.label}</span>} value={k.at} onValueChange={(v) => v && change(k.id, { at: v })} />
+                    <DatePicker label={<span className="sr-only">{k.label}</span>} value={k.at || null} onValueChange={(v) => v && change(k.id, { at: v })} />
                     <div className="flex gap-1">
-                      {k.id === "abstracts" && (
+                      {k.id === "abstracts" && !!k.at && (
                         <Button size="xs" variant="outline" onClick={() => (change(k.id, { at: shift(k.at, 7) }), toast.success("Abstracts close a week later", { description: "Save to change it on the site." }))}>
                           +7 days
                         </Button>
                       )}
-                      {!builtIn && (
+                      {(!builtIn || !k.at) && (
                         <Button size="icon-xs" variant="ghost" aria-label={`Remove ${k.label}`} onClick={() => set({ dates: d.dates.filter((x) => x.id !== k.id) })}>
                           <Trash2 />
                         </Button>
@@ -443,9 +444,9 @@ function Dates({ d, set }: { d: Draft; set: (p: Partial<Draft>) => void }) {
           </AnimatePresence>
         </ul>
         <div className="border-t border-line p-2">
-          <Button size="sm" variant="ghost" onClick={() => set({ dates: [...d.dates, { id: `own-${Date.now()}`, label: "Camera-ready due", at: d.dates.at(-1)?.at ?? d.starts }] })}>
+          {real ? <div className="flex flex-wrap gap-2">{[["abstracts","Submissions close"],["registration","Registration closes"]].map(([id,label])=>d.dates.some(k=>k.id===id)?null:<Button key={id} size="sm" variant="ghost" onClick={()=>set({dates:[...d.dates,{id,label,at:""}]})}><Plus/>{label}</Button>)}</div> : <Button size="sm" variant="ghost" onClick={() => set({ dates: [...d.dates, { id: `own-${Date.now()}`, label: "Camera-ready due", at: d.dates.at(-1)?.at ?? d.starts }] })}>
             <Plus /> Add a date
-          </Button>
+          </Button>}
         </div>
       </Card>
     </>

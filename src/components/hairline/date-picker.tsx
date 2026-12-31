@@ -145,11 +145,12 @@ export function DatePicker({
   const ids = useFieldIds(id);
   const today = React.useSyncExternalStore(subscribeDay, localToday, () => null);
   const [own, setOwn] = React.useState<string | null>(defaultValue);
-  const current = value !== undefined ? value : own;
+  const raw = value !== undefined ? value : own;
+  const current = raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) && Number.isFinite(fromISO(raw).getTime()) ? raw : null;
   const [draft, setDraft] = React.useState<string | null>(null);
   const [badInput, setBadInput] = React.useState(false);
   const [open, setOpen] = React.useState(false);
-  const [view, setView] = React.useState(() => monthOf(current ?? defaultValue ?? "2026-01-01"));
+  const [view, setView] = React.useState(() => monthOf(current ?? today ?? localToday()));
   const [focusDay, setFocusDay] = React.useState<string | null>(null);
   const [dir, setDir] = React.useState(0);
   const anchor = React.useRef<HTMLDivElement>(null);

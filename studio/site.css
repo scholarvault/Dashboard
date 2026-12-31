@@ -317,3 +317,12 @@ article[data-preset=journal] :is(.button,.outline,.cta,.panel,img){border-radius
 article[data-preset=summit] :is(.block>h2,#subpage>h2){font-size:clamp(29px,5.6cqw,88px);letter-spacing:-.055em;text-transform:uppercase;line-height:.98;overflow-wrap:anywhere}
 article[data-preset=summit] .block>small{font-family:monospace;letter-spacing:.14em}
 article[data-preset=summit] .cards>div{border-radius:26px}
+
+#editorArea{width:auto;max-width:11rem;flex:none}
+body.editing aside :is(details,#pages,#layout,#tiles),body.editing article{scroll-margin-top:76px}
+@media(max-width:800px){
+ body.editing #studioBar:has(#editorArea){position:sticky;top:0;z-index:50;display:flex;flex-wrap:nowrap;gap:6px;padding:8px;background:white;overflow-x:auto}
+ #studioBar:has(#editorArea) :is(b,small,#mobile,#next){display:none}
+ #studioBar:has(#editorArea) button{white-space:nowrap;font-size:12px;padding:8px}
+ #editorArea{width:30%;min-width:76px;font-size:13px}
+}

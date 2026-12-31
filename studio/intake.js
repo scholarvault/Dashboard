@@ -131,7 +131,7 @@ document.addEventListener('submit',async ev=>{
 })
 function badgeView(){
  if(!badge)return '<p class="badge-pending">No public assessment is available for this edition.</p>'
- return '<a class="panel badgeCard" target="_blank" rel="noopener" href="https://app.scholarvault.in/verify/conference-trust/'+slug+'"><b>'+esc(badge.label)+'</b> · '+esc(badge.score)+'/100 · '+esc(date(badge.assessedAt))+' · View evidence ↗</a>'
+ return '<a class="panel badgeCard" target="_blank" rel="noopener" href="https://app.scholarvault.in/verify/conference-trust/'+slug+'"><b>'+esc(badge.label)+'</b> · '+esc(badge.score)+'/100 · '+esc(date(badge.assessedAt))+' · View evidence</a>'
 }
 function assessment(b){
  return b?.conference?.slug===slug&&['verified','assessed'].includes(b.state)&&Number.isFinite(b.score)&&b.score>=0&&b.score<=100?b:null

@@ -71,7 +71,7 @@ function render(){
  const passes=config.simulation?para('Sample pass for testing only. Fees are not confirmed.'):e.fees.length?cards(e.fees.map(f=>[f.currency,f.name,f.currency==='Sample pass'?'Preview only':[f.currency,f.amount].join(' ')]),draft.passesOn?'badges':''):para('Registration fees, eligibility and grant terms are pending. No payment is being collected.')
  const programme=!clinical&&!e.programme&&!draft.programme?para("The programme will appear here when sessions are confirmed."):(e.programme||draft.programme)?cards(lines(e.programme||draft.programme).map(v=>v.split('|'))):cards([['Proposed · Panel','A clinical case review','Clinicians discuss what evidence would change a decision.'],['Proposed · Research','Peer-reviewed presentations','Authors present methods, results and limitations.'],['Proposed · Discussion','From model to practice','Who monitors performance after deployment?']])
  const trackCards=cards(e.tracks.map((t,i)=>['Track '+String(i+1).padStart(2,'0'),t]))
- const history='<a class="outline" href="https://aihealth.scholarvault.in/" target="_blank" rel="noopener">Explore ICAHCR 2026 ↗︎</a>'
+ const history='<a class="outline" href="https://aihealth.scholarvault.in/" target="_blank" rel="noopener">Explore ICAHCR 2026</a>'
  const actions=chips('submit-paper','register','interest-form')
  const B={
  'open-data':['Open scholarly data','Make research easier to verify',para('Include ORCID identifiers where possible. Cite source publications by DOI and use persistent links for public code and protocols.')],
@@ -118,7 +118,7 @@ function render(){
  q('day').innerHTML='<small>Conference day</small><b>'+esc(e.starts?day.split(' ').slice(0,2).join(' '):'TBC')+'</b><span>'+esc(e.mode)+'</span>'
  notice(e.announcement||shortName()+' · '+day)
  q('sync').textContent=source+' · '+e.speakers.length+' speakers · '+e.committee.length+' committee · SCVS '+(badge?badge.score+'/100':'pending')+' · Preview only. Local edits never update Organizer.'
- q('menu').innerHTML=brand+'<div class="pills">'+['index','about','call-for-papers','speakers','agenda','committee','register','awards','blog','contact'].map(k=>link(k,titles[k],k===route?'active':'')).join('')+'</div><div class="row"><button aria-label="Toggle dark mode" id="theme">◐</button>'+link('register','Register ↗','button')+'<button class="toggle" aria-expanded="false">Menu</button></div>'
+ q('menu').innerHTML=brand+'<div class="pills">'+['index','about','call-for-papers','speakers','agenda','committee','register','awards','blog','contact'].map(k=>link(k,titles[k],k===route?'active':'')).join('')+'</div><div class="row"><button aria-label="Toggle dark mode" id="theme">◐</button>'+link('register','Register','button')+'<button class="toggle" aria-expanded="false">Menu</button></div>'
  q('menu').className=''
 
  q('theme').onclick=()=>{q('dark').checked=!q('dark').checked;update()}
@@ -197,6 +197,7 @@ function paperPress(){
 }
 function illustrate(el,photo,style){
  const img=q('stock-'+photo).content.firstElementChild.cloneNode()
+ img.loading="eager"
  img.className=style
  el.prepend(img)
 }
@@ -778,6 +779,7 @@ function normalContent(raw){
  const content={hero:{},pages:{},labels:{}}
  const get=(v,n)=>typeof v==='string'?v.slice(0,n):''
  for(const [k,[,n]] of Object.entries(heroFields))content.hero[k]=get(raw?.hero?.[k],n)
+ if(!content.hero.headline)content.hero.headline=get(raw?.hero?.title,160)
  for(const k of contentPages)content.pages[k]={title:get(raw?.pages?.[k]?.title,160),body:get(raw?.pages?.[k]?.body,6000),closing:get(raw?.pages?.[k]?.closing,1600)}
  for(const [k,v] of Object.entries(raw?.labels||{}))if(/^[a-z-]+$/.test(k))content.labels[k]=get(v,90)
  return content

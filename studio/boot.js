@@ -50,6 +50,21 @@ async function refresh(){
 }
 q('pull').onclick=refresh
 if(config.embedded){
+ const jump=document.createElement('select')
+ jump.setAttribute('aria-label','Go to editor area')
+ jump.id='editorArea'
+ jump.innerHTML='<option value="">Go to…</option><option value="pages">Pages</option><option value="writing">Page text</option><option value="composer">Sections & images</option><option value="layout">Hero layout</option><option value="tiles">Backgrounds</option><option value="importBrief">Import brief</option><option value="preview">Preview site</option>'
+ q('studioBar').prepend(jump)
+ jump.onchange=()=>{
+  if(!jump.value)return
+  document.body.classList.remove('focusSite')
+  q('view').textContent='Hide controls'
+  const el=jump.value==='preview'?art:q(jump.value)
+  const details=el.closest('details')
+  if(details)details.open=true
+  el.scrollIntoView({block:'start'})
+  jump.value=''
+ }
  q('view').textContent='Hide controls'
  q('view').onclick=()=>{document.body.classList.toggle('focusSite');q('view').textContent=document.body.classList.contains('focusSite')?'Show controls':'Hide controls'}
 }

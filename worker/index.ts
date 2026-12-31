@@ -1252,7 +1252,7 @@ app.get("/organizer/editions", async (c) => {
       dates,
       // Setup ticks itself from the records; steps ticked by hand in production's checklist count too.
       setup: [
-        "basics",
+        ...(e.starts_at && e.ends_at ? ["basics"] : []),
         ...(has(tracksQ, e.id) ? ["tracks"] : []),
         ...(has(catsQ, e.id) ? ["fees"] : []),
         ...(has(invQ, e.id) || A.length > 0 ? ["reviewers"] : []),

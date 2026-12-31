@@ -278,8 +278,8 @@ const today = () => {
   return new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
 };
 export const daysUntil = (iso: string) => Math.round((midnight(iso) - today()) / DAY);
-export const shortDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-export const longDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+export const shortDate = (iso: string) => !iso ? "Date to be confirmed" : new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+export const longDate = (iso: string) => !iso ? "Date to be confirmed" : new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 export function dateRange(c: Conference) {
   if (!c.starts) return "Dates not set";
   if (!c.ends || c.ends === c.starts) return longDate(c.starts);

@@ -8,7 +8,7 @@ import site from "./site.js?raw";
 import css from "./site.css?raw";
 import intake from "./intake.js?raw";
 import boot from "./boot.js?raw";
-import lab from "./hero-lab.html?raw";
+
 type Person={photo?:string;status:string;source:string;name:string;institution?:string;topic?:string;designation?:string};
 type Model={speakers:Person[];committee:Person[];sessions:{title:string;at:string}[]};
 type Props={pending?:boolean;stage?:(input:Record<string,string>|null)=>void;slug?:string;name:string;short:string;tracks:string[];date:string;mode:string;edition?:Record<string,unknown>;fees?:{name:string;currency:string;amount:number;is_active:boolean}[]};
@@ -58,7 +58,7 @@ export default function WebsitePanel(props:Props){
  async function change(action:'draft'|'publish'|'offline'|'restore',revision?:number){
   if(!cloud||busy)return;
   const label=cloud.label||(cloud.canBind?address.trim():undefined);
-  if(action==='publish'&&label&&(!/^[a-z][a-z0-9-]{1,61}[a-z0-9]$/.test(label)||label.includes('--'))){setMessage('Use 3–63 letters, numbers or single hyphens. Start with a letter and end with a letter or number.');return}
+  if(action==='publish'&&label&&(!/^[a-z][a-z0-9-]{1,61}[a-z0-9]$/.test(label)||label.includes('--'))){setMessage('Use 3â€“63 letters, numbers or single hyphens. Start with a letter and end with a letter or number.');return}
   if(action==='publish'&&!confirm('Publish at '+(label?label+'.scholarvault.in':'/events/'+slug)+' using saved Organizer information?'+(label&&!cloud.label?' This address will stay with this edition.':'')))return;
   if(action==='offline'&&!confirm('Take this website offline? Conference records and registration remain unchanged.'))return;
   setBusy(true);setMessage('');
@@ -97,10 +97,11 @@ export default function WebsitePanel(props:Props){
   return ()=>window.removeEventListener('message',receive);
  },[scope,slug,props.stage]);
  const data=useOrgQuery<Model>('org-people',match?s=>'/real/organizer/'+s+'/people':null);
- async function open(full:boolean,download=false){
-  setMessage('');setCloud(null);
-  if(!full)setHtml(lab.replace('/*CONFIG*/{}',()=>JSON.stringify({name,short,tracks,date,mode}).replaceAll('<','\\u003c')));
-  else{
+ async function open(download=false){
+  if(busy)return;
+  setBusy(true);
+  try{
+   setMessage('');setCloud(null);
    const seed:Record<string,unknown>={embedded:true,slug:match?slug:'local-draft',short:short||name,name,mode,starts:date?.slice(0,10),tracks:tracks.join('\n'),description:String(edition?.description||'')};
    if(match&&edition&&data.slug===slug){
     const people=data.data;
@@ -124,7 +125,7 @@ export default function WebsitePanel(props:Props){
     if(!r.ok||!r.headers.get('content-type')?.includes('javascript'))throw Error();
     const contact=await r.text();
     if(!download)seed.parentOrigin=window.location.origin;
-    if(scope&&!download){
+    if(scope){
      if(edition&&data.slug===slug){
       try{
        const remote=await api<SiteHistory>(path);
@@ -132,7 +133,7 @@ export default function WebsitePanel(props:Props){
        setAddress(remote.label??slug.replaceAll('-','').slice(0,63));setCloud(remote);seed.sharedDesign=remote.design;
       }catch{setMessage('Shared storage unavailable. You can still edit and download a local design.')}
      }
-     try{seed.deviceHistory=await deviceVersions(scope)}
+     if(!download)try{seed.deviceHistory=await deviceVersions(scope)}
      catch{setMessage('Device history is unavailable. Download a design file before closing.')}
     }
     if(activeScope.current!==scope)return;
@@ -146,39 +147,38 @@ export default function WebsitePanel(props:Props){
     }
     setHtml(source);
    }catch{setMessage('The shared contact control could not load. Please reopen Studio.');return}
-  }
-  modal.current?.showModal();
+   modal.current?.showModal();
+  }finally{setBusy(false)}
  }
  return <section className="rounded-xl border border-line bg-surface p-4">
-  <h3 className="font-semibold">Website and hero design</h3>
-  <p className="my-2 text-sm text-ink-2">Choose from 20 interactive backgrounds and nine hero layouts. {match?'Preview this edition’s settings, site appointments and programme.':'Preview an unpublished draft.'} Forms run locally. Save your design before closing. Load the design file into another edition to reuse its layout.</p>
+  <h3 className="font-semibold">{short||name} website</h3>
+  <p className="my-2 text-sm text-ink-2">Edit pages, section images, tracks and forms. The editor opens the latest shared design when available. Preview forms stay local.</p>
   <div className="flex flex-wrap gap-2">
-   <button className="rounded-xl border border-line px-3 py-2" onClick={()=>open(false)}>Hero Lab</button>
-   <button className="rounded-xl border border-line px-3 py-2" disabled={match&&data.isLoading} onClick={()=>open(true,true)}>Download editable Studio</button>
-   <button className="rounded-xl bg-ink text-surface px-3 py-2" disabled={match&&data.isLoading} onClick={()=>open(true)}>{short||name} · {match?'Preview edition':'Explore example'}</button>
+   <button type="button" className="rounded-xl bg-ink text-surface px-3 py-2" disabled={busy||match&&data.isLoading} onClick={()=>open()}>{busy&&!html?'Opening…':'Open full Website Studio'}</button>
+   <button type="button" className="rounded-xl border border-line px-3 py-2" disabled={busy||match&&data.isLoading} onClick={()=>open(true)}>Download editable Studio</button>
   </div>
   {message&&<p role="alert">{message}</p>}
   {match&&data.error&&<p role="alert">The Organizer roster is unavailable. This preview has no confirmed appointments.</p>}
-  <dialog ref={modal} onClose={()=>setHtml('')} aria-label="Conference website design" className="m-auto h-[96dvh] w-[97vw] max-w-none overflow-hidden rounded-xl bg-surface backdrop:bg-black/50">
+  <dialog ref={modal} onCancel={e=>{if(busy||!confirm("Close Studio? Unsaved design changes will be lost."))e.preventDefault()}} onClose={()=>setHtml('')} aria-label="Conference website design" className="m-auto h-[96dvh] w-[97vw] max-w-none overflow-hidden rounded-xl bg-surface backdrop:bg-black/50">
    <div className="flex h-14 items-center gap-3 overflow-x-auto whitespace-nowrap border-b border-line px-4 text-sm">
-    <b>Website Studio</b>
+    <b className="hidden md:block">Website Studio</b>
     {cloud&&<>
+     <button disabled={busy} onClick={()=>change('draft')}>Save shared draft</button>
+     <select disabled={busy} aria-label="Review a version" value="" onChange={e=>void change('restore',Number(e.target.value))}>
+      <option value="" disabled>Versions</option>
+      {cloud.history.map(r=><option key={r.revision} value={r.revision}>v{r.revision} Â· {r.action} Â· {new Date(r.created_at).toLocaleString()}</option>)}
+     </select>
      {(cloud.admin||cloud.label)&&<label className="inline-flex items-center rounded-xl border border-line px-2 py-1 text-xs">
       <input aria-label="Conference subdomain" placeholder="Optional address" className="w-32 bg-transparent p-1 text-right font-semibold" disabled={busy||!!cloud.label} maxLength={63} value={address} onChange={e=>setAddress(e.target.value.toLowerCase())}/>.scholarvault.in
       {!cloud.connected&&!cloud.canBind&&<span className="ml-2 text-ink-2">{cloud.preview?'Preview only':'Setup required'}</span>}
      </label>}
      {cloud.admin&&<button className="rounded-xl border border-line px-3 py-2" disabled={busy} onClick={checkAddress}>Check address</button>}
-     <button disabled={busy} onClick={()=>change('draft')}>Save shared draft</button>
-     <select disabled={busy} aria-label="Review a version" value="" onChange={e=>void change('restore',Number(e.target.value))}>
-      <option value="" disabled>Versions</option>
-      {cloud.history.map(r=><option key={r.revision} value={r.revision}>v{r.revision} · {r.action} · {new Date(r.created_at).toLocaleString()}</option>)}
-     </select>
      <button className="rounded-xl bg-ink px-3 py-2 text-surface" disabled={busy||props.pending||cloud.preview} onClick={()=>change('publish')}>{cloud.preview?'Publish on main':props.pending?'Save settings first':'Publish'}</button>
-     {cloud.published&&<><a href={cloud.label&&cloud.connected?'https://'+cloud.label+'.scholarvault.in':'/events/'+slug} target="_blank" rel="noopener">View live ↗</a><button disabled={busy||cloud.preview} onClick={()=>change('offline')}>Take offline</button></>}
+     {cloud.published&&<><a href={cloud.label&&cloud.connected?'https://'+cloud.label+'.scholarvault.in':'/events/'+slug} target="_blank" rel="noopener">View live</a><button disabled={busy||cloud.preview} onClick={()=>change('offline')}>Take offline</button></>}
     </>}
-    <button disabled={busy} className="ml-auto" onClick={()=>modal.current?.close()}>Close ×</button>
+    <button disabled={busy} className="sticky right-0 ml-auto bg-surface px-2" onClick={()=>{if(confirm("Close Studio? Unsaved design changes will be lost."))modal.current?.close()}}>Close Ã—</button>
    </div>
-   {message&&<div className="absolute bottom-3 left-3 z-50 max-w-xs rounded-xl bg-ink p-3 text-sm text-surface" role="status">{message} <button aria-label="Dismiss" onClick={()=>setMessage('')}>×</button></div>}
+   {message&&<div className="absolute bottom-3 left-3 z-50 max-w-xs rounded-xl bg-ink p-3 text-sm text-surface" role="status">{message} <button aria-label="Dismiss" onClick={()=>setMessage('')}>Ã—</button></div>}
    {html&&<iframe ref={frame} title="Edition preview" sandbox="allow-scripts allow-forms allow-downloads allow-modals" className="w-full h-[calc(100%-56px)]" srcDoc={html}/>}
   </dialog>
  </section>
