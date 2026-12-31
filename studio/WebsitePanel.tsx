@@ -58,7 +58,7 @@ export default function WebsitePanel(props:Props){
  async function change(action:'draft'|'publish'|'offline'|'restore',revision?:number){
   if(!cloud||busy)return;
   const label=cloud.label||(cloud.canBind?address.trim():undefined);
-  if(action==='publish'&&label&&(!/^[a-z][a-z0-9-]{1,61}[a-z0-9]$/.test(label)||label.includes('--'))){setMessage('Use 3â€“63 letters, numbers or single hyphens. Start with a letter and end with a letter or number.');return}
+  if(action==='publish'&&label&&(!/^[a-z][a-z0-9-]{1,61}[a-z0-9]$/.test(label)||label.includes('--'))){setMessage('Use 3–63 letters, numbers or single hyphens. Start with a letter and end with a letter or number.');return}
   if(action==='publish'&&!confirm('Publish at '+(label?label+'.scholarvault.in':'/events/'+slug)+' using saved Organizer information?'+(label&&!cloud.label?' This address will stay with this edition.':'')))return;
   if(action==='offline'&&!confirm('Take this website offline? Conference records and registration remain unchanged.'))return;
   setBusy(true);setMessage('');
@@ -166,7 +166,7 @@ export default function WebsitePanel(props:Props){
      <button disabled={busy} onClick={()=>change('draft')}>Save shared draft</button>
      <select disabled={busy} aria-label="Review a version" value="" onChange={e=>void change('restore',Number(e.target.value))}>
       <option value="" disabled>Versions</option>
-      {cloud.history.map(r=><option key={r.revision} value={r.revision}>v{r.revision} Â· {r.action} Â· {new Date(r.created_at).toLocaleString()}</option>)}
+      {cloud.history.map(r=><option key={r.revision} value={r.revision}>v{r.revision} · {r.action} · {new Date(r.created_at).toLocaleString()}</option>)}
      </select>
      {(cloud.admin||cloud.label)&&<label className="inline-flex items-center rounded-xl border border-line px-2 py-1 text-xs">
       <input aria-label="Conference subdomain" placeholder="Optional address" className="w-32 bg-transparent p-1 text-right font-semibold" disabled={busy||!!cloud.label} maxLength={63} value={address} onChange={e=>setAddress(e.target.value.toLowerCase())}/>.scholarvault.in
@@ -176,9 +176,9 @@ export default function WebsitePanel(props:Props){
      <button className="rounded-xl bg-ink px-3 py-2 text-surface" disabled={busy||props.pending||cloud.preview} onClick={()=>change('publish')}>{cloud.preview?'Publish on main':props.pending?'Save settings first':'Publish'}</button>
      {cloud.published&&<><a href={cloud.label&&cloud.connected?'https://'+cloud.label+'.scholarvault.in':'/events/'+slug} target="_blank" rel="noopener">View live</a><button disabled={busy||cloud.preview} onClick={()=>change('offline')}>Take offline</button></>}
     </>}
-    <button disabled={busy} className="sticky right-0 ml-auto bg-surface px-2" onClick={()=>{if(confirm("Close Studio? Unsaved design changes will be lost."))modal.current?.close()}}>Close Ã—</button>
+    <button disabled={busy} className="sticky right-0 ml-auto bg-surface px-2" onClick={()=>{if(confirm("Close Studio? Unsaved design changes will be lost."))modal.current?.close()}}>Close ×</button>
    </div>
-   {message&&<div className="absolute bottom-3 left-3 z-50 max-w-xs rounded-xl bg-ink p-3 text-sm text-surface" role="status">{message} <button aria-label="Dismiss" onClick={()=>setMessage('')}>Ã—</button></div>}
+   {message&&<div className="absolute bottom-3 left-3 z-50 max-w-xs rounded-xl bg-ink p-3 text-sm text-surface" role="status">{message} <button aria-label="Dismiss" onClick={()=>setMessage('')}>×</button></div>}
    {html&&<iframe ref={frame} title="Edition preview" sandbox="allow-scripts allow-forms allow-downloads allow-modals" className="w-full h-[calc(100%-56px)]" srcDoc={html}/>}
   </dialog>
  </section>
