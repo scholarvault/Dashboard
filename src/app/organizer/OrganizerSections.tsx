@@ -79,8 +79,8 @@ export function ConferenceSettingsPage({ tab }: { tab?: string }) {
     <SectionTabs
       initial={tab}
       tabs={[
-        { value: "settings", label: "Settings", C: () => <ConferenceSettings /> },
-        { value: "connections", label: "Connections", C: () => <ConferenceConnections /> },
+        { value: "settings", label: "Settings", C: ConferenceSettings },
+        { value: "connections", label: "Connections", C: ConferenceConnections },
       ]}
     />
   );

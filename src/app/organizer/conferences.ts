@@ -289,6 +289,7 @@ export function dateRange(c: Conference) {
 }
 /** "75 days to go", "Tomorrow", "Today", "Ended 21 Feb 2026". */
 export function countdown(c: Conference) {
+  if (!c.starts) return "Date to be confirmed";
   const d = daysUntil(c.starts);
   if (c.phase === "completed" || d < 0) return `Ended ${longDate(c.ends || c.starts)}`;
   return d === 0 ? "Today" : d === 1 ? "Tomorrow" : `${d} days to go`;
