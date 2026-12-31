@@ -176,7 +176,7 @@ export default function WebsitePanel(props:Props){
   </div>
   {message&&<p role="alert">{message}</p>}
   {match&&data.error&&<p role="alert">The Organizer roster is unavailable. This preview has no confirmed appointments.</p>}
-  <dialog ref={modal} onCancel={e=>{if(busy||!confirm("Close Studio? Unsaved design changes will be lost."))e.preventDefault()}} onClose={()=>setHtml('')} aria-label="Conference website design" className="m-auto h-dvh w-screen max-h-none max-w-none overflow-hidden bg-surface text-ink backdrop:bg-black/50 md:h-[96dvh] md:w-[97vw] md:rounded-2xl">
+  <dialog ref={modal} onCancel={e=>{if(e.target!==e.currentTarget)return;if(busy||!confirm("Close Studio? Unsaved design changes will be lost."))e.preventDefault()}} onClose={e=>{if(e.target===e.currentTarget){setHtml('');setReady(false)}}} aria-label="Conference website design" className="m-auto h-dvh w-screen max-h-none max-w-none overflow-hidden bg-surface text-ink backdrop:bg-black/50 md:h-[96dvh] md:w-[97vw] md:rounded-2xl">
    <div className="flex h-full min-w-0 flex-col pt-[env(safe-area-inset-top)]">
     <div className="flex shrink-0 items-center justify-between gap-1 border-b border-line px-1.5 py-2 sm:gap-3 sm:px-4">
      <b className="mr-auto hidden truncate text-sm lg:block">{short} · Website Studio</b>
