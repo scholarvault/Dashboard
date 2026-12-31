@@ -2,6 +2,8 @@
 
 ## Unreleased · Conference publishing
 
+- Switch between full-width preview and editing on phones. Review versions and publishing options in a separate menu.
+
 - Open the full Website Studio directly, keep it open across background refreshes and add mobile shortcuts for pages, images and design. Handle undated drafts and offer supported submission and registration deadlines.
 
 - Draw mobile menu chevrons in CSS to prevent emoji arrows on iPhones.

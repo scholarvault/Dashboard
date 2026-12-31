@@ -1,3 +1,5 @@
+import {Button} from "../src/components/ui/button";
+import {Eye, Pencil, Ellipsis, CloudUpload, Download, X, History, Globe, Check} from "lucide-react";
 import {deviceVersions} from './versions';
 import {useAccountScope} from '../src/app/api';
 import {useEffect,useState,useRef} from "react";
@@ -34,6 +36,9 @@ function editorRequest(frame:Window|null|undefined,design?:Record<string,unknown
 export default function WebsitePanel(props:Props){
  const {name,short,tracks,date,mode,slug,edition,fees}=props;
  const modal=useRef<HTMLDialogElement>(null);
+ const menu=useRef<HTMLDialogElement>(null);
+ const [preview,setPreview]=useState(false);
+ const [ready,setReady]=useState(false);
  const [html,setHtml]=useState('');
  const [message,setMessage]=useState('');
  const match=!!slug&&/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug);
@@ -84,6 +89,11 @@ export default function WebsitePanel(props:Props){
   function receive(event:MessageEvent){
    const source=frame.current?.contentWindow;
    if(!source||event.source!==source||event.origin!=='null')return;
+   if(event.data?.type==='studio:mode'){
+    setPreview(event.data.preview===true);
+    setReady(true);
+    return;
+   }
    if(event.data?.type==='studio:settings'&&event.data.slug===(slug||'local-draft')){
     props.stage?.(event.data.settings);
     setMessage(event.data.settings?'Review your imported details in Conference settings and save before publishing.':'Last settings import undone.');
@@ -145,10 +155,17 @@ export default function WebsitePanel(props:Props){
      setTimeout(()=>URL.revokeObjectURL(url),30000);
      return;
     }
-    setHtml(source);
+    setReady(false);setPreview(false);setHtml(source);
    }catch{setMessage('The shared contact control could not load. Please reopen Studio.');return}
    modal.current?.showModal();
   }finally{setBusy(false)}
+ }
+ function showPreview(value:boolean){
+  frame.current?.contentWindow?.postMessage({type:'studio:mode',preview:value},'*');
+ }
+ function exportDesign(){
+  menu.current?.close();
+  frame.current?.contentWindow?.postMessage({type:'studio:export'},'*');
  }
  return <section className="rounded-xl border border-line bg-surface p-4">
   <h3 className="font-semibold">{short||name} website</h3>
@@ -159,27 +176,52 @@ export default function WebsitePanel(props:Props){
   </div>
   {message&&<p role="alert">{message}</p>}
   {match&&data.error&&<p role="alert">The Organizer roster is unavailable. This preview has no confirmed appointments.</p>}
-  <dialog ref={modal} onCancel={e=>{if(busy||!confirm("Close Studio? Unsaved design changes will be lost."))e.preventDefault()}} onClose={()=>setHtml('')} aria-label="Conference website design" className="m-auto h-[96dvh] w-[97vw] max-w-none overflow-hidden rounded-xl bg-surface backdrop:bg-black/50">
-   <div className="flex h-14 items-center gap-3 overflow-x-auto whitespace-nowrap border-b border-line px-4 text-sm">
-    <b className="hidden md:block">Website Studio</b>
-    {cloud&&<>
-     <button disabled={busy} onClick={()=>change('draft')}>Save shared draft</button>
-     <select disabled={busy} aria-label="Review a version" value="" onChange={e=>void change('restore',Number(e.target.value))}>
-      <option value="" disabled>Versions</option>
-      {cloud.history.map(r=><option key={r.revision} value={r.revision}>v{r.revision} · {r.action} · {new Date(r.created_at).toLocaleString()}</option>)}
-     </select>
-     {(cloud.admin||cloud.label)&&<label className="inline-flex items-center rounded-xl border border-line px-2 py-1 text-xs">
-      <input aria-label="Conference subdomain" placeholder="Optional address" className="w-32 bg-transparent p-1 text-right font-semibold" disabled={busy||!!cloud.label} maxLength={63} value={address} onChange={e=>setAddress(e.target.value.toLowerCase())}/>.scholarvault.in
-      {!cloud.connected&&!cloud.canBind&&<span className="ml-2 text-ink-2">{cloud.preview?'Preview only':'Setup required'}</span>}
-     </label>}
-     {cloud.admin&&<button className="rounded-xl border border-line px-3 py-2" disabled={busy} onClick={checkAddress}>Check address</button>}
-     <button className="rounded-xl bg-ink px-3 py-2 text-surface" disabled={busy||props.pending||cloud.preview} onClick={()=>change('publish')}>{cloud.preview?'Publish on main':props.pending?'Save settings first':'Publish'}</button>
-     {cloud.published&&<><a href={cloud.label&&cloud.connected?'https://'+cloud.label+'.scholarvault.in':'/events/'+slug} target="_blank" rel="noopener">View live</a><button disabled={busy||cloud.preview} onClick={()=>change('offline')}>Take offline</button></>}
-    </>}
-    <button disabled={busy} className="sticky right-0 ml-auto bg-surface px-2" onClick={()=>{if(confirm("Close Studio? Unsaved design changes will be lost."))modal.current?.close()}}>Close ×</button>
+  <dialog ref={modal} onCancel={e=>{if(busy||!confirm("Close Studio? Unsaved design changes will be lost."))e.preventDefault()}} onClose={()=>setHtml('')} aria-label="Conference website design" className="m-auto h-dvh w-screen max-h-none max-w-none overflow-hidden bg-surface text-ink backdrop:bg-black/50 md:h-[96dvh] md:w-[97vw] md:rounded-2xl">
+   <div className="flex h-full min-w-0 flex-col pt-[env(safe-area-inset-top)]">
+    <div className="flex shrink-0 items-center justify-between gap-1 border-b border-line px-1.5 py-2 sm:gap-3 sm:px-4">
+     <b className="mr-auto hidden truncate text-sm lg:block">{short} · Website Studio</b>
+     <div className="flex rounded-full border border-line bg-sunken p-0.5" role="group" aria-label="Studio view">
+      {[false,true].map(value=><Button key={String(value)} type="button" variant="ghost" disabled={!ready} aria-pressed={preview===value}
+       className="h-10 gap-1.5 rounded-full px-2 text-[13px] transition-all active:scale-95 aria-pressed:bg-surface aria-pressed:shadow-sm sm:h-10 sm:px-4" onClick={()=>showPreview(value)}>
+       {value?<Eye className="hidden min-[360px]:block"/>:<Pencil className="hidden min-[360px]:block"/>}{value?'Preview':'Edit'}
+      </Button>)}
+     </div>
+     <Button type="button" aria-label={cloud?'Save shared draft':'Download design'} disabled={busy||!ready} className="h-11 gap-1.5 rounded-full px-2 min-[390px]:px-3 text-[13px] active:scale-95 sm:h-11" onClick={()=>cloud?change('draft'):exportDesign()}>
+      {cloud?<CloudUpload className="hidden min-[360px]:block"/>:<Download className="hidden min-[360px]:block"/>}{cloud?'Save':'Export'}
+     </Button>
+     <Button type="button" variant="outline" size="icon-xl" className="size-11 rounded-full active:scale-95" aria-label="Versions and website options" aria-haspopup="dialog" onClick={()=>menu.current?.showModal()}><Ellipsis/></Button>
+     <Button type="button" variant="ghost" size="icon-xl" className="size-11 rounded-full" aria-label="Close Studio" disabled={busy} onClick={()=>{if(confirm("Close Studio? Unsaved design changes will be lost."))modal.current?.close()}}><X/></Button>
+    </div>
+    {html&&<iframe ref={frame} title="Edition preview" sandbox="allow-scripts allow-forms allow-downloads allow-modals" className="min-h-0 w-full flex-1" srcDoc={html}/>}
    </div>
+   <dialog ref={menu} aria-label="Website options" className="mx-auto mt-auto mb-0 max-h-[85dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-3xl bg-surface p-5 pb-[max(20px,env(safe-area-inset-bottom))] text-sm text-ink shadow-xl backdrop:bg-black/40 sm:my-auto sm:rounded-3xl">
+    <div className="mb-4 flex items-center justify-between"><h3 className="text-base font-semibold">{short} website</h3>
+     <Button type="button" size="icon-xl" variant="ghost" aria-label="Close options" onClick={()=>menu.current?.close()}><X/></Button>
+    </div>
+    <Button type="button" className="w-full rounded-xl" variant="outline" size="xl" disabled={!ready||busy} onClick={exportDesign}><Download/>Download current design</Button>
+    {cloud&&<>
+     <h4 className="mt-6 mb-2 flex items-center gap-2 font-medium"><History className="size-4"/>Version history</h4>
+     {!cloud.history.length&&<p className="text-ink-2">Save a draft to create the first version.</p>}
+     <div className="divide-y divide-line">{cloud.history.map(r=><button key={r.revision} type="button" disabled={busy||!ready} className="flex min-h-14 w-full items-center gap-3 rounded-lg px-1 text-left hover:bg-sunken active:bg-sunken" onClick={()=>{
+       if(!confirm("Load version "+r.revision+"? This replaces unsaved design changes."))return;
+       menu.current?.close();void change('restore',r.revision)
+      }}><span className="rounded-lg bg-sunken px-2 py-1 font-semibold">v{r.revision}</span>
+      <span className="flex-1 capitalize">{r.action}<time className="block text-xs text-ink-2">{new Date(r.created_at).toLocaleString()}</time></span>
+      {cloud.published===r.revision&&<Check aria-label="Live" className="size-4"/>}Review</button>)}</div>
+     <h4 className="mt-6 mb-3 flex items-center gap-2 font-medium"><Globe className="size-4"/>Publishing</h4>
+     {(cloud.admin||cloud.label)&&<label className="flex min-h-12 items-center rounded-xl border border-line px-3">
+      <input aria-label="Conference subdomain" placeholder="Optional address" className="min-w-0 flex-1 bg-transparent text-right text-base" disabled={busy||!!cloud.label} maxLength={63} value={address} onChange={e=>setAddress(e.target.value.toLowerCase())}/>.scholarvault.in
+     </label>}
+     {!cloud.connected&&!cloud.canBind&&<p className="my-2 text-ink-2">{cloud.preview?'Publishing is available on main.':'Domain setup required.'}</p>}
+     <div className="mt-3 flex flex-wrap gap-2">
+      {cloud.admin&&<Button type="button" variant="outline" disabled={busy} onClick={()=>{menu.current?.close();void checkAddress()}}>Check address</Button>}
+      <Button type="button" disabled={!ready||busy||props.pending||cloud.preview} onClick={()=>{menu.current?.close();void change('publish')}}>{cloud.preview?'Preview only':props.pending?'Save settings first':'Publish'}</Button>
+      {cloud.published&&<><a href={cloud.label&&cloud.connected?'https://'+cloud.label+'.scholarvault.in':'/events/'+slug} target="_blank" rel="noopener">View live</a><button type="button" disabled={busy||cloud.preview} onClick={()=>{menu.current?.close();void change('offline')}}>Take offline</button></>}
+     </div>
+    </>}
+   </dialog>
    {message&&<div className="absolute bottom-3 left-3 z-50 max-w-xs rounded-xl bg-ink p-3 text-sm text-surface" role="status">{message} <button aria-label="Dismiss" onClick={()=>setMessage('')}>×</button></div>}
-   {html&&<iframe ref={frame} title="Edition preview" sandbox="allow-scripts allow-forms allow-downloads allow-modals" className="w-full h-[calc(100%-56px)]" srcDoc={html}/>}
+
   </dialog>
  </section>
 }

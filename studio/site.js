@@ -18,6 +18,7 @@ const controls=Object.keys(defaults)
 function loadControls(){for(const k of controls){if(q(k).type==='checkbox')q(k).checked=!!draft[k];else q(k).value=draft[k]??''}}
 function persist(){
  for(const k of controls)draft[k]=q(k).type==='checkbox'?q(k).checked:q(k).value
+ if(config.embedded&&config.parentOrigin){source='Editing draft';return}
  try{localStorage.setItem(key,JSON.stringify(draft))}catch{source='Window only · storage unavailable'}
 }
 const lines=v=>String(v||'').split('\n').map(x=>x.trim()).filter(Boolean)
@@ -711,6 +712,7 @@ q('visibleZone').onchange=e=>{patchZone({hidden:!e.target.checked});syncZone()}
 q('removeImg').onclick=()=>patchZone({image:''})
 q('resetZone').onclick=()=>{patchZone(null);syncZone()}
 q('locate').onclick=()=>{
+ openSiteView()
  const id='section-'+q('zone').value
  const go=()=>q(id)?.scrollIntoView({block:'start'})
  if(route==='index')go()
@@ -803,7 +805,7 @@ function editText(group,key,val){
  draft.content=c;persist();render()
 }
 pagePicker.onchange=syncContent
-q('pageView').onclick=()=>{location.hash='studio/'+pagePicker.value}
+q('pageView').onclick=()=>{openSiteView();location.hash='studio/'+pagePicker.value}
 for(const [key,[field]] of Object.entries(heroFields))q(field).oninput=e=>editText('hero',key,e.target.value)
 q('pageHeading').oninput=e=>editText('pages','title',e.target.value)
 q('pageEnd').oninput=e=>editText('pages','closing',e.target.value)

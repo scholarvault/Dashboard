@@ -12,7 +12,7 @@ function saveLocal(event){
  persist();render()
 }
 q('examples').onchange=render
-q('pages').onchange=()=>location.hash='studio/'+q('pages').value
+q('pages').onchange=()=>{openSiteView();location.hash='studio/'+q('pages').value}
 q('view').onclick=()=>window.open(location.href.split('#')[0]+'#'+route,'_blank','noopener')
 q('reset').onclick=()=>{if(confirm('Restore the initial edition and discard local edits?')){draft={...defaults,...seed};loadControls();saveLocal()}}
 document.querySelector('aside').addEventListener('input',ev=>{
@@ -49,6 +49,22 @@ async function refresh(){
  render()
 }
 q('pull').onclick=refresh
+const hosted=config.embedded&&config.parentOrigin&&parent!==window
+let editY=0,previewY=0
+function setSiteView(preview){
+ const active=document.body.classList.contains('siteOnly')
+ if(active!==preview){
+  if(active)previewY=scrollY
+  else editY=scrollY
+  document.body.classList.toggle('siteOnly',preview)
+  window.scrollTo({top:preview?previewY:editY,behavior:'instant'})
+  window.dispatchEvent(new Event('resize'))
+ }
+ parent.postMessage({type:'studio:mode',preview},config.parentOrigin)
+}
+function openSiteView(){
+ if(hosted&&matchMedia('(max-width:800px)').matches)setSiteView(true)
+}
 if(config.embedded){
  const jump=document.createElement('select')
  jump.setAttribute('aria-label','Go to editor area')
@@ -57,6 +73,7 @@ if(config.embedded){
  q('studioBar').prepend(jump)
  jump.onchange=()=>{
   if(!jump.value)return
+  if(hosted&&jump.value==='preview'){setSiteView(true);jump.value='';return}
   document.body.classList.remove('focusSite')
   q('view').textContent='Hide controls'
   const el=jump.value==='preview'?art:q(jump.value)
@@ -111,12 +128,16 @@ q('visit').onchange=()=>{
  if(!id)return
  if(route!=='index'){location.hash='studio/index';addEventListener('hashchange',jump,{once:true})}
  else jump()
- function jump(){q(id)?.scrollIntoView({block:'start'});q('visit').value=''}
+ function jump(){openSiteView();q(id)?.scrollIntoView({block:'start'});q('visit').value=''}
 }
 
-if(config.embedded&&config.parentOrigin&&parent!==window){
+if(hosted){
+ document.body.classList.add('hosted')
+ setSiteView(matchMedia('(max-width:800px)').matches)
  addEventListener('message',event=>{
   if(event.origin!==config.parentOrigin||event.source!==parent)return
+  if(event.data?.type==='studio:mode'){setSiteView(event.data.preview===true);return}
+  if(event.data?.type==='studio:export'){q('export').click();return}
   const port=event.ports[0]
   if(!port)return
   if(event.data.type==='studio:collect')port.postMessage(designData())

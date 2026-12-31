@@ -326,3 +326,26 @@ body.editing aside :is(details,#pages,#layout,#tiles),body.editing article{scrol
  #studioBar:has(#editorArea) button{white-space:nowrap;font-size:12px;padding:8px}
  #editorArea{width:30%;min-width:76px;font-size:13px}
 }
+
+/* Organizer supplies the view toggle and save menu outside the sandbox. */
+body.hosted :is(#jump,#view,#export),body.hosted.siteOnly :is(#choice,aside,#studioBar){display:none!important}
+body.hosted.siteOnly main{display:block;padding:0;max-width:none}
+body.hosted.siteOnly article{max-width:none!important;border:none;border-radius:0;box-shadow:none;overflow:visible;margin:0}
+body.hosted{overscroll-behavior-y:contain}
+@media(max-width:800px){
+ body.hosted.editing:not(.siteOnly) article{display:none}
+ body.hosted.editing #studioBar:has(#editorArea){padding:10px 16px;overflow:visible;border-color:#ece9e3}
+ body.hosted #editorArea{width:100%;max-width:none;min-height:44px;font:600 16px/1.2 Inter,system-ui;border-radius:13px;padding-inline:12px;background:#faf9f6;color:#242320}
+ body.hosted aside{display:flex;flex-direction:column;gap:14px;min-width:0;padding:0}
+ body.hosted:not(.siteOnly) main{padding:14px 16px 60px;background:#f8f7f4}
+ body.hosted aside>:is(details,div){background:white;border:1px solid #e8e5df;border-radius:16px;padding:14px;min-width:0;margin:0;overflow-wrap:anywhere}
+ body.hosted aside summary{padding-block:6px;font-size:15px}
+ body.hosted aside :is(input,textarea,select,button){min-width:0;max-width:100%;font-size:16px}
+ body.hosted aside :is(button,select,input:not([type=checkbox],[type=radio])){min-height:44px}
+ body.hosted aside button{font-size:14px;border-radius:12px;transition:transform .14s ease}
+ body.hosted aside button:active{transform:scale(.97)}
+ body.hosted aside .row{flex-wrap:wrap}
+ body.hosted #tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body.hosted #tiles button{font-size:12px}
+ body.hosted aside :is(details,#pages,#layout,#tiles){scroll-margin-top:0}
+}
