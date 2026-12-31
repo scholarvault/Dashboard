@@ -69,7 +69,7 @@ if(config.embedded){
  const jump=document.createElement('select')
  jump.setAttribute('aria-label','Go to editor area')
  jump.id='editorArea'
- jump.innerHTML='<option value="">Go to…</option><option value="pages">Pages</option><option value="writing">Page text</option><option value="composer">Sections & images</option><option value="layout">Hero layout</option><option value="tiles">Backgrounds</option><option value="importBrief">Import brief</option><option value="preview">Preview site</option>'
+ jump.innerHTML='<option value="">Go to…</option><option value="pages">Pages</option><option value="writing">Page text</option><option value="composer">Sections & images</option><option value="phoneHeaders">Phone header</option><option value="layout">Hero layout</option><option value="tiles">Backgrounds</option><option value="importBrief">Import brief</option><option value="preview">Preview site</option>'
  q('studioBar').prepend(jump)
  jump.onchange=()=>{
   if(!jump.value)return

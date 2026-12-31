@@ -2,7 +2,7 @@
 
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const titles={'index':'Home',about:'About', 'call-for-papers':'Call for Papers','submit-paper':'Submit abstract',speakers:'Speakers','speaker-form':'Propose a talk','speaker-posters':'Speaker posters',committee:'Committee','committee-form':'Join the committee',agenda:'Agenda',register:'Register',awards:'Awards',blog:'Blog',contact:'Contact',announcement:'Announcements',badge:'Conference badge',brochure:'Brochure','brochure-doc':'Print brochure','call-for-papers-doc':'Print call for papers',downloads:'Downloads','interest-form':'Express interest',media:'Media kit',poster:'Conference poster',privacy:'Privacy',refund:'Refund policy',shipping:'Delivery',terms:'Terms','404':'Page not found'}
-const defaults={preset:'academic',profiles:true,passesOn:true,laser:"both",respond:true,depth:true,world:true,trackMode:'rail',audience:'stack',veil:'off',cell:6,radius:105,highlight:'auto',buttonStyle:'shine',entrance:'zoom',startTime:'',ends:'',endTime:'',abstractTime:'',registrationTime:'',coverage:'full',zoom:108,intensity:82,photo:'',focusX:50,focusY:50,strength:85,run:!matchMedia('(prefers-reduced-motion: reduce)').matches,navigation:'float',phoneMenu:'drawer',story:'journey',name:'AI in Healthcare & Clinical Research',tagline:'Responsible AI: From Research Evidence to Clinical Impact',layout:'split',texture:'9',accent:'#006958',density:38,dark:false,speed:0.65,
+const defaults={preset:'academic',profiles:true,passesOn:true,laser:"both",respond:true,depth:true,world:true,trackMode:'rail',audience:'stack',veil:'off',cell:6,radius:105,highlight:'auto',buttonStyle:'shine',entrance:'zoom',startTime:'',ends:'',endTime:'',abstractTime:'',registrationTime:'',coverage:'full',zoom:108,intensity:82,photo:'',focusX:50,focusY:50,strength:85,run:!matchMedia('(prefers-reduced-motion: reduce)').matches,navigation:'float',phoneMenu:'drawer',phoneHeader:'flat',story:'journey',name:'AI in Healthcare & Clinical Research',tagline:'Responsible AI: From Research Evidence to Clinical Impact',layout:'split',texture:'9',accent:'#006958',density:38,dark:false,speed:0.65,
  tracks:['Clinical AI validation, diagnostics and medical imaging','Generative AI in clinical workflows and drug research','Privacy, ethics, reproducibility and patient safety','Digital health, public health and equitable healthcare'].join('\n'),
  starts:'',submissionOpens:'',registrationOpens:'',submissionCloses:'',registrationCloses:'',speakers:'',committee:'',fees:'',announcement:'',programme:'',mode:'Virtual'}
 const shortName=()=>String(draft.short||slug).trim()
@@ -15,6 +15,18 @@ let draft={...defaults,...seed,...read()},feed=liveSite?config.record:null,sourc
 const fields={short:'Short name and year',subtitle:'Organizer and edition',mode:'Format',starts:'Conference date',startTime:'Start time · IST',ends:'Conference end date',endTime:'End time · IST',submissionOpens:'Abstracts open',registrationOpens:'Registration opens',submissionCloses:'Abstract deadline',abstractTime:'Abstract cutoff · IST',registrationCloses:'Registration deadline',registrationTime:'Registration cutoff · IST',announcement:'Announcement',tracks:'Tracks · one per line',speakers:'Speakers · name | institution | talk | photo URL',committee:'Committee · name | institution | role',fees:'Passes · name | currency | amount',programme:'Agenda · time | session'}
 q('edition').innerHTML='<b>'+esc(slug)+' · Edition</b><small id="sync"></small><details><summary>Organizer preview data</summary><small>Only on this browser. Enter public details only. Dates in the planning brief stay private until entered here.</small>'+Object.entries(fields).map(([k,label])=>'<label for="'+k+'">'+label+'</label>'+(k.endsWith('Time')?'<input type="time" id="'+k+'">':/starts|ends|Opens|Closes/.test(k)?'<input type="date" id="'+k+'">':'<textarea rows="2" id="'+k+'"></textarea>')).join('')+'<button id="pull">Refresh public feed</button><button id="reset">Restore edition defaults</button></details><details><summary>Organizer inbox · local checks</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="checks" aria-live="polite"></pre></details><label for="pages">Preview page</label><select id="pages">'+Object.entries(titles).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select>'
 const controls=Object.keys(defaults)
+const headerChoice=q('phoneHeader')
+for(const option of headerChoice.options){
+ const sample=document.createElement('button')
+ sample.type='button'
+ sample.dataset.style=option.value
+ sample.innerHTML='<i aria-hidden="true"><span></span></i>'+option.text
+ sample.onclick=()=>{
+  headerChoice.value=option.value
+  headerChoice.dispatchEvent(new Event('input',{bubbles:true}))
+ }
+ q('headerSamples').append(sample)
+}
 function loadControls(){for(const k of controls){if(q(k).type==='checkbox')q(k).checked=!!draft[k];else q(k).value=draft[k]??''}}
 function persist(){
  for(const k of controls)draft[k]=q(k).type==='checkbox'?q(k).checked:q(k).value
@@ -122,7 +134,7 @@ function render(){
  q('menu').innerHTML=brand+'<div class="pills">'+['index','about','call-for-papers','speakers','agenda','committee','register','awards','blog','contact'].map(k=>link(k,titles[k],k===route?'active':'')).join('')+'</div><div class="row"><button aria-label="Toggle dark mode" id="theme">◐</button>'+link('register','Register','button')+'<button class="toggle" aria-expanded="false">Menu</button></div>'
  q('menu').className=''
 
- q('theme').onclick=()=>{q('dark').checked=!q('dark').checked;update()}
+ q('theme').onclick=()=>{q('dark').checked=!q('dark').checked;update();art.dispatchEvent(new Event('palettechange'))}
  const groups=[['Conference','index','about','agenda','speakers','committee','awards'],['Participate','submit-paper','register','interest-form','speaker-form','committee-form'],['Resources','downloads','brochure','call-for-papers','call-for-papers-doc','brochure-doc','poster'],['News','announcement','blog','media','speaker-posters','badge','contact'],['Policies','privacy','terms','refund','shipping']]
  q('links').innerHTML=brand+'<div class="map">'+groups.map(([a,...ids])=>'<div><small>'+a+'</small>'+ids.map(k=>link(k,titles[k],'')).join('')+'</div>').join('')+'</div>ScholarVault'+(liveSite?'':' · Local review copy · No registrations or payments')
  const print='<button class="button" id="print">Print or save PDF</button>'
@@ -244,6 +256,8 @@ function decorate(){
   }
  }
  art.dataset.phone=q('phoneMenu').value
+ art.dataset.header=headerChoice.value
+ for(const el of q('headerSamples').children)el.setAttribute('aria-pressed',String(el.dataset.style===headerChoice.value))
  const images=[[/diagnos|clinical imaging|radiolog|validation/i,'lab'],[/generative|algorithm|machine learning/i,'code'],[/privacy|security|data protection/i,'models'],[/digital health|global|public health/i,'venture']]
  for(const card of art.querySelectorAll('.cards>div')){
   if(!/^Track [0-9]/.test(card.querySelector('small')?.textContent||''))continue
@@ -523,11 +537,21 @@ function setupGlobe(starts){
   const palette=getComputedStyle(art),s=Math.sin(longitude*rad),k=Math.cos(longitude*rad)
   c.save();c.translate(360,259)
   c.fillStyle=palette.getPropertyValue('--sea');c.strokeStyle=c.fillStyle
-  c.globalAlpha=.24;c.beginPath();c.arc(0,0,234,0,Math.PI*2);c.stroke()
+  c.beginPath();c.arc(0,0,234,0,Math.PI*2)
+  c.globalAlpha=.08;c.fill()
+  c.globalAlpha=.58;c.lineWidth=2.5;c.stroke()
+  c.globalAlpha=.16;c.lineWidth=1.5
+  for(const width of [85,170]){
+   c.beginPath();c.ellipse(0,0,width,233,0,0,Math.PI*2);c.stroke()
+  }
+  for(const y of [-116,0,116]){
+   const end=Math.sqrt(233**2-y**2)
+   c.beginPath();c.moveTo(-end,y);c.lineTo(end,y);c.stroke()
+  }
   for(const [x,y,z] of dots){
    const d=z*k+x*s
    if(d<=0)continue
-   c.globalAlpha=.25+d*.52;c.fillRect(232*(x*k-z*s)-2,-232*y-2,4,4)
+   c.globalAlpha=.63+d*.35;c.fillRect(232*(x*k-z*s)-3,-232*y-3,6,6)
   }
   const chosen=citiesSelect.selectedIndex,[X,Y]=point(cities[0])
   cities.forEach((city,i)=>{
@@ -565,7 +589,8 @@ function setupGlobe(starts){
  map.onlostpointercapture=()=>drag=null
  const observer=new IntersectionObserver(([entry])=>{active=entry.isIntersecting;play(!paused)})
  observer.observe(map);showTime();play(!paused)
- stopWorld=()=>{observer.disconnect();active=false;cancelAnimationFrame(frame)}
+ art.addEventListener('palettechange',paintWorld)
+ stopWorld=()=>{art.removeEventListener('palettechange',paintWorld);observer.disconnect();active=false;cancelAnimationFrame(frame)}
 }
 
 function setupPanels(){

@@ -361,3 +361,44 @@ body.hosted aside :is(input,textarea,select):focus-visible{outline:2px solid #12
  body.hosted aside summary{min-height:44px;padding-block:11px}
  body.hosted aside input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
 }
+
+/* Keep cover masks and filters confined to decorative art. */
+article .world canvas{
+ -webkit-mask:none!important;mask:none!important;clip-path:none!important;
+ opacity:1!important;filter:none!important;transform:none!important;mix-blend-mode:normal!important;
+ background:transparent;border:0;border-radius:0;position:static;width:100%;height:auto
+}
+#phoneHeaders{scroll-margin-top:74px;display:block}
+#headerSamples{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:10px 0}
+#headerSamples button{padding:5px 3px 8px;font-size:12px;border-radius:10px;min-width:0}
+#headerSamples button[aria-pressed=true]{box-shadow:inset 0 0 0 2px #116454;background:#effaf7;color:#10483e}
+#headerSamples i{display:grid;align-items:start;height:44px;background:linear-gradient(120deg,#ddedeb,#92d4c9);border-radius:6px;overflow:hidden;margin-bottom:6px}
+#headerSamples span{display:flex;align-items:center;justify-content:space-between;color:#182e30;background:white;height:19px;padding:0 6px}
+#headerSamples span:before{content:'';width:37%;height:4px;background:currentColor}
+#headerSamples span:after{content:'';width:9px;height:3px;border-block:1px solid}
+#headerSamples [data-style=center] span:before{margin-left:31%}
+#headerSamples [data-style=band] span{background:#116454;color:white}
+#headerSamples [data-style=glass] span{background:#ffffffa8;border-radius:4px;margin:4px}
+#headerSamples [data-style=pill] span{margin:4px;border-radius:18px}
+@container(max-width:680px){
+ article[data-header] #menu{
+  top:0;width:100%;margin:0;padding:7px 10px;gap:4px;border:0;border-bottom:1px solid var(--edge);
+  border-radius:0;box-shadow:none;background:var(--paper);color:var(--ink)
+ }
+ article[data-header] #menu .brand{flex:1;min-width:0;color:inherit}
+ article[data-header] #menu .brand div{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ article[data-header] #menu .brand em{color:inherit;overflow:hidden;text-overflow:ellipsis}
+ article[data-header] #menu .row{gap:0}
+ article[data-header] #menu :is(#theme,.toggle){background:transparent;border:0;min-width:44px;min-height:44px;color:inherit;padding:0 6px;border-radius:6px}
+ article[data-header=center] #menu{display:grid;grid-template-columns:44px minmax(0,1fr) 44px}
+ article[data-header=center] #menu .row{display:contents}
+ article[data-header=center] #menu .brand{grid-area:1/2;justify-content:center;text-align:center}
+ article[data-header=center] #menu .brand img{display:none}
+ article[data-header=center] #menu #theme{grid-area:1/1}
+ article[data-header=center] #menu .toggle{grid-area:1/3;justify-self:end;font-size:11px}
+ article[data-header=band] #menu{background:var(--accent);color:var(--on)}
+ article[data-header=band] #menu .pills{color:var(--ink)}
+ article[data-header=band] #menu .progress{background:var(--on)}
+ article:is([data-header=glass],[data-header=pill]) #menu{width:96%;margin:8px auto;top:8px;border:1px solid var(--edge);border-radius:32px}
+ article[data-header=glass] #menu{border-radius:10px;background:color-mix(in srgb,var(--paper) 84%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+}

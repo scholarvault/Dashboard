@@ -14,7 +14,7 @@ export function domainTarget(url:URL,resolved?:string){
 }
 const table='conference_site_versions'
 const statuses=['published','submission_open','registration_open','review','live','completed']
-const allowed=new Set(('content preset layout texture accent dark run respond depth world profiles passesOn speed density navigation phoneMenu story highlight buttonStyle entrance trackMode audience laser veil cell radius coverage zoom intensity photo strength focusX focusY tagline background order sections').split(' '))
+const allowed=new Set(('content preset layout texture accent dark run respond depth world profiles passesOn speed density navigation phoneMenu phoneHeader story highlight buttonStyle entrance trackMode audience laser veil cell radius coverage zoom intensity photo strength focusX focusY tagline background order sections').split(' '))
 const photo=(s:unknown)=>typeof s==='string'&&/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s)?s:''
 const clean=(s:unknown,max:number)=>typeof s==='string'?s.slice(0,max):''
 export function siteDesign(value:unknown,slug:string){

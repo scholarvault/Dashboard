@@ -108,6 +108,11 @@ article[data-cover=band] section{padding-bottom:max(14cqw,150px)}
 <small>Studio only. Fills empty sections until you close the editor.</small>
 <label>Preview section<select id="visit"><option value="">Jump to…</option><option value="hero">Hero</option><option value="section-tracks">Research tracks</option><option value="section-why-submit">Who should attend</option><option value="section-people">Speakers</option><option value="section-pricing">Passes</option><option value="section-contact-location">Conference time</option></select></label>
 <small>Use Save design to keep these choices. Load saved settings to reuse them.</small></details>
+<div id="phoneHeaders" role="group" aria-label="Phone header">
+<b>Phone header</b>
+<select id="phoneHeader" hidden style="display:none" aria-label="Phone header style"><option value="flat">Flat</option><option value="center">Centered</option><option value="band">Accent</option><option value="glass">Frosted</option><option value="pill">Pill</option></select>
+<div id="headerSamples"></div><small>Applies up to 680px wide. Choose the menu separately.</small>
+</div>
 <div><label>Desktop navigation<select id="navigation"><option value="float">Floating glass</option><option value="line">Editorial underline</option><option value="classic">Classic pills</option></select></label><label>Phone menu<select id="phoneMenu"><option value="drawer">Hamburger · side drawer</option><option value="list">Menu · single column</option><option value="grid">Menu · quick grid</option></select></label><label>Primary buttons<select id="buttonStyle"><option value="shine">Light sweep</option><option value="lift">Raised edge</option><option value="fill">Liquid fill</option><option value="plain">Classic</option></select></label><label>Hero on scroll<select id="entrance"><option value="expand">Scroll expand · photo or art</option><option value="zoom">Zoom, blur and fade</option><option value="drift">Vertical parallax</option><option value="still">Keep still</option></select></label><label>Scroll transitions<select id="story"><option value="journey">Chapter journey</option><option value="soft">Soft reveal</option><option value="none">Still</option></select></label></div>
 <details open><summary>Background gallery · 20</summary><div id="tiles"></div></details>
 <details><summary>Copy and motion</summary><label>Supporting text<input id="tagline" value=""></label><label>Speed<input type="range" id="speed" min="0.15" max="2" step="0.05" value="0.65"></label></details>
@@ -383,7 +388,7 @@ function update(){
 q('next').onclick=()=>{pick.selectedIndex=(pick.selectedIndex+1)%names.length;update()}
 q('mobile').onclick=()=>{let phone=art.style.maxWidth!=='390px';art.style.maxWidth=phone?'390px':'';q('mobile').textContent=phone?'Full width':'Phone view';art.scrollIntoView({block:'nearest'})}
 function designData(){
- const ids=[...mediaKeys,...['navigation','phoneMenu','story','highlight','buttonStyle','entrance','trackMode','audience','laser','preset'].filter(q),'name','tagline','layout','texture','accent','dark','run','respond','depth','world','profiles','passesOn','speed','density']
+ const ids=[...mediaKeys,...['navigation','phoneMenu','phoneHeader','story','highlight','buttonStyle','entrance','trackMode','audience','laser','preset'].filter(q),'name','tagline','layout','texture','accent','dark','run','respond','depth','world','profiles','passesOn','speed','density']
  const data=Object.fromEntries(ids.map(id=>[id,q(id).type==='checkbox'?q(id).checked:q(id).value]))
  return {...data,content:draft.content,editionSlug:slug,sections:draft.sections,order:draft.order,background:names[pick.value]}
 }
@@ -411,7 +416,8 @@ function applyDesign(d){
  }
  for(const id of [...(portable?[]:(config.embedded||liveSite)?['tagline']:['name','tagline']),'layout','accent','speed','density'])if(d[id]!=null)q(id).value=d[id]
  for(const id of ['dark','run','respond','depth','world','profiles','passesOn'])if(typeof d[id]==='boolean')q(id).checked=d[id]
- for(const id of [...mediaKeys,'navigation','phoneMenu','story','highlight','buttonStyle','entrance','trackMode','audience','laser','preset'])if(q(id)&&typeof d[id]==='string'){
+ q('phoneHeader').value='flat'
+ for(const id of [...mediaKeys,'navigation','phoneMenu','phoneHeader','story','highlight','buttonStyle','entrance','trackMode','audience','laser','preset'])if(q(id)&&typeof d[id]==='string'){
  const el=q(id)
  if(id==='photo'&&portable)continue
  if(id==='photo'&&d[id]&&!photoPattern.test(d[id]))continue
